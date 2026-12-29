@@ -1414,6 +1414,71 @@ def test_a_status_the_failure_stopped_never_follows_a_newer_result(tmp_path: Pat
         assert _of(github, SHA, "agent/unit")[-1][0] == "success"
 
 
+def test_a_held_success_does_not_follow_a_newer_failure_of_a_closed_pull_request(tmp_path: Path) -> None:
+    """Review 1 of #4148 (security): the old `success` of 9 is held behind the `failure` of 7. GitHub takes a newer
+    `failure` of 8 and 8 closes, so nobody followed reports `unit` any more. When 7 closes as well, the `success` is not
+    posted."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "develop", Pull(8, SHA, "main"))
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7), ("success", None)]
+    link.finish(checks[8], "failed")
+    github.fail["status"] = ["server_error"]  # the `failure` of 7 once more
+    _tick(control, poll=False)
+    for number in (8, 7):
+        github.open = [pull for pull in github.open if pull.number != number]
+        asyncio.run(control.poll())
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["success", "failure"]
+
+
+@pytest.mark.parametrize("first", [False, True])
+def test_a_newer_failure_stays_beside_an_older_success_when_the_waiting_one_goes(tmp_path: Path, first: bool) -> None:
+    """Review 1 of #4148 (security): as below, but 9 stays open and only 7 closes. Whichever of 8 and 9 was accepted
+    `first`, the older `success` of 8 does not follow the `failure` of 9."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"), first=first)
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    link.finish(checks[9], "failed")
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    github.open = [pull for pull in github.open if pull.number != 7]
+    asyncio.run(control.poll())
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["success", "failure"]
+
+
+@pytest.mark.parametrize("ending", ["expired", "closed"])
+def test_a_newer_failure_of_a_closed_pull_request_stays_when_the_waiting_one_goes(tmp_path: Path, ending: str) -> None:
+    """Review 2 of #4148 (security): 8 passed and the `failure` of 7 waits. GitHub takes a newer `failure` of 9, and 9
+    closes. When the `failure` of 7 has `expired` or 7 closes too, 8 does not post its older `success` over that of 9."""
+    control, link, github, clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    link.finish(checks[9], "failed")
+    github.fail["status"] = ["server_error"]  # the `failure` of 7 once more
+    _tick(control, poll=False)
+    assert _waiting(control) == [("failure", 7)]
+    assert _results(github) == ["success", "failure"]
+    github.open = [pull for pull in github.open if pull.number == 8 or (pull.number == 7 and ending == "expired")]
+    asyncio.run(control.poll())
+    clock[0] += LEFTOVER_KEEP_S
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["success", "failure"]
+
+
 def test_a_new_run_drops_the_held_success_of_its_own_pull_request(tmp_path: Path) -> None:
     """Review 1 of #4148: the old `success` of 9 is held behind the `failure` of 7. A command runs the check of 9 again:
     the old `success` never follows the newer `pending`, the `failure` of 7 waits on."""

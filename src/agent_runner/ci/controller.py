@@ -1453,7 +1453,8 @@ class Controller:
     """By place (`Leftover.place`): the `success` that is the newest result there, also once its turn ended, only while
     a followed head reports an older `failure` that may give way to it (`_order`, `_failing`, `_outdone`)."""
     settled: set[tuple[str, str, str]] = field(default_factory=set)
-    """The places (`Leftover.place`) a followed head reports where GitHub took a `failure` that stayed and nothing newer
+    """The places (`Leftover.place`) a followed head reports or a last word waits for, where GitHub took a `failure`
+    that stayed, or beside one that waits a newer `failure` of another pull request (`_replaced`), and nothing newer
     was posted since: whatever ends or goes there, nobody posts an older status over it (`_yields`)."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
@@ -1655,7 +1656,7 @@ class Controller:
         self._load_ledger()
         self.settled &= {
             (head.repository.key, head.sha, run.check.context) for head in self.heads.values() for run in head.runs
-        }
+        } | {item.place for item in self.leftovers}
         failing = self._failing()
         self.passed = {place: newest for place, newest in self.passed.items() if place in failing}
         if self.advanced_at is None:
@@ -3787,12 +3788,22 @@ class Controller:
 
     def _replaced(self, head: Head, run: Run) -> None:
         """GitHub took the result of `run`: an older status of another pull request that a waiting `failure` had stopped
-        (`Run.withheld`) is not owed any more, since it would follow that newer result."""
+        (`Run.withheld`) is not owed any more, since it would follow that newer result. A `failure` newer than what the
+        others report is the newest result there: when the waiting one goes, nothing older follows it (`settled`), also
+        once the pull request of `run` left."""
+        newest = True
         for beside in self.heads.values():
             if beside is not head and (beside.repository.key, beside.sha) == (head.repository.key, head.sha):
                 for other in beside.runs:
-                    if other.withheld and other.check.context == run.check.context and other.order < run.order:
-                        other.posted, other.withheld = other.want, False
+                    if other.check.context != run.check.context:
+                        continue
+                    if other.order > run.order:
+                        newest = False
+                    elif other.withheld:
+                        other.posted, other.withheld = other.counted, False
+        failed = run.want is not None and run.want[0] == "failure"
+        if failed and newest and self._stays_on(head.repository, head.sha, run.check.context):
+            self.settled.add((head.repository.key, head.sha, run.check.context))
 
     def _failing(self) -> set[tuple[str, str, str]]:
         """The places (`Leftover.place`) on which a heavy check of a followed head reports a `failure`: only there may
