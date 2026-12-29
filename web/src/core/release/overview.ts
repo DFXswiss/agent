@@ -3,7 +3,8 @@
 //
 // - `loadOverview`: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=` in its strict form, from the Agent
 //   API alone: at most `limit` entries of each list and how many there are (`totals`). The short list of the checks
-//   begins with those that did not pass, then those an exception must name. The hub answers what it read of exactly the
+//   begins with those that did not pass, then those an exception must name; of the conditions of the person's own act it
+//   holds the first ones too (`conditionsTotal`), and only `loadSigned` (`confirm.ts`) reads all of them. The hub answers what it read of exactly the
 //   current head and the current head of `main`, or nothing (`brings` null) - never what belongs to another head.
 // - `loadPart`: one page of one list of it (`?part=&before=`), in the order of the overview; `loadEntries` reads the
 //   lists of the list page one after the other. A page of the checks also says whole what a person confirms
@@ -20,7 +21,7 @@
 //   GitHub account of a person.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
-import { type GithubRight, isNodeOrNull, isOffer, isRight, type Offer } from '../personacts/acts';
+import { type GithubRight, isNodeOrNull, isOffer, isRight, isTotalOf, type Offer } from '../personacts/acts';
 import type { RequestsContext } from '../requests/client';
 import { RELEASE_REPOSITORY } from './releaseText';
 
@@ -77,6 +78,8 @@ export interface Brings {
 
 /** What the person may do with their own GitHub account, with what they pass over (ADR-1821 section 16). */
 export interface OwnRelease extends Offer<'merge' | 'rollout'> {
+  /** How many conditions there are, beside the first ones of the short overview; absent: `conditions` is all of them. */
+  readonly conditions_total?: number;
   readonly right: GithubRight;
   readonly node_id: string | null;
 }
@@ -197,11 +200,15 @@ export function checksOf(value: Record<string, unknown>): Omit<Checks, 'head'> {
 
 const isOwn = isOffer(['merge', 'rollout']);
 
-function ownOf(value: unknown): OwnRelease | null {
+export function ownOf(value: unknown): OwnRelease | null {
   if (value === undefined) return null;
-  const { right, node_id: node } = value as Partial<OwnRelease>;
-  return isOwn(value) && isRight(right) && isNodeOrNull(node) ? (value as OwnRelease) : invalid();
+  const { right, node_id: node, conditions_total: total } = value as Partial<OwnRelease>;
+  const fits = isOwn(value) && isTotalOf(total, value.conditions) && isRight(right) && isNodeOrNull(node);
+  return fits ? (value as OwnRelease) : invalid();
 }
+
+/** How many conditions the person's own act passes over, as the hub counts them. */
+export const conditionsTotal = (own: OwnRelease): number => own.conditions_total ?? own.conditions.length;
 
 /** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
 export function overviewOf(value: unknown, number: number): ReleaseOverview {

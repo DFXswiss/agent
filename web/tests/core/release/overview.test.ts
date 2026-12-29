@@ -2,9 +2,10 @@
 // (`core/release/overview.ts`, ADR-1821 section 12): a strict form, exactly one reason in a fixed order, and an
 // exception that holds only for a person who may give one and only while it names every open check of exactly the head.
 import { describe, expect, it } from 'vitest';
-import { loadChecks } from '../../../src/core/release/confirm';
+import { loadChecks, loadSigned } from '../../../src/core/release/confirm';
 import {
   checkUrl,
+  conditionsTotal,
   covers,
   type ExceptedCheck,
   type Exception,
@@ -307,6 +308,49 @@ describe("the person's own act", () => {
     expect(read().own).toBeNull();
     expect(offer(undefined)).toBeNull();
     expect(offer(own(), { overview: null })).toBeNull();
+  });
+
+  const PATH = '/v1/workgroups/w/release-overview?repo=DFXswiss%2Fagent&number=2274';
+  const many = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+  /** A hub whose release has an own act with `conditions`; its page of the checks is changed by `change`. */
+  const hub = (conditions: string[], change: Record<string, unknown> = {}) => {
+    const answer = releaseOverview({ own: own({ conditions }) });
+    const asked: string[] = [];
+    const request = (_method: string, target: string) => {
+      asked.push(target);
+      const query = new URLSearchParams(target.split('?')[1]);
+      return Promise.resolve(
+        query.has('part') ? { ...paged(answer, query), ...change } : limited(answer, Number(query.get('limit'))),
+      );
+    };
+    return { asked, context: { client: { request } } as never };
+  };
+
+  it('is read with the first of its conditions and the number of all, which is never below them', async () => {
+    const { asked, context } = hub(many);
+    const found = (await loadOverview(context, 'w', 2274, 10)).own!;
+    expect([found.conditions, conditionsTotal(found)]).toEqual([many.slice(0, 10), 12]);
+    expect(asked).toEqual([`${PATH}&limit=10`]);
+    // without a number the list is whole
+    expect(conditionsTotal(read({ own: own() }).own!)).toBe(1);
+    for (const total of [0, null, '1'])
+      expect(() => read({ own: own({ conditions_total: total }) })).toThrow('unavailable');
+  });
+
+  it('is signed with every condition: a longer list is read whole, of the same head alone', async () => {
+    const long = hub(many);
+    expect((await loadSigned(long.context, 'w', 2274, 10)).own!.conditions).toEqual(many);
+    expect(long.asked).toEqual([`${PATH}&limit=10`, `${PATH}&part=checks&limit=1`]);
+    // what the first answer lists whole is not read twice, nor is anything read where no act is offered
+    const short = hub(many.slice(0, 10));
+    expect((await loadSigned(short.context, 'w', 2274, 10)).own!.conditions).toHaveLength(10);
+    expect(short.asked).toHaveLength(1);
+    const none = { client: { request: () => Promise.resolve(limited(releaseOverview(), 10)) } } as never;
+    expect((await loadSigned(none, 'w', 2274, 10)).own).toBeNull();
+    for (const change of [{ head: '9'.repeat(40) }, { part: 'pulls' }]) {
+      const moved = hub(many, change);
+      await expect(loadSigned(moved.context, 'w', 2274, 10)).rejects.toThrow('unavailable');
+    }
   });
 
   it('is offered where no exception lifts the lock, or without a merge grant of the platform', () => {

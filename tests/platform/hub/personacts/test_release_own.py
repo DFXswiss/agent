@@ -33,6 +33,7 @@ from tests.platform.hub.release.support import (
     HEAD,
     NUMBER,
     approve,
+    check,
     configure_mailbox,
     enroll,
     facts,
@@ -77,11 +78,12 @@ class Release:
         self.seq, self.signed = self.target.propose(self.text)
         gate.relying(self.hub.config)
 
-    def own(self, *, fresh: bool = True) -> dict[str, Any]:
-        """What the page offers the writer after the next pass of the jobs; without `fresh` as they left it."""
+    def own(self, *, fresh: bool = True, **params: str) -> dict[str, Any]:
+        """What the page offers the writer after the next pass of the jobs; without `fresh` as they left it. `params`
+        asks for the overview in short or for one of its lists (`release.parts`)."""
         if fresh:
             worked_out(self.hub)
-        asked = {"repo": "DFXswiss/agent", "number": NUMBER}
+        asked = {"repo": "DFXswiss/agent", "number": NUMBER, **params}
         target = f"/v1/workgroups/{self.checkpoints.scene.wg}/release-overview"
         status, body = error(self.writer.browser.get(target, params=asked))
         assert status == 200, body
@@ -194,6 +196,45 @@ def test_every_lock_of_the_page_is_a_condition_the_person_passes(checkpoints: Ch
     request = release.ordered(*own["conditions"])
     answer = release.may(request)[1]
     assert (answer["state"], answer["act"]["head_sha"], answer["act"]["method"]) == ("write", HEAD, "merge")
+
+
+def test_the_overview_in_short_holds_the_first_conditions_and_their_stored_number(checkpoints: Checkpoints) -> None:
+    """contracts/changes/LISTS-CONDITIONS.md. Red without the change: the overview in short held every condition and
+    named no number."""
+    release = Release(checkpoints)
+    red_checks(checkpoints)
+    for n in range(12):
+        check(checkpoints, f"red {n:02d}", "failure", id=100 + n)
+    _draft(checkpoints)
+    whole = release.own()
+    count = len(whole["conditions"])
+    assert count > 12
+    assert "conditions_total" not in whole
+    short = release.own(limit="10")
+    assert len(short["conditions"]) == 10
+    assert short == {**whole, "conditions": whole["conditions"][:10], "conditions_total": count}
+    # the draft comes first, so a reader of the shortest list still sees that the merge marks it ready
+    assert release.own(limit="1")["conditions"] == ["draft"]
+    # the approval is confirmed with the whole list, which every page of the checks names
+    assert release.own(part="checks", limit="1") == whole
+
+
+def test_the_number_of_conditions_is_kept_when_an_offer_is_stored(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101, migration 20261229050500_condition_totals: the row holds the number, whatever a writer sends for
+    it, and the page shows the row's number."""
+    release = Release(checkpoints)
+    unread = release.own(fresh=False, limit="10")
+    assert (unread["refusal"], unread["conditions"], unread["conditions_total"]) == ("facts_missing", [], 0)
+    free = release.own(limit="10")
+    assert (free["refusal"], free["conditions"], free["conditions_total"]) == (None, [], 0)
+    kept = "SELECT conditions_total FROM hub.release_own"
+    assert release.desk.rows(kept) == [(0,)]
+    _draft(checkpoints)
+    count = len(release.own()["conditions"])
+    assert count > 0
+    assert release.desk.rows(kept) == [(count,)]
+    sent = "UPDATE hub.release_own SET conditions_total = 99 RETURNING conditions_total"
+    assert release.desk.rows(sent) == [(count,)]
 
 
 def test_every_release_gets_its_offer_however_many_are_live(

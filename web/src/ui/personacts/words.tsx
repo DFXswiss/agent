@@ -7,7 +7,7 @@ import type { AddressChanges } from '../../core/calm/query';
 import { reasonKey, reasonValues } from '../../core/merges/model';
 import { type Account, readAccount } from '../../core/personacts/acts';
 import { CHECK_STATES } from '../../core/release/overview';
-import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
+import { Overview } from '../calm/Overview';
 import { useI18n } from '../i18n';
 import { PageButtons, type PlacePages } from '../lists/PlacePages';
 import type { RowProps } from '../lists/WindowedList';
@@ -194,21 +194,23 @@ export function Conditions({ shown, testId }: { readonly shown: PlacePages; read
 }
 
 /** The first ten conditions and the way to the page of all of them (`allTo` with `filters`), where nothing waits for the
- *  person to have seen every one. The hub's answer holds the whole list, so its length is the hub's number. */
+ *  person to have seen every one. `codes` are those ten as the hub sent them, `total` is its stored number of all. */
 export function FirstConditions({
   codes,
+  total,
   allTo,
   filters,
   testId,
 }: {
   readonly codes: readonly string[];
+  readonly total: number;
   readonly allTo: string;
   readonly filters: AddressChanges;
   readonly testId: string;
 }) {
   return (
-    <Lines codes={codes.slice(0, OVERVIEW_LIMIT)} total={codes.length} testId={testId}>
-      <Overview total={codes.length} allTo={allTo} filters={filters} testId={`${testId}.overview`} />
+    <Lines codes={codes} total={total} testId={testId}>
+      <Overview total={total} allTo={allTo} filters={filters} testId={`${testId}.overview`} />
     </Lines>
   );
 }

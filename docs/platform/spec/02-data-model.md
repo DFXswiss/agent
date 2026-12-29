@@ -2665,7 +2665,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `request_id` uuid UNIQUE NULL (the `device_request` of kind `github.person_act`; null exactly for `rollout`), `org_id`, `person_id`, `account_id` bigint NULL (the GitHub account the act is judged for),
     `act` (`merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch`, `rollout`), `repo` text (`owner/name` in lower case), `number`, `base`, `head_sha` (the pinned pull request, null for `rerun` and `dispatch`),
     `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `failed_only` boolean NULL (only `true`, only for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
-    `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout` or a `rerun`),
+    `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `passed_over_total` (their number, kept by the trigger `person_act_passed_over_total`, KONZEPT E-101, migration `20261229050500_condition_totals`), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout` or a `rerun`),
     `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`, `act_unanswered`) and `outcome_at` (both or neither), `state` (`waiting`, `done`, `failed`; as the page shows it, migration `20261228164000_person_offers`);
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC); index (`created_at`) where `state` is `waiting`
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
@@ -2693,7 +2693,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The page selects the refusal of the asking person's kind; an order and the write are judged from the tables themselves.
     Derived, written only when it changed, in no backup and without a row history
 - Table: `release_own` (ADR-3726, migration `20261228164000_person_offers`)
-  - Columns: (`wg_id`, `number`) PK, `org_id`, `offer` jsonb, `changed_at`
+  - Columns: (`wg_id`, `number`) PK, `org_id`, `offer` jsonb, `changed_at`, `conditions_total` (how many `conditions` the offer holds, kept by the trigger `release_own_conditions_total`, migration `20261229050500_condition_totals`)
   - Notes: the same, with its `head` in `offer`, for a release pull request of DFXswiss/agent in a workgroup with a live deploy target: `own` of the release overview, also for a confirmed account and for a person with a merge grant of `main`
 - Table: `release_approval_again` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `id` PK, `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `credential_id` bytea, `fingerprint`, `signature`, `at`

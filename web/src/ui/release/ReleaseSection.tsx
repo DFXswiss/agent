@@ -36,6 +36,7 @@ import { releaseKeysPath } from '../../core/release/approvalKeys';
 import type { PullRef } from '../../core/pulls/address';
 import { type DeepLinkHit, deepLinkPath, LIST_KEY } from '../../core/pulls/deeplink';
 import { addressWith } from '../../core/calm/query';
+import { conditionsTotal } from '../../core/release/overview';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { mergeRequestsOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
@@ -332,6 +333,7 @@ function Ready({
         <OwnAct own={own}>
           <FirstConditions
             codes={own.conditions}
+            total={conditionsTotal(own)}
             allTo={signTo}
             filters={{ [STEP_KEY]: 'conditions' }}
             testId="release.own.conditions"

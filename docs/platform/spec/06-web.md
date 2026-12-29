@@ -4186,7 +4186,8 @@ Until the setting names a task no run can start, and the page says so.
   A run shows its state only once every one of its events was read and verified, since a check that is missing may have failed.
   Until then the page says "Being read…" / "Wird gelesen …" in its place (`data-state="reading"`).
   After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
-  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away.
+  An event whose header is missing or names no usable run may belong to any run of the task, so while the page holds one it shows no state of any of them.
+  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away; one that names another kind or task has no effect.
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4234,6 +4235,8 @@ Until the setting names a task no run can start, and the page says so.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
   Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
+  The card reads only those ten conditions, with the number of all as the hub stored it (`own.conditions_total`).
+  The page of the approval reads every one of them once more from the first page of the checks (`part=checks`) where there are more, because the person signs exactly that list; an answer for another head is refused.
   The step `?step=conditions` says "No condition holds this release" only for an open request that nothing locks.
   Without an act of the person it names the state of the request with the reason that locks it, and without a request it says why there is none and that the conditions are not known.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
@@ -4259,7 +4262,7 @@ Until the setting names a task no run can start, and the page says so.
   The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
   The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
-  The first ten blockers stand on the page, which asks the hub for no more (`?blockers=10`) and takes their number from it; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order, with a search over the words.
+  The first ten blockers stand on the page, which asks the hub for no more (`?blockers=10`) and takes their number from it; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order or by the words (`?sort=name`), with a search over them.
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
@@ -4342,6 +4345,8 @@ Until the setting names a task no run can start, and the page says so.
   In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
+  Of what each of the newest acts passed over it reads and shows the first ten (`conditions=10`) with the number of all as the hub stored it (`passed_over_total`).
+  With more, "Show all {n}" leads to the page of all of them (`…/all?list=passed&org=&act=`, `ui/personacts/PassedAll.tsx`), in the hub's order or by the words (`?sort=name`), with a search over them.
   The outcome is the central executor's report of GitHub's answer.
   Only an account the person connected themselves counts: without one, also where an operator installed one for them, the section says so, offers the connection and shows neither a right nor an act (`ui/personacts/useOwnAccount.ts`).
   On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16), only where the approval with an exception is closed to the person; no release needs it.

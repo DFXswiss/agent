@@ -19,7 +19,8 @@
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
 // - The newest acts with their state, read again every `EVERY_MS` while the page is visible, faster while one is being
 //   written. What GitHub made of an act shows the page of the pull request itself. Of what an act passed over a row
-//   shows the first ten, with the link to all of them (`PassedAll.tsx`).
+//   shows the first ten, which is all the page reads of it, and their stored number, with the link to all of them
+//   (`PassedAll.tsx`).
 // - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
 //   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -45,7 +46,7 @@ import {
 import { CARD_SECTION, CARD_TITLE, FORM_LABEL } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoField, InfoRow } from '../calm/Info';
-import { OverviewList } from '../calm/Overview';
+import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useFreshReload } from '../hooks/useFreshReload';
@@ -106,10 +107,10 @@ function useActs(org: string, pull: PullRef) {
     newest.current += 1;
     const mine = newest.current;
     const load = async () => {
-      const answer = await loadActs(app.tasks, org, pull);
+      const answer = await loadActs(app.tasks, org, pull, OVERVIEW_LIMIT);
       if (mine !== newest.current || !asksNow(answer, asked.current)) return answer;
       asked.current = Date.now();
-      return askPull(app.tasks, org, pull);
+      return askPull(app.tasks, org, pull, OVERVIEW_LIMIT);
     };
     load().then(
       (answer) => {
@@ -245,6 +246,8 @@ const actKey = (item: ActItem): string => item.id;
 function ActRow({ item }: RowProps<ActItem>) {
   const { t } = useI18n();
   const unclear = item.outcome === 'act_unclear' || item.outcome === 'act_unanswered';
+  // an act read or ordered alone comes with its whole list
+  const total = item.passed_over_total ?? item.passed_over.length;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.row" data-act={item.act}>
       <span className="flex min-w-0 flex-wrap items-center gap-x-4">
@@ -262,10 +265,11 @@ function ActRow({ item }: RowProps<ActItem>) {
           {reasonText(t, item.outcome)}
         </span>
       )}
-      {item.passed_over.length > 0 && (
-        <Disclosure summary={t('acts.passed', { count: String(item.passed_over.length) })} testId="acts.row.passed">
+      {total > 0 && (
+        <Disclosure summary={t('acts.passed', { count: String(total) })} testId="acts.row.passed">
           <FirstConditions
             codes={item.passed_over}
+            total={total}
             allTo={`${deepLinkPath(item.pull)}/all`}
             filters={{ [LIST_KEY]: PASSED_LIST, org: item.org, [ACT_KEY]: item.id }}
             testId="acts.row.conditions"

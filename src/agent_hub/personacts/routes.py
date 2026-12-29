@@ -1,7 +1,8 @@
 """Routes of the acts of a person on GitHub (ADR-3726):
 
-- `GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): `store.of_page`, what the caller may do on the pull
-  request with their own account, what each act passes over, and the newest acts.
+- `GET /v1/orgs/{org}/person-acts?repo=&number=&conditions=` (`org:member`): `store.of_page`, what the caller may do on
+  the pull request with their own account, what each act passes over, and the newest acts, with `conditions` each with
+  the first so many it passed over and their number.
 - `GET /v1/orgs/{org}/person-acts/{act}` (`org:member`): `store.of_act`, one act of the caller and what came of it;
   `404` for anybody else's.
 - `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed;
@@ -9,7 +10,7 @@
   the person confirms exactly it, and the request comes from that confirmation (`stepconfirm.gate.envelope_of`). An
   agent without one is refused `403 forbidden` `human_only`, a session always.
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
-  keep, which the hub then reads in the background; it answers the page of `GET`.
+  keep, which the hub then reads in the background; it answers the page of `GET`, with the same `conditions`.
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
   and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so
   no name comes between what they read.
@@ -46,7 +47,15 @@ from agent_hub.http.writelog import guard_row
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import outside, rights, store
-from agent_hub.personacts.models import COMMON, AccountBody, AskBody, PersonActBody, ProofBody, PullBody
+from agent_hub.personacts.models import (
+    COMMON,
+    CONDITIONS_MAX,
+    AccountBody,
+    AskBody,
+    PersonActBody,
+    ProofBody,
+    PullBody,
+)
 from agent_hub.release import gate as release_gate
 from agent_hub.requests import store as device_requests
 from agent_hub.stepconfirm import gate
@@ -63,22 +72,30 @@ ASK = "/v1/device/requests/{id}/person-act"
 PROVE = "/v1/device/requests/{id}/github-account"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
+Conditions = Annotated[int | None, Query(ge=1, le=CONDITIONS_MAX)]
+"""How many of the conditions it passed over each of the newest acts holds, all of them without it."""
 
 
 def _scope(context: HubContext, user: UUID, org: UUID) -> store.Scope:
     return store.Scope(user, org, context.clock(), switches(context.config.features))
 
 
-def _page(context: HubContext, user: UUID, org: UUID, repo: str, number: int) -> dict[str, Any]:
-    scope = _scope(context, user, org)
-    return snapshot.read(context.pool, lambda connection: store.of_page(connection, scope, repo.lower(), number))
+def _page(context: HubContext, scope: store.Scope, repo: str, number: int, conditions: int | None) -> dict[str, Any]:
+    return snapshot.read(context.pool, lambda connection: store.of_page(connection, scope, repo, number, conditions))
 
 
 @router.get(ACTS, auth="browser", right="org:member", read_resource="org.person_acts")
 async def get_person_acts(
-    context: Context, principal: CurrentPrincipal, org: str, repo: Repo, number: Number
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    repo: Repo,
+    number: Number,
+    *,
+    conditions: Conditions = None,
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(_page, context, cast(UUID, principal.principal_id), path_id(org), repo, number)
+    scope = _scope(context, cast(UUID, principal.principal_id), path_id(org))
+    return await asyncio.to_thread(_page, context, scope, repo.lower(), number, conditions)
 
 
 def _act(context: HubContext, user: UUID, org: UUID, act: UUID) -> dict[str, Any]:
@@ -143,7 +160,7 @@ def _ask_read(context: HubContext, principal: Principal, org: UUID, body: PullBo
         if session_agent(connection, principal):
             raise HubError("mode_needs_instruction")
         outside.name(connection, user, org, body.repo.lower(), body.number, now=scope.now)
-        return store.of_page(connection, scope, body.repo.lower(), body.number)
+        return store.of_page(connection, scope, body.repo.lower(), body.number, body.conditions)
 
 
 @router.post(PULLS, auth="browser", right="org:member")

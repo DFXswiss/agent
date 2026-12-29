@@ -2081,10 +2081,17 @@ describe("the person's own act (ADR-3726)", () => {
     // nothing waits here: neither the buttons of the pages nor the word that every one has to be seen
     expect(screen.queryByTestId('release.own.conditions.next')).toBeNull();
     expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+    // the preview reads ten of every list with their numbers, never a whole one
+    const asked = () =>
+      made.t.client
+        .of(`GET /v1/workgroups/${made.t.wg}/release-overview`)
+        .map((call) => call.target.split('&number=')[1]);
+    expect(new Set(asked())).toEqual(new Set(['2274&limit=10']));
     const all = screen.getByTestId('release.own.conditions.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     fireEvent.click(all);
     await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    expect(asked()).toContain('2274&part=checks&limit=1');
     expect(screen.getByTestId('release.sign.conditions.title')).toHaveTextContent('Open conditions of');
     fireEvent.click(screen.getByTestId('release.sign.conditions.back'));
     // to have read the list there opens no button: the page of the approval still pages through them
@@ -2197,14 +2204,20 @@ describe("the person's own act (ADR-3726)", () => {
   it('keeps the button off until every page of the open conditions was opened', async () => {
     const conditions = Array.from({ length: 11 }, (_, at) => `failed: platform / job-${at}`);
     const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
+    await withExecutor(made.t);
     onPage(made);
     expect(await give()).toBeDisabled();
+    expect(await give()).toHaveTextContent('(11)');
     expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(10);
     expect(screen.getByTestId('release.own.conditions.unseen')).toBeVisible();
     fireEvent.click(screen.getByTestId('release.own.conditions.next'));
     expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(1);
     expect(await give()).toBeEnabled();
     expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+    // the approval names every one of them, also those the short overview leaves out
+    fireEvent.click(await give());
+    await waitFor(() => expect(made.bodies).toHaveLength(1));
+    expect(made.bodies[0]!.act).toMatchObject({ passed_over: conditions });
   });
 
   it.each([null, 'operator', 'device_flow'])(

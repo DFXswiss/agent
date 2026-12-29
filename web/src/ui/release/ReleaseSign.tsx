@@ -19,7 +19,7 @@
 // The approval needs no GitHub account of the person: the platform's App gives the review GitHub asks for and merges
 // (section 7). Only where that way is closed to a person - no release grant, or a lock no exception lifts - and they
 // connected a GitHub account of their own, the page offers what GitHub lets them do (ADR-3726): it lists every open
-// condition above the one button, ten at a time, and the button stays off until the person opened every page of them; it
+// condition (`loadSigned`) above the one button, ten at a time, and the button stays off until the person opened every page of them; it
 // then says "despite open conditions"; the gesture is the explicit act, and the person's own GitHub account merges. A
 // release that was merged on GitHub is rolled out with the same button.
 //
@@ -38,7 +38,7 @@ import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { addressWith } from '../../core/calm/query';
 import { type ApprovalKey } from '../../core/release/approvalKeys';
-import { loadChecks, MOST_OPEN } from '../../core/release/confirm';
+import { loadChecks, loadSigned, MOST_OPEN } from '../../core/release/confirm';
 import {
   type Checks,
   type Exception,
@@ -174,7 +174,7 @@ function Signing({
   readonly rights: Rights;
 }) {
   const { t } = useI18n();
-  const flow = useReleaseFlow(place.org, place.wg, place.pull.number);
+  const flow = useReleaseFlow(place.org, place.wg, place.pull.number, loadSigned);
   const [step, setStep] = useQueryParam(STEP_KEY);
   const name = pullLabel(place.pull);
   const signTo = pullListPath(place, SIGN_PAGE);

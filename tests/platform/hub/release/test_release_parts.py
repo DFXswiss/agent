@@ -104,7 +104,8 @@ def test_the_lists_in_short_name_their_totals(checkpoints: Checkpoints) -> None:
     assert body["checks"] == whole["checks"][:10]
     assert [body[name] for name in COUNTS] == [15, 0, 0]
     same = ("pull", "head", "base", "read_at", *CONFIRMED)
-    assert {name: body[name] for name in same} == {name: whole[name] for name in same}
+    own = {**whole["own"], "conditions_total": 0}  # `test_release_own` has an offer with conditions
+    assert {name: body[name] for name in same} == {name: whole[name] for name in same} | {"own": own}
     assert set(body) - set(whole) == {"migrations_total", "switches_total", *COUNTS}
 
 
@@ -258,7 +259,8 @@ def test_a_closed_release_names_no_check_and_still_what_it_brought(checkpoints: 
     short = read(checkpoints, limit="10")
     # closed without a merge: nothing the asking person could give, neither the merge nor its rollout
     confirmed["own"] = {**own, "right": short["own"]["right"]}
-    assert {name: short[name] for name in CONFIRMED} == confirmed
+    counted = {**confirmed["own"], "conditions_total": 0}
+    assert {name: short[name] for name in CONFIRMED} == {**confirmed, "own": counted}
     assert [short["checks"], *(short[name] for name in COUNTS)] == [[], 0, 0, 0]
     assert (len(short["pulls"]), short["pulls_total"], short["migrations_total"]) == (10, 1200, 14)
     page = read(checkpoints, part="checks", limit="10")

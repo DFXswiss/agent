@@ -66,9 +66,13 @@ export function limited(answer: Record<string, unknown>, limit: number): Record<
   const rank = (check: Row) => (unpassed(check) ? 0 : named.includes(check.name) ? 1 : 2);
   const exception = answer.exception as { reason: string | null; checks: string[] } | null;
   const switches = answer.switches as unknown[] | null;
+  const own = answer.own as { conditions: string[] } | undefined;
   let left = limit;
   return {
     ...answer,
+    ...(own && {
+      own: { ...own, conditions: own.conditions.slice(0, limit), conditions_total: own.conditions.length },
+    }),
     checks: [...checks].sort((a, b) => rank(a) - rank(b)).slice(0, limit),
     checks_total: checks.length,
     checks_not_passed: checks.filter(unpassed).length,
@@ -92,7 +96,8 @@ export function limited(answer: Record<string, unknown>, limit: number): Record<
   };
 }
 
-/** The answer of the hub to `?part=`: one page of one list behind `before`, here the number of entries before it. */
+/** The answer of the hub to `?part=`: one page of one list behind `before`, here the number of entries before it; a page
+ *  of the checks holds what a person confirms whole. */
 export function paged(answer: Record<string, unknown>, query: URLSearchParams): Record<string, unknown> {
   const part = query.get('part')!;
   const start = Number(query.get('before') ?? '0');
@@ -102,7 +107,8 @@ export function paged(answer: Record<string, unknown>, query: URLSearchParams): 
   const rest = (total: number) => ({ total, next_before: end < total ? String(end) : null });
   if (part === 'checks') {
     const checks = [...(answer.checks as Row[])].sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state));
-    return { ...pair, checks: checks.slice(start, end), checks_state, open, exception, lock, ...rest(checks.length) };
+    const confirmed = { checks_state, open, exception, lock, ...(answer.own !== undefined && { own: answer.own }) };
+    return { ...pair, checks: checks.slice(start, end), ...confirmed, ...rest(checks.length) };
   }
   if (read_at === null) return { ...pair, [part]: null, total: null, next_before: null };
   if (part !== 'migrations') {

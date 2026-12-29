@@ -6,9 +6,11 @@
 // - `loadActs`: `GET /v1/orgs/{org}/person-acts?repo=&number=`: the right GitHub gives the person's account in the
 //   repository, as the hub read it in the background, every act on the pull request with why GitHub would refuse it
 //   (`refusal`) or what the person passes over with it (`conditions`), and the newest acts; null for a pull request the
-//   organization does not keep and the person did not name yet.
+//   organization does not keep and the person did not name yet. With `conditions` the hub sends of what each of the
+//   newest acts passed over at most that many, with the number of all as it stored it (`passed_over_total`).
 // - `askPull`: names a pull request of a repository the hub does not keep (`POST /v1/orgs/{org}/person-pulls`); the hub
-//   reads it in the background, and `outside` of the page says how far it is. Until it is read, no fact is known.
+//   reads it in the background, and `outside` of the page says how far it is. Until it is read, no fact is known. It
+//   answers the same page, so `conditions` holds for it too.
 // - `orderAct`: one act with exactly the head the page showed and every condition the person confirmed; the hub refuses a
 //   list that leaves one out (`conditions_changed`), and `openConditions` reads the present ones from that refusal.
 // - `sealAct`: the sealed request alone, for a release, whose approval takes it along (`releaseApproval.send`), and for
@@ -223,6 +225,10 @@ const isCode = (value: unknown): boolean => matches(value, CODE);
 const areTexts = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((item) => typeof item === 'string' && item !== '');
 
+/** Whether `total` is the number of a list `part` is the beginning of; absent where `part` is the whole list. */
+export const isTotalOf = (total: unknown, part: readonly string[]): total is number | undefined =>
+  total === undefined || isInt(total, part.length, RUN_MAX);
+
 /** An act an agent asks its person for: the order, and what the person passes over with it. */
 export interface AskedAct {
   readonly order: Order;
@@ -285,6 +291,8 @@ export interface PersonAct {
   readonly person_id: string;
   readonly head_sha: string | null;
   readonly passed_over: readonly string[];
+  /** How many there are, beside a list the reader asked for in part; absent: `passed_over` is the whole list. */
+  readonly passed_over_total?: number;
   readonly role: Role | null;
   readonly created_at: string;
   readonly state: (typeof ACT_STATES)[number];
@@ -299,6 +307,7 @@ export const isPersonAct = (value: unknown): value is PersonAct =>
   matches(value.person_id, UUID) &&
   orNull(value.head_sha, isSha) &&
   areTexts(value.passed_over) &&
+  isTotalOf(value.passed_over_total, value.passed_over) &&
   orNull(value.role, oneOf(ROLES)) &&
   isTime(value.created_at) &&
   oneOf(ACT_STATES)(value.state) &&
@@ -408,8 +417,10 @@ export async function loadActs(
   context: Client,
   org: string,
   { repo, number }: { readonly repo: string; readonly number: number },
+  conditions?: number,
 ): Promise<PersonActs | null> {
-  const query = new URLSearchParams({ repo, number: String(number) });
+  const part = conditions !== undefined && { conditions: String(conditions) };
+  const query = new URLSearchParams({ repo, number: String(number), ...part });
   try {
     const answer = await context.client.request('GET', `${path(org)}?${query.toString()}`);
     return pageOf(answer, repo, number);
@@ -425,10 +436,11 @@ export async function askPull(
   context: Client,
   org: string,
   { repo, number }: { readonly repo: string; readonly number: number },
+  conditions: number,
 ): Promise<PersonActs | null> {
   try {
     const target = `/v1/orgs/${encodeURIComponent(org)}/person-pulls`;
-    const answer = await context.client.request('POST', target, { body: { repo, number } });
+    const answer = await context.client.request('POST', target, { body: { repo, number, conditions } });
     return pageOf(answer, repo, number);
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return null;
