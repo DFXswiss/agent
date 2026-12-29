@@ -41,10 +41,11 @@ of the audit are built after the seed as well, which is faster than keeping them
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 from types import FrameType
@@ -399,8 +400,9 @@ class Slow(NamedTuple):
         why += [f"a statement took {item.seconds * 1000:.1f} ms" for item in self.spent if item.seconds > BOUND]
         lines = [
             f"slow {self.name}: over {BOUND * 1000:.0f} ms, since {' and '.join(why)}",
-            f"  request {self.seconds * 1000:.1f} ms: {inside * 1000:.1f} in statements, {commits * 1000:.1f} in COMMIT,"
-            f" {(self.seconds - inside - commits) * 1000:.1f} outside; {len(mine)} statements",
+            f"  request {self.seconds * 1000:.1f} ms: {inside * 1000:.1f} in statements,"
+            f" {commits * 1000:.1f} in COMMIT, {(self.seconds - inside - commits) * 1000:.1f} outside;"
+            f" {len(mine)} statements",
         ]
         slowest = sorted(self.spent, key=lambda item: -item.seconds)[:8]
         lines += [f"  statement {item.seconds * 1000:.1f} ms {item.owner} {item.text}" for item in slowest]
@@ -476,7 +478,7 @@ class Bench:
         return body
 
     def _read(self, name: str, actor: Actor, path: str, query: dict[str, str]) -> tuple[int, int]:
-        """The pages of a list until `limit` rows are held, the list ends or `PAGES` are read: the rows and the pages."""
+        """The pages of a list until `limit` rows are held, the list ends or `PAGES` are read; how many of both."""
         events = path.endswith("/events")
         rows, following, way = ("events", "next_after", "after") if events else ("rows", "next_before", "before")
         held, pages, asked = 0, 0, dict(query)
@@ -513,12 +515,10 @@ class Bench:
         actor: Actor,
         path: str,
         query: dict[str, str],
-        owner: psycopg.Connection[Any],
-        change: tuple[str, str],
-        values: dict[str, str],
+        changed: Callable[[], contextlib.AbstractContextManager[None]],
     ) -> None:
         """`RUNS` times a list whose first page ends within its search and whose further pages are read after a
-        `change` of the member's rights (module docstring)."""
+        change of the member's rights (`_changed`)."""
         held = pages = 0
         for _run in range(RUNS):
             with pytest.MonkeyPatch.context() as patched:
@@ -526,7 +526,7 @@ class Bench:
                 first = self._get(name, actor, path, query)
             assert first["rows"] == []
             assert first["next_before"] is not None
-            with _changed(owner, change, values):
+            with changed():
                 held, pages = self._read(name, actor, path, {**query, "before": first["next_before"]})
         self._told(name, held, pages + 1)
 
@@ -575,10 +575,10 @@ def _measure(bench: Bench, volume: Volume, owner: psycopg.Connection[Any]) -> No
     before = owner.execute(rights).fetchall()
     for name, (member, change) in CHANGES.items():
         reader: Actor = getattr(volume, member)
-        values = {"hidden": watch.hidden, "user": reader.id}
+        changed = functools.partial(_changed, owner, change, {"hidden": watch.hidden, "user": reader.id})
         for asked in ("every row", "an absent action", "a task", "a target"):
             query = listed[f"a thousand workgroups, {asked}"][1]
-            bench.ask_between(f"{name}, {asked}", reader, path, query, owner, change, values)
+            bench.ask_between(f"{name}, {asked}", reader, path, query, changed)
     assert owner.execute(rights).fetchall() == before
     empty = f"/v1/orgs/{watch.other.id}/audit"  # hardly a row, while the whole audit is full of others'
     for name, window in {"every row": {}, "every year": ENDLESS}.items():
