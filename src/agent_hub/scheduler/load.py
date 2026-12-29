@@ -445,7 +445,14 @@ def structural_sql(*, run: bool = False) -> str:
     return (
         # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
         # verifier excludes it then, `PlatformState.excluded`)
-        f" AND {not_excluded('w.org_id', 'd.id')}"
+        f" AND {not_excluded('w.org_id', 'd.id')}" + device_sql(run=run)
+    )
+
+
+def device_sql(*, run: bool = False) -> str:
+    """The conditions of `structural_sql` on the device alone, for a caller that left out the devices the platform log
+    excludes already (`agent_hub.analysis.starts`)."""
+    return (
         # ADR-538 section 1: a device a central certificate names runs no session VM, so no session is placed on it
         " AND NOT EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)"
         # the device classes (ADR-1085 D15, switch `vm_classes`): an M5 device serves only its own organization, the

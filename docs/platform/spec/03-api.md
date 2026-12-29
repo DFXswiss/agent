@@ -8039,14 +8039,15 @@ Integers reject booleans.
   - With `view: "refused_starts"`: `{refused_starts:[{operation_id,task_id,session_id,kind,state,cpus,device_id,device_name,created_at,ended_at,reason,room_elsewhere,judged_at,disk,memory,cores}],next_before}` – why the hub gave a start no VM: the reason of its last judgement and the figures that judgement read of the device that asked; what the hub did not keep is null.
     A start on its session's own device names no operation, and cannot be told from the start of a work VM; its task, session and time find its `test.run` in the list of operations.
     The reason of a start the hub places covers every device that may take it; the figures are those of the asking device alone, `cores.device` all its cores and not the free ones.
-    `device_name` is null once the asking device serves the workgroup no more, also when the organization lost the platform access by which the device joined (ADR-471); the start stays listed.
+    `device_name` is null once the asking device serves the workgroup no more; the start stays listed.
+    A device the platform log excludes serves no workgroup, although its assignment may still stand: one that joined by itself while the organization has no platform access (ADR-471), and one whose certification its membership rests on has ended, also after it was certified again under the same ID (`04-crypto.md` section 6.2).
     The figures stay while the reason stays, with the time they were read (`judged_at`); a grant, a placement, a refusal by a device and another reason clear them.
     CI checks and starts that got a VM or a grant are not listed.
     Nor is a start on its session's own device that ended without a reason and without a grant time: the hub cannot tell whether it had a grant (a grant clears the reason, and rows from before hub migration `20261219213156_work_start_granted_at` have no grant time).
   - With `view: "devices"`: `{own_device_only,devices:[{device_id,device_name,vm_class,test_vm_cpus,online,session_device,takes_test_vms}],truncated}` – which devices of the workgroup may take a test VM now, whatever room they have, and the sizes of their class.
     With `own_device_only` a test VM starts only on its session's own device.
-    A device that joined by itself is left out while the organization has no platform access.
-    A list of more than 200 devices is cut (`truncated`); `takes_test_vms` is null there for a device with repeated start failures that takes a test VM only while no other device can, which the cut leaves unknown.
+    A device the platform log excludes is left out (as for `device_name` above).
+    A list of more than 50 devices is cut (`truncated`); `takes_test_vms` is null there for a device with repeated start failures that takes a test VM only while no other device can, which the cut leaves unknown.
     The devices carry no load, which would tell of the work of others there.
     The hub's answers of both views name the workgroup; the runner answers `unavailable` to one that names another or none.
 - Tool: `get_metrics` **(KOR-53)**

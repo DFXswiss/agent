@@ -22,12 +22,14 @@ The two views of `GET /v1/device/workgroups/{wg}/operations` (`view`), read by t
 
 A device's free figures appear only on a refused start, as its session was told them (`held_back`); the devices carry no
 load, since it would tell of the work of others there. What is read of a device as it is now - its name, class and
-presence - is read only while it serves the workgroup (`SERVES`): it is assigned there, and is no platform device that
-joined by itself while the organization has no platform access. A start keeps the ID of the device that asked, and its
-name is null once that device serves the workgroup no more, since the name of today may be that of another workgroup's
-device; the devices view leaves such a device out. Both answers name the workgroup they belong to, so the runner takes
-none of another one, and the cursor of the starts holds only the time and the random `page_key` of a row: the row's
-number (`seq`) counts the starts of every organization.
+presence - is read only while it serves the workgroup (`SERVES`): it is assigned there and the platform log does not
+exclude it (`PlatformState.excluded`, from the verified state the request holds for its right already). Excluded is a
+platform device whose certification its membership rests on has ended, also when it was certified again with new keys
+under the same ID, and one that joined by itself while the organization has no platform access; its rows may still
+stand. A start keeps the ID of the device that asked, and its name is null once that device serves the workgroup no
+more, since the name of today may be that of another workgroup's device; the devices view leaves such a device out. Both
+answers name the workgroup they belong to, so the runner takes none of another one, and the cursor of the starts holds
+only the time and the random `page_key` of a row: the row's number (`seq`) counts the starts of every organization.
 """
 
 from __future__ import annotations
@@ -44,8 +46,8 @@ from agent_hub.capacity import starts
 from agent_hub.capacity.held import RESOURCES
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
+from agent_hub.device.access import OrgView
 from agent_hub.events.paging import decode_cursor, encode_cursor
-from agent_hub.platformjoin.sql import not_excluded
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import health, load
 from agent_hub.scheduler.core import Candidate, Capacity
@@ -55,10 +57,14 @@ Connection = psycopg.Connection[Any]
 SCAN = 50
 """The starts one request reads at most (ADR-1191). A page ends there also when it holds fewer rows than asked, and
 `next_before` goes on behind them."""
-DEVICES_MAX = 200
-"""The devices the view `devices` reads, judges and lists at most (ADR-1191)."""
-SERVES = f"{load.ASSIGNED} WHERE a.unassigned_seq IS NULL AND {not_excluded('w.org_id', 'd.id')}"
-"""The devices that serve a workgroup now (module docstring); the caller names the workgroup `a.wg_id`."""
+DEVICES_MAX = 50
+"""The devices the view `devices` reads, judges and lists at most: each is up to one read of the disk per table with
+empty caches, and the answer stays within 100 ms then too (ADR-1191)."""
+SERVES = (
+    f"{load.ASSIGNED} WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
+    " AND NOT (a.device_id = ANY(%(excluded)s::uuid[]))"
+)
+"""The devices that serve the workgroup `wg` now (module docstring); `excluded`: `OrgView.excluded`."""
 
 UNKNOWN_SQL = (
     "(w.reason IS NULL AND (w.closed_at IS NOT NULL OR w.target IS NOT NULL)"
@@ -88,7 +94,7 @@ VM. The placements of the ticket itself are probed with `LIMIT 1`, no `EXISTS`: 
 the select list whose only tie to the row is an equality from a scan of the whole table (ADR-1191).
 `runplace.CARRIED_SQL` is an `EXISTS` with a second tie (`<>`), which leaves the planner its two index probes alone."""
 CURSOR_SQL = " AND (created_at, page_key) < (%(at)s, %(key)s)"
-NAMES_SQL = f"SELECT d.id, d.name_hint{SERVES} AND a.wg_id = %s AND a.device_id = ANY(%s)"
+NAMES_SQL = f"SELECT d.id, d.name_hint{SERVES} AND a.device_id = ANY(%(devices)s)"
 """The names of the devices of a page that serve the workgroup now, by primary key (module docstring)."""
 
 
@@ -107,7 +113,15 @@ def _figures(reason: str | None, held: Mapping[str, Any] | None) -> dict[str, An
 
 
 def refused(
-    connection: Connection, wg: UUID, since: datetime, until: datetime, *, before: str | None, limit: int, now: datetime
+    connection: Connection,
+    wg: UUID,
+    org: OrgView,
+    since: datetime,
+    until: datetime,
+    *,
+    before: str | None,
+    limit: int,
+    now: datetime,
 ) -> dict[str, Any]:
     """One page of the view `refused_starts` (module docstring): two statements at most."""
     params: dict[str, Any] = {"wg": wg, "since": since, "until": until, "scan": SCAN + 1}
@@ -126,7 +140,8 @@ def refused(
             page.append(row)
     names: dict[UUID, str | None] = {}
     if page:
-        names = dict(connection.execute(NAMES_SQL, (wg, list({row[7] for row in page}))).fetchall())
+        asked = {"wg": wg, "excluded": list(org.excluded), "devices": list({row[7] for row in page})}
+        names = dict(connection.execute(NAMES_SQL, asked).fetchall())
     rows: list[dict[str, Any]] = []
     for row in page:
         state, ended = _state(row[8], row[9], now)
@@ -155,14 +170,13 @@ def refused(
 def devices_sql() -> str:
     """The first `DEVICES_MAX` devices of a workgroup with what a placed run asks of them: no session, no key and no
     capacity, which `load.candidates` reads for a new session (ADR-1774 section 1). The conditions that do not depend on
-    the moment are those of the candidates (`load.structural_sql`)."""
+    the moment are those of the candidates (`load.device_sql`; `SERVES` leaves out the excluded ones)."""
     return (
         f"SELECT d.id::text, d.name_hint, {class_sql('d')},"
-        " p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s, d.placement_paused_at IS NULL, d.kind,"
-        f" d.load_score, d.load_measured_at, {runner_version.meets_sql('d')}, (TRUE{load.structural_sql(run=True)})"
-        f"{load.ASSIGNED} LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-        f" WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND {not_excluded('w.org_id', 'd.id')}"
-        " ORDER BY a.device_id LIMIT %(most)s"
+        " (SELECT p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s FROM hub.device_presence p"
+        " WHERE p.device_id = d.id), d.placement_paused_at IS NULL, d.kind,"
+        f" d.load_score, d.load_measured_at, {runner_version.meets_sql('d')}, (TRUE{load.device_sql(run=True)})"
+        f"{SERVES} ORDER BY a.device_id LIMIT %(most)s"
     )
 
 
@@ -201,17 +215,17 @@ def _takers(
 
 
 def devices(
-    connection: Connection, wg: UUID, org: UUID, source: str, *, placed: bool, now: datetime, online_seconds: int
+    connection: Connection, wg: UUID, org: OrgView, source: str, *, placed: bool, now: datetime, online_seconds: int
 ) -> dict[str, Any]:
     """The view `devices` (module docstring) for the asking device `source`; `placed`: the switch
     `placed_test_runs`. A longer list is cut and says so (`truncated`); what it cannot judge then is null."""
-    after = load.online_after(now, online_seconds)
-    read = connection.execute(devices_sql(), {"after": after, "wg": wg, "most": DEVICES_MAX + 1}).fetchall()
+    asked = {"wg": wg, "excluded": list(org.excluded), "after": load.online_after(now, online_seconds)}
+    read = connection.execute(devices_sql(), {**asked, "most": DEVICES_MAX + 1}).fetchall()
     found = read[:DEVICES_MAX]
     cut = len(read) > DEVICES_MAX
     failing: set[str] = set()
     if placed:
-        takes, failing = _takers(connection, found, org, source, now)
+        takes, failing = _takers(connection, found, org.org.id, source, now)
     else:
         takes = {str(row[0]) for row in found if row[3] and row[2] in CLASSES}
     return {

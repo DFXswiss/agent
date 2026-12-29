@@ -6,11 +6,12 @@
 -- `held` is the reason, the time and the figures of disk, memory and cores of the ticket's last judgement, written by
 -- the statement that writes `reason` (`agent_hub.capacity.held.kept`); NULL on a ticket judged by the previous hub
 -- code. `wg_id` and `task_id` are the workgroup and the task of the row's session. The trigger `work_start_wg` sets
--- them before every insert, so no writer names them: the previous hub code runs on this schema unchanged, and an export
--- without the columns is restored whole. A session never changes its workgroup or its task, so a page of starts names
--- the task without a read of `hub.session`. The index `work_start_wg` holds the starts without a grant per workgroup,
--- the newest first. `page_key` is a random UUID per row that orders the starts of one moment and stands in the cursor
--- of a page: `seq` counts the starts of every organization, so no answer names it.
+-- them before every insert, so no writer names them: the previous hub code runs on this schema unchanged. An export from
+-- before this migration is not restored here: the restore refuses a file of another set of migrations (`schema`,
+-- `agent_hub.backup.restore`). A session never changes its workgroup or its task, so a page of starts names the task
+-- without a read of `hub.session`. The index `work_start_wg` holds the starts without a grant per workgroup, the newest
+-- first. `page_key` is a random UUID per row that orders the starts of one moment and stands in the cursor of a page:
+-- `seq` counts the starts of every organization, so no answer names it.
 --
 -- The trigger `work_start_history` does not watch `held`: it moves with every judgement, every 3 s, and only the
 -- figures of the last one are asked for.

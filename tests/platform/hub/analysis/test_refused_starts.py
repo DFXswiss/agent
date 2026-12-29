@@ -23,6 +23,9 @@ from agent_hub import vm_size
 from agent_hub.analysis import starts as views
 from agent_hub.capacity import disk, starts
 from agent_hub.crypto.encoding import b64u_decode, format_time
+from agent_hub.crypto.keys import Identity
+from agent_hub.device.access import OrgView, device_view
+from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN
 from agent_hub.events.paging import encode_cursor
 from agent_hub.runplace import store
 from agent_hub.scheduler import health
@@ -34,7 +37,7 @@ from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.orgs.support import Actor, PlatformLog, World, insert_platform_entries, new_id
 from tests.platform.hub.quiet import quiet
 
 __all__ = ["scene"]
@@ -214,32 +217,97 @@ def test_the_name_of_a_device_that_left_the_workgroup_is_not_shown(scene: Moves)
     assert [row["device_id"] for row in listed] == [scene.room.id]
 
 
+NAME = "Mac mini M6"
+
+
+def _access(scene: Moves, *, granted: bool) -> None:
+    """The platform log gives the scene's organization platform access, or takes it."""
+    scene.fleet.platform.ensure_root()
+    scene.fleet.platform.post({"type": "org_platform_access", "org": scene.desk.org, "granted": granted})
+
+
+def _certified(scene: Moves) -> tuple[Actor, int]:
+    """A platform device certified in the platform log, with the `seq` of its certification; every device reads the
+    entry by which it may join an organization itself."""
+    device, seq = scene.fleet.platform_device()
+    scene.desk.execute("UPDATE hub.device SET name_hint = %s, vm_class = 'M6' WHERE id = %s", NAME, device.id)
+    scene.desk.execute("UPDATE hub.device SET features = features || %s::text[]", [LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN])
+    return device, seq
+
+
+def _assigned(scene: Moves, device: Actor, seq: int) -> None:
+    """The admin assigns the platform device to the workgroup under its certification `seq`; its keys come later."""
+    draft, admin = scene.desk.scene.draft, scene.desk.scene.admin
+    draft.add("device_assign", admin, device=device.id, wg=scene.desk.wg, platform_seq=seq)
+    draft.append(admin)
+
+
+def _removed(scene: Moves, device: Actor) -> None:
+    """The admin removes the device; its organization and its workgroup get new keys for who is left."""
+    stay = scene.desk.scene
+    draft, admin, readers = stay.draft, stay.admin, [stay.admin, stay.writer, stay.reader, scene.short, scene.room]
+    draft.add("remove", admin, subject=device.id)
+    draft.add("rotate", admin, scope="org", scope_id=draft.id, epoch=2)
+    draft.add("rotate", admin, scope="wg", scope_id=stay.wg, epoch=2)
+    draft.append(
+        admin, [*draft.wraps(admin, "org", draft.id, 2, readers), *draft.wraps(admin, "wg", stay.wg, 2, readers)]
+    )
+
+
+def _started_by(scene: Moves, device: Actor) -> None:
+    """A start without a VM that `device` asked for."""
+    _, session = scene.task(state="working")
+    _full(scene)
+    poll(scene, session, operation(scene, session))
+    scene.desk.execute("UPDATE hub.work_start SET caller = %s", device.id)
+
+
+def _shown(scene: Moves, device: Actor) -> tuple[str | None, bool]:
+    """The name of `device` on its start, and whether the devices view lists it; both views keep everything else."""
+    [row] = _starts(scene)
+    assert row["device_id"] == device.id
+    listed = set(_takes(scene))
+    assert listed - {device.id} == {scene.short.id, scene.room.id}
+    return row["device_name"], device.id in listed
+
+
 def test_a_device_that_joined_by_itself_is_not_shown_without_platform_access(scene: Moves) -> None:
     """An organization that lost the platform access keeps the assignment of a platform device that joined by itself
-    until it ends, but the device is excluded (`platformjoin.sql.not_excluded`): its start has no name, and it is no
-    device of the workgroup. A device an admin assigned stays, and with the access both are shown."""
-    first, second = (scene.task(state="working")[1] for _ in range(2))
-    _full(scene)
-    for session in (first, second):
-        poll(scene, session, operation(scene, session))
-    scene.desk.execute("UPDATE hub.work_start SET caller = %s WHERE session_id = %s", scene.room.id, second)
-    scene.desk.execute(
-        "INSERT INTO hub.membership_entry (org_id, seq, entry_text, entry_hash, type, by_id, subject_id, received_at)"
-        " VALUES (%s, 1000, '{}', 'joined', 'device_assign_org', %s, %s, %s)",
-        scene.desk.org,
-        scene.room.id,
-        scene.room.id,
-        scene.now(),
-    )
-    names = {str(row[0]): row[1] for row in scene.desk.rows("SELECT id, name_hint FROM hub.device")}
-    for access in (True, False):
-        scene.desk.execute("UPDATE hub.org SET platform_access = %s WHERE id = %s", access, scene.desk.org)
-        shown = {row["session_id"]: (row["device_id"], row["device_name"]) for row in _starts(scene)}
-        assert shown == {
-            first: (scene.short.id, names[scene.short.id]),
-            second: (scene.room.id, names[scene.room.id] if access else None),
-        }
-        assert set(_takes(scene)) == {scene.short.id, *([scene.room.id] if access else [])}
+    until it ends, but the platform log excludes the device: its start has no name, and it is no device of the
+    workgroup. With the access both are shown again."""
+    _access(scene, granted=True)
+    device, seq = _certified(scene)
+    draft = scene.desk.scene.draft
+    draft.add("device_assign_org", device, device=device.id, platform_seq=seq)
+    draft.append(device)
+    _started_by(scene, device)
+    assert _shown(scene, device) == (NAME, True)
+    _access(scene, granted=False)
+    assert _shown(scene, device) == (None, False)
+    _access(scene, granted=True)
+    assert _shown(scene, device) == (NAME, True)
+
+
+def test_a_device_certified_again_is_shown_only_once_it_is_assigned_again(scene: Moves) -> None:
+    """A platform device was decertified and certified again with new keys under the same ID: its row is active again
+    and its old assignment still stands, but the certification its membership rests on has ended. Neither view shows
+    it until an admin assigns it under the new certification."""
+    _access(scene, granted=True)
+    device, seq = _certified(scene)
+    _assigned(scene, device, seq)
+    _started_by(scene, device)
+    assert _shown(scene, device) == (NAME, True)
+    scene.fleet.platform.post({"type": "device_decertify", "device": device.id})
+    assert _shown(scene, device) == (None, False)
+    new_keys = Actor(device.id, "device", Identity.generate())
+    renewed = scene.fleet.certify(new_keys, scene.fleet.platform_invite())
+    kept = "SELECT d.state, a.unassigned_seq FROM hub.device d JOIN hub.wg_device a ON a.device_id = d.id"
+    assert scene.desk.rows(f"{kept} WHERE d.id = %s", device.id) == [("active", None)]
+    assert _shown(scene, device) == (None, False)
+    _removed(scene, device)
+    assert _shown(scene, device) == (None, False)
+    _assigned(scene, device, renewed)
+    assert _shown(scene, device) == (NAME, True)
 
 
 def test_starts_that_got_a_vm_are_not_listed(scene: Moves) -> None:
@@ -471,6 +539,9 @@ BOUND_MS = 100.0
 PAGES = 1_200
 """At most this many visits of a page of a table or an index per request: a page looks at 51 starts, each with the
 probes of its placements."""
+DEVICE_PAGES = 1_000
+"""The same for the slowest-growing statement of the devices: 51 devices, each with its member row, its presence and
+whether it is a central executor."""
 _SEED = """
 WITH made AS (
   INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at, retry_at,
@@ -495,13 +566,68 @@ SELECT operation_id, seq, operation_id, session_id, %(task)s, caller, caller, 1,
 """
 
 
+JOINED = 60
+"""The platform devices of the volume that joined the organization by themselves: excluded once it loses the access."""
+
+
+def _org(connection: Any, reads: Reads) -> OrgView:
+    """What the asking device sees of its organization (`agent_hub.device.access`)."""
+    found = device_view(connection, reads.scene.device.id, reads.hub.config.platform_root_key).org(reads.scene.org)
+    assert found is not None
+    return found
+
+
+def _many_devices(reads: Reads) -> PlatformLog:
+    """The workgroup gets more devices than the view lists, with and without those that joined by themselves: `JOINED`
+    certified platform devices whose joins stand in the organization's log, and `DEVICES_MAX` that a row assigns. All
+    are online and announced placed runs, so each is judged; the log that gave the organization its access."""
+    world, scene, log = reads.scene.world, reads.scene, PlatformLog()
+    pool, now = reads.hub.pool, reads.now()
+    joined = [(device, log.certify(device)) for device in (world.device("platform") for _ in range(JOINED))]
+    log.add("org_platform_access", org=scene.org, granted=True)
+    insert_platform_entries(pool, log.entries, now)
+    reads.execute("UPDATE hub.device SET features = features || %s::text[]", [LOG_PLATFORM_JOIN, "run.placed"])
+    for device, seq in joined:
+        scene.draft.add("device_assign_org", device, device=device.id, platform_seq=seq)
+        scene.draft.append(device)
+    rows = [UUID(world.device("platform").id) for _ in range(views.DEVICES_MAX)]
+    reads.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = ANY(%s)", ["run.placed"], rows)
+    reads.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " SELECT %s, id, 'device', 'device', 0 FROM unnest(%s::uuid[]) id",
+        scene.org,
+        rows,
+    )
+    reads.execute(
+        "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT %s, id, 0 FROM unnest(%s::uuid[]) id",
+        scene.wg,
+        rows,
+    )
+    reads.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " SELECT device_id, 'test', %s, %s FROM hub.wg_device WHERE wg_id = %s",
+        now,
+        now,
+        scene.wg,
+    )
+    return log
+
+
+def _access_lost(reads: Reads, log: PlatformLog) -> None:
+    """The organization of `_many_devices` loses its platform access."""
+    log.add("org_platform_access", org=reads.scene.org, granted=False)
+    insert_platform_entries(reads.hub.pool, log.entries[-1:], reads.now(), first=len(log.entries) - 1)
+
+
 @pytest.mark.timing
 def test_every_request_of_the_views_stays_within_100_ms_at_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """200,000 test runs and work VMs of 40 sessions in 91 days, of which about one of 34 got no VM: a page reads its
-    50 starts and ends there, however few of them it lists."""
+    50 starts and ends there, however few of them it lists. The workgroup has more devices than the view lists, before
+    and after its organization lost the platform access, and every call is the whole signed request."""
     reads = Reads.build(world, fleet)
+    log = _many_devices(reads)
     task = reads.task(reads.ago(days=92))
     sessions = [reads.session(task, reads.ago(days=92)) for _ in range(SESSIONS)]
     held = {
@@ -518,33 +644,49 @@ def test_every_request_of_the_views_stays_within_100_ms_at_volume(
         admin.execute(_SEED, seed)
     quiet(migrated_db, "hub.work_start", "hub.run_placement", "hub.work_placement")
     first, last = reads.ago(days=92), reads.now() + timedelta(seconds=1)
+    wg, now = UUID(reads.wg), reads.now()
     with reads.hub.pool.connection() as connection:
+        org = _org(connection, reads)
         touched = pages_read(
-            connection,
-            lambda at: views.refused(at, UUID(reads.wg), first, last, before=None, limit=200, now=reads.now()),
+            connection, lambda at: views.refused(at, wg, org, first, last, before=None, limit=200, now=now)
         )
-    print(f"\npages: {touched}")
+        asked = reads.scene.device.id
+        listing = pages_read(
+            connection, lambda at: views.devices(at, wg, org, asked, placed=True, now=now, online_seconds=60)
+        )
+    print(f"\npages: {touched}, of the devices: {listing}")
     assert touched <= PAGES
+    assert listing <= DEVICE_PAGES
     since = format_time(first)
     calls = {
         "starts": {"view": "refused_starts", "since": since, "limit": "200"},
         "starts far back": {"view": "refused_starts", "since": since, "until": format_time(reads.ago(days=80))},
         "devices": {"view": "devices"},
     }
+    joined = {str(row[0]) for row in reads.scene.world.rows("SELECT device_id FROM hub.org_device")}
+    assert len(joined) == JOINED
     slowest: dict[str, float] = {}
     ask = reads.timed(monkeypatch)
-    for label, query in calls.items():
-        for _ in range(CALLS):
-            took, body = ask("operations", **query)
-            slowest[label] = max(slowest.get(label, 0.0), took)
-        if label != "devices":
-            assert 1 <= len(body["refused_starts"]) <= 3
-            assert body["next_before"] is not None
+    for access in ("", ", access lost"):
+        if access:
+            _access_lost(reads, log)
+        for label, query in calls.items():
+            for _ in range(CALLS):
+                took, body = ask("operations", **query)
+                slowest[label + access] = max(slowest.get(label + access, 0.0), took)
+            if label == "devices":
+                listed = [row["device_id"] for row in body["devices"]]
+                assert (len(listed), body["truncated"]) == (views.DEVICES_MAX, True)
+                assert bool(joined & set(listed)) is not bool(access)
+                assert {row["takes_test_vms"] for row in body["devices"]} == {True}
+            else:
+                assert 1 <= len(body["refused_starts"]) <= 3
+                assert body["next_before"] is not None
     started = time.perf_counter()
-    page, listed, requests = reads.ok("operations", view="refused_starts", limit="200", since=since), 0, 0
+    page, found, requests = reads.ok("operations", view="refused_starts", limit="200", since=since), 0, 0
     while page["next_before"] is not None and requests < CALLS:
-        listed, requests = listed + len(page["refused_starts"]), requests + 1
+        found, requests = found + len(page["refused_starts"]), requests + 1
         page = reads.ok("operations", view="refused_starts", limit="200", since=since, before=page["next_before"])
-    print(f"{requests} pages with {listed} starts: {(time.perf_counter() - started) * 1000:.0f} ms")
+    print(f"{requests} pages with {found} starts:{(time.perf_counter() - started) * 1000:.0f} ms")
     print("slowest request in ms:", {label: round(value, 1) for label, value in slowest.items()})
     assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}

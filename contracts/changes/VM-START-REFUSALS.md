@@ -5,7 +5,7 @@ Spec: `docs/platform/spec/03-api.md` sections 6.1 and 8.1, `docs/platform/spec/0
 - `common.json#/$defs/refused_vm_start` and `test_vm_device`: a start of a VM that has none, with the hub's last reason and the figures of that judgement, and a device of the workgroup as a target of its test VMs.
   Every field is required; what the hub did not keep is null.
   The figures are those of the asking device alone, while the reason of a start the hub places covers every device that may take it; `cores.device` is the device's total.
-  The name of a device is null once it serves the workgroup no more, also when the organization lost the platform access by which the device joined.
+  The name of a device is null once it serves the workgroup no more, also when the organization lost the platform access by which the device joined, or when the certification its membership rests on ended.
   `takes_test_vms` is null where a cut list leaves it unknown.
 - `GET /v1/device/workgroups/{wg}/operations`: the optional query parameter `view` (`refused_starts`, `devices`) and two more alternatives of the answer.
   Both name the workgroup (`workgroup_id`), and the runner refuses an answer that names another one or none.

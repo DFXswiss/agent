@@ -182,12 +182,12 @@ async def get_operations(
     def work(connection: Any) -> dict[str, Any]:
         seen = device_view(connection, device, root)
         if view is not None:
-            org = reads.workgroup(connection, seen, wg_id)
+            org = reads.member_org(connection, seen, wg_id)
             if view == DEVICES:
                 return starts.devices(
                     connection, wg_id, org, str(device), placed=placed, now=now, online_seconds=online_seconds
                 )
-            return starts.refused(connection, wg_id, when.since, when.until, before=cursor, limit=size, now=now)
+            return starts.refused(connection, wg_id, org, when.since, when.until, before=cursor, limit=size, now=now)
         return reads.operations(
             connection, seen, wg_id, when, op_type=op_type, state=state, before=cursor, limit=size, grouped=grouped
         )

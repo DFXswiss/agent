@@ -49,7 +49,7 @@ from agent_hub.audit import counts as audit_counts
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.access import DeviceView
+from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.monitoring import read as monitoring
@@ -108,6 +108,14 @@ def workgroup(connection: Connection, view: DeviceView, wg: UUID) -> UUID:
     if row is None or not view.reads_wg(wg):
         raise HubError("not_found")
     return UUID(str(row[0]))
+
+
+def member_org(connection: Connection, view: DeviceView, wg: UUID) -> OrgView:
+    """What the device sees of the organization of an assigned workgroup (`404 not_found` otherwise)."""
+    found = view.org(workgroup(connection, view, wg))
+    if found is None:
+        raise HubError("not_found")
+    return found
 
 
 def _workgroup_and_code(connection: Connection, view: DeviceView, wg: UUID) -> bool:
