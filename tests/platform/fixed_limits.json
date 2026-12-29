@@ -4286,6 +4286,7 @@
    "/properties/orchestrators/maxItems": "page"
   },
   "contracts/api/me-quotas.response.json": {
+   "/properties/providers/maxItems": "answer",
    "/properties/quotas/maxItems": "answer"
   },
   "contracts/api/me-recovery-begin.response.json": {
@@ -4383,6 +4384,7 @@
   "contracts/api/objects.json": {
    "/$defs/one_subscription/properties/limits/maxItems": "page",
    "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
+   "/$defs/own_quota/properties/windows/maxItems": "answer",
    "/$defs/pull_finding/properties/position/maximum": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
@@ -4657,6 +4659,7 @@
   },
   "contracts/api/org-quotas.response.json": {
    "/properties/operator/properties/subscriptions/maxItems": "answer",
+   "/properties/own/properties/providers/maxItems": "answer",
    "/properties/own/properties/windows/maxItems": "answer",
    "/properties/subscriptions/maxItems": "page"
   },
