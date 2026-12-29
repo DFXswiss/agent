@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-github-account.response.json",
+  "title": "POST /v1/device/requests/{id}/github-account response",
+  "description": "Body of a successful response to POST /v1/device/requests/{id}/github-account: no field.",
+  "$ref": "../common.json#/$defs/empty"
+}

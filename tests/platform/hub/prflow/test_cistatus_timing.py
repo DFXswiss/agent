@@ -16,11 +16,14 @@ Measured, each call and never an average: a page of the heads (`_HEADS`) from th
 page (`_LEADS`), the heads left behind (`_LEFT`), the last heads of the pull requests that ended whose entry waits or
 whose write failed (`_ENDED`) and those whose entry ended without a run (`_FOLLOWED`), the runs of a page of heads
 (`_RUNS`), what the titles of a page of runs name (`_TITLES`) and the starts of other heads that may have made each of
-them (`_STRAYS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+them (`_STRAYS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`). The test marked `timing`
+measures; the test of every run holds the same answers and plans at the volumes `PLANNED` without a clock."""
 
 from __future__ import annotations
 
 import json
+import re
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -54,6 +57,9 @@ CHANGES = 100
 """The changes of each open pull request in the reader's feed (`hub.core_pull_change`), every 20th a reopening, as in
 `test_shadow_timing.py`."""
 REOPENED = CHANGES // 20
+PLANNED = {"PULLS": 600, "CLOSED": 3_000, "KEPT": 4_500, "CHANGES": 40, "REOPENED": 2}
+"""The volumes of the test of every run, each of the constant of its name: more than two pages of open pull requests, of
+closed ones more than the day the job looks back, and enough rows that the planner reads by the same indexes."""
 SPREAD = timedelta(seconds=18)
 """Three starts every 18 s are 600 an hour, and with the repeated ones about 1,400 for the newest 200."""
 BODY = 20_000
@@ -238,6 +244,40 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     return repo
 
 
+@pytest.fixture
+def planned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scene and the call of the test of every run (ADR-3753): the volumes `PLANNED`, each statement once and no
+    clock."""
+    module = sys.modules[__name__]
+    for name, value in PLANNED.items():
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr(module, "_each_call", _once)
+    monkeypatch.setattr(module, "quiet", _vacuumed)
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def _enters(plan: list[Any], index: str, *conditions: str) -> None:
+    """Every scan of `index` in the rows of `plan` enters it by `conditions`: the line below the scan is its
+    `Index Cond` and holds each of them, so a walk of the whole index that only names it fails."""
+    lines = [str(row[0]) for row in plan]
+    keys = [lines[number + 1] for number, line in enumerate(lines[:-1]) if re.search(rf"\b{index}\b", line)]
+    assert keys != [], "\n".join(lines)
+    for key in keys:
+        assert key.strip().startswith("Index Cond: "), "\n".join(lines)
+        assert [condition for condition in conditions if condition not in key] == [], "\n".join(lines)
+
+
+def _once(_label: str, call: Callable[[], object]) -> None:
+    call()
+
+
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
     slowest = 0.0
@@ -259,8 +299,7 @@ def _heads_behind(
     left |= {"repo": store.FIRST[0], "number": store.FIRST[1], "head": ""}
     page = fetched(cistatus._LEFT, left)
     assert len(page) == cistatus.PAGE
-    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall())
-    assert "core_head_light_running" in plan
+    _enters(writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall(), "core_head_light_running", "(posted_at > ")
     second = {**left, "at": page[-1][14], "repo": page[-1][1], "head": page[-1][4]}
     assert fetched(cistatus._LEFT, second)[0][4] > page[-1][4]
     _each_call("heads left behind, first page", lambda: fetched(cistatus._LEFT, left))
@@ -296,10 +335,11 @@ def _runs_in_doubt(
         )
 
 
-@pytest.mark.timing
-def test_every_statement_of_the_job_stays_within_100_ms(
+def _statements(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
+    """Every statement of the job on the seeded volume, each run by `_each_call`; checked are the answers of the reads
+    and the plans of the change feed in `_HEADS` and of the first page of `_LEFT`."""
     repo = _seed(owner, clock)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now, timed = clock(), set()
@@ -315,8 +355,8 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         rows = fetched(cistatus._HEADS, params)
         assert len(rows) == cistatus.PAGE
         assert all(row[17] is not None and row[20] == "success" for row in rows)
-        reads = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall())
-        assert "core_pull_change_cycle" in reads
+        reads = writer.execute("EXPLAIN " + cistatus._HEADS, params).fetchall()
+        _enters(reads, "core_pull_change_cycle", "(repo_id = p.repo_id)", "(number = p.number)", "(kind = 'reopened'")
         # all of the open cycle, by the count of the reopenings; the refused starts of the even ones are counted, those
         # never sent looked up
         assert all((row[26], row[27]) == (True, row[2] % 2 == 0) for row in rows)
@@ -359,3 +399,19 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     _each_call("a posted entry", posted)
     _each_call("a failed entry", failed)
     assert timed == set(cistatus.STATEMENTS)
+
+
+@pytest.mark.usefixtures("planned")
+def test_the_reads_of_the_job_answer_rightly_and_the_feed_and_the_heads_left_behind_are_read_by_index(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    """Every read by its answer; by its plan only the change feed in `_HEADS` and the first page of `_LEFT`. The two
+    stores (`_POSTED`, `_FAILED`) only run without an error."""
+    _statements(writer, owner, clock, migrated_db)
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_job_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    _statements(writer, owner, clock, migrated_db)

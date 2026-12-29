@@ -7,13 +7,20 @@ line of claims took seconds per comment (a `Result:` line padded with `pass`: 7.
 with `passes 1`: 8.58 s; ten such comments: 92 s for one pass of the reader). The hub's copy answers as the guard but
 in linear time. Each shape below fills GitHub's 65,536 characters of a comment; the bounds are wall-clock
 (`-m timing`), and the answers equal the guard's on a shorter comment of the same shape (the guard stays as it is).
+
+That the time is linear is judged in every run (ADR-3753) without a clock: `work_of` counts what a parser reads, and
+over a comment twice as long the hub's count about doubles, while the guard's grows as the square.
 """
 
 from __future__ import annotations
 
 import random
+import re
+import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -94,6 +101,145 @@ def test_many_lanes_are_answered_as_the_guard_answers() -> None:
         assert hub.read_comment(body) == guard_answer(body)
         assert hub.declaration_reasons(body) == guard_reasons(body)
         assert hub._title_model(body) == guard._title_model(body)
+
+
+class Work:
+    """What a parser did: its calls, the characters it searched and the list elements it copied or compared."""
+
+    def __init__(self) -> None:
+        self.done = 0
+
+
+class CountedLines(list[str]):
+    """The lines of a record; a copy of a part of them costs its lines."""
+
+    def __init__(self, lines: list[str], work: Work) -> None:
+        super().__init__(lines)
+        self.work = work
+
+    def __getitem__(self, key: Any) -> Any:
+        found = super().__getitem__(key)
+        if isinstance(key, slice):
+            self.work.done += len(found)
+        return found
+
+
+class CountedName(str):
+    """The name of a lane header; each comparison with it costs one, so a search through a list costs its length."""
+
+    work: Work
+
+    def __eq__(self, other: object) -> bool:
+        self.work.done += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+class CountedMatch:
+    """The match of a lane header, whose name is a `CountedName`."""
+
+    def __init__(self, match: re.Match[str], work: Work) -> None:
+        self.match, self.work = match, work
+
+    def group(self, number: int) -> CountedName:
+        name = CountedName(self.match.group(number))
+        name.work = self.work
+        return name
+
+
+FENCE, LANE_HEADER = hub._FENCE.pattern, hub._LANE_HEADER.pattern
+"""The two patterns whose use costs more than its text (`CountedPattern`), kept as strings before `work_of` puts counted
+ones in their place: while the hub's parser is counted, `hub._FENCE` is no compiled pattern."""
+
+
+class CountedPattern:
+    """A compiled pattern of a parser; each use costs the text it is given. For the fence pattern every opening that no
+    end follows costs the rest of the text as well: the search looks for its end up to there."""
+
+    def __init__(self, pattern: re.Pattern[str], work: Work) -> None:
+        self.pattern, self.work = pattern, work
+
+    def __getattr__(self, name: str) -> Any:
+        method = getattr(self.pattern, name)
+
+        def used(text: str, *rest: Any) -> Any:
+            self.work.done += len(text)
+            if self.pattern.pattern == FENCE:
+                close = text.rfind("\n```")
+                openings = re.finditer(r"```json\s*\n", text)
+                self.work.done += sum(len(text) - found.end() for found in openings if found.end() - 1 > close)
+            found = method(text, *rest)
+            header = self.pattern.pattern == LANE_HEADER
+            return CountedMatch(found, self.work) if header and found is not None else found
+
+        return used
+
+
+class CountedRe:
+    """The module `re` for a parser; each search costs the text it is given (`sub`: the third argument)."""
+
+    def __init__(self, work: Work) -> None:
+        self.work = work
+
+    def __getattr__(self, name: str) -> Any:
+        function = getattr(re, name)
+        if name not in {"sub", "split", "finditer", "match"}:
+            return function
+
+        def used(pattern: str, *rest: Any, **given: Any) -> Any:
+            self.work.done += len(rest[1] if name == "sub" else rest[0])
+            return function(pattern, *rest, **given)
+
+        return used
+
+
+def work_of(parser: ModuleType, read: Callable[[str], object], body: str) -> int:
+    """What `read` of the module `parser` does for `body` (`Work`): the same number on every machine."""
+    work = Work()
+    hub._clauses.cache_clear()
+    patterns = {name: value for name, value in vars(parser).items() if isinstance(value, re.Pattern)}
+    # a parser with another fence or lane header pattern would be counted without their extra cost
+    assert {FENCE, LANE_HEADER} <= {pattern.pattern for pattern in patterns.values()}
+    counted = {name: CountedPattern(value, work) for name, value in patterns.items()}
+
+    def called(_frame: Any, _event: str, _argument: Any) -> None:
+        work.done += 1
+
+    def of_lines(function: Callable[[Any], object]) -> Callable[[list[str]], object]:
+        return lambda lines: function(CountedLines(lines, work))
+
+    with pytest.MonkeyPatch.context() as patch:
+        for name in ("_set_aside_reasons", "_set_aside_text"):
+            patch.setattr(parser, name, of_lines(getattr(parser, name)))
+        for name, pattern in counted.items():
+            patch.setattr(parser, name, pattern)
+        patch.setattr(parser, "re", CountedRe(work))
+        before = sys.getprofile()
+        sys.setprofile(called)
+        try:
+            answer = read(body)
+        finally:
+            sys.setprofile(before)
+    assert answer is not None
+    return work.done
+
+
+SHORT = 12_000
+"""The characters of the shorter comment of a growth; the longer one has twice as many."""
+
+
+@pytest.mark.parametrize("shape", [*sorted(SHAPES), "many-lanes"])
+def test_the_work_of_a_hostile_comment_grows_with_its_length_and_not_with_its_square(shape: str) -> None:
+    def body(size: int) -> str:
+        return many_lanes(size, size // 50) if shape == "many-lanes" else hostile(shape, size)
+
+    def growth(parser: ModuleType, read: Callable[[str], object]) -> float:
+        return work_of(parser, read, body(2 * SHORT)) / work_of(parser, read, body(SHORT))
+
+    assert growth(hub, hub.read_comment) < 2.5
+    # the count sees the square: the guard's parser, which stays as it is, does four times the work or more
+    assert growth(guard, guard_answer) > 3.5
 
 
 @pytest.mark.timing

@@ -31,7 +31,7 @@ export const countedTotal = (value: unknown): number | null =>
   Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
 
 /** One page of a list. */
-export interface ListPage<T> {
+export interface ListPage<T, M = unknown> {
   readonly rows: T[];
   /** `before` of the next older page; null when the list ends here (or the hub does not page). */
   readonly nextBefore: string | null;
@@ -40,6 +40,8 @@ export interface ListPage<T> {
   /** The hub's number of the whole list under the filters of the request; null or absent where the answer names none, or
    *  one past the bound of its count (`pageTotal`). */
   readonly total?: number | null | undefined;
+  /** What the answer says beside its rows (the prices in force, the span of a sum): the view takes it with them. */
+  readonly meta?: M | undefined;
 }
 
 /** A page as the hub sent it: the named array's items (for the caller's own check) and the paging fields. */
@@ -106,13 +108,13 @@ export async function readHubPage(
 
 /**
  * The first `count` pages of a list (at least one), following `nextBefore`, each row once; stops at the end. `pages`
- * is how many were read – the range a later re-read covers -, `total` the number the last of them names.
+ * is how many were read – the range a later re-read covers -, `total` and `meta` what the last of them names.
  */
-export async function readPages<T>(
-  read: (before: string | null) => Promise<ListPage<T>>,
+export async function readPages<T, M = unknown>(
+  read: (before: string | null) => Promise<ListPage<T, M>>,
   count: number,
   id: (row: T) => string,
-): Promise<ListPage<T> & { readonly pages: number }> {
+): Promise<ListPage<T, M> & { readonly pages: number }> {
   let page = await read(null);
   let rows = page.rows;
   let truncated = page.truncated;
@@ -123,7 +125,7 @@ export async function readPages<T>(
     truncated ||= page.truncated;
     pages += 1;
   }
-  return { rows, nextBefore: page.nextBefore, truncated, total: page.total, pages };
+  return { rows, nextBefore: page.nextBefore, truncated, total: page.total, meta: page.meta, pages };
 }
 
 /** `older` appended to `loaded`, without rows `loaded` already holds (a row moved between two pages). */

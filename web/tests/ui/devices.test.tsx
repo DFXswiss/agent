@@ -565,7 +565,7 @@ describe('hub paging', () => {
     expect(screen.getAllByTestId('devices.item').map((node) => node.dataset.device)).toEqual([w.others.dev2.id]);
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?retired=none&limit=10`,
-      `/v1/orgs/${w.org}/devices?retired=only&limit=10`,
+      `/v1/orgs/${w.org}/devices?retired=only&kind=org&limit=10`,
     ]);
   });
 
@@ -600,7 +600,7 @@ describe('hub paging', () => {
     expect(screen.queryByTestId('devices.newest.show-all')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?retired=none&limit=10`,
-      `/v1/orgs/${w.org}/devices?retired=only&limit=10`,
+      `/v1/orgs/${w.org}/devices?retired=only&kind=org&limit=10`,
       `/v1/orgs/${w.org}/devices`,
       `/v1/orgs/${w.org}/devices`,
     ]);
@@ -1861,6 +1861,42 @@ describe('retired devices (ADR-1006)', () => {
     expect(w.world.state.member(dev2.id)).toBeNull();
     expect(w.world.state.epoch('wg', w.world.defaultWg)).toBe(epoch + 1);
     await waitFor(() => expect(screen.queryByTestId('devices.retired')).toBeNull());
+  });
+
+  it('asks for at most ten devices in every read, also with further retired platform devices', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { w, devices, pdev } = await deviceWorld({ private: true });
+    const { dev1, dev2 } = w.others;
+    const list = `GET /v1/orgs/${w.org}/devices`;
+    let first = devices;
+    w.client.on(list, (_body, target) => {
+      if (target.includes('kind=platform')) {
+        // the hub has more of them than it names: the one of the log stands on a further page
+        const other = hubRow('d-other', { kind: 'platform', retired: RETIRED });
+        return { devices: [other], next_before: 'c1', total: 11 };
+      }
+      if (target.includes('retired=only')) return { devices: [], next_before: null, total: 0 };
+      if (target.includes('retired=none')) return { devices: [...first], next_before: null, total: first.length };
+      return { devices: [devices[0]!], next_before: null, total: 1 };
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(within(item(dev1.id)).getByTestId('devices.item.version')).toBeVisible());
+    const targets = () => w.client.of(list).map((call) => call.target);
+    await waitFor(() => expect(targets()).toContain(`/v1/orgs/${w.org}/devices?retired=only&kind=platform&limit=10`));
+    // the retired device the ten do not name stays out of the list
+    await waitFor(() => expect(deviceRow(pdev.id)).toBeUndefined());
+    expect(deviceRow(dev2.id)).toBeDefined();
+    // the read of the one open device, once it left the list, and the polls
+    first = [devices[1]!];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(targets()).toContain(`/v1/orgs/${w.org}/devices?device=${dev1.id}&limit=1`));
+    for (const target of targets()) {
+      const limit = Number(new URL(target, 'https://hub.example').searchParams.get('limit'));
+      expect(limit, target).toBeGreaterThanOrEqual(1);
+      expect(limit, target).toBeLessThanOrEqual(10);
+    }
   });
 
   it('names at most ten and leads to every one with the total of the hub', () => {

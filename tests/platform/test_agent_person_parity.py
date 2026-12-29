@@ -104,6 +104,19 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("agent_hub/subscriptions/verdict.py", "author_id == owner"): (
         SIGNER + " (a record the owner signed verifies under the owner's registered identity key)"
     ),
+    # ADR-3819: `author_id` is a column the statement writes, GitHub's number of the pull request's author
+    (
+        "agent_hub/personacts/outside.py",
+        "SQL: UPDATE hub.person_pull SET read_at = %(read_at)s, waiting = asked_at > %(read_at)s, stale = false,"
+        " outcome = %(outcome)s, account_id = %(account)s, role = %(role)s, state = %(state)s, draft = %(draft)s,"
+        " base = %(base)s, head = %(head)s, head_sha = %(head_sha)s, node_id = %(node_id)s, conflict = %(conflict)s,"
+        " word = %(word)s, author_id = %(author_id)s, methods = %(methods)s, method = %(method)s, frozen = %(frozen)s,"
+        " acts = %(acts)s"
+        " WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s",
+    ): (
+        "the statement stores the GitHub user ID of the pull request's author and compares nothing with it; no signed"
+        " author of the platform"
+    ),
     # ADR-465 section 2: a py-spy capture of a platform process starts only on a request the operator signed personally
     ("agent_runner/profiling/requests.py", "flow.requester == flow.user"): (
         "a profile of a platform process is started by the operator in person only, never by one of the operator's"

@@ -324,7 +324,12 @@ class SubscriptionPoller:
         unopened.opened(self.context, self.facts[owner][1], version)
         self._begins(state, version)
         if token is None:
-            await self.signed_out(owner, state, now, version)
+            if await self.signed_out(owner, state, now, version):
+                # the hub holds another login under the same ID and version: nothing known of this one holds for it
+                self.refs.pop(owner, None)
+                state.refused_version, state.tries = None, 0
+                await self.poll(owner, state, now, version)
+                return
             await self.failed(owner, outcome.NO_LOGIN, now, version)
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
@@ -450,14 +455,14 @@ class SubscriptionPoller:
         self.line(f"quota_unavailable owner={owner} status={status}")
         await self.unavailable(owner, state, now, version, refused=refused)
 
-    async def signed_out(self, owner: str, state: OwnerState, now: float, version: int) -> None:
+    async def signed_out(self, owner: str, state: OwnerState, now: float, version: int) -> bool:
         """A record without a token: one the provider refused to renew is reported with its need (module docstring), one
-        its owner logged out needs nothing but its address (`nameless`)."""
+        its owner logged out needs nothing but its address (`nameless`); True as there."""
         known = await self.facts_of(owner, version)
         if known is not None and known[2].relogin and not known[2].token and need.api(self.desired):
             await self.unavailable(owner, state, now, version, refused=False)
-        else:
-            await self.nameless(owner, version, now)
+            return False
+        return await self.nameless(owner, version, now)
 
     async def unavailable(self, owner: str, state: OwnerState, now: float, version: int, *, refused: bool) -> None:
         state.settled_at, state.tries = now, 0
@@ -505,28 +510,31 @@ class SubscriptionPoller:
         self.facts[owner] = known
         return known
 
-    async def nameless(self, owner: str, version: int, now: float) -> None:
+    async def nameless(self, owner: str, version: int, now: float) -> bool:
         """Report a record without a token whose login never completed or whose address nobody names (module
-        docstring)."""
+        docstring); True, with nothing reported, when the hub holds another login in its place, under the same ID and
+        version and cached here by now."""
         known = await self.facts_of(owner, version) if need.takes_address(self.desired) else None
         if known is None:
-            return
+            return False
         opened, record_id, found = known
         record = (owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, record, None, found=found)
         if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
             item = await self._cached(owner)
             if item is None or (item.version, item.id) != (opened, record_id):
-                return  # replaced since: judged with the next reading
-            read = await need.reread(self.context, item)
-            if read is None or not read.empty:
-                if read is not None:
-                    self.facts[owner] = (opened, record_id, read)
-                return
+                return False  # replaced since: judged with the next reading
+            read = await need.reread(self.context, item, now)
+            if read is None:
+                return False
+            if not read[1].empty:
+                self.facts[owner] = (opened, record_id, read[1])
+                return True
         if wanted is not None:
             report = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
-            await self.enqueue(report | self._named(wanted, record_id))
-            self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
+            if await self.enqueue(report | self._named(wanted, record_id), opened):
+                self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
+        return False
 
     async def with_need(
         self, owner: str, version: int, item: dict[str, Any], now: float, *, refused: bool, read: bool
@@ -556,7 +564,8 @@ class SubscriptionPoller:
 
     async def enqueue(self, item: dict[str, Any], version: int | None = None) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled). The item names the owner alone, so the
-        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile."""
+        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile, and no
+        login takes its place between the comparison and the end of the transaction that stores the item."""
         sync = runtime(self.context)
         if sync is None:
             return False
@@ -564,7 +573,7 @@ class SubscriptionPoller:
         state = self.owners.get(owner)
         read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if read is not None and await cache.login_of(conn, owner, KIND) != read:
+            if read is not None and await cache.login_of(conn, owner, KIND, hold=True) != read:
                 self.line(f"item_dropped owner={owner}")
                 return False
             await sync.enqueue(conn, "quota", item)

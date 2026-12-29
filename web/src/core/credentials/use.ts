@@ -10,6 +10,15 @@ export interface SubscriptionUse {
   readonly orgs: readonly string[];
 }
 
+/** Whether a use of `owner`'s record is one for the owner's own sessions: `orgs` then names the owner itself, as a
+ *  release names an organization (ADR-1882, "Built: the clients name the own sessions in a use"). */
+export const servesOwn = (use: Pick<SubscriptionUse, 'orgs'>, owner: string | null): boolean =>
+  owner !== null && use.orgs.includes(owner);
+
+/** The organizations a use of `owner`'s record names: never the owner itself (`servesOwn`). */
+export const orgsOf = (use: Pick<SubscriptionUse, 'orgs'>, owner: string | null): string[] =>
+  use.orgs.filter((org) => org !== owner);
+
 /** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
  *  `uniqueItems`). */
 export const isContractUse = (value: unknown): value is SubscriptionUse =>

@@ -13,6 +13,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { AUTO_FIX_REASONS, AUTO_FIX_STATES } from '../../src/core/pulls/autoFix';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { TaskPullsScreen } from '../../src/ui/screens/task/TaskPullsScreen';
 import { PullsTab } from '../../src/ui/task-tabs/pulls/PullsTab';
 import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
@@ -244,7 +245,7 @@ describe('the conflict auto-fix of a linked pull request', () => {
     expect(opened().queryByTestId('pulls.auto-fix.details')).toBeNull();
   });
 
-  it('reads the next page’s pull requests with "Load more", and shows nothing for a link without its address', async () => {
+  it('reads the next page’s pull requests on the list page, and shows nothing for a link without its address', async () => {
     const t = await taskWorld();
     feature(t, true);
     const first = await sealedRow(t, { task: TASK, ref: REF });
@@ -257,13 +258,17 @@ describe('the conflict auto-fix of a linked pull request', () => {
         ? { items: [next], next_cursor: null }
         : { items: [first, { ...legacy, sealed: null }], next_cursor: 'page-2' },
     );
-    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+      `/o/${t.org}/t/${TASK}/pulls/linked`,
+    );
     await waitFor(() => expect(opened().getAllByTestId('pulls.auto-fix')).toHaveLength(1));
     // the link whose body is missing names no pull request: it is not asked for and shows nothing
     expect(asked(t.client.of(READ(t))[0]!.target)).toEqual(['Org/App#7']);
     const legacyRow = screen.getAllByTestId('pulls.item').find((item) => item.dataset.pull === '')!;
     expect(within((openAll(), legacyRow)).queryByTestId('pulls.auto-fix')).toBeNull();
-    readOn('pulls.list');
+    readOn('task.pulls.page.rows');
     await waitFor(() => expect(opened().getAllByTestId('pulls.auto-fix')).toHaveLength(2));
     const calls = t.client.of(READ(t));
     expect(calls).toHaveLength(2);

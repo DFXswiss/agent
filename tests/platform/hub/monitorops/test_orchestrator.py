@@ -14,6 +14,7 @@ from agent_hub.failover import outdated
 from agent_hub.monitorops import messages, orchestrator
 from agent_hub.orchestration import passes
 from agent_hub.sessions.effects import Effects
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.monitor.test_monitor import _now, _on, _sweep
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.monitorops.test_placement import _fail, _main_sessions
@@ -104,6 +105,10 @@ def test_an_open_pass_places_an_ended_orchestrator_again(ops: Ops) -> None:
     now = _now(ops)
     session = _orchestrator(ops)
     task, owner = _task_of(ops, session), uuid.UUID(ops.scene.writer.id)
+    watched, _watched_session = ops.session()  # without a watched task there is no pass (ADR-2807)
+    ops.desk.execute(
+        "INSERT INTO hub.orchestrator_watch (user_id, task_id, since) VALUES (%s, %s, %s)", owner, watched, now
+    )
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     _sweep(ops, now)
     assert len(_main_sessions(ops, task)) == 1  # no pass is open
@@ -123,7 +128,8 @@ def test_the_test_message_places_an_ended_orchestrator_at_once(ops: Ops) -> None
     session = _orchestrator(ops)
     task = _task_of(ops, session)
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
-    answer = ops.scene.writer.browser.post("/v1/me/telegram/test", json={})
+    with counts_the_occupancy():
+        answer = ops.scene.writer.browser.post("/v1/me/telegram/test", json={})
     assert answer.status_code == 200, answer.text
     [_old, (_new, state, reason)] = _main_sessions(ops, task)
     assert (state, reason) == ("requested", orchestrator.REASON)

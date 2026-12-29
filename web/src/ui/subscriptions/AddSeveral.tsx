@@ -340,7 +340,14 @@ export function AddSeveral({
             disabled={rows.length >= MAX_BATCH}
             aria-describedby={rows.length >= MAX_BATCH ? 'subbatch-most' : undefined}
             onClick={() =>
-              setRows([...rows, emptyRow(Math.max(...rows.map((row) => row.key)) + 1, rows.at(-1)?.program ?? chosen)])
+              setRows((listed) =>
+                listed.length >= MAX_BATCH
+                  ? listed
+                  : [
+                      ...listed,
+                      emptyRow(Math.max(...listed.map((row) => row.key)) + 1, listed.at(-1)?.program ?? chosen),
+                    ],
+              )
             }
             data-testid="subbatch.add-row"
           >

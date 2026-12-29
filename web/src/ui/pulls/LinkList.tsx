@@ -1,11 +1,9 @@
 // The linked pull requests of a workgroup or of one task (KOR-48): loaded newest first (`core/pulls/links.ts`) by
 // `useLinks` (each page followed by the hub's conflict auto-fix of its pull requests, ADR-1088,
-// `core/pulls/autoFix.ts`), which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab
-// share, and shown by
-// `LinkList` in the task's tab: one `PullRow` each in the design's card table (`PullHead`), the load state (`LinkState`: the load error with "Try again", the
-// loading and the empty text), read on while the hub has further pages. The rows are a `WindowedList` (ADR-086
-// section 1, list `task.pulls`): at most `PULLS_MAX_ROWS` rendered – and only the rendered rows read their state from the
-// device – over the hub's cursor pages.
+// `core/pulls/autoFix.ts`), which the workgroup's landing page and its full list (calm pages WP-6) share. `LinkList` is
+// the task's tab: the ten newest links of the task (`useLinkQuery`, which asks for no more), one `PullRow` each in the
+// design's card table (`PullHead`), the load state (`LinkState`: the load error with "Try again", the loading and the
+// empty text), and "Show all {n}" with the hub's number to their list page (`ui/screens/task/TaskPullsScreen.tsx`).
 import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
@@ -19,25 +17,19 @@ import {
 import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { WindowedList } from '../lists/WindowedList';
-import { sameValue } from '../screens/members/lists';
 import { useAppEnv } from '../shell/context';
 import { BUTTON } from './look';
 import { CARD } from '../calm/Card';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { PullHead, PullRow } from './PullRow';
+import { useLinkQuery } from './useLinkQuery';
 
-const ROW =
-  'min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]';
-
-/** The most rows a list of pull requests on a page of its own renders, the workgroup's full list and the task's tab. A
+/** The most rows a list of pull requests on a page of its own renders, the workgroup's full list and the task's. A
  *  pull request row is a heavy row (its name and title, the actions, the state words, the task, person and age, the
  *  verdict, the auto-merge and auto-fix lines and "Details"), so the lists set their window from that weight, below the
  *  200 of a table (ADR-086 section 1, "Weight, not only rows"; 06-web.md: heavy rows fewer): 175 rows of the full list
- *  measured 6 515 elements and 200 of the tab 7 436, over the page budget of 6 000 (KOR-35). */
+ *  measured 6 515 elements and 200 of the task's 7 436, over the page budget of 6 000 (KOR-35). */
 export const PULLS_MAX_ROWS = 100;
-
-/** Rows a move of the task's tab adds, as on the full list (`FullListPage`); it opens with two steps. */
-const PULLS_STEP = 25;
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
 export function selectLinks(key: string) {
@@ -127,6 +119,10 @@ export function LinkState({ links, empty }: { readonly links: Links; readonly em
   );
 }
 
+/** The list page of the pull requests linked to a task. */
+export const taskPullsPath = (org: string, task: string): string =>
+  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/pulls/linked`;
+
 /** What a row shows. */
 export interface LinkEntry {
   readonly org: string;
@@ -141,7 +137,7 @@ export function LinkRow({ item }: { readonly item: LinkEntry }) {
 
 export const linkKey = (entry: LinkEntry) => `${entry.link.epoch} ${entry.link.tag}`;
 
-/** The links of one task (the task's tab "Pull requests"). */
+/** The newest links of one task (the task's tab "Pull requests"; module comment). */
 export function LinkList({
   org,
   wg,
@@ -154,7 +150,8 @@ export function LinkList({
   readonly writer: boolean;
 }) {
   const { t } = useI18n();
-  const links = useLinks(org, wg, task);
+  const query = useMemo(() => ({ task, limit: OVERVIEW_LIMIT }), [task]);
+  const links = useLinkQuery(org, wg, query);
   const { list, items } = links;
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: false })),
@@ -165,28 +162,24 @@ export function LinkList({
       <LinkState links={links} empty={t('pulls.empty.task')} />
       {/* the design's card table: the head of the columns and the rows in one card */}
       {entries.length > 0 && (
-        <div className={CARD}>
-          <PullHead />
-          <WindowedList
-            listId="task.pulls"
-            items={entries}
-            getKey={linkKey}
-            Row={LinkRow}
-            same={sameValue}
-            newest="start"
-            page={PULLS_STEP}
-            maxRows={PULLS_MAX_ROWS}
-            testId="pulls.list"
-            className="flex flex-col divide-y divide-gray-200"
-            rowHeight="md"
-            // a row whose action menu is open (`ActionGroup`) paints beyond its own box (as in `FullListPage`)
-            rowClassName={ROW}
-            hasMore={list.nextCursor !== null}
-            loading={list.status === 'loading'}
-            failed={list.status === 'error'}
-            onLoadMore={links.more}
-          />
-        </div>
+        <Overview
+          total={list.total ?? null}
+          more={list.nextCursor !== null}
+          allTo={taskPullsPath(org, task)}
+          testId="task.pulls.overview"
+        >
+          <div className={CARD}>
+            <PullHead />
+            <OverviewList
+              items={entries}
+              getKey={linkKey}
+              Row={LinkRow}
+              label={t('pulls.tab')}
+              framed={false}
+              testId="pulls.list"
+            />
+          </div>
+        </Overview>
       )}
     </div>
   );

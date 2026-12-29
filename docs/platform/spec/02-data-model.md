@@ -1893,6 +1893,17 @@ The backup exports none of them: a restored hub projects its audit again.
     A claim whose write sent nothing because GitHub's answer no longer decides on the repository goes back to `queued` with `claimed_at` NULL (ADR-2842).
     Of the run a start made only the ID GitHub named is written here; what became of it is read from `gh_workflow_run`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
+- Table: `workflow_run_outside`
+  - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub does not coordinate but the organization's installation reaches),
+    `workflow` text NULL (the file name below `.github/workflows/`), `branch` text NULL and `head_sha` text NULL (each NULL where the mirror held none), `run_id` bigint,
+    `run_attempt` integer NULL (the attempt the re-run follows, as the mirror held it at the request, else at the claim: a newer one ends the request `run_changed`), `failed_only` boolean, `actor_id`, `agent_id` uuid NULL, `idempotency_key` text (UNIQUE with `org_id` and `actor_id`),
+    `state`, `reason`, `created_at`, `claimed_at` and `ended_at` as in `workflow_run_request`; partial indexes of the queued (`created_at`, `id`) and the claimed (`claimed_at`, `id`)
+  - Notes: an admin's re-run of a workflow run in a repository the hub does not coordinate ([ADR-3800](../adr/3800-re-run-of-workflow-runs-in-every-repository.md); hub migration `20261228190500_workflow_run_outside`, `agent_hub.workflowruns.outside`).
+    The job `workflowruns.send` sends it as the requests of `workflow_run_request`.
+    Only the user who asked and the admins of the organization read it.
+    The hub code before the migration shows and sends every row of `workflow_run_request`; it never names this table, so after a rollback a request here stays hidden and unsent, and the newer code ends it `expired`.
+    The trigger `workflow_run_key` (before insert, on this table and on `workflow_run_request`) refuses an `idempotency_key` of the same `org_id` and `actor_id` the other table holds, also for that hub code; a restore passes it.
+    Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_canary`
   - Columns: `task_id` PK, `release_id` UNIQUE (→ `release_request`), `org_id`, `wg_id`, `person_id` (the approving person who created the task), `state` (`waiting`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `failed` or `ended`),
     `device_id` uuid NULL, `commit_sha` text NULL and `bound_at` timestamptz NULL (all three or none: the device and release commit the rollout named), `base_sha` text NULL (the canary branch's head kept at the binding), `head_sha` text NULL (exactly when `passed`),
@@ -1931,11 +1942,12 @@ The backup exports none of them: a restored hub projects its audit again.
     An admin of the organization appoints and ends one, never a session; the person is an active member, and only a live manager who is still an active member holds the right; at most 100 live per organization.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `step_confirmation`
-  - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL;
+  - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
+    `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
     partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `request_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
     The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
-    It holds no body, only its SHA-256 and its decisive fields (`fields`: the top-level booleans, integers, nulls and UUIDs of a JSON object body, at most 16, which the person sees before confirming; no text, so no secret); decided and used, never deleted (rule E-66), every update kept in `row_history`
+    It holds no body, only its SHA-256 and its decisive fields (`fields`: the top-level booleans, integers, nulls and UUIDs of a JSON object body, at most 16, which the person sees before confirming; no text, so no secret), and for an act on GitHub that act; decided and used, never deleted (rule E-66), every update kept in `row_history`
 - Table: `orchestrator_claim`
   - Columns: `user_id` PK, `holder_agent` uuid NULL (NULL exactly for the hosted orchestrator), `holder_name` text (`[a-z][a-z0-9-]{0,31}`), `since`, `expires_at`, `way` (`taken`, `handed_over`), `ended_at` NULL
   - Notes: which orchestrator of a user runs the passes (ADR-2807, hub migration `20261226100731_orchestrator_claim_and_leads`, `agent_hub.orchestration`); live while `ended_at` is NULL and `expires_at` is ahead.
@@ -2013,7 +2025,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` bigint identity PK, (`hook`, `delivery_id`) unique, `event` NULL, `action` NULL, `http_status` (GitHub's recorded answer of the route, 0 to 999; 0: no answer), `reason` (`failed`, `signature`, `unstored`, `request`, `owner`, `size`), `delivered_at`, `listed_at`;
     `closed_at` NULL, `closed_by` NULL (`stored`, `settled`, `expired`, `import`); partial indexes of the open gaps by hook and reason and by hook and `listed_at` (`failed`, `unstored`): every read of the job and the route goes by `hook`;
     `repository_id` bigint NULL (GitHub's ID of the repository its list names; NULL for a gap opened before hub migration `20261227103500_github_delivery_lost`), with the partial index `gh_delivery_gap_given_up` of the gaps closed `settled`, `expired` or `import` by hook, repository, event and `delivered_at`;
-    since #3069 `gh_delivery_gap_lost` (`repository_id`, `event`, `delivered_at`) of the deliveries never stored but those of another owner, for the reads of a session's operations (`agent_hub.ghmirror.losses`, hub migration `20261227150000_github_mirror_lost_facts`)
+    since #3069 `gh_delivery_gap_lost` (`repository_id`, `event`, `delivered_at`) of the deliveries never stored but those of another owner, for the reads of a session's operations (`agent_hub.ghmirror.losses`, hub migration `20261227150000_github_mirror_lost_facts`);
+    since #3800 `gh_delivery_gap_push` (`repository_id`, `event`, `delivered_at`) of every gap of a `push` or without an event, open or closed, for the proof that a run is a branch's (`agent_hub.workflowruns.origin`), built concurrently, hub migration `20261228221200_github_delivery_gap_push`
   - Notes: one row per delivery GitHub lists that the hub does not hold (hub migration `20261222182000_github_delivery_ledger`): a refusal the route keeps (`request` `400`, `owner` `403`, `size` `413`) is closed `settled` at once;
     `failed`, `signature` and `unstored` (a listed answer `2XX` the hub does not hold) stay open until the delivery is stored (`stored`), is older than GitHub's three days (`expired`) or an import replaces it (`import`);
     appended once and `closed_at`/`closed_by` set once, never deleted (E-66, class `kept`): the writer may update only those two columns (a column grant); not exported (no org's data)
@@ -2179,11 +2192,30 @@ The backup exports none of them: a restored hub projects its audit again.
     The trigger `github_budget_hour_kept` adds what a statement changes in the holds of `github_budget_hour`, the fold adds those of a report to the minute of its receipt in the same transaction (`store.HELD_UPSERT`); not exported
 - Table: `github_quota_identity`
   - Columns: (`resource`, `identity`) PK, `last_hour`
-  - Notes: each identity's newest hour with a live word or a held request, moved forward by the trigger `github_budget_hour_kept` alone (the writer only reads it; class `cursor`, same migration): a page of the quota chart lists its identities from it; not exported
+  - Notes: each identity's newest hour with a live word or a held request, moved forward by the trigger `github_budget_hour_kept` alone (the writer only reads it; class `cursor`, same migration): the job `github_budgets.quota` goes through it in chunks to find the identities each period shows, no request reads it; not exported
+- Table: `github_quota_row`
+  - Columns: (`resource`, `identity`) PK, `app`, `account` NULL, `rate_limit`, `remaining` integer NULL, `free_percent` double precision NULL, `reset_at` NULL
+  - Notes: each identity's current figure and name, computed from the kept words by the job `github_budgets.quota` every ten seconds and written where it changed (`quota.keep_scarcest`; class `3c`; ADR-1914, hub migration `20261228173500_github_quota_rows`); the four figures are NULL without a live window; not exported.
+    A request reads the rows of its page by the key and computes neither a figure nor an order
+- Table: `github_quota_order`
+  - Columns: (`resource`, `generation` bigint) PK, `digest` bytea (32 bytes), `kept_at`, `confirmed_at`, `replaced_at` NULL
+  - Notes: the generations of the order of the identities, one written by the same job only when an identity joined, left or moved in one of its lists (`digest` is the SHA-256 of all of them; `quota._keep_order`; class `3c`, same migration); `replaced_at` is NULL for the newest; not exported.
+    `kept_at` is the first and `confirmed_at` the last pass that found the generation, so a request serves a window its identities were found for (`quota.window`).
+    A replaced generation stays for five minutes (`quota.GENERATION_KEPT`) for the reads that began with it, then the job deletes it and its pages, those in statements of at most 500 rows
+- Table: `github_quota_page`
+  - Columns: (`resource`, `generation`, `range_id`, `sort` CHECK in (`scarcest`, `name`), `page`) PK, `identities` text[]
+  - Notes: the identities each period (`range_id`) of the quota chart shows, exactly those with a value or a held request in it, in both orders, 100 per row (`quota.SLICE`; class `3c`, same migration); not exported.
+    `scarcest` orders by the share left before its rounding, then by the identity, those without a live window last; `name` by the kind, the account, the App and the identity, compared byte by byte.
+    A page of a request is a place in one generation, so it reads two rows at most by the key
+- Table: `github_quota_phase`
+  - Columns: (`resource`, `state` CHECK in (`current`, `none`, `renewing`, `behind`)) PK, `ends_at` (NULL exactly for `behind`)
+  - Notes: what the figures of `github_quota_scarcest` are from the pass on, each state until its end, replaced by every pass (class `3c`, same migration): `current` until the first window they count ends, `renewing` until a pass is overdue (60 seconds), then `behind`; `none` in place of the first two while no identity has a live window; not exported.
+    A request selects the state that ends first after its moment and the one after it, and works none out
 - Table: `github_quota_scarcest`
   - Columns: `resource` PK, `identity` NULL, `reset_at` NULL, `written_at`, `rate_limit`, `remaining` bigint NULL, `free_percent` double precision NULL, `usable`, `live` integer NULL
   - Notes: the identity with the smallest current share of the quota left and the reset of its window, computed from the kept words by the job `github_budgets.quota` every ten seconds (`quota.keep_scarcest`; class `3c`, same migration); both NULL while no identity has a live word; not exported.
-    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration
+    Beside them the free share of all identities with a live word together: the sums of their limits and of what is left, its percentage, and how many are usable of how many (hub migration `20261228161000_github_quota_free`); all five NULL while none has one, or in a row from before that migration.
+    How long they are the current ones is in `github_quota_phase`
 - Table: `github_budget_hour`
   - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min`, `hub_share_min` double precision NULL (0 to 1); index (`hour`)
   - Notes: the executors' reports and the passes of the hub's own meter (`hub_meter`, ADR-1914 section 2a) added up per hour as `github_budget_count` per minute (class `additive`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the capacity view `GET /v1/platform/github-capacity`; not exported.
@@ -2597,19 +2629,26 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `person_act` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: `id` PK, `request_id` uuid UNIQUE NULL (the `device_request` of kind `github.person_act`; null exactly for `rollout`), `org_id`, `person_id`, `account_id` bigint NULL (the GitHub account the act is judged for),
     `act` (`merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch`, `rollout`), `repo` text (`owner/name` in lower case), `number`, `base`, `head_sha` (the pinned pull request, null for `rerun` and `dispatch`),
-    `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
-    `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout`),
+    `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `failed_only` boolean NULL (only `true`, only for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
+    `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout` or a `rerun`),
     `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`, `act_unanswered`) and `outcome_at` (both or neither), `state` (`waiting`, `done`, `failed`; as the page shows it, migration `20261228164000_person_offers`);
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC); index (`created_at`) where `state` is `waiting`
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
 - Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
-  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL; index (`account_id`)
+  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proven_account` bigint NULL; index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
-    A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`
+    A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`.
+    `proven_account` (ADR-3819) is the account GitHub named for the person's token to the central executor; it counts only while it equals `account_id`
 - Table: `github_right` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history), `expired_at` NULL (since when the right is too old to be shown, set by the job `personacts.settle`; migration `20261228164000_person_offers`)
   - Notes: the right GitHub gives a named account in a coordinated repository, read by the job `personacts.rights` every two minutes; it counts for 15 minutes after its read (`rights.MAX_AGE`), and an account GitHub does not list has the role `none`
+- Table: `person_pull` (ADR-3819, migration `20261228191500_person_acts_any_repository`)
+  - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),
+    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods allowed there) and `method` (the proposed one), null unless the outcome is `read`,
+    `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
+  - Notes: a pull request of a repository the hub does not keep, as the hub last read it for the person who named it (`agent_hub.personacts.outside`, job `personacts.pulls`).
+    Read and shown only for the person's proven account; only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`
 - Table: `core_pull_acts` (ADR-3726, migration `20261228164000_person_offers`)
   - Columns: `pull_id` PK → `core_pull`, `org_id`, `state`, `head_sha` (the head the answer is for; one for another head is not shown), `author_id` bigint NULL, `acts` jsonb, `changed_at`; index (`pull_id`) where `state` is `open`
   - Notes: what each act on a pull request takes, worked out outside the request (`agent_hub.personacts.offers`, [KONZEPT E-101](../KONZEPT.md#e-101)): its conditions and one refusal per kind of person, which is the role GitHub gives the account, also as the author, or why no right is known.
@@ -2942,7 +2981,8 @@ The backup exports none of them: a restored hub projects its audit again.
     partial index `subscription_need_incomplete` on the rows with the cause `login_incomplete`
   - Notes: what a subscription (a further one or the primary record, of either agent program) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
   - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
-    The row is written only by a report later than the record's `updated_at` and newer than every reading that worked; the job needs `fetched_at` more than 120 s after `updated_at`.
+    The row is written only by a report later than the record's `updated_at`, and never for a record a reading of which worked or whose ID was removed before (`row_history`); the job needs `fetched_at` more than 120 s after `updated_at`.
+    A reading that worked ends the row whatever its time, and each pass of the job ends the rows that count no more.
   - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
 - Table: `renewal_claim`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`
@@ -3047,7 +3087,7 @@ The backup exports none of them: a restored hub projects its audit again.
     index `central_build_rule` (`rule_id`, `n` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
   - Columns `digest` (`sha256:<64 hex>`) and `tag` NULL, both or neither: the signed digest and the revision tag the row `published` of an external image rule names (migration `20261218133619_central_build_external`).
   - Index `central_build_published` (`rule_id`, `n` DESC) WHERE `state` = 'published' AND `digest` IS NOT NULL: the newest published image of every external rule (`agent_hub.centralbuilds.store.PUBLISHED_ROWS`), same migration.
-  - Index `central_build_device` (`device_id`, `id`, `seq`) WHERE `state` IN ('building', 'upload'): the rows of the builds that run on a device, for the occupancy count of every placement (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`
+  - Index `central_build_device` (`device_id`, `id`, `seq`) WHERE `state` IN ('building', 'upload'): the rows of the builds that run on a device, for the occupancy count of every placement while `central_builds` is on (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`
   - Notes: the central image builds of the build rules (ADR-538 §4c points 2 and 3): one row per state of a build (one head of one rule), appended, never changed or deleted (E-66); the newest row of a rule is the state of its newest build (`agent_hub.centralbuilds.store.NEWEST`); every row writes the audit row `central_build.state`
 - Table: `central_build_read`
   - Columns: PK `id` bigserial, `rule_id`, `head` NULL, `failure` NULL (GitHub's code), `failure_text` NULL (GitHub's message, at most 200 characters), `status` NULL (GitHub's HTTP status, 100-599), `quota_remaining` NULL, `quota_limit` NULL, `quota_reset` NULL (the App account's quota as the read left it), `at`;
@@ -3157,9 +3197,9 @@ may only read and insert; 08-monitoring.md section 4.1).
     Migration `20261214164819_routing_indexes` built it as `audit_pr_outcome`, and migration `20261215201500_audit_link_outcome` builds it again as `audit_link_outcome` and drops the old one, because no name of the hub names a pull request (KOR-33).
     The partial index `audit_task_action` (`task_id`, `action`, `seq`) holds the rows `task.placement`, of which the newest names who stored a task's device (`agent_hub.scheduler.load.task_pin`), and `task.queue_wait`, read once per task and outcome (`agent_hub.capacity.stuck.record`).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
-    The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves the list's filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
+    The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves an admin's list with the filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
-    The partial index `audit_merge_history` (`org_id`, `target_id`, `(- seq)`, including `seq`, `at`, `wg_id` and `actor_id`) WHERE both are set, `action = 'pr.merge_request'` and `seq > 0` counts the decision history of a merge request (`agent_hub.audit.query.history_count`; migration `20261226220603_audit_merge_history`).
+    The partial index `audit_merge_history` (`org_id`, `target_id`, `(- seq)`, including `seq`, `at`, `wg_id` and `actor_id`) WHERE both are set, `action = 'pr.merge_request'` and `seq > 0` counts the decision history of a merge request for an admin (`agent_hub.audit.query.history_count`; migration `20261226220603_audit_merge_history`).
     The partial indexes `audit_account_own` and `audit_account_own_month` (`actor_id`, the UTC day or the first day of the UTC month of `at`, `(- seq)`) hold the rows outside any organization that no device wrote.
     `audit_account_agent` and `audit_account_agent_month` (`agent_id`, the same day or month, `(- seq)`) hold the rows of agents.
     All four include `at` and `seq` and leave out the spread rows of moves, which no list answers; the account audit finds its page and its total from them alone (`agent_hub.audit.query.account_statement`).
@@ -3171,15 +3211,17 @@ may only read and insert; 08-monitoring.md section 4.1).
     The action `pr.parity` (ADR-1661 section 6 step 3, `agent_hub.prflow.parity_store`) holds the daily comparison of a core repository's recorded pull request intents with what happened.
     Its target is the row of `core_repo`, its workgroup the organization's default one; the last row of a day (`event` `compared`) names the totals, a row `begun` keeps the first day due until it is compared, and the job finds the next day through `audit_org_target_action_newest`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
-    The partial indexes `audit_wg` (`org_id`, `wg_id`, `seq` DESC) and `audit_wg_action` (`org_id`, `wg_id`, `action`, `seq` DESC) WHERE both IDs are set, which also carry `at`, hold the rows of an organization's workgroup, all of them and by action (V54, V49.PR3723).
+    The partial indexes `audit_wg` (`org_id`, `wg_id`, `seq` DESC) and `audit_wg_action` (`org_id`, `wg_id`, `action`, `seq` DESC) WHERE both IDs are set, which also carry `at`, hold the rows of an organization's workgroup, all of them and by action (V54, V49.PR3723, V49.PR3857).
     The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
     The partial index `audit_org_action` (`org_id`, `action`, `seq` DESC) WHERE `org_id` is set, which also carries `at`, holds the rows of an organization by action.
     The partial index `audit_org_day` (`org_id`, the UTC day of `at`, `(- seq)`) WHERE `org_id` is set, which also carries `at` and `seq`, finds the newest row of a time window with one probe per day.
     The partial indexes `audit_actor` (`org_id`, `actor_id`, `seq` DESC) and `audit_on_behalf_of` (`org_id`, `on_behalf_of`, `seq` DESC) WHERE both IDs are set also carry `action` and `at`, the first `wg_id` as well.
     The partial indexes `audit_org_task` (`org_id`, `task_id`, `wg_id`, `(- seq)`) and `audit_org_session` (`org_id`, `session_id`, `wg_id`, `(- seq)`) hold the rows of a task or a session by workgroup, also those without one; they carry `seq`, `action` and `at`.
     The partial indexes `audit_own_task` (`org_id`, `actor_id`, `task_id`, `(- seq)`) and `audit_own_session` (`org_id`, `actor_id`, `session_id`, `(- seq)`) hold the rows of a task or a session by the person who acted, none of a device, a main agent or a subagent; they carry `seq`, `action`, `at` and `wg_id`.
-    All of these serve the audit list of an organization, which reads bounded steps of the index that gets furthest (`agent_hub.audit.walk`, V49.PR3723); each key begins with the organization, so the list reads no entry of a row its reader may not read.
-    Migration `20261228123116_audit_org_reads` built the first two, `20261228173254_audit_readable_ranges` the others and the present form of `audit_wg` and `audit_wg_action`, all concurrently.
+    The partial indexes `audit_org_target_wg` (`org_id`, `target_id`, `wg_id`, `(- seq)`), of the rows with a workgroup, and `audit_own_target` (`org_id`, `actor_id`, `target_id`, `(- seq)`), of the same kinds of actors as the two before, hold the rows of a target a member who is no admin may read; they carry `seq`, `action` and `at`, the second `wg_id` as well.
+    They serve the member's list with `target` and the `total` of a merge request's history (`agent_hub.audit.walk.count_statement`); migration `20261228204042_audit_target_ranges` builds both concurrently.
+    All of these serve the audit list of an organization, which reads bounded steps of the index that gets furthest (`agent_hub.audit.walk`, V49.PR3723, V49.PR3857, V49.PR4070); each key begins with the organization, so the list reads no entry of a row its reader may not read.
+    Migration `20261228123116_audit_org_reads` built the first two, `20261228173254_audit_readable_ranges` the others but those of a target and the present form of `audit_wg` and `audit_wg_action`, all concurrently.
     A vacuum runs every 10000 inserted rows (migration `20261214231626_insert_vacuum_routing_tables`), because only a vacuumed page is read from an index alone.
 - Tables: `audit_count_open` and `audit_count_closed`, read through the view `audit_count` (V54, #2865, #3168, #3204, hub migrations `20261226113000_audit_counts`, `20261227042009_count_weeks` and `20261227073011_audit_count_closed`)
   - Columns: (`wg_id`,`org_id`,`minutes`,`start`,`action`,`result`) PK, `minutes` smallint CHECK in (10,1440,10080), `start` (the ten minutes, the UTC day or the seven days counted from 1970-01-01), `rows` bigint, `first_seq` and `last_seq` bigint: how many audit rows of the workgroup lie there and between which `seq`.
@@ -3484,6 +3526,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
+  - Tables (ADR-1914): `github_quota_row`, `github_quota_order`, `github_quota_page`, `github_quota_phase`, `github_quota_scarcest` (computed anew every ten seconds by the job `github_budgets.quota` from the kept words of GitHub, `github_budget_word` and `github_hub_word`, and the kept hours and minutes)
   - Tables (ADR-108 section 1b): `task_count`, `task_count_closed`, `task_count_key`, `task_count_wg`, `task_count_job`, `task_count_by`, `task_count_by_closed` (counted again by the job `tasks.counts` from `task` and `task_attention`)
   - Tables (ADR-1010 §4a): `cost_day_delta`, `cost_day`, `cost_day_task`, `cost_day_task_hours`, `cost_day_session`, `cost_day_model`, `cost_day_task_model`, `cost_day_org` (summed again by the job `costs.days` from `cost_hour`)
   - Tables ([pull request records](../pull-request-records.md), section "Releases"): `release_todos_due` (the open request of a repository's count, overwritten by every request; the count is in `core_pull.contained_open_todos`, whose changes `core_pull` keeps)

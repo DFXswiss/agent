@@ -2,10 +2,13 @@
 // why nothing came of it, with the code on request (calm pages C8). A condition is a code, or for a release a check that
 // did not pass as `<state>: <name>` (`agent_hub.release.exception.label`).
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { reasonKey, reasonValues } from '../../core/merges/model';
 import { type Account, readAccount } from '../../core/personacts/acts';
 import { CHECK_STATES } from '../../core/release/overview';
 import { useI18n } from '../i18n';
+import { PageButtons, type PlacePages } from '../lists/PlacePages';
+import { SETTINGS_PAGES } from '../settings/pages';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/acts';
 import '../../core/i18n/lazy/merge';
@@ -19,6 +22,11 @@ export const OWN = [
   'right_unread',
   'right_missing',
   'own_pull',
+  'github_unread',
+  'run_unread',
+  'node_mismatch',
+  'method_not_allowed',
+  'nothing_failed',
   'facts_missing',
   'conditions_changed',
   'not_draft',
@@ -84,6 +92,15 @@ export function reasonText(t: T, code: string): string {
   return key === 'merge.reason.other' ? t('acts.reason.other', { code }) : t(key, reasonValues(code));
 }
 
+/** The words of a refusal of an act: into a release base the hub refuses a person's act only in a repository it does not
+ *  keep, and the text names the way that works. */
+export const refusalText = (t: T, code: string): string =>
+  code === 'release_base' ? t('acts.refused.release_base') : reasonText(t, code);
+
+/** The name of an act in the catalog (`acts.do.<name>`): a re-run of the failed jobs alone has its own. */
+export const actName = (order: { readonly act: string; readonly failed_only?: true }): string =>
+  order.failed_only === true ? 'rerun_failed' : order.act;
+
 /** The GitHub account that writes the act: its login where the person's own record names this number, else the number. */
 export function ActingAccount({ id }: { readonly id: number | null }) {
   const { app } = useAppEnv();
@@ -109,19 +126,52 @@ export function ActingAccount({ id }: { readonly id: number | null }) {
   );
 }
 
-/** Everything the person passes over, whole: nothing is confirmed unseen. */
-export function Conditions({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {
+/** The release pages' word where GitHub did not confirm the connected account as the person's (`useProof`), with the
+ *  way to connect it anew. */
+export function Unproven() {
   const { t } = useI18n();
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid={testId} data-count={codes.length}>
-      <span className="font-medium text-amber-900">{t('acts.open', { count: String(codes.length) })}</span>
-      <ul className="m-0 flex max-h-80 min-w-0 list-disc flex-col gap-1 overflow-y-auto pl-5">
-        {codes.map((code) => (
+    <div role="status" className="flex min-w-0 flex-col gap-1 text-sm text-gray-700" data-testid="acts.unproven">
+      <span>{t('acts.right.unproven')}</span>
+      <Link
+        className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+        to={SETTINGS_PAGES.connections}
+        data-testid="acts.connect"
+      >
+        {t('acts.connect')}
+      </Link>
+    </div>
+  );
+}
+
+/** Everything the person passes over, ten at a time (`shown`: `usePlacePages` of its codes). `confirms`: a button waits
+ *  for the last page (`shown.all`), which is said while it does. */
+export function Conditions({
+  shown,
+  testId,
+  confirms = false,
+}: {
+  readonly shown: PlacePages;
+  readonly testId: string;
+  readonly confirms?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid={testId} data-count={shown.total}>
+      <span className="font-medium text-amber-900">{t('acts.open', { count: String(shown.total) })}</span>
+      <ul className="m-0 flex min-w-0 list-disc flex-col gap-1 pl-5">
+        {shown.shown.map((code) => (
           <li key={code} className="min-w-0 [overflow-wrap:anywhere]" data-testid={`${testId}.item`} data-code={code}>
             {reasonText(t, code)}
           </li>
         ))}
       </ul>
+      <PageButtons pages={shown} testId={testId} />
+      {confirms && !shown.all && (
+        <p className="m-0 text-amber-900" data-testid={`${testId}.unseen`}>
+          {t('acts.conditions.unseen')}
+        </p>
+      )}
     </div>
   );
 }

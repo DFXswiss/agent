@@ -7,7 +7,8 @@ Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so no `merge_group` run starts.
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
-Amended by the addendum "Every head of develop gets its light result" below: a push to `develop` has a concurrency group per head, and the commit status `light checks of develop` shows whether its run ended.
+Amended by the addendum "Every head of develop gets its light result" below: the commit status `light checks of develop` shows whether the light run of a head of `develop` ended.
+Amended by the addendum "A newer head of develop cancels the light runs of older heads" below (owner decision of 2026-12-28), which supersedes the concurrency group per head of the addendum before it.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -197,8 +198,7 @@ The push-only guard in each job's group is gone, since no push it guarded reache
 Nothing else changes.
 The close of a pull request cancels as before: a feature branch of this repository by `refs/heads/<head_ref>`, a release, fork or back-merge pull request by its own `refs/pull/<n>/merge`, so a close never joins the push group of develop, staging or main.
 The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, and a newer manual run of the same suite still replaces the older one through the suite's own group.
-The light run of every head of develop goes on to its end (addendum "Every head of develop gets its light result").
-New pushes on staging and main still replace running light checks.
+New pushes on develop, staging and main cancel the older light runs of their branch through the light workflow's own group (for develop: addendum "A newer head of develop cancels the light runs of older heads").
 No job name is a required check, and the merge queue keeps its run of `check`.
 No merge queue of develop is applied by the owner's correction of ADR-1921, so that run does not start.
 The release pull request's light checks remain the push runs of its head, which no canceller touched before either.
@@ -305,6 +305,9 @@ The groups, their keys and what a push or a close cancels are unchanged.
 
 ## Addendum: every head of develop gets its light result
 
+Superseded in part by the addendum "A newer head of develop cancels the light runs of older heads" below: point 1 of the decision and the section "Cost" no longer apply.
+The commit status `light checks of develop` (points 2 to 5) stays.
+
 ### Context
 
 The owner's rule: develop applies the same quick checks, and red shows there and not only in staging.
@@ -323,7 +326,8 @@ A run cancelled while it waits lists no check on its commit, so the release pull
 
 ### Decision
 
-1. A run on `develop` is in the group `<workflow name>-head-of-develop-<head>`, in `platform-pr-check` and `platform-static` alike.
+1. Superseded by the addendum below.
+   A run on `develop` is in the group `<workflow name>-head-of-develop-<head>`, in `platform-pr-check` and `platform-static` alike.
    No later merge replaces or cancels it, and no other branch leads into that group, since the group of every other branch begins with its ref.
    GitHub compares names without case, so a start by hand on a branch named `Develop` at the same commit joins it; it cancels no run in progress.
    A re-run and a start by hand for the same head are in the same group and wait for the run before them, so the results of one head come one after the other.
@@ -356,3 +360,57 @@ With one merge a minute that is about seven of the 20 concurrent jobs of the org
 - A run whose `pending` GitHub stored, and that is force-cancelled before its result or cannot post it, leaves the status `pending`.
 - A run that is cancelled after GitHub stored its result keeps that result.
 - Heads pushed before this addendum carry no such status.
+
+## Addendum: a newer head of develop cancels the light runs of older heads
+
+### Owner decision of 2026-12-28
+
+The owner, about the exception of the addendum above: «werden veraltete stände nicht vollautomatisch abgebrochen? ist das nicht eine harte vorgabe von mir?»
+And, after reading its reason: «das macht 0 sinn, warum soll es für develop eine ausnahme geben»
+In English: "are outdated heads not cancelled fully automatically? is that not a hard requirement of mine?" and "that makes no sense at all, why should there be an exception for develop".
+
+### Context
+
+On 2026-12-28 about 100 merges into `develop` within two hours each queued light runs of their own.
+At 21:57 local time 174 runs were queued and 15 ran; at 22:31 222 were queued.
+From 21:30 to 22:57 not one run of `develop` finished, so the exception that was to give every head a result gave none to any head.
+The runs of older heads were cancelled by hand from 22:40 on.
+
+The exception never helped the release either: the release pull request `develop` -> `staging` always carries the newest head of `develop`, and no gate reads the result of an older one.
+
+### Decision
+
+1. Outdated heads are cancelled automatically on every branch, `develop` included.
+   `platform-pr-check` and `platform-static` have the one group `<workflow name>-${{ github.ref }}` with `cancel-in-progress: true` on every branch.
+   A push to `develop` cancels the queued and running light runs of its older heads through that group; `ci-cancel.yml` still starts no run for it.
+2. The heavy suites are unchanged: a newer commit of `develop`, `staging` or `main` cancels none.
+3. The commit status `light checks of develop` stays as points 2 to 5 of the addendum above describe it.
+
+### What the release path reads
+
+- The release pull request `develop` -> `staging` shows the check runs `check` and `static` and the status `light checks of develop` of its head, the newest head of `develop`.
+- The hub's own merge of it judges the checks of exactly that head.
+  When `develop` moved since the request, it refuses with `stale_head`; while a check of the head is red, cancelled, missing or still running, the head is not green and it merges nothing (`checks_not_green`).
+  This needed no change of the hub's code, since it never read the result of an older head.
+  What a person merges past open conditions stays as [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) says.
+- A cancelled run is no success anywhere.
+  GitHub ends its check runs `cancelled`, which the hub counts as a failure.
+  A run cancelled while it waits lists no check run at all, and then the status `light checks of develop` stays `pending`; for a run cancelled later the job `check` posts `error`.
+  Only a run cancelled after GitHub stored its result keeps that result ("Limits" of the addendum above): every part of it had ended by then.
+
+### Consequences
+
+- While merges into `develop` follow each other faster than a light run takes (about six minutes and the wait for a runner), no head of `develop` gets a finished result.
+  The newest head gets it once no merge follows for that long, and until then the hub does not merge `develop` -> `staging` by itself.
+- An older head whose run was cancelled has no result of its own, so a red newest head does not say which merge made it red.
+- A re-run or a start by hand on `develop` is in the same group and cancels the run in progress.
+  So only the run of the newest head is re-run: the re-run of an older head would cancel the run of the newest one, whose own re-run then renews its result.
+- GitHub compares group names without case, so a run on a branch named `Develop` would cancel the runs of `develop`, as for `staging` and `main`; [ADR-902](902-no-ci-before-review-1.md) forbids such names.
+- A light run saves mypy's cache only after its checks passed ([ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)), so a cancelled run of `develop` saves none, and later runs read the last one saved.
+
+### Options considered
+
+- `queue: max`, or a group per head with a cap: runs of outdated heads would still take runners, which the owner's requirement forbids.
+- The hub or a job cancels older runs through the API: a second mechanism for what the group does by itself, and a job would take a runner.
+
+`tests/platform/test_ci_start_rule.py` pins the group and `cancel-in-progress` of both light workflows on `develop`, refuses the group per head and holds the documents free of the superseded rule.

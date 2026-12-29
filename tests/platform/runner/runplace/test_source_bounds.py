@@ -164,15 +164,79 @@ def test_a_run_nobody_can_take_in_time_fails_retryable_and_closes_its_start(tmp_
     assert logs == ["runner.runplace close_failed error=HubTransportError"]
 
 
+def test_a_run_no_device_takes_yet_tells_why_and_until_when() -> None:
+    """Red before: the session of a run the hub places read a bare `pending`, and after the wait only `(disk)`."""
+    heard: list[tuple[str, str | None, float]] = []
+    pending = {"state": "unplaced", "reason": "pending", "poll_after_ms": 250}
+    hub = Hub([pending, {"state": "unplaced", "reason": "disk"}, placed("placed"), placed("lost")])
+    made, _logs = make(hub, queue_seconds=10.0, wall=lambda: 1000.0, wait_said=lambda *said: heard.append(said))
+    order = dataclasses.replace(ORDER, cpus=4, declared={"cpus": 4, "memory_mib": 6144, "disk_gib": 60})
+    assert go(made, Path("unused"), order=order)["reason"] == "vm_lost"
+    sentence = (
+        "Waiting for a device that takes the test run: no device of the workgroup has the disk for it now."
+        " The run needs 4 cores, 6.0 GiB of memory, 60 GiB of disk."
+    )
+    # `pending` is no wait for room; the end is the queue's bound, one second of which has passed
+    assert heard[0] == (OPERATION, sentence, 1009.0)
+    assert {said for _operation, said, _end in heard[1:]} == {None}
+
+    made, _logs = make(Hub([{"state": "unplaced", "reason": "disk"}]), queue_seconds=5.0)
+    with pytest.raises(OperationFailed) as failed:
+        go(made, Path("unused"), order=order)
+    assert failed.value.message == f"No device could take the test run in time (disk). {sentence}"
+
+
+@pytest.mark.parametrize("ends", ["stopped", "refused"])
+def test_a_run_that_ends_while_it_waits_leaves_no_sentence_behind(ends: str) -> None:
+    heard: list[str | None] = []
+    closed: list[bool] = []
+    hub = Hub([{"state": "unplaced", "reason": "busy"}, HubRefusal(403, "no")])
+
+    def told(_operation: str, said: str | None, _end: float) -> None:
+        heard.append(said)
+        closed.append("close" in hub.actions())
+
+    made, _logs = make(hub, wait_said=told)
+    if ends == "stopped":
+        calls = iter([None, "session_ended"])
+        go(made, Path("unused"), stopped=lambda: next(calls))
+    else:
+        with pytest.raises(OperationFailed):
+            go(made, Path("unused"))
+    assert heard[0] is not None
+    assert set(heard[1:]) == {None}
+    assert closed[1] is False  # the sentence goes before the requests that end the ticket, not after them
+
+
+def test_every_reason_the_hub_gives_a_run_has_its_words() -> None:
+    """A reason this runner does not know is named as it is."""
+    from agent_hub.capacity import starts  # noqa: PLC0415 - only this test compares both sides
+
+    assert set(source.UNPLACED) == set(starts.REASONS) - {starts.MOVING}  # a run's task never moves for it
+    assert starts.PENDING == source.PENDING
+    assert "the hub names the reason new_one." in source.why_unplaced("new_one", ORDER)
+    given = "the platform gives a test VM of that size."
+    assert source.why_unplaced("busy", ORDER).endswith(f" The run needs 1 core, the memory and disk {given}")
+    declared = dataclasses.replace(ORDER, declared={"cpus": 1, "memory_mib": 2048, "disk_gib": None})
+    assert source.why_unplaced("busy", declared).endswith(f" 1 core, 2.0 GiB of memory, the disk {given}")
+
+
 def test_a_wait_during_a_rollout_does_not_count_and_a_stop_after_it_closes_the_ticket_once() -> None:
     """Review 2 of #3315: while the hub answers `rollout`, the run's own bound of a wait counts from that answer, so a
     rollout longer than the bound ends no run; the usual wait after it goes on until the run is stopped."""
     rollout = {"state": "unplaced", "reason": "ineligible", "rollout": True}
     hub = Hub([rollout] * 10 + [{"state": "unplaced", "reason": "busy"}])
-    made, logs = make(hub, queue_seconds=5.0, poll=1.0)
+    until: list[float] = []
+    made: source.Source
+
+    def told(_operation: str, said: str | None, end: float) -> None:
+        until.extend([] if said is None else [end])
+
+    made, logs = make(hub, queue_seconds=5.0, poll=1.0, wall=lambda: 1000.0 + made.clock(), wait_said=told)
     ended = go(made, Path("unused"), stopped=lambda: "session_ended" if len(hub.sent) == 13 else None)
     assert (ended["state"], ended["reason"]) == ("cancelled", "session_ended")
     assert made.clock() == 13.0  # the bound without the rollout was 5.0, and 14.0 is the one from its last answer
+    assert until[0] < until[-1] == 1014.0  # the session reads the end that moved
     assert hub.actions() == [*["poll"] * 13, "close"]
     assert logs == []
 

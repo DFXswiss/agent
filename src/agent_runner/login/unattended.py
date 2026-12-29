@@ -21,8 +21,10 @@ runs that program's login (`program_login.ProgramLogin`) and has it confirmed (`
   (`program_account.other_account`, compared with the record as it stands when the login is stored); the address is
   sealed beside the record in the same request (`credentials.addresses`, ADR-1892 section 6e), but for a primary
   record, whose stored address the hub keeps;
-- the write is bound to the record's ID and the version the login began with (`subscriptions.check_started`): a record
-  logged out, deleted or changed meanwhile stays as it is (`store_refused`), and the next round judges it anew;
+- the write is bound to the record's ID and to the version and signature the login began with
+  (`subscriptions.check_started`, compared once more by the hub, `cache.send_expecting`): a record logged out, deleted -
+  also one created again under its ID - or changed meanwhile stays as it is (`store_refused`), and the next round judges
+  it anew;
 - the address is the one the record or its token names (`program_account.address_of`). Where neither does and the
   record had a login, only the record's own mailbox may sign it in: the owner's single one could be another account's,
   so nothing starts (`mailbox_missing`) and a person logs it in;
@@ -173,7 +175,7 @@ async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None
         fields = done.body()
         try:
             await subscriptions.store_login(
-                context, item.owner, item.id, fields, None, same_account=True, started=item.version
+                context, item.owner, item.id, fields, None, same_account=True, started=item.state
             )
         finally:
             fields.clear()
@@ -193,7 +195,7 @@ async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> Non
         fields = await login.finish(opts.token_wait, time.time(), plan.email)
         try:
             await program_records.store_login(
-                context, item.owner, item.id, fields, None, same_account=True, started=item.version
+                context, item.owner, item.id, fields, None, same_account=True, started=item.state
             )
         finally:
             fields.clear()

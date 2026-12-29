@@ -409,13 +409,17 @@ class Kept:
     ) -> dict[str, Any]:
         """Keep the archive of a run and answer the `files` of its result. Never raises: a run whose archive is absent
         or broken, holds what the run did not ask for, does not fit into its task or cannot be stored is told with its
-        reason (`REASONS`)."""
+        reason (`REASONS`). An archive this device keeps of the run already is the answer and stays as it is
+        (`_kept_before`)."""
 
         async def empty(reason: str) -> dict[str, Any]:
             await bulkio.run(build, archive, ask, state=state, exit_code=exit_code, reason=reason)
             return await bulkio.run(read, archive)
 
         try:
+            before = await self._kept_before(archive.with_name(f"{run_id}.kept"), task_id, run_id)
+            if before is not None:
+                return before
             try:
                 run = await bulkio.run(read, archive)
                 await bulkio.run(_verify, run, ask)
@@ -435,6 +439,20 @@ class Kept:
             f" missing={found['missing_count']} reason={found['reason']}"
         )
         return found
+
+    async def _kept_before(self, out: Path, task_id: str, run_id: str) -> dict[str, Any] | None:
+        """The `files` of a run whose archive a runner kept that was cut off before the run's result was; None without
+        one. A second archive of the run would replace that one, and its row fails, so it is never stored. One that
+        cannot be read raises, and stays."""
+        async with self.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT kept_until FROM runner.test_run_files WHERE run_id = %s AND task_id = %s", (run_id, task_id)
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        await bulkio.run(self._open, task_id, run_id, out)
+        return body(await bulkio.run(read, out), row[0])
 
     async def _store(
         self, archive: Path, policy: Policy, task_id: str, run_id: str, *, always: bool = False

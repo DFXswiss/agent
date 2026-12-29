@@ -251,6 +251,22 @@ describe('loadQueue and withdrawPrompt', () => {
     await expect(withdrawPrompt(context, TASK, 'e1')).rejects.toMatchObject({ code: 'peer_outdated' });
   });
 
+  it('drops the number when a prompt behind the first ten is withdrawn and the queue cannot be read again', async () => {
+    const { store, client, context } = world();
+    const shown = taskQueue({ prompts: [prompt('e1')], next_after: 4, total: 12 })!;
+    putQueue(store, TASK, shown);
+    let state = 'withdrawing';
+    client.on(`POST /v1/tasks/${TASK}/prompts/e11/withdraw`, () => ({ state }));
+    client.on(`GET /v1/tasks/${TASK}/queue`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await withdrawPrompt(context, TASK, 'e11');
+    expect(store.getState().queue.byTask[TASK]).toMatchObject({ prompts: shown.prompts, total: 12 });
+    state = 'withdrawn';
+    await withdrawPrompt(context, TASK, 'e11');
+    expect(store.getState().queue.byTask[TASK]).toMatchObject({ prompts: shown.prompts, next: 4, total: null });
+  });
+
   it('writes nothing and reads no queue when the person signed out while the hub withdrew', async () => {
     const { store, client, context } = world();
     const route = `POST /v1/tasks/${TASK}/prompts/e1/withdraw`;

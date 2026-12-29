@@ -1753,6 +1753,24 @@ def test_a_login_stored_again_under_the_same_version_is_never_reported_unfinishe
         await found._report(ORG_A, [record], NOW + need.REPEAT_S)
         assert await needs(env) == [(record, INCOMPLETE)]
         assert not found.facts[record][1].empty
+        assert found.items[record].record == hub.served[record].record
+
+    run_org(store_dsn, body)
+
+
+def test_a_record_the_hub_refuses_is_read_again_with_a_growing_wait(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
+        found = renewer(env, endpoint)
+        await found.tick(addressed(ORG_A), NOW)
+        found.sent.clear()
+        hub.refusals[record] = (403, {"error": "forbidden"})
+        tried = []
+        for at in range(0, 1500, 30):
+            before = len(hub.asked)
+            await found._report(ORG_A, [record], NOW + at)
+            tried += [at] * (len(hub.asked) - before)
+        assert tried == [0, 30, 90, 210, 450, 1350]
 
     run_org(store_dsn, body)
 

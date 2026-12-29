@@ -30,6 +30,7 @@ import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
@@ -114,7 +115,7 @@ export function cardRow(item: Subscription): SubscriptionRow {
 
 /** The login of the card's subscription, of either provider: by its ID, so the device fills that record and keeps what
  *  it holds, but an own primary one of the second provider and an organization's that holds nothing to keep by the plain
- *  login every device takes (`agent_platform.subscriptions.login`). */
+ *  login (`agent_platform.subscriptions.login`). */
 function CardLogin({
   item,
   provider,
@@ -134,6 +135,7 @@ function CardLogin({
     program: provider,
     subscriptionId: item.id,
     mode: 'manual' as const,
+    stored: true,
     ownMailbox: item.mailbox !== null,
     ...(plain && { plain }),
   };
@@ -181,6 +183,7 @@ export function SubscriptionCard({
   const { t, error } = useI18n();
   const names = useTexts();
   const reason = useReason();
+  const user = useStore((state) => state.me.userId, app.store);
   const adminOf = useAdminOrgs();
   const { id, owned } = item;
   // the writes go on and are told when a search or another page has taken this card away
@@ -212,10 +215,10 @@ export function SubscriptionCard({
   const changeable = !locked && isOpened(item);
   // every own subscription that opened has a use to choose, the one of the own sessions too
   const usable = isOpened(item) && (ownSessions || item.use !== null);
-  // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
-  // person chose there
-  const [lastUse, setLastUse] = useState(item.use);
-  if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
+  // the record as it last opened: a read that fails below the open form "Use" leaves the form and what the person chose
+  // there, also below a subscription of the own sessions, which had no use to read before its first save
+  const [lastRead, setLastRead] = useState(item);
+  if (item !== lastRead && isOpened(item)) setLastRead(item);
   const edit = () => {
     setForm(form + 1);
     setFrom(writes.startLabels(item));
@@ -272,7 +275,7 @@ export function SubscriptionCard({
   const detail = names.detail(row);
   const removable = !locked && item.status === 'unverifiable';
   const asksLogin = needsLogin(item.status);
-  const use = owned === undefined ? kindOfUse(item) : null;
+  const use = owned === undefined ? kindOfUse(item, user) : null;
   // "logged in" and "not logged in" say everything in their word; the other states have a sentence of explanation
   const explained = item.status !== 'logged_in' && item.status !== 'not_logged_in';
   const action = (id: string, label: string, onSelect: () => void = () => setOpen(id as Open)): Action => ({
@@ -453,11 +456,11 @@ export function SubscriptionCard({
           </button>
         </form>
       )}
-      {open === 'use' && (lastUse !== null || ownSessions) && (
+      {open === 'use' && (
         <>
           <UseEditor
             id={item.id}
-            from={writes.useNow(item, lastUse ?? { pool: false, orgs: [] })}
+            from={writes.useNow(lastRead.use ?? { pool: false, orgs: [] }, lastRead.readAt ?? 0)}
             own={ownSessions}
             writes={writes}
           />
