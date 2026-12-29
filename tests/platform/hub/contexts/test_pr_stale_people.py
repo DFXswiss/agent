@@ -7,18 +7,18 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.contexts import store
-from agent_hub.contexts.store import STALE_AFTER, stale_people
 from agent_hub.crypto import context
+from agent_hub.crypto.ids import uuid7
+from agent_hub.db import snapshot
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import switched_off
-from tests.platform.hub.contexts.support import WK, Checkpoints, error
+from tests.platform.hub.contexts.support import WK, Checkpoints, error, link_pass, stored_states
 
-STALE = STALE_AFTER.total_seconds()
+STALE = store.STALE_HOURS * 3600.0
 BODY = "S" * 378 + "Q"
 """A sealed body of the contract's form (a person's link carries one; the hub only checks its form)."""
 
@@ -72,6 +72,7 @@ def every_page(checkpoints: Checkpoints, limit: int) -> tuple[dict[str, Any], li
     rows: list[dict[str, Any]] = []
     cursor: str | None = None
     first: dict[str, Any] = {}
+    stored_states(checkpoints)
     while True:
         query = {"state": "open", "limit": str(limit), **({"cursor": cursor} if cursor else {})}
         status, page = error(reader.get(path(checkpoints), params=query))
@@ -149,28 +150,28 @@ def test_the_old_open_pull_requests_per_responsible_person(checkpoints: Checkpoi
         assert {row["person_id"] for row in found["items"] if row["task_id"] == plain} == {opener, hand}
 
 
-def test_the_breakdown_orders_by_number_then_by_person() -> None:
-    """`stale_people` of the rows of every counted open link (`list_links`): the most first, a tie by the person's ID;
-    exactly 24 hours old is old (the line of `open_counts`), a second younger is not."""
-    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
-    a, b, c = (f"01930033-0000-7000-8000-00000000000{digit}" for digit in (1, 2, 3))
+def test_the_breakdown_is_the_stored_figure_ordered_by_number_then_by_person(checkpoints: Checkpoints) -> None:
+    """`stale_people` names the persons of the stored figures: the most first, a tie by the person's ID; a figure of 0
+    is no entry (KONZEPT E-101: the rows of the table are answered as they stand)."""
+    desk, wg = checkpoints.outbox.desk, UUID(checkpoints.scene.wg)
+    a, b, c, gone = (uuid7(1_700_000_000_000 + number) for number in range(4))
 
-    def row(person: str, age: timedelta) -> tuple[Any, ...]:
-        return (1, "t", None, None, None, None, now - age, None, None, None, UUID(person))
+    def people() -> Any:
+        with checkpoints.outbox.hub.pool.connection() as connection:
+            return store.people(connection, wg, store.Choice(state="open"), limit=None, open_too=False)
 
-    rows = [
-        row(c, STALE_AFTER),
-        row(b, STALE_AFTER * 2),
-        row(a, STALE_AFTER + timedelta(hours=1)),
-        row(c, STALE_AFTER * 3),
-        row(a, STALE_AFTER - timedelta(seconds=1)),
-    ]
-    assert stale_people(rows, now=now) == [
-        {"person_id": c, "count": 2},
-        {"person_id": a, "count": 1},
-        {"person_id": b, "count": 1},
-    ]
-    assert stale_people([], now=now) == []
+    assert people() == {"stale_people": []}
+    for person, count in ((c, 2), (b, 1), (a, 1), (gone, 0)):
+        desk.execute(
+            "INSERT INTO hub.pr_link_figure (wg_id, person_id, age_hours, figure, links)"
+            " VALUES (%s, %s, 24, 'open', %s)",
+            wg,
+            person,
+            count,
+        )
+    assert people() == {
+        "stale_people": [{"person_id": c, "count": 2}, {"person_id": a, "count": 1}, {"person_id": b, "count": 1}]
+    }
 
 
 class Interleaved:
@@ -182,16 +183,17 @@ class Interleaved:
 
     def execute(self, query: Any, params: Any = None) -> Any:
         found = self.connection.execute(query, params)
-        if not self.done and "FROM hub.pr_link WHERE" in str(query):
+        if not self.done and "FROM hub.pr_link_state" in str(query):
             self.done = True
             self.change()
         return found
 
 
 def test_one_answer_is_the_state_of_one_moment(checkpoints: Checkpoints) -> None:
-    """The rows of the first open page, `counts` and `stale_people` come from one statement: a link's person changed by
-    another request while the answer is built changes none of them, so a row and the breakdown never disagree within
-    one answer, also when the page holds fewer rows than the workgroup has open links."""
+    """The rows of the first open page, `counts` and `stale_people` come from one snapshot, as the route reads them: a
+    pass of the job that stores a changed person while the answer is built changes none of them, so a row and the
+    breakdown never disagree within one answer, also when the page holds fewer rows than the workgroup has open
+    links."""
     scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     task = checkpoints.outbox.session()[0]
     opener = owner(checkpoints, task)
@@ -201,9 +203,12 @@ def test_one_answer_is_the_state_of_one_moment(checkpoints: Checkpoints) -> None
 
     def change() -> None:
         desk.execute("UPDATE hub.pr_link SET assignee_id = %s WHERE tag = %s", hand, newest)
+        link_pass(checkpoints)
 
-    with hub.pool.connection() as connection:
-        answer = store.list_links(
+    stored_states(checkpoints)
+
+    def work(connection: Any) -> dict[str, Any]:
+        return store.list_links(
             cast(Any, Interleaved(connection, change)),
             UUID(scene.wg),
             task_id=None,
@@ -211,9 +216,11 @@ def test_one_answer_is_the_state_of_one_moment(checkpoints: Checkpoints) -> None
             limit=1,
             now=hub.clock(),
             online_seconds=60,
-            open_only=True,
+            choice=store.Choice(state="open"),
             by_person=True,
         )
+
+    answer = snapshot.read(hub.pool, work)
     assert [(row["tag"], row["person_id"], row["sealed"]) for row in answer["items"]] == [(newest, opener, BODY)]
     assert (answer["counts"]["stale"], answer["stale_people"]) == (2, [{"person_id": opener, "count": 2}])
     # the change is there for the next answer

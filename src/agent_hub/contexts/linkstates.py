@@ -36,10 +36,10 @@ links a statement, and writes only rows that changed, with the workgroup's figur
 its figures always agree. No request and no writer of a link waits for it but the removal of a link of that workgroup.
 One process passes at a time (`LOCK_KEY`). A failure of one workgroup is logged and leaves the others.
 
-**Settling** (`_SETTLE`): a closed task's link that no open task watches, whose pull request the hub holds as ended while
-its watch row does not say so, takes that end on its watch row, as `watch.reader_ended` and `pulls.linked.settle` do for
-the links they can tie. A kept conflict goes with it. No outcome is booked (ADR-1153: a merge's obligations stay), and
-an open task's link stays its device's: `tasks.hub_booking` and the device's report book it."""
+**Settling** (`_SETTLE`): a closed task's link that no open task watches, whose pull request the hub holds as ended
+while its watch row does not say so, takes that end on its watch row, as `watch.reader_ended` and `pulls.linked.settle`
+do for the links they can tie. A kept conflict goes with it. No outcome is booked (ADR-1153: a merge's obligations
+stay), and an open task's link stays its device's: `tasks.hub_booking` and the device's report book it."""
 
 from __future__ import annotations
 
@@ -195,8 +195,9 @@ def _facts_sql() -> str:
         " LEFT JOIN LATERAL (SELECT q.org_id, q.repo, q.number, q.state, q.read_at, q.read_error"
         " FROM hub.pr_link_pull q WHERE q.wg_id = l.wg_id AND q.epoch = l.epoch AND q.tag = l.tag LIMIT 1) p ON true"
         f" LEFT JOIN LATERAL ({merge_requests.NEWEST_ROW}) x ON true"
-        " LEFT JOIN LATERAL (SELECT y.* FROM hub.core_repo y WHERE CASE WHEN x.repo_id IS NOT NULL THEN y.id = x.repo_id"
-        " ELSE y.org_id = p.org_id AND y.full_name = p.repo END ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
+        " LEFT JOIN LATERAL (SELECT y.* FROM hub.core_repo y WHERE CASE WHEN x.repo_id IS NOT NULL "
+        "THEN y.id = x.repo_id ELSE y.org_id = p.org_id AND y.full_name = p.repo END"
+        " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
         f"{automerge.WAITING_JOINS}"
@@ -332,7 +333,8 @@ _GROUPS = (
 """Every link of the pull requests of the given links, by the root of each."""
 _NEXT = (
     "SELECT wg_id, epoch, tag FROM hub.pr_link_state WHERE %(after)s::uuid IS NULL"
-    " OR (wg_id, epoch, tag) > (%(after)s::uuid, %(epoch)s::int, %(tag)s::text) ORDER BY wg_id, epoch, tag LIMIT %(most)s"
+    " OR (wg_id, epoch, tag) > (%(after)s::uuid, %(epoch)s::int, %(tag)s::text)"
+    " ORDER BY wg_id, epoch, tag LIMIT %(most)s"
 )
 _UNTOLD = (
     "SELECT l.epoch, l.tag"
@@ -344,7 +346,8 @@ _KEEP = (
     f"UPDATE hub.pr_link_state s SET {', '.join(f'{name} = n.{name}' for name in _VALUES)}"
     f" FROM unnest({', '.join(f'%({name})s::{kind}[]' for name, kind in COLUMNS.items())}) AS n({', '.join(COLUMNS)})"
     " WHERE s.wg_id = %(wg)s AND s.epoch = n.epoch AND s.tag = n.tag"
-    f" AND ({', '.join(f's.{name}' for name in _VALUES)}) IS DISTINCT FROM ({', '.join(f'n.{name}' for name in _VALUES)})"
+    f" AND ({', '.join(f's.{name}' for name in _VALUES)})"
+    f" IS DISTINCT FROM ({', '.join(f'n.{name}' for name in _VALUES)})"
 )
 _FIGURES = (
     "WITH live AS MATERIALIZED (SELECT * FROM hub.pr_link_state WHERE wg_id = %(wg)s"

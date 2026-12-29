@@ -112,12 +112,12 @@ The list (`list_links`) also carries per row, for the pull-request pages of a wo
 order of 2026-12-14): `assignee_id`, the responsible person a member set for the link by hand (null: the responsible
 person of its task, which the client takes from the task as for a task - its `assignee_id`, else who opened it), and
 the state the job `contexts.link_states` stored (`states`; `agent_hub.contexts.linkstates` holds its rules): whether the
-hub holds the pull request as open, ended or unknown, why, and its age class. The lists by state (`state=open`, `unknown`
-or `obligation`), their figures (`counts`), persons and totals are those stored rows, selected and sorted; no request
-counts a link or compares its age with a clock (KONZEPT E-101).
-A pull request linked under several key epochs of the workgroup is one row of these lists and counts once in each figure,
-by the rule of `agent_hub.contexts.same` (contracts/changes/PR-LINK-SAME.md); `aliases` of a device's link name its other
-tags.
+hub holds the pull request as open, ended or unknown, why, and its age class. The lists by state (`state=open`,
+`unknown` or `obligation`), their figures (`counts`), persons and totals are those stored rows, selected and sorted; no
+request counts a link or compares its age with a clock (KONZEPT E-101).
+A pull request linked under several key epochs of the workgroup is one row of these lists and counts once in each
+figure, by the rule of `agent_hub.contexts.same` (contracts/changes/PR-LINK-SAME.md); `aliases` of a device's link name
+its other tags.
 `set_assignee` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`, `task:write` in the workgroup, the right a
 task's person is changed with) stores the person, an active user member of the organization as for a task
 (`agent_hub.tasks.fields.check_assignee`, else `400 request_invalid` at `/assignee_id`), or null; a change is audited
@@ -928,14 +928,14 @@ def responsible_sql(link: str = "pr_link") -> str:
 
 
 NO_JIT = "SET LOCAL jit = off"
-"""Run before the statements of a list and of the job `contexts.link_states`, in their transaction (`SET LOCAL` ends with
-it): compiling a statement takes longer than any of them runs (ADR-1191)."""
+"""Run before the statements of a list and of the job `contexts.link_states`, in their transaction (`SET LOCAL` ends
+with it): compiling a statement takes longer than any of them runs (ADR-1191)."""
 
 
 @dataclass(frozen=True)
 class Choice:
-    """Which links of a workgroup a list holds and in which order (contracts/changes/PULLS-LINK-STATES.md): `state` one of
-    `LISTED` (None: every link), `sort` one of `SORTS`, and the filters `kept` (`KEPT`), `auto` (`AUTO`), `reason`
+    """Which links of a workgroup a list holds and in which order (contracts/changes/PULLS-LINK-STATES.md): `state` one
+    of `LISTED` (None: every link), `sort` one of `SORTS`, and the filters `kept` (`KEPT`), `auto` (`AUTO`), `reason`
     (`REASONS`), the responsible person `person` and the age `older` (`agent_hub.pulls.age.AGES`)."""
 
     state: str | None = None
@@ -1012,7 +1012,7 @@ def _listed(connection: Connection, wg_id: UUID, choice: Choice, place: Place | 
 
 
 def _linked(
-    connection: Connection, wg_id: UUID, choice: Choice, task_id: UUID | None, place: Place | None, limit: int
+    connection: Connection, wg_id: UUID, choice: Choice, task_id: UUID | None, *, place: Place | None, limit: int
 ) -> list[Any]:
     """The first `limit` links of a workgroup or of one of its tasks after `place`, newest first by the time of the
     link, in the columns of `_listed`."""
@@ -1138,9 +1138,7 @@ def _people_of(connection: Connection, wg_id: UUID, choice: Choice, hours: int, 
     return rows, _figures(connection, wg_id, NOBODY, hours).get(PEOPLE, 0)
 
 
-def people(
-    connection: Connection, wg_id: UUID, choice: Choice, *, limit: int | None, open_too: bool
-) -> dict[str, Any]:
+def people(connection: Connection, wg_id: UUID, choice: Choice, *, limit: int | None, open_too: bool) -> dict[str, Any]:
     """The open pull requests per responsible person on the first page of a workgroup's open list, from the stored
     figures: `stale_people` (contracts/changes/PR-STALE-BY-PERSON.md) and, with `open_too`, `open_people`
     (PULLS-ONE-PAGE.md). With `limit` (the query `people`) only the first persons of each with the number of persons in
@@ -1202,7 +1200,7 @@ def list_links(
     if of_workgroup:
         rows = _listed(connection, wg_id, choice, place, limit + 1)
     else:
-        rows = _linked(connection, wg_id, choice, task_id, place, limit + 1)
+        rows = _linked(connection, wg_id, choice, task_id, place=place, limit=limit + 1)
     page = rows[:limit]
     last = page[-1] if len(rows) > limit else None
     answer: dict[str, Any] = {

@@ -576,7 +576,7 @@ def test_a_link_the_hub_knows_no_state_of_is_listed_apart_with_its_reason(
     assert states("--unknown") == []
 
 
-STALE_PEOPLE = FIXTURES /"workgroup-pr-links.response" / "valid" / "stale-people.json"
+STALE_PEOPLE = FIXTURES / "workgroup-pr-links.response" / "valid" / "stale-people.json"
 """The first page of an open list with `stale_people` (contracts/changes/PR-STALE-BY-PERSON.md)."""
 
 

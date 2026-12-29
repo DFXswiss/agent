@@ -6,7 +6,7 @@ outcome on every row and the counts on the task row (contracts/changes/PR-LINKS.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -15,8 +15,7 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import store as automerge
-from agent_hub.contexts import watch
-from agent_hub.contexts.store import OPEN_FILTER, STALE_AFTER, open_counts, open_facts
+from agent_hub.contexts import store, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
@@ -24,10 +23,16 @@ from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import (
     DEFAULT_AUTO_MERGE,
     NO_AUTO_MERGE,
+    NO_REASONS,
     NOT_CONTRACT,
     WK,
     Checkpoints,
     error,
+    link_pass,
+    merge_account,
+    stored_states,
+    tied,
+    waits,
 )
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -38,8 +43,15 @@ pytestmark = without_auto_fix
 
 TAG = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 17)
 OTHER = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 18)
+OLD = timedelta(hours=store.STALE_HOURS, seconds=1)
+"""The age of a pull request just older than a day."""
 OPEN = {"outcome": None, "outcome_at": None}
 """The outcome of a link nothing was reported for (contracts/changes/PR-LINKS.md)."""
+
+
+def unread(at: str) -> dict[str, Any]:
+    """The state of a link made at `at` before the job looked at it (contracts/changes/PULLS-LINK-STATES.md)."""
+    return {"state": "unknown", "state_reason": "not_tied", "opened_at": at, "age": None, "stale": False}
 
 
 def post(checkpoints: Checkpoints, session: str, device: Actor | None = None, **changes: Any) -> tuple[int, Any]:
@@ -72,6 +84,7 @@ def test_a_pull_request_leads_to_its_task(checkpoints: Checkpoints) -> None:
     found["untold"] = None  # ADR-608 amendment 2026-12-12: within the bound
     found["auto_merge"] = DEFAULT_AUTO_MERGE  # every link is a candidate by default (owner decision of 2026-12-14)
     found["obligation"] = None  # ADR-1153 decision 8: no merge left anything open
+    found.update(unread(at))
     for client in (scene.writer.browser, scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         assert error(client.get(path)) == (200, found)
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
@@ -160,10 +173,13 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
     }
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
     # the single read names what a merge left open too (ADR-1153 decision 8), null without an obligation
-    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, {**single, "obligation": None})
-    # the list adds the link's own responsible person and its age flag (PR-AGE-RESPONSIBLE) and the hub's responsible
-    # person (PR-STALE-BY-PERSON: the task's owner here); the single read does not
-    listed = {**row, "assignee_id": None, "stale": False, "person_id": owner(checkpoints, task)}
+    assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (
+        200,
+        {**single, "obligation": None, **unread(at)},
+    )
+    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the hub's responsible person
+    # (PR-STALE-BY-PERSON: the task's owner here); the single read does not
+    listed = {**row, **unread(at), "assignee_id": None, "person_id": owner(checkpoints, task)}
     for client in (scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
         # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
         assert error(client.get(links(checkpoints))) == (
@@ -339,6 +355,7 @@ def test_the_device_link_replaces_a_persons_link(checkpoints: Checkpoints) -> No
     single["untold"] = None
     single["auto_merge"] = DEFAULT_AUTO_MERGE
     single["obligation"] = None  # ADR-1153 decision 8
+    single.update(unread(format_time(hub.clock() - timedelta(seconds=5))))  # the first link's time until the next pass
     assert error(scene.writer.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     assert [(r[0], r[1], r[2], r[3]) for r in audit_rows(desk, "pr.linked")][1:] == [
         ("device", UUID(checkpoints.outbox.device.id), TAG, {"epoch": 1, "replaced": True})
@@ -412,9 +429,9 @@ def test_the_list_pages_newest_first_and_filters_by_task(checkpoints: Checkpoint
 
 
 def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: Checkpoints) -> None:
-    """`state=open`: no outcome and no kept watch state `merged` or `closed` (ADR-608) - a link without a report, a
-    clean, a conflicting and a checking one stay; one with an outcome and one the watch read merged or closed go. The
-    open list pages with its cursor and filters by task like the full list, and every row carries its `watch`."""
+    """`state=open`: the links whose pull request the hub holds as open and nobody reported as ended - a link without a
+    report, a clean, a conflicting and a checking one; one with an outcome and one the watch read merged or closed go.
+    The open list pages with its cursor and filters by task like the full list, and every row carries its `watch`."""
     hub, scene, desk = checkpoints.outbox.hub, checkpoints.scene, checkpoints.outbox.desk
     first, _ = checkpoints.outbox.session()
     second, _ = checkpoints.outbox.session()
@@ -442,6 +459,7 @@ def test_the_open_list_holds_only_the_links_the_hub_keeps_as_open(checkpoints: C
         new_id(),
         tags["outcome"],
     )
+    stored_states(checkpoints)
     every = error(scene.reader.browser.get(links(checkpoints), extensions=NOT_CONTRACT))[1]["items"]
     assert len(every) == len(kinds)
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"state": "open"}))
@@ -556,16 +574,14 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
         }
         for item in expected
     ]
-    # the list adds the link's own responsible person and its age flag by the hub's clock (PR-AGE-RESPONSIBLE); the
-    # shared fixture keeps the form without them, which the clients read as an older hub's; only an open link (no
-    # outcome) is ever flagged as old (Review 2)
-    old = checkpoints.outbox.hub.clock() - STALE_AFTER
+    # the list adds the link's own responsible person (PR-AGE-RESPONSIBLE) and the stored state, here of links the job
+    # has not looked at; the shared fixture keeps the form without them, which the clients read as an older hub's
     listed = [
         {
             **item,
             "obligation": None,  # the list adds `obligation` (ADR-1153)
             "assignee_id": None,
-            "stale": item["outcome"] is None and parse_time(item["created_at"]) <= old,
+            **unread(item["created_at"]),
             "person_id": owner(checkpoints, task),
         }
         for item in watched
@@ -575,7 +591,8 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
     # the browser's single read adds `obligation` too (ADR-1153 decision 8); the device's read does not
-    assert found == (200, {**merged, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE, "obligation": None})
+    facts = {"watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE, "obligation": None}
+    assert found == (200, {**merged, **facts, **unread(merged["created_at"])})
     assert error(checkpoints.client().get(f"/v1/device/pr-links/{scene.wg}/1/{expected[0]['tag']}")) == (200, merged)
     row = error(scene.reader.browser.get(f"/v1/tasks/{task}"))[1]["task"]
     counts = json.loads(COUNTS.read_text())["task"]
@@ -628,7 +645,10 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
             "items": [],
             "next_cursor": None,
             "titles": {},
-            "counts": {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0},
+            "counts": {
+                **dict.fromkeys(("open", "conflict", "untold", "waiting", "stale", "unknown", "obligation"), 0),
+                "unknown_reasons": NO_REASONS,
+            },
             "stale_people": [],
             # the open links per person of the one page (the test hub has every feature on, PULLS-ONE-PAGE)
             "open_people": [],
@@ -639,10 +659,10 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
     for tag in tags:
         assert link(checkpoints, task, tag=tag, sealed=sealed(task, f"user:{scene.writer.id}", tag=tag))[0] == 201
         hub.clock.advance(1)  # one second between the links: their order
-    # `old` and `ended` are made exactly 24 hours older (a day of the hub's clock would end the browser session of the
+    # `old` and `ended` are made just over 24 hours older (a day of the hub's clock would end the browser session of the
     # test); `ended` is merged, so it is never flagged as old (Review 2)
     for tag in (old, ended):
-        desk.execute("UPDATE hub.pr_link SET created_at = created_at - %s WHERE tag = %s", STALE_AFTER, tag)
+        desk.execute("UPDATE hub.pr_link SET created_at = created_at - %s WHERE tag = %s", OLD, tag)
     desk.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
         " conflict_since) VALUES (%s, 1, %s, 'conflict', %s, now(), now(), now())",
@@ -656,6 +676,7 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
         scene.wg,
         ended,
     )
+    stored_states(checkpoints)
     every: list[dict[str, Any]] = []
     cursor = None
     while True:
@@ -676,8 +697,11 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
         "open": 3,
         "conflict": 1,
         "untold": sum(1 for item in every if item["untold"] is not None),
-        "waiting": 3,  # every open link waits for the merge by default (owner decision of 2026-12-14)
+        "waiting": 0,  # the workgroup names no merge account, so the hub can act on none of them
         "stale": 1,
+        "unknown": 0,
+        "unknown_reasons": NO_REASONS,
+        "obligation": 0,
     }
     assert first["stale_people"] == [{"person_id": owner(checkpoints, task), "count": 1}]
     assert len(first["items"]) == 1  # the page holds one row, the figures count all three
@@ -694,14 +718,14 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
 def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any]
 ) -> None:
-    """ADR-1191 section 6: `counts` come from two statements over the open links (`store.open_facts`), not from
-    reading every open link's watch, untold and auto-merge facts - and they are exactly what those reads give over every
-    open link: each kind of link counted or not (a conflict told and untold, a link read or reported long ago or never,
-    a fresh one; wanted by its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped`
-    or none; the default (`inherit`, the task's mode off), with a stored `waiting` the classes decided, unread or not
-    decided by them; `off`;
-    ended, merged by the watch, of a closed task) - in a workgroup switched on with a valid merge account; neither the
-    switch, the account nor the classes change whether `view` shows `waiting`, only its reason."""
+    """The stored figures (`agent_hub.contexts.linkstates`) are exactly what the reads of the watch, untold and
+    auto-merge facts of a row give over every open link: each kind of link counted or not (a conflict told and untold, a
+    link read or reported long ago or never, a fresh one; wanted by its setting or by its task's mode, with a stored
+    `waiting`, `merging`, `merged`, `stopped` or none; the default (`inherit`, the task's mode off), with a stored
+    `waiting` the classes decided, unread or not decided by them; `off`;
+    ended, merged by the watch, of a closed task) - in a workgroup switched on with a valid merge account. `waiting`
+    counts only a link the hub can act on: a stored reason other than that it knows no pull request, or has not read
+    it."""
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
     task, session = checkpoints.outbox.session()
     moded, moded_session = checkpoints.outbox.session()
@@ -714,29 +738,7 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
         scene.writer.id,
     )
     # the merge account: a GitHub record of the organization enabled for the workgroup, and the workgroup switched on
-    account = new_id()
-    desk.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), now(), false, 'org')",
-        account,
-        scene.org,
-        bytes(40),
-        bytes(64),
-    )
-    desk.execute(
-        "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, now())",
-        account,
-        scene.wg,
-        scene.admin.id,
-    )
-    desk.execute(
-        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
-        " VALUES (%s, %s, true, %s, %s, now())",
-        scene.wg,
-        scene.org,
-        account,
-        scene.admin.id,
-    )
+    merge_account(checkpoints)
     stopped = ("stopped", False, None)
     kinds = [
         # (task, session, created, watch state, checked, conflict since, told, outcome, setting,
@@ -819,11 +821,16 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     # closed as the store closes a task: `closed_at` with the state (the check `task_check` of hub.task, 0001_hub.sql),
     # the status follows by the trigger `task_status` (0044_captured_tasks.sql)
     desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", closed)
-    now = datetime.now(UTC)
-    wg = UUID(scene.wg)
+    for number in range(len(kinds)):
+        if number not in (6, 7):  # every link that goes on is tied to an open pull request of the hub's reader
+            tied(checkpoints, f"c{number:041d}A", opened=10 * 86400 if kinds[number][2] == "2 days" else 60)
+    link_pass(checkpoints)
+    now, wg = checkpoints.outbox.hub.clock(), UUID(scene.wg)
     every = [
         (row[0], row[1])
-        for row in owner.execute(f"SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}", (wg,)).fetchall()
+        for row in owner.execute(
+            "SELECT epoch, tag FROM hub.pr_link_state WHERE wg_id = %s AND state = 'open' AND counted", (wg,)
+        ).fetchall()
     ]
     kept = watch.watches(owner, wg, every, now=now)
     untold = watch.untold(owner, wg, every, now=now, online_seconds=90)
@@ -833,31 +840,22 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
         "open": len(every),
         "conflict": sum(1 for key in every if (kept.get(key) or {}).get("state") == "conflict"),
         "untold": sum(1 for key in every if key in untold),
-        "waiting": sum(1 for key in every if merges[key]["state"] == "waiting"),
+        "waiting": sum(1 for key in every if waits({"auto_merge": merges[key]})),
         "stale": sum(1 for key in every if key[1] in old),
     }
-    # every figure counts some links and leaves others out, so a rule of the aggregate that differs changes a figure:
+    # every figure counts some links and leaves others out, so a rule of the job that differs changes a figure:
     # untold 0 (read long ago), 1 (conflict), 3 (never reported), 5 (checking an hour ago), 9 (the mode's task) - not
-    # the told conflict, the fresh ones or the closed task's; waiting every open link of an open task whose setting is
-    # not `off` and whose stored state is none or `waiting`, whatever the mode, the classes or their reason: 0 and 2
-    # (the default, no state), 1 and 4 (a stored `waiting`), 3 (setting `on`), 8 (the task's mode), 11, 12 and 13 (a
-    # stored `waiting` decided by the classes, unread or not theirs) - not `off` (5), `stopped` (9), `merging` (14) or
-    # the closed task's (10)
-    assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 9, "stale": 6}
-    assert {key[1] for key in every if merges[key]["state"] == "waiting"} == {
-        f"c{number:041d}A" for number in (0, 1, 2, 3, 4, 8, 11, 12, 13)
-    }
-    # the rows of every open link in the form of `list_links` as far as `open_counts` reads them (index 6: created_at)
-    rows = owner.execute(
-        f"SELECT epoch, tag, NULL, NULL, NULL, NULL, created_at FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}", (wg,)
-    ).fetchall()
-    assert open_counts(rows, open_facts(owner, wg, rows, now=now), now) == read
+    # the told conflict, the fresh ones or the closed task's; waiting those with a stored `waiting` and a reason the hub
+    # can act on: 11 and 13 (`checks`), 12 (`unread`)
+    assert read == {"open": 13, "conflict": 4, "untold": 5, "waiting": 3, "stale": 6}
+    stored = store.counts(owner, wg, store.Choice(state="open"))
+    assert {name: stored[name] for name in read} == read
     # `waiting` in SQL (`automerge.WAITING_SQL`) decides every open link as `view` does, not only the total
-    waits = (
+    waiting = (
         f"SELECT pr_link.epoch, pr_link.tag FROM hub.pr_link{automerge.WAITING_JOINS}"
-        f" WHERE pr_link.wg_id = %s{OPEN_FILTER} AND {automerge.WAITING_SQL}"
+        f" WHERE pr_link.wg_id = %s AND {automerge.WAITING_SQL}"
     ).format(link="pr_link")
-    assert {(row[0], row[1]) for row in owner.execute(waits, (wg,)).fetchall()} == {
+    assert {(row[0], row[1]) for row in owner.execute(waiting, (wg,)).fetchall()} & set(every) == {
         key for key in every if merges[key]["state"] == "waiting"
     }
 

@@ -23,8 +23,8 @@ also when no report arrives after its agent went idle (`completion.pulls_ended`)
 and keeps it beside the booked one (`agent_hub.tasks.hub_outcomes.sweep`); it books only while `pr_outcomes_book` is on
 (second slice, `agent_hub.tasks.hub_booking`).
 
-`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS`, after a member's change of a
-link and once before the hub serves requests, stores the state of each linked pull request and the figures of each
+`contexts.link_states` (contracts/changes/PULLS-LINK-STATES.md), every `linkstates.SECONDS`, after a member's change of
+a link and once before the hub serves requests, stores the state of each linked pull request and the figures of each
 workgroup's links (`agent_hub.contexts.linkstates`)."""
 
 from __future__ import annotations

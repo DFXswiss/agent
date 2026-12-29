@@ -1,6 +1,6 @@
 """U-HUB-contexts (contracts/changes/PR-LINK-SAME.md): every module that loads the counting rule imports first.
 
-The counting condition reads the watch (`agent_hub.contexts.same._worked`), which reaches `same` through
+The counting condition reads the watch (`agent_hub.contexts.same.worked`), which reaches `same` through
 its own imports (`agent_hub.sessions.failover`, `agent_hub.contexts.store`); a condition built at import
 broke the first import of 33 hub modules (Review 1 at `7af7f370`: `ImportError`, a partially initialized
 module `agent_hub.contexts.watch`). A file of its own: the file mark of `test_pr_link_same.py`
@@ -17,6 +17,8 @@ FIRST_IMPORTS = (
     "agent_hub.contexts.same",
     "agent_hub.contexts.watch",
     "agent_hub.contexts.store",
+    "agent_hub.contexts.linkstates",
+    "agent_hub.contexts.jobs",
     "agent_hub.contexts.routes",
     "agent_hub.contexts.involvement",
     "agent_hub.automerge.store",

@@ -522,8 +522,9 @@ def _pages(
     (`state=open`, PR-LIST-OPEN; of a workgroup the counted link of each pull request, PR-LINK-SAME), or every link
     from a hub before it; `UNKNOWN`: only those whose state the hub does not know (PULLS-LINK-STATES), none from a hub
     before it, whose open list holds them; `OBLIGATION`: only the links whose merge obligation is open
-    (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every page (the newest stored `task.meta` of each listed
-    task) and is emptied with `None` under `OLDER` when a page has none (a hub before it)."""
+    (`state=obligation`, ADR-1153); None every link. `titles` collects the hub's `titles` of every page (the newest
+    stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has none (a hub before
+    it)."""
     cursor: str | None = None
     state = {} if listed is None else {"state": listed}
     while True:
@@ -1125,8 +1126,8 @@ def register(tree: Tree) -> None:
         "list",
         _list,
         "the open pull requests linked to the tasks of a workgroup, a task or an org, with the state the hub keeps"
-        " (--all lists the ended ones too, --unknown those the hub knows no state of, --obligations the merged ones whose"
-        " reviews or fixes are still owed)",
+        " (--all lists the ended ones too, --unknown those the hub knows no state of, --obligations the merged"
+        " ones whose reviews or fixes are still owed)",
         example="agent-platform pr list --wg <wg_id>",
         words="pullrequests pull requests liste konflikte zusammenführen status prs conflicts mergeable overview",
         then="agent-platform pr fix-conflicts <owner>/<name>#<n>",

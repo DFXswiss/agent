@@ -25,9 +25,9 @@ listed as open or as unknown, contracts/changes/PULLS-LINK-STATES.md says: open 
 
 So a closed link never hides an open one of the same pull request, in either direction, and a pull request whose
 links are all closed, or one of which is merged, is not counted. The job `contexts.link_states` applies this rule and
-stores it with each link (`agent_hub.contexts.linkstates`, `hub.pr_link_state.counted`): what the hub itself holds of the
-pull request decides its state for all its links, and GitHub's opening its age where the hub holds it. The lists and the
-figures of a workgroup read these rows, so the row, the figures and the persons agree. Nothing is deleted or moved:
+stores it with each link (`agent_hub.contexts.linkstates`, `hub.pr_link_state.counted`): what the hub itself holds of
+the pull request decides its state for all its links, and GitHub's opening its age where the hub holds it. The lists and
+the figures of a workgroup read these rows, so the row, the figures and the persons agree. Nothing is deleted or moved:
 every link keeps its task, session, body, facts and involvement, a task's own list (`?task=`) and the single read still
 show each link with its own facts and time, and the task row's counts (`pr_links`, `pr_open`) stay the task's.
 

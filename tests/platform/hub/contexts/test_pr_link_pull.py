@@ -45,7 +45,7 @@ from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.contexts import test_pr_link_same as one_pull
 from tests.platform.hub.contexts import test_pr_watch_pull as reader_side
-from tests.platform.hub.contexts.support import WK, Checkpoints, error
+from tests.platform.hub.contexts.support import WK, Checkpoints, error, link_pass
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
 from tests.platform.hub.contexts.test_pr_links import TAG as LINK_TAG
 from tests.platform.hub.contexts.test_pr_watch import scene as watch_scene
@@ -1344,20 +1344,20 @@ def settled(ops: Ops) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch ORDER BY epoch")]
 
 
-def page(ops: Ops) -> dict[str, Any]:
-    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
+def page(ops: Ops, state: str = "open") -> dict[str, Any]:
+    """The first page of the workgroup's list, after a pass of the job that stores the states."""
+    link_pass(ops)
+    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state={state}"))
     assert status == 200, body
     return body
 
 
-def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_in_untold(
+def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_as_unknown(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """The merge of #2214 into this change: `untold` of the open list's figures is the statement
-    `watch._UNTOLD_COUNT` over the counted links of the list (`store.open_facts`, `agent_hub.contexts.same`).
-    The closed task's links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts
-    once there, so the figure equals the rows the list shows as `untold` (one row, its cause the failed read of the
-    link it shows)."""
+    """A pull request the hub could not read is no open one (contracts/changes/PULLS-LINK-STATES.md): linked under two
+    epochs and marked same it counts once, in the figure and the list `unknown` with the reason `read_failed`, and in
+    neither the open list nor its figure `untold`; its row still names the cause."""
     close(ops, one_pull_twice(ops, core_org, second_named=True))
     github = GitHub()
     github.refusal = GitHubAppError("unavailable", 502)
@@ -1365,10 +1365,12 @@ def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_
     assert named(ops) == [(4212, "device", None, "unavailable")] * 2
     ops.hub.clock.advance(watch.BOUND_S + 1)
     body = page(ops)
-    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
-    assert [item["untold"]["read"]["code"] for item in body["items"]] == ["unavailable"]
-    assert sum(1 for item in body["items"] if item.get("untold")) == 1
-    assert {key: body["counts"][key] for key in ("open", "untold")} == {"open": 1, "untold": 1}
+    assert body["items"] == []
+    assert {key: body["counts"][key] for key in ("open", "untold", "unknown")} == {"open": 0, "untold": 0, "unknown": 1}
+    assert body["counts"]["unknown_reasons"]["read_failed"] == 1
+    [item] = page(ops, "unknown")["items"]
+    assert (item["tag"], item["state_reason"]) == (one_pull.tag(2), "read_failed")
+    assert item["untold"]["read"]["code"] == "unavailable"
 
 
 def test_a_settled_link_of_a_group_marked_same_follows_the_rule_of_one_pull_request(
@@ -1419,11 +1421,11 @@ def ended_once(ops: Ops, settled_links: int) -> None:
 
 def test_one_run_of_pr_name_ends_a_pull_request_of_two_unnamed_links_marked_same(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of e12388d0: two links of one pull request of a closed task, marked same and stored before this change
-    without a name. The open list shows one of them (the one that counts), so `pr name` sends that one alone; the job
-    gives its name to the other (`linked.spread`), reads the pull request closed and settles both: the open list and
-    every figure are empty after one run."""
+    without a name. The list of the unknown links shows one of them (the one that counts), so `pr name` sends that one
+    alone; the job gives its name to the other (`linked.spread`), reads the pull request closed and settles both: the
+    open list and every figure are empty after one run."""
     close(ops, one_pull_twice(ops, core_org, second_named=False, first_named=False))
-    shown = page(ops)["items"]
+    shown = page(ops, "unknown")["items"]
     assert [(item["epoch"], item["tag"]) for item in shown] == [(2, one_pull.tag(2))]
     path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
     items = [{"epoch": item["epoch"], "tag": item["tag"], "repo": ONE[0], "number": ONE[1]} for item in shown]
@@ -1448,7 +1450,7 @@ def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(
     ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase
 ) -> None:
     """The reverse order: the second link is named (a device's row with `pull`, without `aliases`) and settled closed
-    while the first, unnamed link of the same pull request is not marked with it, so that one stays open. Once a member
+    while the first, unnamed link of the same pull request is not marked with it, so that one is unknown. Once a member
     marks the two same (`pr same`), the next pass names the first link too and settles it: the same end as above. An
     unnamed link takes its group's name as stored, once; a stored name is never replaced."""
     close(ops, one_pull_twice(ops, core_org, second_named=True, first_named=False, marked=False))
@@ -1456,7 +1458,8 @@ def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(
     github.answers = {4212: ("CLOSED", at(ops))}
     assert job(ops, github, scope) == 1
     assert settled(ops) == [(2, "closed")]
-    assert [item["tag"] for item in page(ops)["items"]] == [one_pull.tag(1)]
+    assert page(ops)["items"] == []
+    assert [item["tag"] for item in page(ops, "unknown")["items"]] == [one_pull.tag(1)]
     same_path = f"/v1/workgroups/{ops.scene.wg}/pr-links/same"
     assert error(ops.scene.writer.browser.post(same_path, json={"places": one_pull.aliases(1, 2)})) == (
         200,

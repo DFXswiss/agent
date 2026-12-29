@@ -12,12 +12,12 @@ task that works on it, and on this volume the planner hashed every involvement r
 three of four open links and a stored auto-merge state for every third. The open lists are measured twice: on this
 volume, and with `BESIDE` further workgroups of the same links and involvement rows beside it, where the planner probes
 the index instead and the number of the looks decides the time. `MORE` further ended links come after the open lists
-are measured, so the count of every link meets its end (`agent_hub.contexts.store.LINKS_TOTAL_MAX`): with them in the
-table the planner no longer chose the first plan, and the open lists would not be held to it. Last, one open task gets
-links of its own and works on links of closed tasks (`task_links`), more than a page holds, so the `total` of its list
-and of the open part of it is counted. The obligations are the volume of `test_merge_obligations_timing`, and once
-more with `ENDED` further ended obligations of the workgroup itself, in random order of the rows: 20,000 obligations of
-one workgroup, 200 of them open, whose list and total never read the ended ones (`hub.merge_obligation_open`).
+are measured: with them in the table the planner no longer chose the first plan, and the open lists would not be held to
+it. Last, one open task gets
+links of its own and works on links of closed tasks (`task_links`), more than a page holds. The obligations are the
+volume of `test_merge_obligations_timing`, and once more with `ENDED` further ended obligations of the workgroup itself,
+in random order of the rows: 20,000 obligations of one workgroup, 200 of them open, whose list and total never read the
+ended ones (`hub.merge_obligation_open`).
 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
 the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
@@ -39,7 +39,7 @@ from agent_hub.contexts import store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass
 from tests.platform.hub.contexts.test_merge_obligations_timing import LINKS, OPEN_EVERY
 from tests.platform.hub.contexts.test_merge_obligations_timing import SEEDED as OBLIGATIONS_SEEDED
 from tests.platform.hub.contexts.test_merge_obligations_timing import seed as obligations_seed
@@ -59,7 +59,7 @@ TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
 BESIDE = 4
 """Further workgroups with the links and involvement rows of the measured one (662,000 involvement rows in all)."""
 MORE = 6000
-"""Links that ended beside those of `seed`: more than `LINKS_TOTAL_MAX` in all."""
+"""Links that ended beside those of `seed`."""
 OWN = 200
 """Open links the measured task gets, and as many that ended."""
 ADOPTED = 100
@@ -199,8 +199,10 @@ def reader(checkpoints: Checkpoints) -> Read:
 
 
 def pages(read: Read, query: dict[str, str], limit: int = LIMIT) -> tuple[int, list[float]]:
-    """The number of the rows of a list and the time of each of its pages; the first page's `total` is that number."""
-    count, total = 0, 0
+    """The number of the rows of a list and the time of each of its pages; the first page's `total` is that number where
+    one is stored."""
+    count = 0
+    total: int | None = 0
     took: list[float] = []
     cursor: str | None = None
     while True:
@@ -211,7 +213,7 @@ def pages(read: Read, query: dict[str, str], limit: int = LIMIT) -> tuple[int, l
         total = answer.get("total", total)
         cursor = answer["next_cursor"]
         if cursor is None:
-            assert count == total, query
+            assert total in (count, None), query
             return count, took
 
 
@@ -269,6 +271,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     )
     involve(owner, checkpoints, INVOLVED)
     facts(owner, checkpoints)
+    link_pass(checkpoints)
     tables = ("hub.pr_involvement", "hub.core_pull", "hub.core_pull_task", "hub.core_repo", "hub.auto_merge_state")
     quiet(migrated_db, *SEEDED, *tables)  # the seed's checkpoints and autovacuum before the first timed call
     read = reader(checkpoints)
@@ -283,24 +286,27 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     measured["of a task"] = []
     open_lists(read, persons, measured)
     beside(owner, checkpoints)
+    held_open(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *SEEDED, *tables)
     open_lists(read, persons, measured)
     ended(owner, checkpoints)
     quiet(migrated_db, "hub.pr_link")
     for _ in range(RUNS):
         answer, ms = read({"limit": "10", "total": "true"})
-        assert answer["total"] == store.LINKS_TOTAL_MAX + 1
+        assert answer["total"] is None  # no figure of every link is stored, and none is counted (KONZEPT E-101)
         measured["every"].append(ms)
     task_links(owner, checkpoints, task)
+    link_pass(checkpoints)
     quiet(migrated_db, "hub.pr_link", "hub.pr_involvement")
     for query, least in (({"task": task}, 2 * OWN + ADOPTED), ({"task": task, "state": "open"}, OWN + ADOPTED)):
-        count, took = pages(read, query)  # `total` is the number of the rows
+        count, took = pages(read, query)
         assert count >= least > LIMIT, query
         measured["of a task"] += took
         for limit in ("10", str(LIMIT)):
             for _ in range(RUNS):
                 answer, ms = read({**query, "limit": limit, "total": "true"})
-                assert answer["total"] == count
+                assert (len(answer["items"]), answer["total"]) == (min(int(limit), count), None)
                 measured["of a task"].append(ms)
     hold(figures, measured)
 
@@ -323,6 +329,8 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
         " WHERE wg_id = %s AND ascii(tag) %% 2 = 0",
         (checkpoints.outbox.hub.clock(), scene.wg),
     )
+    held_open(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *OBLIGATIONS_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     read = reader(checkpoints)
     preview = {"state": "obligation", "limit": "10", "total": "true"}
@@ -352,6 +360,7 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
 
     lists()
     ended_obligations(owner, checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *OBLIGATIONS_SEEDED)
     lists()
     hold(figures, measured)

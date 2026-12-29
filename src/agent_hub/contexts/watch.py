@@ -1962,9 +1962,10 @@ Settled = list[tuple[UUID, str, int, str]]
 
 def reader_ended(connection: Connection, *, now: datetime) -> Settled:
     """Store the state the hub's reader keeps of every link of `_READER_ENDED` (read now): `merged` or `closed`, so it
-    has ended for every reader of the watch state, or `checking` for one reopened, so it is open again; at most `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for
-    (its frames follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT
-    E-88, E-93); the link's task stays closed and nothing is audited, as for a report that confirms a state."""
+    has ended for every reader of the watch state, or `checking` for one reopened, so it is open again; at most
+    `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for (its frames
+    follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT E-88, E-93);
+    the link's task stays closed and nothing is audited, as for a report that confirms a state."""
     rows = connection.execute(_READER_ENDED, (READER_ENDED_MAX, now, now)).fetchall()
     return [(cast(UUID, row[3]), str(row[0]), int(row[1]), str(row[2])) for row in rows]
 

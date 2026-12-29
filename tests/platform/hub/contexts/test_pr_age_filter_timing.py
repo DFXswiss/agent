@@ -5,11 +5,10 @@ further page, and the first page of one row the filter at the top reads for its 
 `?state=obligation&age=<age>` beside it, both with `person` as well: the page starts with the reader and `24h`.
 
 The volume is the one of `test_pr_stale_people_timing` (620 open links of which 400 are older than 24 hours, over 1000
-tasks of several persons and agents, beside 6000 links that ended), and every link whose tag has the form of the
-contract (about a quarter of the seed's) has `INVOLVED` involvement rows; the newest one of every second of those names
-its pull request in the clear (`hub.core_pull_task` and a `hub.core_pull` of a core repository, opened up to two weeks
-before), so the age of a link is read through that pull request (`agent_hub.contexts.store.link_opened_sql`) for some
-of them and is the link's own time for the others, after a probe of their involvement rows each.
+tasks of several persons and agents, beside 6000 links that ended), and every link has `INVOLVED` involvement rows; the
+newest one of every second link names its pull request in the clear (`hub.core_pull_task` and a `hub.core_pull` of a
+core repository, opened up to two weeks before), so the job `contexts.link_states` stores GitHub's opening for these and
+the link's own time for the others.
 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must
 hold the bound - no percentile and no second round (ADR-1191 section 2); a warm-up per age is checked and not measured.
@@ -28,7 +27,7 @@ import pytest
 from agent_hub.http import timing
 from agent_hub.pulls import age
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, link_pass
 from tests.platform.hub.contexts.test_pr_stale_people_timing import ENDED, OPEN, SEEDED, seed
 from tests.platform.hub.quiet import quiet
 
@@ -61,8 +60,7 @@ def involve(owner: psycopg.Connection[Any], checkpoints: Checkpoints, rows: int 
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " SELECT gen_random_uuid(), l.wg_id, l.epoch, l.tag, l.task_id, gen_random_uuid(), 'pushed', %s,"
         " l.created_at + make_interval(mins => k), l.created_at + make_interval(mins => k)"
-        # the tags of the seed are no HMACs; an involvement row takes only a tag of the contract's form
-        " FROM involved_link l, generate_series(1, %s) k WHERE l.tag ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$'",
+        " FROM involved_link l, generate_series(1, %s) k",
         (BODY, rows),
     )
     owner.execute(
@@ -97,6 +95,7 @@ def test_the_links_of_one_age_answer_within_100_ms(
         seeding.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
         seed(checkpoints)
     involve(owner, checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *SEEDED, "hub.pr_involvement", "hub.core_pull", "hub.core_pull_task", "hub.core_repo")
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 

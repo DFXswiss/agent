@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -231,18 +231,25 @@ INVOLVED = "I" * 378 + "Q"
 """A sealed body of an involvement row of the contract's form."""
 
 
-def job_context(checkpoints: Checkpoints) -> Any:
+class HasOutbox(Protocol):
+    """A scene with an outbox: `Checkpoints` and `tests.platform.hub.operations.support.Ops`."""
+
+    @property
+    def outbox(self) -> Outbox: ...
+
+
+def job_context(checkpoints: HasOutbox) -> Any:
     """What the job `contexts.link_states` takes of the hub: its pool and its clock."""
     hub = checkpoints.outbox.hub
     return SimpleNamespace(pool=hub.pool, clock=hub.clock)
 
 
-def link_pass(checkpoints: Checkpoints) -> int:
+def link_pass(checkpoints: HasOutbox) -> int:
     """One pass of the job `contexts.link_states`, which the test's hub does not run by itself; the changed rows."""
     return LinkStates()(job_context(checkpoints))
 
 
-def held_open(checkpoints: Checkpoints, *, one: bool = False) -> None:
+def held_open(checkpoints: HasOutbox, *, one: bool = False) -> None:
     """The hub's own read of the pull request of every link that has none yet (`hub.pr_link_pull`), as old as the link:
     open, or the end the link reports; `one`: every link is one pull request, else each its own."""
     checkpoints.outbox.desk.execute(
@@ -252,24 +259,24 @@ def held_open(checkpoints: Checkpoints, *, one: bool = False) -> None:
         " l.created_at, coalesce(l.outcome, 'open'), l.created_at, l.created_at FROM hub.pr_link l"
         " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch"
         " AND p.tag = l.tag)",
-        checkpoints.scene.org,
+        checkpoints.outbox.scene.org,
         one,
     )
 
 
-def stored_states(checkpoints: Checkpoints, *, one: bool = False) -> None:
+def stored_states(checkpoints: HasOutbox, *, one: bool = False) -> None:
     """Every link's pull request read (`held_open`) and the states and figures stored: what a hub shows at rest."""
     held_open(checkpoints, one=one)
     link_pass(checkpoints)
 
 
 def tied(
-    checkpoints: Checkpoints, link: str, *, opened: float = 3600.0, epoch: int = 1, repo: str = "", **pull: Any
+    checkpoints: HasOutbox, link: str, *, opened: float = 3600.0, epoch: int = 1, repo: str = "", **pull: Any
 ) -> tuple[str, str]:
     """The link tied to a pull request of the hub's reader: a repository with one pull request GitHub opened `opened`
     seconds before, and the device's involvement row that names it in the clear (`hub.core_pull_task` under the row's
     ID). `pull` changes columns of the pull request; the IDs of the repository and of the pull request."""
-    desk, scene, now = checkpoints.outbox.desk, checkpoints.scene, checkpoints.outbox.hub.clock()
+    desk, scene, now = checkpoints.outbox.desk, checkpoints.outbox.scene, checkpoints.outbox.hub.clock()
     seed = Seed(checkpoints.outbox.hub.pool, str(scene.org), now)
     task = desk.rows("SELECT task_id::text FROM hub.pr_link WHERE wg_id = %s AND tag = %s", scene.wg, link)[0][0]
     listed, row = uuid7(), uuid7()
@@ -306,9 +313,9 @@ def tied(
     return listed, held
 
 
-def merge_account(checkpoints: Checkpoints) -> None:
+def merge_account(checkpoints: HasOutbox) -> None:
     """A merge account of the organization the workgroup may use, and the workgroup's auto-merge switched on."""
-    desk, scene, account = checkpoints.outbox.desk, checkpoints.scene, uuid7()
+    desk, scene, account = checkpoints.outbox.desk, checkpoints.outbox.scene, uuid7()
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
         " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), now(), false, 'org')",
@@ -333,13 +340,13 @@ def merge_account(checkpoints: Checkpoints) -> None:
     )
 
 
-def auto_state(checkpoints: Checkpoints, link: str, state: str, reason: str | None = None) -> None:
+def auto_state(checkpoints: HasOutbox, link: str, state: str, reason: str | None = None) -> None:
     """The stored auto-merge state of a link, `merging` with its attempt."""
     attempt = state == "merging"
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
         " updated_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, 0, now())",
-        checkpoints.scene.wg,
+        checkpoints.outbox.scene.wg,
         link,
         state,
         reason,

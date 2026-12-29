@@ -2,70 +2,24 @@
 `GET /v1/workgroups/{wg}/pr-links` keeps only the links whose pull request was opened before the hub's time minus the
 bound - in the rows, `next_cursor`, every figure of `counts`, `stale_people` and `open_people` -, alone and together
 with `person`, behind the feature `pulls_age_filter`. The age of a link is GitHub's time of opening of the pull request
-its involvement rows name in the clear (`agent_hub.contexts.store.link_opened_sql`), else the link's own time."""
+the hub ties it to, else the link's own time; the job `contexts.link_states` stores its class."""
 
 from __future__ import annotations
 
 from collections import Counter
-from datetime import timedelta
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
 from agent_hub import features
 from agent_hub.features import Switches
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
-from tests.platform.hub.contexts.test_pr_person_filter import figures, pages
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error, tied
+from tests.platform.hub.contexts.test_pr_person_filter import figures, pages, read
 from tests.platform.hub.contexts.test_pr_stale_people import linked, owner, path
-from tests.platform.hub.pulls.routes.support import Seed
 
 AGE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULLS_AGE_FILTER})
 """A hub with every feature on but `pulls_age_filter`."""
 HOUR = 3600.0
-INVOLVED = "I" * 378 + "Q"
-"""A sealed body of an involvement row of the contract's form."""
-
-
-def read(checkpoints: Checkpoints, **query: str) -> tuple[int, dict[str, Any]]:
-    return error(checkpoints.scene.reader.browser.get(path(checkpoints), params=query))
-
-
-def named(checkpoints: Checkpoints, task: str, link: str, opened_hours: float) -> None:
-    """The device's involvement row of the link that names its pull request in the clear (the core organization's
-    `hub.core_pull_task` row under the involvement row's ID), a pull request GitHub opened `opened_hours` before."""
-    desk, scene = checkpoints.outbox.desk, checkpoints.scene
-    now = checkpoints.outbox.hub.clock()
-    seed = Seed(checkpoints.outbox.hub.pool, str(scene.org), now)
-    repo = seed.repo(f"example-org/repo-{opened_hours}", read_at=now, reconciled_at=now)
-    seed.pull(repo, 1, created_at=now - timedelta(hours=opened_hours))
-    row = seed.id()
-    desk.execute(
-        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-        " VALUES (%s, %s, 1, %s, %s, %s, 'created', %s, %s, %s)",
-        row,
-        scene.wg,
-        link,
-        task,
-        str(uuid4()),
-        INVOLVED,
-        now,
-        now,
-    )
-    seed.insert(
-        "core_pull_task",
-        {
-            "id": row,
-            "org_id": seed.org,
-            "repo_id": repo,
-            "number": 1,
-            "task_id": task,
-            "operation_id": row,
-            "role": "created",
-            "source": "operation",
-            "at": now,
-        },
-    )
 
 
 def scene_of_ages(checkpoints: Checkpoints) -> dict[str, Any]:
@@ -89,8 +43,8 @@ def scene_of_ages(checkpoints: Checkpoints) -> dict[str, Any]:
         "named young": linked(checkpoints, plain, 8, age=30 * HOUR),
     }
     linked(checkpoints, plain, 9, age=300 * HOUR, session=session, outcome="merged")
-    named(checkpoints, plain, tags["named old"], 30)
-    named(checkpoints, plain, tags["named young"], 2)
+    tied(checkpoints, tags["named old"], opened=30 * HOUR)
+    tied(checkpoints, tags["named young"], opened=2 * HOUR)
     older = {
         "24h": {"day+", "three", "three+", "week+", "named old"},
         "3d": {"three+", "week+"},
@@ -139,7 +93,7 @@ def test_the_obligations_take_the_age_and_other_lists_refuse_it(checkpoints: Che
     reader = checkpoints.scene.reader.browser
     for query in ({"task": task}, {}, {"task": task, "state": "open"}):
         refused = reader.get(path(checkpoints), params={**query, "age": "24h"}, extensions=NOT_CONTRACT)
-        assert error(refused) == (400, {"error": "request_invalid"}), query
+        assert error(refused) == (400, {"error": "request_invalid", "detail": {"pointers": ["/age"]}}), query
     assert world["older"]
 
 

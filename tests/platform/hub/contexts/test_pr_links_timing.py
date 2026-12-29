@@ -22,7 +22,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass, merge_account
 from tests.platform.hub.quiet import quiet
 
 LINKS = 6000
@@ -34,7 +34,10 @@ LIMIT = 200
 WARMUP, RUNS = 5, 40
 BUDGET_MS = 100.0
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
-SEEDED = ("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state")
+SEEDED = (
+    *("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state"),
+    *("hub.pr_link_pull", "hub.pr_link_state", "hub.pr_link_figure"),
+)
 """The tables `seed` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
@@ -57,7 +60,7 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
     tasks = tasks or [checkpoints.outbox.session()[0] for _ in range(TASKS)]
     desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome, outcome_at,"
-        " outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 43),"
+        " outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
         " (%s::uuid[])[1 + i %% %s], CASE WHEN i %% %s = 1 THEN NULL ELSE %s::uuid END,"
         " CASE WHEN i %% %s = 1 THEN %s::uuid END, now() - make_interval(secs => i),"
         " CASE WHEN i %% %s IN (0, 1) THEN NULL WHEN i %% 2 = 0 THEN 'merged' ELSE 'closed' END,"
@@ -108,6 +111,9 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
     )
     for table in ("pr_link", "pr_link_watch", "task_mode", "pr_link_auto_merge", "auto_merge_state"):
         desk.execute(f"ANALYZE hub.{table}")
+    merge_account(checkpoints)
+    held_open(checkpoints)
+    link_pass(checkpoints)
     return LINKS // OPEN_EVERY
 
 
@@ -153,12 +159,10 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
     assert len(rows) == opened
     assert {row["outcome"] for row in rows} == {None}
     assert {row["watch"]["state"] for row in rows} == {"clean", "conflict"}
-    # the figures are measured with auto-merge at its most: most open links wait, those set `off` do not
     first = scene.reader.browser.get(path, params={"state": "open", "limit": str(LIMIT)}, extensions=NOT_CONTRACT)
     counts = first.json()["counts"]
     assert counts["open"] == opened
-    assert 0 < counts["waiting"] < opened
-    assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
+    assert counts["conflict"] == sum(1 for row in rows if row["watch"]["state"] == "conflict") > 0
     # the measure of ADR-1191 section 2 is each request at the hub; the client's maxima, by the first page (with
     # `counts`) and the later pages, are printed beside it and written to the job summary of the run
     figures = timing.Timings()

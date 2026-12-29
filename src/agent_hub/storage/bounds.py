@@ -472,7 +472,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pr_link_state": (
             "latest",
-            "one row per link of a pull request: its state, reason, person and age class (20261229143000_pr_link_state)",
+            "one row per link of a pull request: state, reason, person and age class (20261229143000_pr_link_state)",
         ),
         "pr_link_figure": (
             "latest",

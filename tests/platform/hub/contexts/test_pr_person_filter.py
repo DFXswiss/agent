@@ -13,17 +13,34 @@ import pytest
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import Switches
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.support import (
+    NO_REASONS,
+    NOT_CONTRACT,
+    Checkpoints,
+    auto_state,
+    error,
+    merge_account,
+    stored_states,
+    tied,
+    waits,
+)
 from tests.platform.hub.contexts.test_merge_obligations import merged
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_outcomes import report
-from tests.platform.hub.contexts.test_pr_stale_people import linked, owner, path, put_person, tag
+from tests.platform.hub.contexts.test_pr_stale_people import STALE, linked, owner, path, put_person, tag
 
 ONE_PAGE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULLS_ONE_PAGE})
 """A hub with every feature on but `pulls_one_page`: the person of every row and `stale_people` stay."""
 
 
+FACTS = ("conflict", "untold", "waiting", "stale")
+"""The figures of the open links besides their number."""
+
+
 def read(checkpoints: Checkpoints, **query: str) -> tuple[int, dict[str, Any]]:
+    """One page; before a first page the hub has read every pull request and stored the states of the links."""
+    if "cursor" not in query:
+        stored_states(checkpoints)
     return error(checkpoints.scene.reader.browser.get(path(checkpoints), params=query))
 
 
@@ -40,14 +57,18 @@ def pages(checkpoints: Checkpoints, **query: str) -> list[dict[str, Any]]:
             return rows
 
 
-def figures(rows: list[dict[str, Any]]) -> dict[str, int]:
-    """`counts` by the facts of the rows (each figure's rule as the rows show it)."""
+def figures(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """`counts` by the facts of the rows (each figure's rule as the rows show it), where no link is unknown and no
+    obligation open."""
     return {
         "open": len(rows),
         "conflict": sum(1 for row in rows if (row["watch"] or {}).get("state") == "conflict"),
         "untold": sum(1 for row in rows if row["untold"] is not None),
-        "waiting": sum(1 for row in rows if row["auto_merge"]["state"] == "waiting"),
+        "waiting": sum(1 for row in rows if waits(row)),
         "stale": sum(1 for row in rows if row["stale"]),
+        "unknown": 0,
+        "unknown_reasons": NO_REASONS,
+        "obligation": 0,
     }
 
 
@@ -60,7 +81,11 @@ def scene_of_links(checkpoints: Checkpoints) -> tuple[str, str, str]:
     opener = owner(checkpoints, plain)
     other = scene.reader.id if opener != scene.reader.id else scene.writer.id
     desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", other, assigned)
-    linked(checkpoints, plain, 1)
+    merge_account(checkpoints)
+    # the one link the hub can act on and that waits for its checks: tied to a pull request of the hub's reader
+    waiting = linked(checkpoints, plain, 1)
+    tied(checkpoints, waiting, opened=STALE + 60)
+    auto_state(checkpoints, waiting, "waiting", "checks")
     linked(checkpoints, plain, 2, age=60)
     conflict = linked(checkpoints, plain, 3)
     desk.execute(
@@ -108,7 +133,7 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
     ]
     assert sum(item["count"] for item in whole["open_people"]) == whole["counts"]["open"]
     # every figure counts some links and leaves others out, so a filter that missed one figure would show
-    assert all(0 < value < len(rows) for key, value in whole["counts"].items() if key != "open")
+    assert all(0 < value < len(rows) for key, value in whole["counts"].items() if key in FACTS)
     nobody = str(uuid7())
     for person in (*sorted(persons), nobody):
         own = [row for row in rows if row["person_id"] == person]
@@ -132,7 +157,7 @@ def test_the_list_of_one_responsible_person(checkpoints: Checkpoints) -> None:
     reader = checkpoints.scene.reader.browser
     for query in ({"task": plain}, {}, {"task": plain, "state": "open"}):
         refused = reader.get(path(checkpoints), params={**query, "person": opener}, extensions=NOT_CONTRACT)
-        assert error(refused) == (400, {"error": "request_invalid"}), query
+        assert error(refused) == (400, {"error": "request_invalid", "detail": {"pointers": ["/person"]}}), query
 
 
 def test_the_open_obligations_split_by_their_responsible_person(checkpoints: Checkpoints) -> None:
