@@ -8,8 +8,9 @@ session's owner - the rule of `subscription_usage`), access kind and model (`row
 kind (`access_of`):
 
 - a subscription record named by the item (`subscription_id`): `own_subscription` when the session's owner uses it for
-  the own sessions (`shared.OWN_RECORD`), `pool` when its use names the operator's pool, `shared` when its use names the session's organization or that organization holds it for a further
-  agent program (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
+  the own sessions (`shared.OWN_RECORD`), `pool` when its use names the operator's pool, `shared` when its use names
+  the session's organization or that organization holds it for a further agent program (or, for an admin's private
+  organization, an organization of the rule alone, `shared.admin_orgs` with
   `devices` false, ADR-1907 section 5) - in this
   order, the rule by which `subscription_usage` keeps a row;
 - else, when the item names a record that serves the session no longer - removed, or its release ended before the usage
@@ -161,10 +162,10 @@ def access_of(
     cost_basis: str,
     unknown: bool = False,
 ) -> str:
-    """The access kind of a `usage` item (module docstring): `record` the pool, primary-of-owner and organization flags
-    of the record it names (None: it names none; all false: one that may not serve, or none the hub keeps), `origin` its
-    `access_origin`, `session_access` the session's reported `model_access`, `cost_basis` the item's, `unknown` its
-    `subscription_unknown`."""
+    """The access kind of a `usage` item (module docstring): `record` the pool, own-record and organization flags of
+    the record it names (None: it names none; all false: one that may not serve, or none the hub keeps),
+    `origin` its `access_origin`, `session_access` the session's reported `model_access`, `cost_basis` the item's,
+    `unknown` its `subscription_unknown`."""
     if record is not None:
         return _of_record(*record) or UNKNOWN
     if unknown:
