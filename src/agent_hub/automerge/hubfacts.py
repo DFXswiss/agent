@@ -101,6 +101,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   notice or the aggregate reads it at GitHub whatever the deliveries prove (`_last_read`), compares GitHub's figures of
   the files as well, and raises `Moved` where the base moved to a commit whose definition differs
   (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy `develop` starves none.
+  A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
+  the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
+  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884).
   The next pass builds again from what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
@@ -2293,6 +2296,45 @@ async def _definition_moved(
     return await _definition(read, repo, moved) != definition
 
 
+NOTICED_FILE = ("filename", "previous_filename", "status")
+"""What the judgement of the notice reads of a changed file (`database_notice.evaluate`): its names and its state."""
+
+
+def _noticed(files: Iterable[object]) -> list[str]:
+    """The changed files as the judgement of the notice reads them (`NOTICED_FILE`), in one order."""
+    return sorted(json.dumps([_obj(item).get(name) for name in NOTICED_FILE]) for item in files)
+
+
+async def _files_moved(
+    read: Any, repo: str, files: list[dict[str, Any]] | None, pull: Mapping[str, Any], again: Mapping[str, Any]
+) -> bool:
+    """Whether the files of a build that judged the notice may differ at its last read (`again`) from the `files` it
+    judged (merge blocker of Review 2 of #3884): GitHub lists the files since the merge base of the base and the head,
+    so a base that moved during the build can bring another merge base, with an ordinary file swapped for a migration
+    while the number of files, the added and deleted lines (`_moved`, `_judged_moved`) and the definition of the checks
+    stay the same. A base that did not move, and a list that did not read (judged as cut, the worst case of the notice,
+    `database_notice.judge`), need nothing more. Else the comparison of the new base's SHA with the head
+    (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
+    exactly the judged files; one that does not read, names another number of files or more than one page holds
+    (`COMPARE_FILES`) moves the build, and the next build judges the new list. Only a build whose base the notice's rule
+    selects asks this; any other repository asks nothing more."""
+    moved = _obj(again.get("base")).get("sha")
+    if files is None or moved == _obj(pull.get("base")).get("sha"):
+        return False
+    head, count = _obj(again.get("head")).get("sha"), again.get("changed_files")
+    if not isinstance(moved, str) or SHA_RE.fullmatch(moved) is None or not isinstance(head, str):
+        return True
+    if type(count) is not int or count > COMPARE_FILES:
+        return True
+    try:
+        answer = _obj(await read.get(f"/repos/{repo}/compare/{moved}...{head}"))
+    except GitHubAppError as error:
+        _swallow(error)
+        return True
+    found = answer.get("files")
+    return not isinstance(found, list) or len(found) != count or _noticed(found) != _noticed(files)
+
+
 async def build(
     read: Any,
     repo: str,
@@ -2406,25 +2448,30 @@ async def build(
         }
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
-    await _still(read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition)
+    await _still(
+        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition, files=files
+    )
     return Built(head.lower(), base_ref, facts, checked)
 
 
 async def _still(
     read: Any, repo: str, number: int, pull: Mapping[str, Any], *, head: str, base_ref: str,
-    noticing: Collection[str], definition: str | None,
+    noticing: Collection[str], definition: str | None, files: list[dict[str, Any]] | None = None,
 ) -> None:  # fmt: skip
     """The last read of a build (module docstring, "The last read"): `Moved` where it shows another head, text, base or
     number of changed files than the build began with (`_moved`), and for a build that judged the notice (`noticing`)
     or the aggregate (`light.platform_runs`) also other figures of the files (`_judged_moved`) or a base whose
     definition changed (`_definition_moved`); such a build reads it at GitHub whatever the deliveries prove
-    (`_last_read`)."""
+    (`_last_read`). A build whose base the notice's rule selects is also moved where its base moved to a merge base
+    with other files than it judged (`_files_moved`)."""
     platform = platform_light.platform_runs(repo)
     judged = platform or bool(noticing)
     again = await _last_read(read, f"/repos/{repo}/pulls/{number}", whole=judged)
     if _moved(pull, again, head=head, base_ref=base_ref) or (judged and _judged_moved(pull, again)):
         raise Moved
     if platform and await _definition_moved(read, repo, _obj(pull.get("base")).get("sha"), again, definition):
+        raise Moved
+    if base_ref in noticing and await _files_moved(read, repo, files, pull, again):
         raise Moved
 
 
