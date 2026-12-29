@@ -32,7 +32,11 @@ the merge writer, the coordination writes and the approval check - takes its tok
   `selected` and that one repository, and the token must be an installation token (`ghs_`) - anything else
   (`scope_mismatch`, `token_refused`) is never kept or used, so there is no downgrade to a personal token or another
   App. Tokens are kept in memory only, per `TokenKey` (App and role, installation, tenant, repository, permissions), and
-  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key.
+  renewed `RENEW_MARGIN_SECONDS` before GitHub's expiry; a 401 drops the token of its key. A token whose permissions
+  name `workflows: write` (`UNKEPT`, the operation `merge.workflows`) is never kept: it is minted for each use - the
+  one write that needs it, every request of a client made before - and forgotten, so GitHub judges the installation's
+  present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
+  installation: `forbidden`), whatever the provider's own verifications said meanwhile (ADR-1759 section 3).
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
@@ -107,7 +111,7 @@ import hashlib
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -143,6 +147,9 @@ VERIFY_SECONDS = 600
 """A verification older than this is stale and is renewed before the next token (`verify`)."""
 RENEW_MARGIN_SECONDS = 300
 """A token is renewed this long before GitHub's `expires_at`."""
+UNKEPT = ("workflows", "write")
+"""The permission whose tokens are never kept (module docstring): one that names it is minted at each use, so GitHub
+judges the present grant every time (ADR-1759 section 3)."""
 TOKEN_PREFIX = "ghs_"
 """The prefix of an App installation token; a personal token (`ghp_`, `github_pat_`) or a user token is refused."""
 _TOKEN_RE = re.compile(r"ghs_[A-Za-z0-9_.-]{1,4092}")
@@ -490,13 +497,6 @@ class DfxAppProvider:
         self._tokens: dict[TokenKey, _Token] = {}
         self._verified: Verified | None = None
         self._refusal: str | None = None
-        self._confirmed: dict[int, tuple[int, dict[str, str]]] = {}
-        """The permissions GitHub confirmed per installation as `_confirm` combined its answers, with the number of the
-        newest answer that arrived (`_arrived`): the bound of every token handed out (`_within`), whatever failed after
-        the answer."""
-        self._arrived = 0
-        """The count of GitHub's answers about an installation's permissions that arrived (`_confirm`), in the order
-        they arrived; a question notes it when it is sent (`_asked`)."""
         self.key_fingerprint = fingerprint(credentials.key)
 
     def __repr__(self) -> str:
@@ -771,7 +771,6 @@ class DfxAppProvider:
         mismatch every kept token is dropped and every operation refused until a verification passes again."""
         identity = self.identity
         with self._lock:
-            asked = self._asked()
             try:
                 bound = self._binding(self.tenant, identity.app_id)
             except Exception:  # a failed read of the binding is no binding; nothing of it is named
@@ -811,73 +810,8 @@ class DfxAppProvider:
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
             verified = Verified(self._clock(), {str(k): str(v) for k, v in permissions.items()})
-            self._confirm(self._app.installation_id, verified.permissions, asked)
             self._account, self._verified, self._refusal = account, verified, None
             return verified
-
-    def _asked(self) -> int:
-        """Taken right before a question to GitHub for an installation's permissions is sent: the count of answers
-        that had arrived by then (`_arrived`), so `_confirm` knows which answers the question overlapped."""
-        with self._lock:
-            return self._arrived
-
-    def _confirm(self, installation_id: int, permissions: Mapping[str, str], asked: int) -> None:
-        """Under the lock: GitHub's answer `permissions` for `installation_id` to a question sent when `asked` answers
-        had arrived (`_asked`) arrived now. What is kept takes effect at once, whatever fails afterwards in the same
-        verification (a listing of the repositories that times out, a check after it): every kept token of the
-        installation above it is dropped, and every token handed out from now on lies within it (`_within`).
-
-        The order in which questions are sent says nothing about the order in which GitHub evaluates them: two checks
-        of one installation at once (the job's `verify_further` and the merge scope's `reach`) may be evaluated by
-        GitHub in either order around a change of the grant. So, per permission:
-        - a narrower answer takes effect at once, whatever its question's place;
-        - an answer widens a permission only when its question was sent after the newest kept answer of the
-          installation had arrived (`asked >=` its number), so GitHub evaluated it after everything that answer
-          confirmed; an answer that overlapped the kept one never widens anything, it keeps the lower level of the two.
-        This is safe: the hub never holds a scope above one an arrived answer confirmed narrower unless GitHub
-        evaluated a later question that confirmed it wider. Its price is that a real grant whose answer overlapped
-        another answer is seen only at the installation's next check, which no other check overlaps."""
-        with self._lock:
-            self._arrived += 1
-            kept = self._confirmed.get(installation_id)
-            if kept is None or asked >= kept[0]:
-                combined = dict(permissions)
-            else:
-                combined = {
-                    name: _lower(level, permissions[name]) for name, level in kept[1].items() if name in permissions
-                }
-            self._confirmed[installation_id] = (self._arrived, combined)
-            for key in [key for key in self._tokens if key.installation_id == installation_id]:
-                if not _covers(combined, key.permissions):
-                    del self._tokens[key]
-
-    def _granted_now(self, installation_id: int) -> Mapping[str, str] | None:
-        """Under the lock: the permissions `_confirm` keeps for `installation_id` from GitHub's answers; without such an
-        answer in this process, those of the verification kept for it (the provider's own, a further one or the head
-        read installation); None when nothing of it is verified."""
-        kept = self._confirmed.get(installation_id)
-        if kept is not None:
-            return kept[1]
-        if installation_id == self._app.installation_id:
-            return None if self._verified is None else self._verified.permissions
-        further = self._further.get(installation_id)
-        if further is not None:
-            return further.permissions
-        head = self._head
-        return head.permissions if head is not None and head.installation_id == installation_id else None
-
-    def _within(self, key: TokenKey) -> None:
-        """Under the lock, at the one place that keeps and hands out a token (`_token`), on every path - kept, newly
-        minted, refreshed, of a client made before, of the provider's own installation, a further one or the head read
-        installation: the token's permissions must lie within the permissions `_confirm` keeps for its installation
-        from GitHub's answers (`_granted_now`); otherwise the kept token is dropped and the token refused
-        (`permission_missing`), so a confirmed downgrade is never answered from a token minted, kept or asked for
-        before it (Review 2 of #4187)."""
-        granted = self._granted_now(key.installation_id)
-        if granted is None or not _covers(granted, key.permissions):
-            self._tokens.pop(key, None)
-            missing = [name for name, level in key.permissions if not _covers(granted or {}, ((name, level),))]
-            raise DfxAppError("permission_missing", message=",".join(missing))
 
     def _fresh(self) -> Verified:
         with self._lock:
@@ -920,13 +854,10 @@ class DfxAppProvider:
         head SHA, ADR-1660). Never offered to another role."""
         if tenant != self.tenant:
             raise DfxAppError("cross_tenant")
-        # the check of the grant and the take of its token under one state of the provider: a verification that takes a
-        # permission back (`_confirm`) comes wholly before or wholly after, never between them (Review 2 of #4101)
-        with self._lock:
-            self._fresh()
-            operation, canonical = self._scope("writer", name, repo, tenant)
-            key = self._grant(operation, canonical, tenant)
-            return self._token(key, canonical, operation.permissions), key
+        self._fresh()
+        operation, canonical = self._scope("writer", name, repo, tenant)
+        key = self._grant(operation, canonical, tenant)
+        return self._token(key, canonical, operation.permissions), key
 
     def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:
         operation = self.identity.operations.get(name)
@@ -969,14 +900,14 @@ class DfxAppProvider:
             canonical.lower(),
             tuple(sorted(operation.permissions.items())),
         )
-        self._token(key, canonical, operation.permissions)
+        if _kept(key):  # a token that is never kept is minted at its use, not here as well (`UNKEPT`)
+            self._token(key, canonical, operation.permissions)
         return key
 
     def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
-        """The token of `key`, kept or minted: the one place a token is kept and handed out. Every use passes here, also
-        of a client made before: while the binding is refused nothing is answered, a stale binding is verified again
-        before a new token is minted, and before a kept token is handed out, after that refresh and before a minted one
-        is kept, its permissions must lie within what `_confirm` keeps for its installation (`_within`)."""
+        """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
+        refused nothing is answered, and a stale binding is verified again before a new token is minted. A token of
+        `UNKEPT` is minted at every call and never kept (module docstring)."""
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
@@ -989,13 +920,11 @@ class DfxAppProvider:
                 and self._current_head().installation_id != key.installation_id
             ):
                 raise DfxAppError("head_read_mismatch")
-            self._within(key)  # a kept token, and one a client made before a revocation asks for again
             kept = self._tokens.get(key)
             if kept is not None and self._clock() < kept.renew_at:
                 return kept.value
             self._tokens.pop(key, None)
             self._fresh()
-            self._within(key)  # the refresh may have confirmed a downgrade after the caller's check (`_grant`)
             name = _repo_parts(repo)[1]
             status, _headers, body = self._send(
                 "POST",
@@ -1019,23 +948,18 @@ class DfxAppProvider:
             token, expires = found.get("token"), found.get("expires_at")
             if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
                 raise DfxAppError("token_refused", status)
-            if found.get("permissions") != dict(permissions) or found.get("repository_selection") != "selected":
-                raise DfxAppError("scope_mismatch", status)
-            repositories = found.get("repositories")
             if (
-                not isinstance(repositories, list)
-                or len(repositories) != 1
-                or not isinstance(repositories[0], dict)
-                or str(repositories[0].get("full_name", "")).lower() != repo.lower()
+                found.get("permissions") != dict(permissions)
+                or found.get("repository_selection") != "selected"
+                or not _only(found.get("repositories"), repo)
             ):
                 raise DfxAppError("scope_mismatch", status)
             until = _expires(expires)
             now = self._clock()
             if until is None or until - RENEW_MARGIN_SECONDS <= now:
                 raise DfxAppError("invalid_answer", status)
-            # GitHub minted what was asked; it is kept and handed out only within what `_confirm` keeps
-            self._within(key)
-            self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
+            if _kept(key):
+                self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
 
     def installed_repositories(self) -> frozenset[str] | None:
@@ -1213,20 +1137,11 @@ class DfxAppProvider:
         """The level of `permission` per account (its login in lower case) of every installation whose verification is
         kept, the provider's own (`verify`) and the further ones (`verify_further`), from memory, without the provider's
         lock and without a call to GitHub (KONZEPT E-93): the job `dfx_app.verify` compares it before and after its
-        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`). Where GitHub's
-        answers were combined (`_confirm`), the combined level counts, the one every token is bound to (`_within`), so a
-        wide answer that overlapped a narrower one is no grant here either."""
-        account, verified, confirmed = self._account, self._verified, self._confirmed
-
-        def level(installation_id: int, permissions: Mapping[str, str]) -> str | None:
-            kept = confirmed.get(installation_id)
-            return (permissions if kept is None else kept[1]).get(permission)
-
-        found = {
-            item.account.login.lower(): level(item.installation_id, item.permissions) for item in self._further.values()
-        }
+        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`)."""
+        account, verified = self._account, self._verified
+        found = {item.account.login.lower(): item.permissions.get(permission) for item in self._further.values()}
         if account is not None and verified is not None:
-            found[account.login.lower()] = level(self._app.installation_id, verified.permissions)
+            found[account.login.lower()] = verified.permissions.get(permission)
         return found
 
     def further_pending(self) -> bool:
@@ -1313,7 +1228,7 @@ class DfxAppProvider:
         self._further_decided[installation_id] = ask
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
-            self._further_open = still - this  # its permissions took effect when GitHub confirmed them (`_named`)
+            self._further_open = still - this
         else:
             self._end_further(installation_id)
             self._further_open = still - this if ask == self._further_asks[installation_id] else still | this
@@ -1445,7 +1360,6 @@ class DfxAppProvider:
         if installation_id == self._app.installation_id or account_id == account.id:
             # never a second way to the provider's own installation or account: they stay bound as they are
             raise DfxAppError(f"{use}_same_as_primary")
-        asked = self._asked()
         status, found = self._app_get(f"/app/installations/{installation_id}", installation_id)
         if status == 404:
             raise DfxAppError(f"{use}_installation_missing", status)
@@ -1464,10 +1378,7 @@ class DfxAppProvider:
             raise DfxAppError(f"{use}_mismatch", status)
         if found.get("suspended_at") is not None:
             raise DfxAppError(f"{use}_suspended", status)
-        granted = {str(k): str(v) for k, v in permissions.items()}
-        # what GitHub confirmed takes effect now, also when the listing of the repositories fails after it (`_confirm`)
-        self._confirm(installation_id, granted, asked)
-        return other, granted
+        return other, {str(k): str(v) for k, v in permissions.items()}
 
     def head_read_installation(self) -> tuple[int, int] | None:
         """The verified head read installation and the ID of its account, from memory; None without a fresh one. A
@@ -1530,15 +1441,19 @@ class DfxAppProvider:
                 del self._tokens[key]
 
 
-def _covers(granted: Mapping[str, str], held: Iterable[tuple[str, str]]) -> bool:
-    """Whether every permission of `held` (name, level) lies within `granted` (GitHub's levels, `LEVELS`)."""
-    return all(LEVELS.get(granted.get(name, ""), 0) >= LEVELS.get(level, 0) for name, level in held)
+def _kept(key: TokenKey) -> bool:
+    """Whether the token of `key` may be kept: not when its permissions name `UNKEPT`."""
+    return UNKEPT not in key.permissions
 
 
-def _lower(kept: str, answered: str) -> str:
-    """The lower of two of GitHub's levels of one permission (`LEVELS`; a level it does not know counts as none, so it
-    never covers an operation): the answered one when it is not above the kept one."""
-    return answered if LEVELS.get(answered, 0) <= LEVELS.get(kept, 0) else kept
+def _only(repositories: object, repo: str) -> bool:
+    """Whether a minted token's `repositories` name exactly the one repository asked for."""
+    return (
+        isinstance(repositories, list)
+        and len(repositories) == 1
+        and isinstance(repositories[0], dict)
+        and str(repositories[0].get("full_name", "")).lower() == repo.lower()
+    )
 
 
 def _expires(value: object) -> float | None:

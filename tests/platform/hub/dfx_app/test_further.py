@@ -12,6 +12,7 @@ whose refusal ends them all.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, wait
@@ -57,7 +58,6 @@ QUERY = (
     " { rateLimit { remaining resetAt } repository(owner: $owner, name: $name) { id } }"
 )
 READ = {"metadata": "read"}
-HUB_STATUS = {"state": "success", "context": "agent/hub"}
 
 
 def _account(chosen: Binding, login: str, mark: str, *repos: str) -> Second:
@@ -554,35 +554,171 @@ def test_no_answer_keeps_it_until_its_verification_is_stale(world: World, key: r
     assert _rest(reader, GIFT).data == {}
 
 
-@pytest.mark.parametrize("made_before", [False, True])
-def test_a_downgrade_github_confirmed_holds_when_the_listing_then_times_out(
-    world: World, key: rsa.RSAPrivateKey, made_before: bool
+def _workflows_handed(made: DfxAppProvider) -> bool:
+    """Whether the merge writer gets a token of `merge.workflows` for the further repository now (minted at the ask)."""
+    try:
+        made.writer_token("merge.workflows", GIFT, tenant=TENANT)
+    except DfxAppError:
+        return False
+    return True
+
+
+def test_a_write_after_a_suspension_github_has_not_reported_yet_carries_no_larger_token(
+    world: World, key: rsa.RSAPrivateKey
 ) -> None:
-    """Security (Review 2 of #4187, finding 3): GitHub confirms that the further installation no longer grants
-    `contents: write`, then the listing of its repositories times out. The check has no definite result, so the last
-    verification of the installation stays (`TRANSIENT`), but the downgrade GitHub confirmed takes effect at once: the
-    kept wider token is dropped, neither the merge writer nor a client made before gets one, nothing is minted, and
-    every token within the grant is still handed out. Red at f3c694c5: the transient path threw the downgrade away and
-    the wider kept token went on being handed out, and the client made before minted one of the old scope."""
+    """Finding 2 of Review 2 of #4187 at 1b96196d, by its cause: the further installation is suspended and its
+    permissions taken back while the provider still holds its verification that grants `workflows: write`. The next
+    write's token is minted at that moment and GitHub refuses it (`forbidden`); nothing of the larger scope is kept.
+    Red at 1b96196d: the token kept from the write before went on being handed out."""
     made = _verified(world, key)
-    made.writer_token("merge", GIFT, tenant=TENANT)
-    client = made.role("coordinator").client("status.hub", GIFT, tenant=TENANT)
-    world.gifts.installation["permissions"].update(contents="read", statuses="read")
-    world.failing.append("listing")
-    assert made.verify_further() == {GIFTS.installation_id: "timeout"}
-    wider = [found for found in made.kept_keys() if ("contents", "write") in found.permissions]
-    assert not wider
-    minted = len(world.gifts.mints())
+    assert _workflows_handed(made)
+    world.gifts.installation["suspended_at"] = "2027-01-01T00:00:00Z"
+    world.gifts.installation["permissions"]["workflows"] = "read"
     with pytest.raises(DfxAppError) as raised:
-        made.writer_token("merge", GIFT, tenant=TENANT)
-    assert (raised.value.code, raised.value.message) == ("permission_missing", "contents")
-    if made_before:  # a client of `statuses: write` made before the downgrade
-        with pytest.raises(DfxAppError) as raised:
-            client.request("POST", f"/repos/{GIFT}/statuses/{'a' * 40}", json=HUB_STATUS)
-        assert (raised.value.code, raised.value.message) == ("permission_missing", "statuses")
-    assert len(world.gifts.mints()) == minted
-    assert _rest(_reader(world, made), GIFT).data == {}  # `pulls.read` lies within the grant
-    _own_works(world, made)
+        made.writer_token("merge.workflows", GIFT, tenant=TENANT)
+    assert raised.value.code == "forbidden"
+    assert not [item for item in made.kept_keys() if ("workflows", "write") in item.permissions]
+
+
+def test_a_grant_whose_listing_times_out_is_decided_at_the_next_good_check(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding 3 of Review 2 of #4187 at 1b96196d: GitHub grants the further installation `workflows: write`, and the
+    listing of its repositories times out. The check has no definite result, so the installation's last verification
+    stays (`TRANSIENT`): the job sees no grant yet, as the writer gets none (`permission_missing`). The next good check
+    brings the grant, and the job decides the refusals again then. Red at 1b96196d: the job took the grant up from the
+    combined level at the timeout while the writer still refused, and the next good check showed no change, so a head
+    refused meanwhile stayed refused."""
+    from agent_hub.automerge import granted  # noqa: PLC0415 - auto-merge's own module, as the job imports it
+
+    world.gifts.installation["permissions"]["workflows"] = "read"
+    decided: list[list[str]] = []
+
+    def decide_again(_pool: object, accounts: list[str], _since: object) -> granted.Run:
+        decided.append(list(accounts))
+        return granted.Run(0, False)
+
+    monkeypatch.setattr(granted, "decide_again", decide_again)
+    monkeypatch.setattr(verify_jobs, "_SEEN", {})
+    monkeypatch.setattr(verify_jobs, "_PENDING", {})
+    shared.configure(_provider(world, key))
+    context: Any = SimpleNamespace(config=SimpleNamespace(), pool=None, clock=lambda: datetime.now(UTC))
+    try:
+        assert verify_jobs.verify(context) == 1
+        made = shared.current()
+        assert made is not None
+        assert decided == [["dfxswiss"]]  # the own installation's grant, new to the job's first pass after a start
+        decided.clear()
+        world.gifts.installation["permissions"]["workflows"] = "write"
+        world.failing.append("listing")
+        assert verify_jobs.verify(context) == 1
+        assert made.granted_levels("workflows")["gift-org"] == "read"
+        assert not _workflows_handed(made)  # what the job sees and what the writer gets agree
+        assert decided == []
+        world.failing.clear()
+        assert verify_jobs.verify(context) == 1
+        assert made.granted_levels("workflows")["gift-org"] == "write"
+        assert decided == [["gift-org"]]
+        assert _workflows_handed(made)
+    finally:
+        shared.configure(None)
+
+
+def overlapping_orders() -> list[tuple[str, ...]]:
+    """Every order of two checks of the further installation, `A` and `B`, each sent (`S`), evaluated by GitHub (`E`)
+    and taken (`R`) in that order, with one change at GitHub (`C`) anywhere: the 20 interleavings of the two checks with
+    the change at each of their 7 gaps, generated, so overlapping and consecutive checks alike."""
+    orders: list[tuple[str, ...]] = []
+    for mine in itertools.combinations(range(6), 3):
+        steps: list[str] = []
+        taken = {"A": 0, "B": 0}
+        for index in range(6):
+            check = "A" if index in mine else "B"
+            steps.append(check + "SER"[taken[check]])
+            taken[check] += 1
+        orders.extend((*steps[:gap], "C", *steps[gap:]) for gap in range(7))
+    return orders
+
+
+ORDERS = overlapping_orders()
+
+
+def _changed(world: World, change: str) -> None:
+    """GitHub's change of the further installation: `workflows: write` taken back, the installation suspended with it
+    taken back, or `workflows: write` granted."""
+    permissions = world.gifts.installation["permissions"]
+    if change == "grant":
+        permissions["workflows"] = "write"
+        return
+    permissions["workflows"] = "read"
+    if change == "suspend":
+        world.gifts.installation["suspended_at"] = "2027-01-01T00:00:00Z"
+
+
+def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], change: str) -> list[str]:
+    """One order of `ORDERS` through the steps of `verify_further` - the number of the check taken under the lock when
+    it is sent, GitHub's evaluation (`_named`, `_installed`) at `E` with the state of that moment, and its result taken
+    under the lock (`_take_further`) - with a write attempted after every step. Every step after which a write carried
+    `workflows: write` while GitHub no longer granted it, or a token of that scope was kept, and, after the next check
+    that nothing overlaps, a scope that is not GitHub's or a grant the job would not see."""
+    installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
+    asks: dict[str, int] = {}
+    results: dict[str, Further | str] = {}
+    granted_now = change != "grant"
+    seen = made.granted_levels("workflows").get("gift-org")
+    found: list[str] = []
+    for event in order:
+        if event == "C":
+            _changed(world, change)
+            granted_now = change == "grant"
+        elif event[1] == "S":
+            with made._lock:
+                asks[event[0]] = made._further_asks[installation_id] = made._further_asks.get(installation_id, 0) + 1
+        elif event[1] == "E":
+            try:
+                account, permissions = made._named("further", installation_id, account_id)
+                repos = made._installed(installation_id, account.login)
+                results[event[0]] = (
+                    "invalid_answer"
+                    if repos is None
+                    else Further(installation_id, account, permissions, repos, made._clock())
+                )
+            except DfxAppError as error:
+                results[event[0]] = error.code
+        else:
+            with made._lock:
+                made._take_further(installation_id, account_id, asks[event[0]], results[event[0]])
+        handed = _workflows_handed(made)
+        kept = [item for item in made.kept_keys() if ("workflows", "write") in item.permissions]
+        if (handed and not granted_now) or kept:
+            found.append(f"{' '.join(order)}: after {event} handed={handed} kept={len(kept)}")
+    made.verify_further()  # the next check, which no other check overlaps
+    level = made.granted_levels("workflows").get("gift-org")
+    if _workflows_handed(made) != (change == "grant"):
+        found.append(f"{' '.join(order)}: after the next check the scope is not GitHub's")
+    if change == "grant" and (seen, level) != ("read", "write"):
+        found.append(f"{' '.join(order)}: the job would not see the grant ({seen} -> {level})")
+    return found
+
+
+@pytest.mark.parametrize("change", ["revoke", "suspend", "grant"])
+def test_no_order_of_two_overlapping_checks_lets_a_write_carry_a_scope_github_took_back(
+    key: rsa.RSAPrivateKey, change: str
+) -> None:
+    """Review 2 of #4187 at 1b96196d: two checks of the further installation at once (the job's `verify_further` and
+    the merge scope's `reach`) are evaluated by GitHub in any order around one revocation, one suspension or one grant
+    of `workflows`. Over every order of sending, GitHub's evaluation, taking and the change (`ORDERS`), with a write
+    after every step: no write after the revocation or the suspension carries `workflows: write`, no token of that
+    scope is kept, and after the next check that nothing overlaps the scope is GitHub's and a real grant is a change
+    the job sees (`granted_levels`), so the refused head is decided again. Red at 1b96196d: the kept token was handed
+    out after the change."""
+    found: list[str] = []
+    for order in ORDERS:
+        world = World()
+        if change == "grant":
+            world.gifts.installation["permissions"]["workflows"] = "read"
+        found += _violations(world, _verified(world, key), order, change)
+    assert not found, f"{len(found)} violations in {len(ORDERS)} orders:\n" + "\n".join(found[:20])
 
 
 @pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])

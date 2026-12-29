@@ -53,8 +53,13 @@ def test_the_writers_scopes_give_a_token_of_exactly_that_scope_and_repository(
     assert token.startswith("ghs_")
     (mint,) = github.mints()
     assert mint.body == {"repositories": ["app"], "permissions": scope}
-    assert hub_tokens.token("DFXswiss/app", scope, org=TENANT) == token
-    assert len(github.mints()) == 1
+    again = hub_tokens.token("DFXswiss/app", scope, org=TENANT)
+    if "workflows" in scope:  # never kept: minted again for each use (`provider.UNKEPT`, ADR-1759 section 3)
+        assert again != token
+        assert [m.body for m in github.mints()] == [mint.body, mint.body]
+    else:
+        assert again == token
+        assert len(github.mints()) == 1
 
 
 @pytest.mark.parametrize(

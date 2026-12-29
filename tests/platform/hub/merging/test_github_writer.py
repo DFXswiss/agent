@@ -503,7 +503,9 @@ WORKFLOW_WORDS = (
 def test_a_head_that_changes_a_workflow_file_asks_for_merge_workflows_and_every_other_for_merge() -> None:
     """ADR-1759 section 3: `workflows` write for a head that changes a file below `.github/workflows/` and for one not
     known, the smaller token of `merge` for every other head, whatever the merge method (least privilege); the shared
-    provider maps each set to its operation of `dfx_app.json`."""
+    provider maps each set to its operation of `dfx_app.json`. The token of `merge.workflows` is asked once, right
+    before the merge call, and used for it (the provider never keeps it, so each ask is an exchange); the kept token of
+    `merge` is asked before the write and for it."""
     from agent_hub.dfx_app.tokens import HubTokens  # noqa: PLC0415
 
     assert dict(WORKFLOWS) == {"contents": "write", "metadata": "read", "pull_requests": "write", "workflows": "write"}
@@ -514,7 +516,9 @@ def test_a_head_that_changes_a_workflow_file_asks_for_merge_workflows_and_every_
             github, tokens = GitHub(), Tokens()
             github.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
             assert writer(github, tokens).merge(request, method).outcome == "merged"
-            assert tokens.asked == [("dfxswiss/agent", dict(scope))] * 2, (method, request.workflows)
+            asks = 1 if scope is WORKFLOWS else 2
+            assert tokens.asked == [("dfxswiss/agent", dict(scope))] * asks, (method, request.workflows)
+            assert [sent.headers["Authorization"] for sent in github.seen] == [f"token t{asks}"]
     # the default of a request whose facts nobody read is the third state: not known
     assert Pinned("r", "dfxswiss/agent", 7, "develop", HEAD, "v", 0).workflows is None
 
@@ -593,8 +597,9 @@ def test_the_enqueue_takes_the_token_of_the_merge_and_the_dequeue_the_smaller_on
         httpx.Response(200, json={"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}),
     )
     assert writer(github, tokens).merge(request_, "squash").outcome == "enqueued"
-    # the token before the write, the merge, the read of the pull request, the enqueue
-    assert [found for _repo, found in tokens.asked] == [dict(scope), dict(scope), dict(READ), dict(scope)]
+    # the token before the write (for the merge itself with `WORKFLOWS`, never kept), the merge, the read, the enqueue
+    before = [dict(scope)] if scope is WORKFLOWS else [dict(scope), dict(scope)]
+    assert [found for _repo, found in tokens.asked] == [*before, dict(READ), dict(scope)]
     github.on(
         "POST",
         "/graphql",
@@ -765,10 +770,10 @@ class Revoked(Tokens):
 
 
 def test_the_larger_token_taken_back_at_the_write_of_a_workflow_head_ends_by_name() -> None:
-    """The same mistake at the first write of a head that changes a workflow file: `_chosen` got `merge.workflows`, the
-    write's second ask after GitHub's `401` is refused for good. Nothing was sent with it, and the rule of `_chosen`
-    decides as before the write: refused by name, never unwritten to be tried again without end."""
-    github, tokens = GitHub(), Revoked(given=2)
+    """The same mistake at the first write of a head that changes a workflow file: `_chosen` got `merge.workflows` for
+    the merge call, the write's second ask after GitHub's `401` is refused for good. Nothing was sent with it, and the
+    rule of `_chosen` decides as before the write: refused by name, never unwritten to be tried again without end."""
+    github, tokens = GitHub(), Revoked(given=1)
     github.on("PUT", MERGE, httpx.Response(401, json={"message": "Bad credentials"}))
     found = writer(github, tokens).merge(WORKFLOW_HEAD, "squash")
     assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
@@ -777,7 +782,7 @@ def test_the_larger_token_taken_back_at_the_write_of_a_workflow_head_ends_by_nam
     github = GitHub()
     github.on("PUT", MERGE, httpx.Response(401, json={"message": "Bad credentials"}))
     with pytest.raises(WriterError, match="token_permission_missing"):
-        writer(github, Revoked(given=2)).merge(UNKNOWN_HEAD, "squash")
+        writer(github, Revoked(given=1)).merge(UNKNOWN_HEAD, "squash")
 
 
 def test_a_refused_token_of_the_first_enqueue_is_unwritten_never_enqueued() -> None:
@@ -854,6 +859,19 @@ def test_a_quoted_or_embedded_refusal_never_asks_for_the_larger_token(message: s
 REFUSAL_ITEM = {"type": "FORBIDDEN", "path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS}
 MALFORMED: tuple[Any, ...] = ({}, False, 0, [], "")
 """Values of `enqueuePullRequest` that are neither absent nor null: malformed enqueue data (Review 2 of #4187)."""
+CONTRADICTING: tuple[dict[str, Any], ...] = (
+    {"type": "NOT_FOUND", "path": ["dequeuePullRequest"], "message": WORKFLOW_WORDS},
+    {"type": "FORBIDDEN", "path": ["dequeuePullRequest"], "message": WORKFLOW_WORDS},
+    {"type": "NOT_FOUND", "path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS},
+    {"type": "NOT_FOUND", "message": WORKFLOW_WORDS},
+    {"type": "FORBIDDEN", "path": ["enqueuePullRequest", "mergeQueueEntry"], "message": WORKFLOW_WORDS},
+    {"type": "FORBIDDEN", "path": "enqueuePullRequest", "message": WORKFLOW_WORDS},
+    {"type": "FORBIDDEN", "path": [], "message": WORKFLOW_WORDS},
+    {"type": ["FORBIDDEN"], "path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS},
+)
+"""Errors with GitHub's exact words of the refusal that still are not the enqueue's refusal: an error of another field
+(`dequeuePullRequest`), of a type that says something else (`NOT_FOUND`), of a field below the enqueue's, or with a
+malformed path or type (Review 2 of #4187 at 1b96196d, finding 1)."""
 
 
 @pytest.mark.parametrize(
@@ -872,6 +890,10 @@ MALFORMED: tuple[Any, ...] = ({}, False, 0, [], "")
         # malformed: an item that is no object, or a message that is no string
         ({"errors": [REFUSAL_ITEM, WORKFLOW_WORDS]}, False),
         ({"errors": [REFUSAL_ITEM, {"type": "FORBIDDEN", "message": None}]}, False),
+        # contradictory (Review 2 of #4187 at 1b96196d, finding 1): GitHub's exact words on another field or of a type
+        # that says something else
+        *(({"data": None, "errors": [REFUSAL_ITEM, item]}, False) for item in CONTRADICTING),
+        *(({"data": None, "errors": [item]}, False) for item in CONTRADICTING),
     ],
 )
 def test_an_enqueue_answer_that_is_no_unambiguous_refusal_is_never_written_again(
@@ -912,6 +934,53 @@ def test_only_an_absent_or_null_enqueue_field_is_no_enqueue_data(data: Any, refu
     if data != {"absent": True}:
         answer["data"] = data
     assert enqueue_refused_for_workflows(answer) is refused
+
+
+@pytest.mark.parametrize(
+    ("item", "refused"),
+    [
+        (REFUSAL_ITEM, True),
+        ({"message": WORKFLOW_WORDS}, True),
+        ({"type": "UNPROCESSABLE", "message": WORKFLOW_WORDS}, True),
+        ({"path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS}, True),
+        *((item, False) for item in CONTRADICTING),
+    ],
+)
+def test_every_error_must_be_the_refusal_of_the_enqueue_field_itself(item: dict[str, Any], refused: bool) -> None:
+    """Security (Review 2 of #4187 at 1b96196d, finding 1): beside GitHub's exact words, an error counts as the
+    enqueue's refusal only when it names no path or exactly `enqueuePullRequest` and no type or a refusal's
+    (`FORBIDDEN`, `UNPROCESSABLE`). Red at 1b96196d for every contradicting error: the words alone counted."""
+    assert enqueue_refused_for_workflows({"data": None, "errors": [item]}) is refused
+    assert enqueue_refused_for_workflows({"data": None, "errors": [REFUSAL_ITEM, item]}) is refused
+
+
+@pytest.mark.parametrize("request_", [REQUEST, WORKFLOW_HEAD])
+@pytest.mark.parametrize("status", [403, 422])
+@pytest.mark.parametrize(
+    "signs",
+    [
+        {"merged": True},
+        {"merged": True, "sha": MERGED},
+        {"sha": MERGED},
+        {"merge_commit_sha": MERGED},
+        {"merged": "true"},
+        {"merged": 1},
+    ],
+)
+def test_a_merge_refusal_beside_a_sign_of_a_merge_is_unclear(
+    request_: Pinned, status: int, signs: dict[str, Any]
+) -> None:
+    """Security (Review 2 of #4187 at 1b96196d, finding 1): GitHub's exact words of the refusal in an answer that also
+    says the pull request was merged (`merged`) or names a commit SHA are no refusal as a whole: `unclear`, which the
+    executor settles by one read, never the write with `merge.workflows` and never `policy.WORKFLOWS_REFUSED`. Red at
+    1b96196d: the words alone led to the wider write."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(status, json={"message": WORKFLOW_WORDS, **signs}))
+    found = writer(github, tokens).merge(request_, "squash")
+    assert (found.outcome, found.code) == ("unclear", "contradictory_answer")
+    assert len(github.seen) == 1
+    if request_ is REQUEST:
+        assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
 
 
 class WithoutWorkflows(Tokens):
