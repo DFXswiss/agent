@@ -71,13 +71,14 @@ import functools
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, cast
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from agent_runner.crypto import credential as credential_format
-from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
+from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.platform import CERTIFIED
@@ -121,11 +122,13 @@ class CredentialUnavailable(Exception):
 
 
 class RecordRefused(Exception):
-    """A fetched record failed verification (`code`)."""
+    """A fetched record failed verification (`code`). `record`: what the hub answered for an owner and a kind (`fetch`),
+    unproven, so a login that goes over it replaces exactly this one (`program_records`); None anywhere else."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+        self.record: object = None
 
 
 BeforePurge = Callable[[str, str, dict[str, Any]], Awaitable[None]]
@@ -348,18 +351,43 @@ async def lock_generation(conn: AsyncConnection[Any], record: Mapping[str, Any])
         )
 
 
-async def signed_last(conn: AsyncConnection[Any], record_id: str, kind: str) -> str | None:
-    """The latest signed time this device knows of the subscription record: of a login it holds in either cache, of one
-    that left them or of the start of the present generation; None for a record it knows nothing of."""
+async def present_since(conn: AsyncConnection[Any], record_id: str) -> str | None:
+    """The signed time the present generation of the subscription record began with; None when this device knows of no
+    login stored again."""
+    cur = await conn.execute("SELECT began FROM runner.subscription_generation WHERE id = %s", (record_id,))
+    row = await cur.fetchone()
+    return None if row is None else cast(str | None, row[0])
+
+
+async def signed_last(conn: AsyncConnection[Any], record_id: str, kind: str) -> tuple[str, int] | None:
+    """The latest signed time this device knows of the subscription record - of a login it holds in either cache, of one
+    that left them or of the start of the present generation - and the highest version of those logins that is of the
+    present generation, 0 without one (`former` compares no other); None for a record it knows nothing of."""
     cur = await conn.execute(
-        "SELECT began FROM runner.subscription_generation WHERE id = %s"
-        " UNION ALL SELECT gone_ts FROM runner.subscription_generation WHERE id = %s"
-        " UNION ALL SELECT record->'header'->>'ts' FROM runner.subscription_cache WHERE id = %s"
-        " UNION ALL SELECT record->'header'->>'ts' FROM runner.credential_cache"
+        "SELECT began, NULL::integer FROM runner.subscription_generation WHERE id = %s"
+        " UNION ALL SELECT gone_ts, gone_version FROM runner.subscription_generation WHERE id = %s"
+        " UNION ALL SELECT record->'header'->>'ts', version FROM runner.subscription_cache WHERE id = %s"
+        " UNION ALL SELECT record->'header'->>'ts', version FROM runner.credential_cache"
         " WHERE kind = %s AND record->'header'->>'id' = %s",
         (record_id, record_id, record_id, kind, record_id),
     )
-    return max((str(row[0]) for row in await cur.fetchall() if row[0] is not None), default=None)
+    known = [(str(signed), version) for signed, version in await cur.fetchall() if signed is not None]
+    if not known:
+        return None
+    start = next((signed for signed, version in known if version is None), "")
+    present = [int(version) for signed, version in known if version is not None and signed >= start]
+    return max(signed for signed, _version in known), max(present, default=0)
+
+
+def _signed_at(now: str, known: tuple[str, int] | None, version: int) -> str:
+    """The time this device signs `version` of a subscription record at, with what it knows of the record (`known`,
+    `signed_last`): never before the latest login of it. A version that is not above every known one stores a deleted
+    record again: it is signed a millisecond after that login at least, since `former` begins a generation only with a
+    later time."""
+    if known is None:
+        return now
+    last, newest = known
+    return max(now, last if version > newest else format_time(parse_time(last) + timedelta(milliseconds=1)))
 
 
 async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
@@ -465,7 +493,8 @@ async def send_expecting(
     """`send(body)` that replaces only the record with the signature `sig` (`expected_sig`; None: there is none yet):
     the hub compares it under the owner's lock and answers `version_conflict` for another record of the same version. A
     hub from before the field refuses it, points at the body and is asked once more without it; `expected_version` still
-    holds then."""
+    holds then. A runner meets such a hub: a way back of the hub starts the image before, and a release that raises the
+    minimum runner version releases the runners first (ADR-1882, "A write replaces exactly the record it read")."""
     if sig is None:
         return await send(body)
     try:
@@ -663,6 +692,7 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
                 await _store(conn, owner, kind, version, record)
         answered(context, owner, str(header["id"]), kind, asked)
     except RecordRefused as failure:
+        failure.record = record
         _line(context, f"record_refused owner={owner} kind={kind} code={failure.code}")
         note_refused(context, owner, owner, kind, record, code=failure.code, asked=asked)
         async with session(context.pool) as conn, conn.transaction():
@@ -984,7 +1014,7 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     request to the provider, so nothing it needs can be missing once the answer holds the only copy of a new login.
     A subscription is never signed at a time before a login of it this device knows (`signed_last`): the clock of that
     author may be ahead of this device's, and the login would then look like one stored again after this one
-    (`former`)."""
+    (`former`). The login that stores a deleted record again is signed after them (`_signed_at`)."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
@@ -993,7 +1023,7 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     signed = time_text(sync.wall())
     if kind in SUBSCRIPTION_KINDS:
         async with session(context.pool) as conn:
-            signed = max(signed, await signed_last(conn, record_id, kind) or signed)
+            signed = _signed_at(signed, await signed_last(conn, record_id, kind), version + 1)
     header = credential_format.new_header(
         id=record_id,
         owner=owner,
@@ -1063,7 +1093,11 @@ async def current_record(context: Any, owner: str, kind: str) -> dict[str, Any] 
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
         return None
-    record = answer.get("record")
+    return in_form(answer.get("record"))
+
+
+def in_form(record: object) -> dict[str, Any]:
+    """The `record` of the hub once its header has the form of one (`current_record`), else `CredentialUnavailable`."""
     try:
         credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
     except CryptoError:

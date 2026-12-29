@@ -317,7 +317,7 @@ def serves_owner(owner: str, kind: str, body: Mapping[str, Any]) -> bool:
     so without this check it could give the own sessions a subscription its owner only measures or released to others.
 
     A sealed use decides alone: it has to name the owner. The pool, which serves organizations, a use out of the form
-    of its contract (`_in_form`) and a null one name nobody. Without a use a record serves its owner, but not one of
+    of its contract (`in_form`) and a null one name nobody. Without a use a record serves its owner, but not one of
     the first program with a name or a note (`provision.unchosen`): that is the body of a further subscription without
     a chosen use, which is measured only. The clients seal the owner's permission with the first name or note of a
     primary record. One of the second program with a name and without a use still serves, because such primary records
@@ -325,10 +325,10 @@ def serves_owner(owner: str, kind: str, body: Mapping[str, Any]) -> bool:
     if "use" not in body:
         return not provision.unchosen(kind, body)
     use = body["use"]
-    return _in_form(use) and owner in use["orgs"]
+    return in_form(use) and owner in use["orgs"]
 
 
-def _in_form(use: Any) -> bool:
+def in_form(use: Any) -> bool:
     """The sealed use has exactly the form of its contract (`contracts/credentials/claude_subscription.json`, the same
     for the second program): `pool` and at most `USE_ORGS_MAX` different IDs in `orgs`."""
     if not isinstance(use, Mapping) or set(use) != {"pool", "orgs"} or not isinstance(use["pool"], bool):

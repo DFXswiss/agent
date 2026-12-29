@@ -1296,6 +1296,8 @@ It also found that a login was taken back although the record it was compared wi
    The agent tool no longer leaves out `expected_sig` in a write by the record's ID or in a move (amendment of 2026-12-29, from Review 2 of #4201): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
    Such a hub stores nothing then, and the tool answers `signature_hub_outdated`: the hub must be updated first.
    A write by the kind still goes without the field, because the hub refuses a record with another ID than the stored one there.
+   A runner keeps the second write without the field (decided on 2026-12-29), because it can meet a hub from before it (#3715): a way back of the hub starts the image before while the runners stay, and a release that raises the minimum runner version releases its runners first (ADR-1299 section 6).
+   Such a hub refuses the field with `request_invalid` and stores nothing, so without the second write the runner would lose a login or a renewal whose former refresh token the provider no longer takes.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 
 ### The platform logs every primary record in again (2026-12-29)
