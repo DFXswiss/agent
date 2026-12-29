@@ -195,6 +195,81 @@ def test_the_permissions_are_those_of_the_installation_of_the_repository(world: 
     made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
 
 
+def _merge_keys(made: DfxAppProvider) -> set[int]:
+    """The installations of which a token of `merge` (`contents: write`) is kept."""
+    return {key.installation_id for key in made.kept_keys() if ("contents", "write") in key.permissions}
+
+
+def test_a_permission_withdrawn_from_one_installation_drops_only_its_tokens(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Finding 6 of Review 2 of #4187 (security): `contents: write` taken back from the further installation drops its
+    kept token of `merge` at its next verification, and the provider's own installation keeps its token; taken back
+    from the own installation, the own token goes and the further one's stays. Red on develop: both tokens stayed kept
+    and were handed out until their renewal."""
+    made = _verified(world, key)
+    made.writer_token("merge", GIFT, tenant=TENANT)
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    gifts = GIFTS.installation_id
+    assert _merge_keys(made) == {gifts, INSTALLATION}
+    world.gifts.installation["permissions"]["contents"] = "read"
+    made.verify_further()
+    assert _merge_keys(made) == {INSTALLATION}
+    with pytest.raises(DfxAppError, match="permission_missing"):
+        made.writer_token("merge", GIFT, tenant=TENANT)
+    world.gifts.installation["permissions"]["contents"] = "write"
+    made.verify_further()
+    made.writer_token("merge", GIFT, tenant=TENANT)
+    world.own.installation["permissions"]["contents"] = "read"
+    made.verify()
+    assert _merge_keys(made) == {gifts}
+    mints = len(world.gifts.mints())
+    made.writer_token("merge", GIFT, tenant=TENANT)  # the further installation's kept token, untouched
+    assert len(world.gifts.mints()) == mints
+
+
+def test_a_token_minted_while_the_check_reads_the_withdrawal_is_dropped_when_the_check_is_taken(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """The race of finding 6: the further installation's check reads GitHub outside the provider's lock, and a mint for
+    that installation takes the lock while that read is in flight. GitHub gives the token before the withdrawal, the
+    check reads the withdrawal, and the mint keeps its token before the check is taken: the take drops it, so no token
+    GitHub gave before the withdrawal is kept after the drop, and the next ask is refused from memory. Red on develop:
+    the token stayed kept and was handed out."""
+    armed, asking, minting, read = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+    installation_path = f"/app/installations/{GIFTS.installation_id}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if armed.is_set() and request.method == "GET" and path == installation_path and not read.is_set():
+            asking.set()
+            assert minting.wait(10)  # the check's read is in flight while the mint holds the lock
+            world.gifts.installation["permissions"]["contents"] = "read"
+            found = World.handler(world, request)
+            read.set()
+            return found
+        if armed.is_set() and path == f"{installation_path}/access_tokens" and b'"contents"' in request.content:
+            given = World.handler(world, request)  # GitHub gives it while the permission still holds
+            minting.set()
+            assert read.wait(10)  # ... and its answer arrives after the check read the withdrawal
+            return given
+        return World.handler(world, request)
+
+    world.handler = handler  # type: ignore[method-assign]
+    made = _verified(world, key)
+    armed.set()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        checked = pool.submit(made.verify_further)
+        assert asking.wait(10)  # the check holds no lock while it asks GitHub
+        minted = pool.submit(made.writer_token, "merge", GIFT, tenant=TENANT)
+        wait([minted, checked], timeout=20)
+    minted.result()  # the mint itself succeeded: GitHub gave the token before the withdrawal
+    assert isinstance(checked.result()[GIFTS.installation_id or 0], Further)
+    assert GIFTS.installation_id not in _merge_keys(made)
+    mints = len(world.gifts.mints())
+    with pytest.raises(DfxAppError, match="permission_missing"):
+        made.writer_token("merge", GIFT, tenant=TENANT)
+    assert len(world.gifts.mints()) == mints
+
+
 def test_a_repository_of_no_named_account_and_another_organization_stay_refused(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
