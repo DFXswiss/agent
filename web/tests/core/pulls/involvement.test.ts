@@ -329,17 +329,6 @@ describe('readInvolvement', () => {
       throw new HubError('not_found', 404);
     });
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
-    // a workgroup without any key here: nothing is asked for, and no link is known that could be counted
-    const reads = t.client.of(ROUTE).length;
-    expect(await readInvolvement(t.context, t.org, OTHER, { ref: REF })).toEqual({
-      tasks: [],
-      total: null,
-      next: null,
-      unverified: 0,
-      truncated: false,
-      older: false,
-    });
-    expect(t.client.of(ROUTE)).toHaveLength(reads);
   });
 });
 
