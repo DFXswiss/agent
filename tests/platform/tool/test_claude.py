@@ -32,8 +32,9 @@ from agent_runner.quota import reader
 from .conftest import Profile, Tool, pair_user
 from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, User
+from .test_admit import team
 from .test_credkey import seal
-from .test_subscriptions import sealed, stored
+from .test_subscriptions import _opened_for, sealed, stored
 
 CANARY = "canary-refresh-" + "q" * 40
 TOKEN = "claude-access-" + "a" * 40
@@ -722,7 +723,9 @@ def test_a_login_without_a_primary_record_goes_into_the_own_record_that_holds_it
     tool.claude_keychain(login(token=TOKEN + "b"))
     document = tool.run("claude", command)[1]
     assert (document["stored"], document["version"], document["email"]) == (True, 2, LOCAL_ADDRESS.upper())
-    assert [put["expected_sig"] for put in state_of(hub).puts] == [read]
+    [put] = state_of(hub).puts
+    assert put["expected_sig"] == read
+    assert not {"address", "addresses"} & set(put)  # the account stays, and with it the stored addresses
     body = stored(hub, account, held)
     assert (body["token"], body["kind"], body["email"]) == (TOKEN + "b", "login_token", LOCAL_ADDRESS.upper())
     assert {name: body[name] for name in CHOSEN} == CHOSEN
@@ -837,6 +840,34 @@ def test_a_login_no_own_record_holds_is_stored_as_a_new_one(tool: Tool, hub: Hub
     assert tool.run("claude", "sync")[1]["stored"] is True
     assert stored_body(hub, account)["token"] == TOKEN
     assert state_of(hub).records[held]["record"]["header"]["version"] == 1
+
+
+@pytest.mark.parametrize("command", ["sync", "connect"])
+def test_an_own_record_without_an_address_gets_it_sealed_in_the_same_write(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, command: str
+) -> None:
+    """No subscription is stored without its address (ADR-1892 section 6e): the write that names it in the record also
+    brings it sealed for the user and for the organization the record's use names."""
+    acme = team(tool, "Acme")
+    held = _own(hub, account, use={"pool": False, "orgs": [acme]})
+    body = {**stored(hub, account, held), "email": None}
+    state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    tool.claude_keychain(login())
+    # `sync` writes the unchanged token only once the provider names its account
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert state_of(hub).puts == []
+    profile.answer = _profile_of(ACCOUNT)
+    document = tool.run("claude", command)[1]
+    assert (document["stored"], document["version"], document["email"]) == (True, 2, ADDRESS)
+    assert stored(hub, account, held)["email"] == ADDRESS
+    [put] = state_of(hub).puts
+    epoch, blob = put["address"]["epoch"], put["address"]["sealed"]
+    key = account.cred_keys[epoch]
+    assert open_owner_address(key, owner_id=account.id, epoch=epoch, record_id=held, sealed=blob) == ADDRESS
+    assert [_opened_for(tool, held, item) for item in put["addresses"]] == [(acme, ADDRESS)]
+    assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
+    assert len(state_of(hub).puts) == 1
+    assert (account.id, claude.KIND) not in hub.credentials
 
 
 @pytest.mark.parametrize("unknown", ["address", "key"])

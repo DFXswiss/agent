@@ -20,7 +20,9 @@ ID and by the same rules, and its name, note, use and mailbox stay (`_into`). On
 compared is written: when another write reached it meanwhile, the own records are read and compared again from the
 start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. `sync` stores nothing while it cannot tell
 whose account one of them is of (`own_unreadable`: it does not open, or names no address), because nobody asked for a
-second record; `connect` and `setup-token`, which a person asks for, create one then.
+second record; `connect` and `setup-token`, which a person asks for, create one then. A record of the same token that
+names no address gets the login's, sealed for the user and the user's organizations in the same write
+(`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
@@ -338,7 +340,8 @@ def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace
 
     if not replace and login["kind"] == LOGIN_TOKEN and held.kind != LOGIN_TOKEN:
         return {"stored": False, "reason": "setup_token_kept", "email": held.email}
-    # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves
+    # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves; the login's
+    # for a record that names none, sealed with this write (`subscriptions.change`)
     email = held.email or login["email"]
 
     def edit(body: dict[str, Any]) -> None:
@@ -389,8 +392,11 @@ def store(
         if not only_changed:
             return None
         same = next((item for item in own if item.token == token_digest(token)), None)
-        if same is not None:
+        if same is not None and (same.email is not None or body["email"] is None):
             return {"stored": False, "reason": "unchanged", "email": same.email}
+        if same is not None:  # it names no address and the local login knows one, as in `_guard`
+            refill[:] = [True]
+            return None
         return None if known else {"stored": False, "reason": OWN_UNREADABLE, "email": None}
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
