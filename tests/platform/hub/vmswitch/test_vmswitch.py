@@ -130,7 +130,7 @@ def test_no_writer_sets_what_the_hub_derives(outbox: Outbox) -> None:
     vm = new_vm()
     outbox.ok(outbox.vm(1, vm, state="stopped", upgrade=upgrade(outbox)))
     moves = {"status": "moves", "without_state": [], **numbers(0, 1, 0)}
-    sent = "UPDATE hub.vm SET upgrade_shown = '{\"status\": \"held\"}'::jsonb WHERE id = %s"
+    sent = "UPDATE hub.vm SET upgrade_shown = jsonb_build_object('status', 'held') WHERE id = %s"
     outbox.desk.execute(sent, vm)
     assert derived(outbox, vm) == moves
     outbox.desk.execute("UPDATE hub.vm SET upgrade = '{}'::jsonb WHERE id = %s", vm)

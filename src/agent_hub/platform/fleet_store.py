@@ -110,8 +110,9 @@ an answer of another form (`READ_SQL`). 0 is an answer from before the forms wer
 `capacity_low` and `test_vms_total` (contracts/changes/FLEET-STATE-STARTS.md, FLEET-SUMMARY-TOTALS.md): an answer of
 form 1 may hold the reason `start_failures`, which the contract no longer allows; 3 numbers the devices of one name
 (`name_number`) and stores the sections of its index that `part=overview` and `part=device` read (`fleet_pages`). A hub
-of form 2 also fails on the summary's `usable` once a device changed (contracts/changes/FLEET-FREE-CAPACITY.md); 4 stores
-the numbers the pages show with the index (KONZEPT E-101, `fleet_pages.prepared`), the answer's fields are those of 3."""
+of form 2 also fails on the summary's `usable` once a device changed (contracts/changes/FLEET-FREE-CAPACITY.md); 4
+stores the numbers the pages show with the index (KONZEPT E-101, `fleet_pages.prepared`), its answer has the fields of
+3."""
 
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its

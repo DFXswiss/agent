@@ -596,7 +596,7 @@ def test_the_devices_that_starts_wait_for_come_by_their_oldest_wait() -> None:
 def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Twelve invented devices of every state, kind and need, and the VMs of five of them."""
     since = {"waiting": 1, "oldest_since": "2026-12-27T10:00:01.000Z"}
-    devices = [
+    devices: list[dict[str, Any]] = [
         {
             **{"device_id": f"0190f000-0000-7000-8000-0000000000{number:02d}", "state": "active", "vm_class": None},
             **{"kind": ("org", "platform")[number % 2], "online": number % 3 > 0, "latest": None, "cpu_share": None},
@@ -607,7 +607,7 @@ def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         }
         for number in range(12)
     ]
-    vms = [
+    vms: list[dict[str, Any]] = [
         {
             **{"vm_id": f"wvm-{number:08d}", "device_id": devices[number % 5]["device_id"], "kind": "work"},
             **{"group": ("work", "stopped", "ci")[number % 3], "state": ("running", "stopped")[number % 2]},

@@ -426,9 +426,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_platform",
             ),
         ),
-        # `state_at` is no bump column: a repeated `vm_state` moves it (outbox/handlers_vm.py), and its version keeps the
-        # time the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c);
-        # `upgrade_shown` follows from `upgrade` and never changes without it (20261229181000_vm_upgrade_shown)
+        # `state_at` is no bump column: a repeated `vm_state` moves it (outbox/handlers_vm.py), and its version keeps
+        # the time the VM entered its state, which no other place holds once a later update replaces the row (task
+        # 01a2699c); `upgrade_shown` follows from `upgrade` and never changes without it
+        # (20261229181000_vm_upgrade_shown)
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",), bumped=("upgrade_shown",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
