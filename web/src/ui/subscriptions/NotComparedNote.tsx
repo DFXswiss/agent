@@ -3,15 +3,12 @@
 // of the same account is unknown, and the page says so with the short ID of each (the whole one is its tooltip and its
 // copy) - a record that does not open tells no name and no address -, its provider and its reason. Only subscriptions
 // of the provider of that login or move are compared, so the provider is known without opening the record.
-// It names the first ten and, when there are more, how many there are in all: no page lists them, since only this
-// browser knows which records it cannot open.
-import '../../core/i18n/lazy/calm';
-import { formatNumber } from '../../core/i18n';
-import { PREVIEW } from '../../core/org/pages';
+// It shows ten at a time, page by page in its place (`PlacePages`): only this browser knows which records it cannot open,
+// and leaving the page for a list of them would end the login or the move that names them.
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import { ShortId } from '../calm/ShortId';
-import { useI18n } from '../i18n';
+import { PageButtons, usePlacePages } from '../lists/PlacePages';
 import { useRefusal } from './refusal';
 
 export function NotComparedNote({
@@ -24,8 +21,8 @@ export function NotComparedNote({
   readonly testId: string;
 }) {
   const refusal = useRefusal();
-  const { t, locale } = useI18n();
-  const shown = items.slice(0, PREVIEW);
+  const pages = usePlacePages(items.map(({ id }) => id));
+  const shown = items.slice(pages.from - 1, pages.to);
   return (
     <div role="status" className="flex flex-col gap-2 [overflow-wrap:anywhere]" data-testid={testId}>
       <p>{text}</p>
@@ -40,14 +37,7 @@ export function NotComparedNote({
           </li>
         ))}
       </ul>
-      {items.length > shown.length && (
-        <p className="text-sm text-gray-600" data-testid={`${testId}.count`} data-count={items.length}>
-          {t('calm.list.count.filtered', {
-            shown: formatNumber(shown.length, locale),
-            total: formatNumber(items.length, locale),
-          })}
-        </p>
-      )}
+      <PageButtons pages={pages} testId={`${testId}.pages`} />
     </div>
   );
 }

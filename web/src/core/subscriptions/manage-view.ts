@@ -3,6 +3,7 @@
 // page (a login, then the ones the page could not verify), and the use of a subscription in one word. Only
 // presentation: status and use are what the loader read.
 import type { Subscription, SubscriptionStatus } from '../credentials/subscriptions';
+import { orgsOf, servesOwn } from '../credentials/use';
 
 /** A subscription whose owner has to log it in: it holds no token, or the provider no longer reads it. */
 export const needsLogin = (status: SubscriptionStatus): boolean =>
@@ -40,14 +41,15 @@ export function shortList<T extends { readonly item: Pick<Subscription, 'id'> }>
   return { shown: rows.filter((row) => isOpen(row) || others.has(row)), limit };
 }
 
-/** What a subscription is used for: `own` the record of the user's own sessions, `shared` one the pool or
- *  organizations may use, `measure` one that is only measured; null where the page cannot read it (a record that does
- *  not open). */
+/** What a subscription is used for: `own` one of the user's own sessions alone (the marked record, or a use that names
+ *  only the user), `shared` one the pool or organizations may use, `measure` one that is only measured; null where the
+ *  page cannot read it (a record that does not open). */
 export type UseKind = 'own' | 'shared' | 'measure';
 export const USE_KINDS: readonly UseKind[] = ['own', 'shared', 'measure'];
 
-export function kindOfUse(item: Pick<Subscription, 'primary' | 'use'>): UseKind | null {
+export function kindOfUse(item: Pick<Subscription, 'primary' | 'use'>, user: string | null): UseKind | null {
   if (item.primary) return 'own';
   if (item.use === null) return null;
-  return item.use.pool || item.use.orgs.length > 0 ? 'shared' : 'measure';
+  if (item.use.pool || orgsOf(item.use, user).length > 0) return 'shared';
+  return servesOwn(item.use, user) ? 'own' : 'measure';
 }

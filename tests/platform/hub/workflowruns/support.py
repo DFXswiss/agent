@@ -23,6 +23,9 @@ from tests.platform.hub.merging.support import HEAD, pull, repo_id
 AGENT, APP = "dfxswiss/agent", "dfxswiss/app"
 GITHUB = {AGENT: 4711, APP: 4712}
 """GitHub's repository IDs of the kept repositories."""
+OUTSIDE = "dfxswiss/example"
+"""A repository the hub does not coordinate; `Estate.reach` has the installation reach it."""
+IDS = {**GITHUB, OUTSIDE: 4713}
 FORK = 9999
 LEAD = "d" * 40
 """The head of develop, staging and main."""
@@ -53,6 +56,24 @@ class Estate:
                     branch,
                     LEAD,
                 )
+
+    def reach(self, *names: str, mirrored: bool = True) -> None:
+        """GitHub named `names` as the repositories the organization's installation reaches; the mirror holds a row of
+        `OUTSIDE` when `mirrored`."""
+        self.desk.execute(
+            "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, now())"
+            " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos",
+            self.org,
+            list(names),
+        )
+        if mirrored:
+            self.desk.execute(
+                "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
+                " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (%s, 'dfxswiss', 70, 'dfxswiss', %s,"
+                " false, false, false, 'develop', sha256('a'), 1, now(), now(), 'delivery')",
+                IDS[OUTSIDE],
+                OUTSIDE,
+            )
 
     @property
     def requests(self) -> str:
@@ -198,7 +219,7 @@ class Estate:
             " source, event) VALUES (%s, 'dfxswiss', %s, %s, %s, %s, %s, %s, '{}', %s, %s, %s, sha256('a'), %s, %s,"
             " 'read', %s)",
             run,
-            GITHUB[name],
+            IDS[name],
             head,
             attempt,
             None if file is None else f".github/workflows/{file}",
@@ -206,7 +227,7 @@ class Estate:
             "failure" if conclusion is None and status == "completed" else conclusion,
             at,
             branch,
-            GITHUB[name] if head_repository == 0 else head_repository,
+            IDS[name] if head_repository == 0 else head_repository,
             at,
             at,
             event,
@@ -235,8 +256,10 @@ class Estate:
         return error(getattr(actor, "browser", actor).get(self.listed, params=params))
 
     def stored(self) -> list[tuple[Any, ...]]:
+        """The state and the reason of every request, those outside the list among them, the oldest first."""
         found: list[tuple[Any, ...]] = self.desk.rows(
-            "SELECT state, reason FROM hub.workflow_run_request ORDER BY created_at, id"
+            "SELECT state, reason FROM (SELECT id, created_at, state, reason FROM hub.workflow_run_request UNION ALL"
+            " SELECT id, created_at, state, reason FROM hub.workflow_run_outside) r ORDER BY created_at, id"
         )
         return found
 
@@ -252,6 +275,49 @@ class Estate:
     def sweep(self, sender: Any, switches: store.Switches = ON) -> dict[str, int]:
         """One pass of the job with `sender`."""
         return jobs.run_pass(self.hub.pool, self.hub.clock(), switches, sender)
+
+
+def compared(
+    estate: Estate, hook: str = "app:1", *, ago: float = 0, floor: float = 86_400, unlisted: float | None = None
+) -> None:
+    """GitHub's list of `hook` was compared `ago` seconds ago and from `floor` seconds ago on; what was sent before
+    `unlisted` seconds ago can be missing without a gap."""
+    now = estate.hub.clock()
+    estate.desk.execute(
+        "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, first_floor, unlisted_until)"
+        " VALUES (%s, 'app', %s, %s, %s, %s, %s)",
+        hook,
+        now,
+        now,
+        now - timedelta(seconds=ago),
+        now - timedelta(seconds=floor),
+        None if unlisted is None else now - timedelta(seconds=unlisted),
+    )
+
+
+def missed(
+    estate: Estate,
+    *,
+    event: str | None = "push",
+    repository: int | None = IDS[OUTSIDE],
+    reason: str = "failed",
+    closed_by: str | None = None,
+    ago: float = 301,
+) -> None:
+    """GitHub sent a delivery `ago` seconds ago that the hub did not hold when the ledger looked."""
+    now = estate.hub.clock()
+    estate.desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " closed_at, closed_by, repository_id) VALUES ('app:1', gen_random_uuid()::text, %s, 500, %s, %s, %s, %s, %s,"
+        " %s)",
+        event,
+        reason,
+        now - timedelta(seconds=ago),
+        now,
+        None if closed_by is None else now,
+        closed_by,
+        repository,
+    )
 
 
 def refusal(reason: str, **found: Any) -> tuple[int, dict[str, Any]]:
@@ -301,11 +367,13 @@ class Coordinating:
         *,
         ready: bool = True,
         permitted: bool = True,
+        reached: bool = True,
         undecided: str | None = None,
         decided: tuple[bool, ...] = (False,),
     ) -> None:
         self.org, self.ready, self.permitted = org.lower(), ready, permitted
         self.undecided, self.decided = undecided, list(decided)
+        self.reached, self.asked = reached, list[str]()
 
     def available(self) -> bool:
         return self.ready
@@ -327,6 +395,11 @@ class Coordinating:
 
     def permission(self, org: str, repo: str) -> bool | None:
         return self.permitted and org == self.org if self.decides(repo) else None
+
+    def reachable(self, org: str, repo: str) -> bool | None:
+        """Outside the list alone: whatever `permitted` says of the listed ones."""
+        self.asked.append(repo)
+        return self.reached and org == self.org if self.decides(repo) else None
 
 
 def sender(estate: Estate, provider: Provider | None, **coordinating: Any) -> Sender:

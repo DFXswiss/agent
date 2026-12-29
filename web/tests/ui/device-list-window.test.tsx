@@ -11,7 +11,7 @@ import { AllDevicesScreen } from '../../src/ui/screens/devices/AllDevicesScreen'
 import { detailRows } from '../../src/ui/screens/devices/DeviceDetail';
 import { DeviceInvitesScreen } from '../../src/ui/screens/devices/DeviceInvitesScreen';
 import { DeviceScreen } from '../../src/ui/screens/devices/DeviceScreen';
-import { DeviceVmsScreen, vmRows } from '../../src/ui/screens/devices/DeviceVmsScreen';
+import { DeviceVmsScreen, sessionRows, vmRows } from '../../src/ui/screens/devices/DeviceVmsScreen';
 import { sessionsKey, type TreeInput, vmsKey } from '../../src/ui/screens/monitoring/tree';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount as mountWorld } from './org-world';
@@ -127,7 +127,7 @@ describe('every device', () => {
     expect(within(row).getByTestId('devices.retired.reason')).toHaveTextContent('broken');
     // the list asks the hub for them alone; the other read is the one that labels an admin's unnamed devices
     expect(targets(w, 'devices').filter((target) => target.includes('retired='))).toEqual([
-      `/v1/orgs/${w.org}/devices?retired=only&limit=200`,
+      `/v1/orgs/${w.org}/devices?retired=only&kind=org&limit=200`,
     ]);
   });
 
@@ -174,17 +174,27 @@ describe('the open device invitations', () => {
 });
 
 describe('one device', () => {
-  it('reads the list of the hub on until it names the device', async () => {
+  it('asks the hub for that device alone, however many are newer', async () => {
     const { w, dev1, dev2 } = await world('bob');
     w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
-      String(target).includes('before=')
+      String(target).includes(`device=${dev1}`)
         ? { devices: [hubDevice(dev1)], next_before: null }
         : { devices: [hubDevice(dev2)], next_before: 'c1' },
     );
+    w.client.on('GET /v1/monitoring/overview', () => ({
+      devices: [],
+      vms: [],
+      sessions: [],
+      workvms: [],
+      next_before: null,
+      total: 0,
+    }));
     mount(w, `${dev1}/vms`);
-    await waitFor(() => expect(targets(w, 'devices')).toHaveLength(2));
+    await waitFor(() => expect(targets(w, 'devices')).toEqual([`/v1/orgs/${w.org}/devices?device=${dev1}&limit=1`]));
     expect(await screen.findByTestId('devices.vms.title')).toBeInTheDocument();
-    expect(await screen.findByTestId('monitoring.device.no-vms')).toHaveAttribute('data-device', dev1);
+    expect(await screen.findByTestId('devices.vms.none')).toBeInTheDocument();
+    const read = w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
+    expect(read.some((target) => target.includes('part=device') && target.includes(`device=${dev1}`))).toBe(true);
   });
 
   it.each(['unknown', 'unknown/vms'])(
@@ -248,11 +258,16 @@ describe('the detail beside the page', () => {
     expect(waiting.some((found) => found.kind === 'none' || found.kind === 'session')).toBe(false);
   });
 
-  it('shows every VM on the list page of the device, or one with its sessions open', () => {
-    expect(vmRows(input(twelve, []), twelve, '').map((found) => found.kind)).toEqual(Array(12).fill('vm'));
-    const one = vmRows(input(twelve, []), twelve, 'v0').map((found) => found.kind);
-    expect(one).toEqual(['vm', ...Array(11).fill('session')]);
-    expect(vmRows(input(twelve, []), twelve, 'gone')).toEqual([]);
+  it('shows every VM on the list page of the device, or every session of one', () => {
+    const cut = { most: 10, to: (vm: string | null) => `/vms?vm=${String(vm)}` };
+    expect(vmRows(input(twelve, []), cut).map((found) => found.kind)).toEqual(Array(12).fill('vm'));
+    // an opened VM shows its first ten sessions and leads to the list of all of them
+    const opened = vmRows(input(twelve, [sessionsKey('v0')]), cut);
+    expect(opened.filter((found) => found.kind === 'session')).toHaveLength(10);
+    expect(opened.filter((found) => found.kind === 'all')).toMatchObject([{ total: 11, to: '/vms?vm=v0' }]);
+    const { sessions } = twelve.vms[0]!;
+    const one = { ...input(twelve, []), tree: { devices: [], vms: [], sessions } as unknown as TreeInput['tree'] };
+    expect(sessionRows(one).map((found) => found.kind)).toEqual(Array(11).fill('session'));
   });
 });
 

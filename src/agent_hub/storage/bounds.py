@@ -963,6 +963,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
         ),
+        "workflow_run_outside": (
+            "entity",
+            "one per re-run of a workflow run an admin asked for in a repository the hub does not coordinate",
+        ),
         "merge_operation": (
             "record",
             "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
@@ -1279,6 +1283,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
         "github_quota_identity": ("latest", "one row per GitHub identity and resource with an hour (ADR-1914)"),
+        "github_quota_order": (
+            "latest",
+            "the newest order of the GitHub identities per resource and those replaced within the last five minutes, at"
+            " most one per pass of ten seconds (ADR-1914, github_budgets.quota.GENERATION_KEPT)",
+        ),
+        "github_quota_page": (
+            "latest",
+            "per kept order twelve lists of the GitHub identities, a row per 100 of them (ADR-1914)",
+        ),
+        "github_quota_phase": ("latest", "at most three rows per resource the quota chart shows (ADR-1914)"),
+        "github_quota_row": ("latest", "one row per GitHub identity and resource, today core alone (ADR-1914)"),
         "github_quota_scarcest": ("latest", "one row per resource the quota chart shows, today core alone (ADR-1914)"),
         "github_held_total": (
             "record",

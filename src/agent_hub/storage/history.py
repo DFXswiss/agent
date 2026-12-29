@@ -794,6 +794,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_start": (Kept(WG, ("id",)),),
         # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
         "workflow_run_request": (Kept(ORG, ("id",)),),
+        # an admin's re-run outside the coordinated repositories (20261228190500_workflow_run_outside): likewise
+        "workflow_run_outside": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
@@ -1793,6 +1795,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "cursor",
             "each identity's newest hour with a word of GitHub or a held request, only moved forward by the trigger"
             " github_budget_hour_kept; every hour is in github_budget_hour (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_order": (
+            "3c",
+            "the generations of the order of the GitHub identities, computed by the job github_budgets.quota from the"
+            " kept words, hours and minutes; a replaced one is removed after five minutes"
+            " (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_page": (
+            "3c",
+            "the identities of each generation of github_quota_order in their order, removed with it"
+            " (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_phase": (
+            "3c",
+            "until when the figures of github_quota_scarcest are the current ones, replaced by every pass of the job"
+            " github_budgets.quota (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_row": (
+            "3c",
+            "each identity's current share of a GitHub quota left with its name, computed anew from the kept words by"
+            " the job github_budgets.quota (20261228173500_github_quota_rows)",
         ),
         "github_quota_scarcest": (
             "3c",

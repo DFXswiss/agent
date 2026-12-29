@@ -13,6 +13,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { scrollParent } from '../../../src/ui/lists/ends';
 import { EAGER_PAGES, PAUSE_MS, WindowedList, type WindowedListProps } from '../../../src/ui/lists/WindowedList';
 import { reach, readBack, readOn, watched } from '../reach';
+import { resized } from '../resize-observer';
 
 interface Item {
   readonly id: string;
@@ -407,106 +408,6 @@ describe('a failed read', () => {
       expect(onLoadMore).toHaveBeenCalledTimes(2);
       view.unmount();
     }
-  });
-});
-
-// the form of a page that shows something below the list: rows come on request only
-describe('a list by hand', () => {
-  const button = (part: string) => screen.getByTestId(`list.${part}`);
-
-  it('has a control at each end, watches nothing, and gives the focus to the first row a control brings', () => {
-    const items = newestFirst(20);
-    mount({ items, byHand: true });
-    const older = button('older');
-    expect(older.tagName).toBe('BUTTON');
-    expect(older).toHaveTextContent('16 more entries – show');
-    expect(document.querySelector('[data-list-end]')).toBeNull();
-    expect(watched(older)).toBe(false);
-    // the focus on the last row brings nothing: the next Tab leaves the list
-    act(() => rows()[3]!.focus());
-    expect(texts()).toHaveLength(4);
-    fireEvent.click(older);
-    expect(texts()).toEqual(['t19', 't18', 't17', 't16', 't15', 't14']);
-    expect(document.activeElement).toBe(rows()[4]);
-    expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–6 of 20');
-    // "Jump to the newest" stands at the oldest end while no newer row is hidden, then at the newest
-    expect(button('older').nextElementSibling).toBe(button('newest'));
-    readOn('list');
-    expect(document.activeElement).toHaveTextContent('t13');
-    expect(button('newer')).toHaveTextContent('2 newer entries – show');
-    expect(button('newer').nextElementSibling).toBe(button('newest'));
-    readBack('list');
-    expect(document.activeElement).toHaveTextContent('t19');
-    readOn('list');
-    Element.prototype.scrollIntoView = vi.fn();
-    fireEvent.click(button('newest'));
-    expect(texts()).toEqual(['t19', 't18', 't17', 't16']);
-    expect(document.activeElement).toBe(rows()[0]);
-  });
-
-  it('reads a page on request only, once, and shows it', () => {
-    const onLoadMore = vi.fn();
-    const props = { byHand: true, hasMore: true, onLoadMore };
-    const view = mount({ ...props, items: newestFirst(4, 20), loading: false });
-    expect(onLoadMore).not.toHaveBeenCalled();
-    expect(button('older')).toHaveTextContent('Load more');
-    fireEvent.click(button('older'));
-    fireEvent.click(button('older'));
-    expect(onLoadMore).toHaveBeenCalledTimes(1);
-    view.update({ ...props, items: newestFirst(4, 20), loading: true });
-    expect(button('older')).toBeDisabled();
-    expect(button('older')).toHaveAttribute('aria-busy', 'true');
-    expect(button('older')).toHaveTextContent('Loading…');
-    view.update({ ...props, items: newestFirst(8, 16), loading: false });
-    expect(texts()).toEqual(['t23', 't22', 't21', 't20', 't19', 't18']);
-    expect(document.activeElement).toHaveTextContent('t19');
-    expect(onLoadMore).toHaveBeenCalledTimes(1);
-  });
-
-  it('gives the focus to the new row of a page that fits the window, and to the first one of an empty list', () => {
-    const props = { byHand: true, onLoadMore: vi.fn(), size: 6 };
-    const view = mount({ ...props, items: newestFirst(2, 10), hasMore: true, loading: false });
-    readOn('list');
-    view.update({ ...props, items: newestFirst(2, 10), hasMore: true, loading: true });
-    view.update({ ...props, items: newestFirst(4, 8), hasMore: false, loading: false });
-    expect(document.activeElement).toHaveTextContent('t9');
-    expect(screen.queryByTestId('list.older')).toBeNull();
-    view.unmount();
-    const empty = mount({ ...props, items: [], hasMore: true, loading: false, empty: <p>None</p> });
-    readOn('list');
-    empty.update({ ...props, items: [], hasMore: true, loading: true });
-    empty.update({ ...props, items: newestFirst(2), hasMore: false, loading: false });
-    expect(document.activeElement).toBe(rows()[0]);
-  });
-
-  it('moves no focus when the list empties with the control that was to bring rows', () => {
-    const view = mount({ items: newestFirst(20), byHand: true });
-    act(() => {
-      button('older').click();
-      view.update({ items: [], byHand: true, empty: <p>None</p> });
-    });
-    expect(screen.getByText('None')).toBeVisible();
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  it('asks no second time for a page without a row, and says a failed read with "Try again"', () => {
-    vi.useFakeTimers();
-    onTestFinished(() => void vi.useRealTimers());
-    const onLoadMore = vi.fn();
-    const props = { byHand: true, items: newestFirst(3), hasMore: true, onLoadMore };
-    const view = mount({ ...props, loaded: 3, loading: false });
-    readOn('list');
-    view.update({ ...props, loaded: 3, loading: true });
-    view.update({ ...props, loaded: 9, loading: false });
-    act(() => void vi.advanceTimersByTime(PAUSE_MS * 3));
-    expect(onLoadMore).toHaveBeenCalledTimes(1);
-    readOn('list');
-    view.update({ ...props, loaded: 9, loading: true, failed: false });
-    view.update({ ...props, loaded: 9, loading: false, failed: true });
-    expect(screen.queryByTestId('list.older')).toBeNull();
-    expect(screen.getByTestId('list.status')).toHaveTextContent('The next entries could not be loaded.');
-    readOn('list');
-    expect(onLoadMore).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -965,6 +866,159 @@ describe('reading position', () => {
       expect(scrollBy).not.toHaveBeenCalled();
     } finally {
       window.innerHeight = height;
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it('keeps the line below a new row in the place of the old one, and below a focused row the window left', () => {
+    // rows 10 px high (t90: 30 px), scrolled by 5 px: the lower half of the first row is in view
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const heightOf = (row: Element) => (row.textContent === 't90' ? 30 : 10);
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const rows = [...this.parentElement!.children];
+      const top = rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + heightOf(row), -5);
+      return { top, bottom: top + heightOf(this) } as DOMRect;
+    };
+    const scrollBy = vi.fn();
+    window.scrollBy = scrollBy;
+    const props = {
+      newest: 'end',
+      rowAttributes: (item: Item) => (item.text === 't0' ? { 'data-standing': true } : {}),
+    } as const;
+    try {
+      // a run that older entries joined has a new key: t2 below it moved from 15 to 35
+      const [head, , ...rest] = make(0, 4);
+      const view = mount({ items: make(0, 4), ...props });
+      view.update({ items: [head!, ...make(90, 1), ...rest], ...props });
+      expect(texts()).toEqual(['t0', 't90', 't2', 't3']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 20);
+      view.unmount();
+      // the window moves on to newer rows and leaves the focused row, which stays above it
+      mount({ items: make(0, 20), ...props });
+      for (let step = 0; step < 3; step += 1) readOn('list');
+      expect(texts()).toEqual(['t10', 't11', 't12', 't13', 't14', 't15']);
+      act(() => screen.getByText('t12').closest('li')!.focus());
+      for (let step = 0; step < 2; step += 1) readBack('list');
+      expect(texts()).toEqual(['t12', 't14', 't15', 't16', 't17', 't18', 't19']);
+      scrollBy.mockClear();
+      // a click ends the hold of the last step, whose correction moved nothing here (`scrollBy` only notes it)
+      fireEvent.click(document.body);
+      // the rows between the two come in again: t14 moved from 5 to 15
+      readOn('list');
+      expect(texts()).toEqual(['t12', 't13', 't14', 't15', 't16', 't17']);
+      expect(scrollBy).toHaveBeenCalledExactlyOnceWith(0, 10);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
+  it('keeps the line below a new row until that has its real height, unless something else scrolls', () => {
+    // t90 has its estimated height until the browser draws it; every other row is 10 px high
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    let scroll = 5;
+    let late = 64;
+    const heightOf = (row: Element) => (row.textContent === 't90' ? late : 10);
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      const rows = [...this.parentElement!.children];
+      const top = rows.slice(0, rows.indexOf(this)).reduce((sum, row) => sum + heightOf(row), -scroll);
+      return { top, bottom: top + heightOf(this) } as DOMRect;
+    };
+    window.scrollBy = ((_left: number, by: number) => {
+      scroll += by;
+    }) as typeof window.scrollBy;
+    vi.useFakeTimers();
+    const props = {
+      newest: 'end',
+      rowAttributes: (item: Item) => (item.text === 't0' ? { 'data-standing': true } : {}),
+    } as const;
+    const [head, , ...rest] = make(0, 4);
+    const joined = (from = 5) => {
+      scroll = from;
+      late = 64;
+      const view = mount({ items: make(0, 4), ...props });
+      view.update({ items: [head!, ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(from + 54);
+      return view;
+    };
+    const draw = (height: number) => {
+      late = height;
+      act(() => resized());
+    };
+    try {
+      const view = joined();
+      draw(10);
+      expect(scroll).toBe(5);
+      // nothing to correct: it goes on watching
+      draw(10);
+      draw(20);
+      expect(scroll).toBe(15);
+      // some time after the last correction it is over: what the person opens then goes down
+      act(() => vi.advanceTimersByTime(200));
+      draw(100);
+      expect(scroll).toBe(15);
+      view.unmount();
+      // the new row and the one it replaces are above the view
+      const past = joined(25);
+      draw(10);
+      expect(scroll).toBe(25);
+      past.unmount();
+      // further rows come in above the line before the new row is drawn: it is held on
+      // (first with all rows in view, where they come in right above the new row)
+      const all = joined(-60);
+      all.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(14);
+      draw(10);
+      expect(scroll).toBe(-40);
+      all.unmount();
+      // an answer comes in below the new row, above the line that is held: the new row stays, as below any loaded row
+      const newer = joined();
+      newer.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(59);
+      newer.unmount();
+      // the new row is drawn right before further ones come in, and no size was reported yet
+      const between = joined(25);
+      late = 10;
+      between.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(45);
+      between.unmount();
+      const twice = joined(25);
+      twice.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest], ...props });
+      expect(scroll).toBe(99);
+      draw(10);
+      expect(scroll).toBe(45);
+      // the line that is held goes: the next one is held
+      twice.update({ items: [head!, ...make(80, 2), ...make(90, 1), ...rest.slice(1)], ...props });
+      expect(scroll).toBe(35);
+      draw(20);
+      expect(scroll).toBe(45);
+      twice.unmount();
+      // the person scrolls meanwhile; seen at the scroll event, else at the next size
+      for (const event of [true, false]) {
+        const other = joined();
+        document.documentElement.scrollTop = 40;
+        if (event) fireEvent.scroll(window);
+        else draw(10);
+        document.documentElement.scrollTop = 0;
+        draw(20);
+        expect(scroll).toBe(59);
+        other.unmount();
+      }
+      // a scroll event of its own correction ends nothing; a click does
+      const clicked = joined();
+      fireEvent.scroll(window);
+      draw(10);
+      expect(scroll).toBe(5);
+      fireEvent.click(screen.getByText('t2'));
+      draw(20);
+      expect(scroll).toBe(5);
+      clicked.unmount();
+      // the list goes
+      joined().unmount();
+      draw(10);
+      expect(scroll).toBe(59);
+    } finally {
+      vi.useRealTimers();
+      document.documentElement.scrollTop = 0;
       HTMLElement.prototype.getBoundingClientRect = original;
     }
   });

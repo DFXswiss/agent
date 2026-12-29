@@ -33,7 +33,16 @@ export function ProgramLogin({
   useEffect(() => {
     if (asked) onAsked();
   }, [asked, onAsked]);
-  if (open) return <LoginFlow program="openai" automatic={automatic} onDone={onDone} onClose={() => setOpen(false)} />;
+  if (open)
+    return (
+      <LoginFlow
+        program="openai"
+        automatic={automatic}
+        stored={login.stored}
+        onDone={onDone}
+        onClose={() => setOpen(false)}
+      />
+    );
   return (
     <button
       type="button"

@@ -113,6 +113,8 @@
   "filter.retired": "Stillgelegt",
   "retired.none": "Keine stillgelegten Geräte.",
   "vms.title": "VMs auf {name}",
-  "vms.filter": "VM",
+  "vms.sessions": "Sitzungen auf der VM {vm}",
+  "vms.sessions.none": "Auf dieser VM läuft keine Sitzung.",
+  "vms.failed": "Die Liste konnte nicht gelesen werden. {reason}",
   "device.not-found": "Dieses Gerät wurde nicht gefunden."
 }

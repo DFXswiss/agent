@@ -79,6 +79,52 @@ describe('loadSessionFiles', () => {
   });
 });
 
+describe('a change that could not be read', () => {
+  const at = (ms: number) => new Date(START + ms).toISOString();
+  /** The reader's answer for these events: none of them verified. */
+  const unread = (entries: readonly Record<string, unknown>[]) => {
+    const { context } = world(
+      entries.map((_, index) => 40 - index),
+      null,
+    );
+    const read = async () => entries.map((entry, index) => ({ scopeSeq: 40 - index, ...entry }));
+    return { ...context, read } as unknown as Parameters<typeof loadSessionFiles>[0];
+  };
+
+  it('stands at the time of its header, else at the time the hub received it, else at the start', async () => {
+    const page = await loadSessionFiles(
+      unread([
+        { status: 'invalid', code: 'bad_signature', event: { header: { ts: at(1000) } }, receivedAt: at(5000) },
+        { status: 'invalid', code: null, event: { header: { ts: 'x' } }, receivedAt: at(2000) },
+        { status: 'no_key', event: null, receivedAt: null },
+      ]),
+      span,
+      null,
+    );
+    expect(page.rows.map((row) => [row.seq, row.kind, row.at, row.code])).toEqual([
+      [40, 'unverifiable', START + 1000, 'bad_signature'],
+      [39, 'unverifiable', START + 2000, 'invalid'],
+      [38, 'unverifiable', 0, 'no_key'],
+    ]);
+  });
+
+  it('is left out when that time lies outside the run', async () => {
+    const run = { first: { at: START + 1000, seq: 39 }, last: { at: START + 2000, seq: 38 } };
+    const page = await loadSessionFiles(
+      unread([
+        { status: 'invalid', event: null, receivedAt: at(2001) },
+        { status: 'invalid', event: null, receivedAt: at(1000) },
+        { status: 'invalid', event: null, receivedAt: at(2000) },
+        { status: 'invalid', event: null, receivedAt: at(999) },
+        { status: 'invalid', event: null, receivedAt: null },
+      ]),
+      { ...span, ...run },
+      null,
+    );
+    expect(page.rows.map((row) => row.seq)).toEqual([39, 38]);
+  });
+});
+
 describe('the address of a run', () => {
   const run = { from: 3, to: 9, first: { at: 1000, seq: 4 }, last: { at: 2000, seq: 3 } };
 
@@ -97,5 +143,9 @@ describe('the address of a run', () => {
     expect(read('')).toEqual(whole);
     expect(read('from=x&to=-1&first=7&last=a.b')).toEqual(whole);
     expect(read('from=1.5&to=&first=.4&last=4.')).toEqual(whole);
+    // a time before 1970 is a time as well; no event has a number below 0
+    const early = { ...run, first: { at: -2000, seq: 4 }, last: { at: -1, seq: 3 } };
+    expect(read(filesPath('', 's', early).split('?')[1]!)).toEqual(early);
+    expect(read('first=-2000.-4&last=2000.-3')).toEqual(whole);
   });
 });

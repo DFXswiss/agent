@@ -156,6 +156,7 @@ from agent_runner.github import (
     quota,
     reach,
     ready_target,
+    rerun_facts,
     review_once,
     rights,
 )
@@ -355,10 +356,13 @@ WAITING_TEXTS = {
 }
 """The platform's sentence of `waiting.message` in a `pending` answer (HOT-52); `{time}` is `HH:MM:SS`."""
 VM_ROOM_TEXT = (
-    "{said} The platform asks again by itself and ends the wait at {time} UTC when no room came free. Do not request"
-    " the operation again; read its result with get_operation or wait for the notice that it finished."
+    "{said} The platform asks again by itself and ends the wait at {time} UTC at the latest when no room came free;"
+    " only an update of the platform meanwhile moves that time. Do not request the operation again; read its"
+    " result with get_operation or wait for the notice that it finished."
 )
-"""`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures."""
+"""`waiting.message` of an operation whose VM waits for room: `{said}` is the hub's sentence with the figures,
+`{time}` this device's own bound, which counts anew from the last answer of a rollout; the hub ends a wait for disk or
+without an eligible device earlier (`agent_hub.capacity.starts.BACKSTOP`)."""
 GITHUB_WAIT_API = 3
 """`model_fallback.api` of a hub that takes `cause` in the item `session_wait` (the GitHub quota wait, HOT-52)."""
 TIMEOUT_MESSAGES = {
@@ -953,13 +957,16 @@ class Pipeline:
         `pending` after 20 s. The final answer then comes with `operation.finished` (`_deliver`)."""
         if op.id in self._told or self.elapsed(op) >= PENDING_AFTER_S:
             return
-        waiting = self.waiting_of(op)
+        asked = self.waiting_of(op)
         row = await vm_records.get(self.env.db, op.vm_id)
-        if waiting is None or row is None:
+        if asked is None or row is None:
             return
-        room = waiting["reason"] == guest_features.VM_ROOM
+        room = asked["reason"] == guest_features.VM_ROOM
         known = guest_features.VM_ROOM_WAITING if room else guest_features.WAITING
         if not await guest_features.current_guest(self.env.db, op.vm_id, known):
+            return
+        waiting = self.waiting_of(op)  # the wait may have ended during the two reads: then nothing is left to tell
+        if waiting is None or waiting["reason"] != asked["reason"]:
             return
         self._told.add(op.id)
         answer = {"operation_id": op.id, "status": "pending", "waiting": waiting}
@@ -1043,7 +1050,12 @@ class Pipeline:
         self, op: Operation, deadline: float, error: dict[str, Any] | None, checked: dict[str, Any]
     ) -> Operation | None:
         """The stored registration body; None when no workgroup key arrived before `deadline`."""
+        refused = error
         while True:
+            # ADR-3800: a hub before `limits.api` 20 does not decide which run a session re-runs. One state of the hub
+            # answers it and builds the facts, read anew after every wait: the hub may have changed in between.
+            desired = self.env.desired
+            error = refused or rerun_facts.older_hub(op.type, checked.get("data", {}), desired)
             try:
                 async with self.env.transaction() as conn:
                     built = await register.build(
@@ -1070,6 +1082,7 @@ class Pipeline:
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                         mirror_targets=rights.hub_takes(self.env.desired),
+                        rerun_targets=rerun_facts.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1266,6 +1279,9 @@ class Pipeline:
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))
+        elif (decision.state, code, op.type) == ("rejected", "rights_denied", rerun_facts.TYPE):
+            # the hub's check H4d (ADR-3800): its only rejection of this type with that code, by its reason
+            text = rerun_facts.sentence(decision.rerun_refused)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", ready_target.TYPE):
             # the hub's check H3e (WP-29b of ADR-1932): its only rejection of this type with that code, by its reason
             text = ready_target.message(decision.ready_refused)

@@ -818,6 +818,12 @@ github_hub_word: metrics | identity:code resource:code rate_limit:number remaini
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
 github_owner_word: webhooks | device_id:uuid owner:code open_changes:number received_at:time
 github_quota_identity: metrics | resource:code identity:code last_hour:time
+github_quota_order: metrics | resource:code generation:number digest:bytes kept_at:time confirmed_at:time
+  replaced_at:time
+github_quota_page: metrics | resource:code generation:number range_id:code sort:code page:number identities:codes
+github_quota_phase: metrics | resource:code state:code ends_at:time
+github_quota_row: metrics | resource:code identity:code app:code account:code rate_limit:number remaining:number
+  free_percent:number reset_at:time
 github_quota_scarcest: metrics | resource:code identity:code reset_at:time written_at:time rate_limit:number
   remaining:number free_percent:number usable:number live:number
 github_quota_wait: metrics | identity:code resource:code lane:code waits:number longest_s:number first_at:time
@@ -1138,6 +1144,9 @@ work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids
 workflow: workflows | id:uuid org_id:uuid version:number created_by:uuid created_at:time archived_at:time
   archived_by:uuid
+workflow_run_outside: corepulls | id:uuid org_id:uuid repo:code workflow:code branch:clear head_sha:code run_id:number
+  run_attempt:number failed_only:flag actor_id:uuid agent_id:uuid idempotency_key:code state:code reason:code
+  created_at:time claimed_at:time ended_at:time
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number
   head_sha:code heavy:flag run_id:number run_attempt:number failed_only:flag made_run_id:number actor_id:uuid
   agent_id:uuid lead_agent:uuid lead_name:code idempotency_key:code state:code reason:code created_at:time

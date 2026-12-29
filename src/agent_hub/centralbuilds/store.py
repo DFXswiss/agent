@@ -57,7 +57,9 @@ version it was never ordered for still reaches it. The device reads its
 builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
 with its organization, workgroup and main session (`with_owners`), the kind of the rule (which fixed build command
 runs), the cores, the time limit, the size limit, the head and the placement, and `replace_refused` (the hub takes
-`refused` with the placement, `REPLACES`) - no repository, branch, path, image or tag.
+`refused` with the placement, `REPLACES`) - no repository, branch, path, image or tag. While the switch
+`central_builds` is off (`agent_hub.features.CENTRAL_BUILDS`) both lists are empty and no build is read
+(`agent_hub.central.device_state.provide`); the executor still reads the rules.
 
 **Published images** (`published`): the newest `published` row of every external rule with the signed digest and the
 revision tag the executor reported (ADR-538 section 4c, amendment of #1632), which `GET /v1/platform/build-rules`
@@ -113,7 +115,8 @@ from agent_hub.scheduler import diskroom
 
 Connection = psycopg.Connection[Any]
 FEATURE = "central.builds"
-"""Announced by a central executor whose setting of the builds is set and whose archive channel is set up."""
+"""Announced by a central executor whose archive channel is set up; whether anything is built is the hub's decision
+(the switch `central_builds`, `agent_hub.features.CENTRAL_BUILDS`)."""
 SOCKET_FEATURE = "central.builds.socket"
 """Announced next to `FEATURE` by an executor whose secrets socket for the external rules is set up
 (`agent_runner.central.buildrun.socket_ready`): the one signal by which an external rule gets its executor."""
@@ -993,12 +996,14 @@ def _items_of(
     return found
 
 
-def executor_section(connection: Connection, executor: UUID) -> dict[str, list[dict[str, Any]]]:
+def executor_section(
+    connection: Connection, executor: UUID, *, ordering: bool = True
+) -> dict[str, list[dict[str, Any]]]:
     """`central.builds` and `central.build_rules` of the executor's desired state from one read of the rules (module
-    docstring, **Orders**)."""
+    docstring, **Orders**); `ordering` false (the switch `central_builds` off): no build, and no read of one."""
     rules = views(connection)
     return {
-        "builds": executor_orders(connection, executor, rules),
+        "builds": executor_orders(connection, executor, rules) if ordering else [],
         "build_rules": [dict(view.item) for view in sorted(rules.values(), key=lambda view: view.id)],
     }
 

@@ -5294,7 +5294,7 @@
     },
     "params_github_rerun": {
       "type": "object",
-      "description": "github.rerun (ADR-552): re-run a finished GitHub Actions run of a pull request of the session's own task - its failed jobs (failed_only, the default) or every job",
+      "description": "github.rerun (ADR-552, ADR-3800): re-run a finished GitHub Actions run of a pull request of the session's own task, or in a repository the hub does not coordinate one of any branch of the repository itself that is no release - its failed jobs (failed_only, the default) or every job",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo"

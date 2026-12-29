@@ -274,8 +274,10 @@ of a check follows the same rule: `error` for an open check, the final status Gi
 Each last word of a superseded head is posted again every tick until GitHub takes it (`leftovers`), so it does not
 stay `pending`: at most `LEFTOVER_KEEP_S` (1 h) and `LEFTOVER_MAX` (200) of them, and one GitHub refuses for
 good (`PERMANENT`: the commit is gone, or the client refuses its text, ADR-657) is dropped (`ci.leftover_dropped
-reason=<expired|full|kind>`). A head followed anew drops those of the statuses it posts itself (`_overtake`), and a
-restart loses them all. Its link is the head's page, as for every status of a check.
+reason=<expired|full|kind>`). A followed head that posts a status drops the one of its commit on the same context
+(`_overtake`), and a restart loses them all. Where another followed head already reports the context on the same
+commit, no last word is posted: that head posts its own status again (`_repeat`). Its link is the head's page, as for
+every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -864,8 +866,8 @@ class Head:
 LEFTOVER_KEEP_S = 3600.0
 """How long a last status of a superseded head is posted again at most (`Controller._flush`). Not `ENDING_KEEP_S`:
 that bounds asking the runner for the reports of an ended head (by the runner's keep of a check's log); this bounds
-posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERMANENT`) or once the head is followed
-again."""
+posting a status to GitHub, which also ends at GitHub's permanent refusal (`PERMANENT`) or once a followed head posts a
+new status on the same commit and context (`Controller._overtake`)."""
 LEFTOVER_MAX = 200
 """At most this many leftovers wait; a new one drops the oldest."""
 PERMANENT = frozenset({"not_found", "unprocessable", "gone", VENDOR_NAMES})
@@ -875,7 +877,7 @@ refuses its text, ADR-657)."""
 
 @dataclass(frozen=True)
 class Leftover:
-    """A status of a head the controller no longer follows that GitHub has not taken yet (`Controller._flush`)."""
+    """The last status of an ended turn of a head that GitHub has not taken yet (`Controller._flush`)."""
 
     repository: Repository
     sha: str
@@ -2305,8 +2307,8 @@ class Controller:
             description = stamped(orphan.version, note)
             for context in contexts:
                 item = Leftover(repository, orphan.sha, context, "error", description, orphan.link, self.clock())
-                self._leave(item)
-                await self._flush(item)
+                if self._leave(item):
+                    await self._flush(item)
         self.log(f"ci.orphan_ended number={orphan.number} reason={reason}")
 
     async def _cancel(self, check_id: str, reason: str) -> None:
@@ -2872,26 +2874,18 @@ class Controller:
         return self.wall() - pull.created_at < LINK_WAIT_S
 
     def _store(self, head: Head) -> None:
-        """Follow `head`; one that comes back, or whose base changed the definition, is followed anew, so a last word of
-        its earlier turn (a leftover) no longer applies where it posts a status itself (`_overtake`). Until then - also
-        when its acceptance ends early - the leftover stays."""
-        self._overtake(head)
+        """Follow `head`; one that comes back, or whose base changed the definition, is followed anew. A last word of
+        its earlier turn (a leftover) goes with the first status the head posts on the same context (`_overtake`)."""
         self.heads[(head.repository.key, head.number)] = head
 
-    def _overtake(self, head: Head) -> None:
-        """Drop the leftovers of the head's commit on each context the head posts itself now: an old last word never
-        follows a newer status. One of a context it does not post - a check the definition no longer names, a heavy one
-        no command ordered again, a light one of a draft without the label `ci`, the aggregate of a head without
-        checks - stays until GitHub takes it, else that status would stay `pending` or lose its `failure`."""
-        posts = {context for context, _state, _description in head.extra}
-        posts |= {run.check.context for run in head.runs if posts_check(head.repository, run)}
-        if head.repository.aggregated and head.runs:
-            posts.add(aggregate.CONTEXT)
-        self.leftovers = [
-            item
-            for item in self.leftovers
-            if (item.repository.key, item.sha) != (head.repository.key, head.sha) or item.context not in posts
-        ]
+    def _overtake(self, head: Head, context: str) -> None:
+        """Drop the leftovers of the head's commit on `context`, on which the head posts a status now (`_status`): an
+        old last word never follows a newer status. One of a context on which nothing new is posted stays until GitHub
+        takes it, else that status would stay `pending` or lose its `failure`: a check the definition no longer names, a
+        heavy one no command ordered again, a light one of a draft without the label `ci`, or the aggregate of a
+        head without checks."""
+        posted = (head.repository.key, head.sha, context)
+        self.leftovers = [item for item in self.leftovers if (item.repository.key, item.sha, item.context) != posted]
 
     async def _accept(
         self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
@@ -2967,8 +2961,6 @@ class Controller:
         runs between the pull requests of a poll, `_between`). The orphan leaves `orphans` once the runs are added."""
         orphan = self._adopt(head)
         grown = await self._grow_runs(head)
-        if grown:
-            self._overtake(head)  # the runs it added post their own statuses
         if grown and orphan is not None:
             self.orphans = [item for item in self.orphans if item is not orphan]
             if await self._accepted(head, len(head.runs)):  # its runs came from the ledger alone
@@ -3636,15 +3628,35 @@ class Controller:
             self.target(head),
             self.clock(),
         )
-        self._leave(item)
-        await self._flush(item)
+        if self._leave(item, head):
+            await self._flush(item)
 
-    def _leave(self, item: Leftover) -> None:
+    def _leave(self, item: Leftover, ended: Head | None = None) -> bool:
         """Keep a last word of a head no longer followed until GitHub takes it (`leftovers`, `_flush`); beyond
-        `LEFTOVER_MAX` the oldest is dropped."""
+        `LEFTOVER_MAX` the oldest is dropped. False, and nothing is kept, where another followed head than `ended`
+        reports the context on the same commit: its status counts there and is posted again (`_repeat`)."""
+        if self._repeat(item, ended):
+            return False
         self.leftovers.append(item)
         if len(self.leftovers) > LEFTOVER_MAX:
             self._drop(self.leftovers[0], "full")
+        return True
+
+    def _repeat(self, item: Leftover, ended: Head | None) -> bool:
+        """Whether a followed head other than `ended` posts a status on the commit and context of `item`: a new turn of
+        the head after a restart with a changed definition, or another pull request on the same commit. That head posts
+        its status there once more on the next tick (`_post`), since the last one GitHub took may be of the ended
+        turn; an old last word would replace it, and nothing would post it again."""
+        found = False
+        for head in self.heads.values():
+            if head is ended or (head.repository.key, head.sha) != (item.repository.key, item.sha):
+                continue
+            if item.context == aggregate.CONTEXT and head.repository.aggregated and head.runs:
+                head.summary_posted, found = None, True
+            for run in head.runs:
+                if run.check.context == item.context and run.want is not None and posts_check(head.repository, run):
+                    run.posted, found = None, True
+        return found
 
     def _drop(self, item: Leftover, reason: str) -> None:
         self.leftovers.remove(item)
@@ -3754,6 +3766,9 @@ class Controller:
         return done
 
     async def _status(self, head: Head, context: str, state: str, description: str, link: str | None) -> bool:
+        """Post a status of a followed head; whether GitHub took it. An older leftover on the context goes first, also
+        when GitHub refuses the new status: the head posts it again on the next tick (`_post`)."""
+        self._overtake(head, context)
         try:
             await self.github.status(
                 head.repository, head.sha, state=state, context=context, description=description, target_url=link

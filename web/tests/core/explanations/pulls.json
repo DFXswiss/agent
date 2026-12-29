@@ -130,6 +130,7 @@
     "pulls.hub.read_not_installed": "error",
     "pulls.hub.response_invalid": "error",
     "pulls.involved.lookup": "label",
+    "pulls.involved.all.failed": "error",
     "pulls.involved.none": "empty",
     "pulls.involved.older": "state",
     "pulls.involved.title": "label",

@@ -75,7 +75,7 @@ def test_a_renewal_is_written_without_a_request_cached_at_once_and_told(
         env.hub.renewers.add(ALICE)
         cache.subscribe_stored(env.context, listener)
         sealed = await next_version(env, record, token="access-two", refresh_token="refresh-two")
-        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 1) == 2
+        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 1, sig=record["sig"]) == 2
         [put] = puts(env)
         assert (put["renewal"], put["expected_version"], "request_id" in put) == (True, 1, False)
         assert put["record"] == sealed
@@ -94,6 +94,36 @@ def test_a_renewal_is_written_without_a_request_cached_at_once_and_told(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("kind", [KIND, "openai_subscription"])
+@pytest.mark.parametrize("older", [False, True])
+def test_a_write_replaces_only_the_record_with_the_signature_it_read(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, older: bool
+) -> None:
+    """A record deleted and created again under its ID has the same version: the renewal names the signature it read and
+    leaves the new one alone. A hub from before the field points at the body and is asked once more without it."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        env.hub.records[(ALICE, kind)] = make_record(login(), kind=kind)
+        record = await cache.fetch(env.context, ALICE, kind)
+        assert record is not None
+        record_id = record["header"]["id"]
+        sealed = await cache.seal(env.context, ALICE, kind, record_id, version=1, body=login(token="access-two"))
+        if older:
+            env.hub.put_refusals.append((400, {"error": "request_invalid", "detail": {"pointers": [""]}}))
+        else:
+            again = make_record(login(token="access-again"), kind=kind, record_id=record_id)
+            env.hub.records[(ALICE, kind)] = again
+            assert await cache.put_renewal(env.context, ALICE, kind, sealed, 1, sig=record["sig"]) is None
+            assert env.hub.records[(ALICE, kind)] == again
+            env.hub.records[(ALICE, kind)] = record
+        assert await cache.put_renewal(env.context, ALICE, kind, sealed, 1, sig=record["sig"]) == 2
+        assert [put.get("expected_sig") for put in puts(env)] == [record["sig"], None if older else record["sig"]]
+
+    run(store_dsn, body)
+
+
 def test_a_version_conflict_is_none_and_changes_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env) -> None:
         record = await stored(env)
@@ -101,7 +131,7 @@ def test_a_version_conflict_is_none_and_changes_nothing(store_dsn: str, monkeypa
         newer = make_record(login(refresh_token="newer"), kind=KIND, version=2, record_id=record["header"]["id"])
         env.hub.records[(ALICE, KIND)] = newer  # another write reached the hub first
         sealed = await next_version(env, record)
-        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 1) is None
+        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 1, sig=record["sig"]) is None
         assert env.hub.records[(ALICE, KIND)] == newer
         assert [(version, row) for _o, _k, version, row in await env.cache_rows()] == [(1, record)]
 
@@ -141,7 +171,7 @@ def test_any_other_answer_is_a_refusal_and_caches_nothing(
         env.hub.ck_epoch = epoch
         cache.subscribe_stored(env.context, listener)
         with pytest.raises(CredentialUnavailable) as failed:
-            await cache.put_renewal(env.context, ALICE, KIND, await next_version(env, record), 1)
+            await cache.put_renewal(env.context, ALICE, KIND, await next_version(env, record), 1, sig=record["sig"])
         assert (failed.value.reason, failed.value.code) == ("refused", code)
         assert [(version, row) for _o, _k, version, row in await env.cache_rows()] == [(1, record)]
         assert told == []
@@ -160,7 +190,7 @@ def test_the_hub_takes_a_renewal_only_of_the_subscription_login(
         assert record is not None
         sealed = await cache.seal(env.context, ALICE, "openai_api_key", record["header"]["id"], version=1, body={})
         with pytest.raises(CredentialUnavailable) as failed:
-            await cache.put_renewal(env.context, ALICE, "openai_api_key", sealed, 1)
+            await cache.put_renewal(env.context, ALICE, "openai_api_key", sealed, 1, sig=record["sig"])
         assert failed.value.code == "forbidden"
 
     run(store_dsn, body)
@@ -233,7 +263,7 @@ def test_another_record_of_the_login_at_a_lower_version_takes_the_cached_ones_pl
         env.hub.records[(ALICE, KIND)] = moved_in
         env.hub.renewers.add(ALICE)
         sealed = await cache.seal(env.context, ALICE, KIND, record_id, version=2, body=login(token="access-three"))
-        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 2) == 3
+        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 2, sig=moved_in["sig"]) == 3
         assert _ids(await env.cache_rows()) == [(3, record_id)]
         async with cache.opened(env.context, ALICE, KIND) as opened:
             assert opened["token"] == "access-three"
@@ -255,7 +285,7 @@ def test_a_write_of_another_record_replaces_the_cached_one_whose_move_was_missed
         env.hub.renewers.add(ALICE)
         record_id = moved_in["header"]["id"]
         sealed = await cache.seal(env.context, ALICE, KIND, record_id, version=2, body=login(token="access-three"))
-        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 2) == 3
+        assert await cache.put_renewal(env.context, ALICE, KIND, sealed, 2, sig=moved_in["sig"]) == 3
         assert _ids(await env.cache_rows()) == [(3, record_id)]
 
     run(store_dsn, body)
@@ -330,8 +360,8 @@ def test_the_purge_of_an_empty_slot_never_deletes_a_record_cached_after_its_read
         await asyncio.wait({fetching}, timeout=0.2)
         assert not fetching.done()  # it waits for the slot's lock
         release.set()
-        version, _new_id = await slot
-        assert version == 0
+        version, _new_id, sig = await slot
+        assert (version, sig) == (0, None)
         assert await fetching == appeared
         assert _ids(await env.cache_rows()) == [(1, appeared["header"]["id"])]
 
@@ -412,7 +442,7 @@ def test_a_late_fetch_never_replaces_a_record_this_device_wrote_after_it(
         del env.hub.records[(ALICE, KIND)]  # the former login deleted at the hub
         new_id = str(uuid7())
         written = await cache.seal(env.context, ALICE, KIND, new_id, version=0, body=login(token="access-new"))
-        writing = asyncio.create_task(cache.put_renewal(env.context, ALICE, KIND, written, 0))
+        writing = asyncio.create_task(cache.put_renewal(env.context, ALICE, KIND, written, 0, sig=None))
         await asyncio.wait({writing}, timeout=0.2)
         assert not writing.done()  # it waits for the fetch's lock before it writes
         release.set()

@@ -516,6 +516,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
     TableRule("workflow_run_request", "org_id = %(org)s"),
+    # an admin's re-runs outside the coordinated repositories (20261228190500_workflow_run_outside)
+    TableRule("workflow_run_outside", "org_id = %(org)s"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
@@ -1044,6 +1046,10 @@ EXCLUDED: Mapping[str, str] = {
     "github_hub_word": "the hub's own newest word on the platform's GitHub budgets (ADR-1914): no org's data",
     "github_held_total": "the platform's held GitHub requests per hour and minute (ADR-1914): no org's data",
     "github_quota_identity": "the newest hour of each GitHub identity of the platform (ADR-1914): no org's data",
+    "github_quota_order": "the kept orders of the platform's GitHub identities (ADR-1914): no org's data",
+    "github_quota_page": "the platform's GitHub identities in their kept orders (ADR-1914): no org's data",
+    "github_quota_phase": "until when the platform's GitHub quota figures hold (ADR-1914): no org's data",
+    "github_quota_row": "the current share of each GitHub identity of the platform (ADR-1914): no org's data",
     "github_quota_scarcest": "the platform's free GitHub quota and its scarcest identity (ADR-1914): no org's data",
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
