@@ -156,7 +156,7 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    The one exception is a type change (a regular file to a symbolic link or back): git splits it into a removal and an addition of the same path, and GitHub lists both entries while `changed_files` counts the path once (`TYPE_CHANGED`).
    No text of GitHub documents this; the rule rests on observed answers, reported alike by several public projects.
    So exactly one `removed` and one `added` entry of a path are in form; every other repetition (the same state twice, three entries, a pair with another state) stays out of form.
-   Wherever the hub sets a list against `changed_files` it counts such a pair as one file (`_listed`): the read of `GET /pulls/{n}/files`, the comparison that stands in for it, and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
+   Wherever the hub sets a list against `changed_files` it counts such a pair as one file (`_file_count`): the read of `GET /pulls/{n}/files`, the comparison that stands in for it, and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
    The notice judges both entries, so a type change of a migration needs the line.
    A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
 2. **The view reads the facts as the enforcement does (amends point 3).**

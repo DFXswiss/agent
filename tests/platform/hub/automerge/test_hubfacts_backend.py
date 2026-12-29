@@ -855,8 +855,8 @@ def test_github_counts_the_two_entries_of_a_type_change_as_one_file() -> None:
     it, and never one with a missing file. A comparison of a moved base whose type change is one file keeps the build;
     one that names a file more or less than GitHub counts moves it."""
     pair = [LINK_REMOVED, LINK_ADDED]
-    assert hubfacts._listed([*pair, FILE]) == 2
-    assert hubfacts._listed([LINK_REMOVED, LINK_REMOVED]) == 2  # no type change: each entry counts
+    assert hubfacts._file_count([*pair, FILE]) == 2
+    assert hubfacts._file_count([LINK_REMOVED, LINK_REMOVED]) == 2  # no type change: each entry counts
     figures = {"changed_files": 1, "additions": 0, "deletions": 0}
     assert hubfacts._file_facts(pair, figures) is not None
     assert hubfacts._file_facts(pair, {**figures, "changed_files": 2}) is None
