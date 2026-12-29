@@ -832,7 +832,7 @@ LINK_ADDED = {"filename": "src/link.ts", "status": "added"}
         ([{**LINK_REMOVED, "status": "modified"}, LINK_ADDED], False),
         ([LINK_REMOVED, {**LINK_ADDED, "status": "renamed", "previous_filename": "src/a.ts"}], False),
         ([RENAMED, {"filename": "src/a.ts", "status": "added"}], True),
-        ([FILE, RENAMED], True),
+        ([{**FILE, "filename": "src/c.ts"}, RENAMED], True),
         ([LINK_REMOVED, LINK_ADDED], True),
         ([LINK_ADDED, FILE, LINK_REMOVED], True),
     ],
