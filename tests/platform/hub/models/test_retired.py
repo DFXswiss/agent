@@ -64,7 +64,9 @@ def _runs(keys: Keys, session: str) -> str | None:
         assert child["model_id"] == model
         assert "source" not in child  # the setting for subagents is not where the model came from
         assert entry.get("model_required", False) is False
-        assert entry.get("binding", {}).get("model_id") in (None, model)
+    # a session of a further program has none: its task's pin is its binding (`access.bind`)
+    assert ("binding" in entry) is ("program" not in entry)
+    assert entry.get("binding", {}).get("model_id") in (None, model)
     found = runner_desired.parse(entry)
     env = SimpleNamespace(
         catalog=selection.load_catalog(None), device_kind="org", strategies=dict(selection.BUILTIN), context=None

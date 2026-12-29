@@ -3,13 +3,14 @@
 
 `own_quotas(connection, user, now)` names for every entry of `agent_hub.subscription_kinds`, in its order,
 `{provider, windows, unreadable, limited}` of the user's primary record of that kind: its quota windows, the newest
-fetch first and then by name, since when the provider refuses the reading, and the latest limit. An entry without a
-record or before the first reading has no window and two nulls.
+fetch first and then by name, since when the provider refuses the reading, and the limit that holds now. An entry
+without a record or before the first reading has no window and two nulls.
 
 Where a reading is kept is a value of the registry's reports (`agent_hub.subscriptions.reported`): with its owner
 (`hub.quota_snapshot`, `hub.quota_unreadable`) or with its record (`hub.subscription_quota`). The limit is the one an
 older runner reported of the owner's subscription (`hub.quota_limit`), else the one the hub keeps centrally for the own
-subscription of that kind while it holds (`agent_hub.models.limits`).
+subscription of that kind (`agent_hub.models.limits`); of either source only one that still holds: without an end, or
+with one after `now`.
 """
 
 from __future__ import annotations
@@ -61,10 +62,13 @@ def unreadable_since(connection: Connection, user: UUID) -> dict[str, str] | Non
     return None if row is None else {"since": format_time(row[0])}
 
 
-def reported_limit(connection: Connection, user: UUID) -> dict[str, Any] | None:
-    """The latest limit an older runner reported of the owner's subscription (`hub.quota_limit`)."""
+def reported_limit(connection: Connection, user: UUID, now: datetime | None = None) -> dict[str, Any] | None:
+    """The latest limit an older runner reported of the owner's subscription (`hub.quota_limit`); with `now` only one
+    that still holds then."""
     row = connection.execute("SELECT at, until, readable FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
-    return None if row is None else _limited(row[0], row[1], row[2])
+    if row is None or (now is not None and row[1] is not None and row[1] <= now):
+        return None
+    return _limited(row[0], row[1], row[2])
 
 
 def _limited(at: datetime, until: datetime | None, readable: bool) -> dict[str, Any]:
@@ -87,7 +91,7 @@ def own_quotas(connection: Connection, user: UUID, now: datetime) -> list[dict[s
         limited = None
         if entry.kind not in recorded:
             windows, refused = quota_rows(connection, user), unreadable_since(connection, user)
-            limited = reported_limit(connection, user)
+            limited = reported_limit(connection, user, now)
         elif entry.kind in read:
             listed, unreadable, fetched, device = read[entry.kind]
             at = {"fetched_at": format_time(fetched), "device_id": str(device)}

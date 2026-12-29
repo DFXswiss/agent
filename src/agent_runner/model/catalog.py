@@ -48,7 +48,6 @@ THRESHOLD = "above_input_tokens"
 MAX_PRICE = 1_000_000.0
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 _LABEL_RE = re.compile(r"^[ -~]{1,64}$")
-_DAY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
 class CatalogInvalid(RunnerError):
@@ -80,8 +79,6 @@ class ModelInfo:
     max_output: int
     price: Price | None = None
     long_context: LongContextPrice | None = None
-    retires: str | None = None
-    """The day the provider retires the model (`YYYY-MM-DD`), None while it names none."""
 
     def price_of(self, tokens: Mapping[str, int]) -> Price | None:
         """The list prices that hold for a request of `tokens`; None for a model without prices."""
@@ -111,14 +108,6 @@ class Catalog:
     def allowed_models(self, kind: str) -> list[tuple[str, int]]:
         """`(model_id, context_window)` of every model the catalog allows for `kind`."""
         return [(model, self.models[model].context_window) for model in self.policy(kind).allowed]
-
-    def retired(self, model: str, day: str) -> bool:
-        """The provider retired `model` by `day` (`YYYY-MM-DD`): its end day came, or no access of the catalog allows it
-        any more."""
-        info = self.models.get(model)
-        if info is not None and info.retires is not None and info.retires <= day:
-            return True
-        return not any(model in policy.allowed for policy in self.access.values())
 
     def list_cost_micro_usd(self, model: str, tokens: Mapping[str, int]) -> int:
         """List price of one request in micro-USD; 0 for a model without catalog prices."""
@@ -186,11 +175,9 @@ def parse_catalog(data: object) -> Catalog:
         long_context = _long_context(info["long_context_price"], where) if "long_context_price" in info else None
         if long_context is not None and price is None:
             raise CatalogInvalid(where)
-        retires = info.get("retires")
-        if retires is not None and not (isinstance(retires, str) and _DAY_RE.fullmatch(retires)):
-            raise CatalogInvalid(where)
-        window, output = _int(info.get("context_window"), where), _int(info.get("max_output"), where)
-        models[model] = ModelInfo(window, output, price, long_context, retires)
+        models[model] = ModelInfo(
+            _int(info.get("context_window"), where), _int(info.get("max_output"), where), price, long_context
+        )
     access: dict[str, AccessPolicy] = {}
     for kind in ACCESS_KINDS:
         raw = access_raw.get(kind)

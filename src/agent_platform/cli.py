@@ -232,7 +232,7 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
             continue
         row = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
         if item.get("kind") in SUBSCRIPTION_KINDS:
-            _, body = read_record(account, str(item["kind"]))
+            _, body = read_record(account, str(item["kind"]), devices=True)
             shown = subscription_summary(body or {})
             row |= {"token_kind": shown["origin"], "expires_at": shown["expires_at"], "email": shown["email"]}
         credentials.append(row)

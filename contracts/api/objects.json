@@ -14611,7 +14611,7 @@
     },
     "own_quota": {
       "type": "object",
-      "description": "the quotas of the caller's own subscription of one provider, the same fields for every one (agent_hub.models.own_quotas): its windows, since when the provider refuses the reading and its latest limit; no window and two nulls without a subscription or before its first reading",
+      "description": "the quotas of the caller's own subscription of one provider, the same fields for every one (agent_hub.models.own_quotas): its windows, since when the provider refuses the reading and the limit that holds now; no window and two nulls without a subscription or before its first reading",
       "properties": {
         "provider": {
           "$ref": "#/$defs/provider_family"

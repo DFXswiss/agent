@@ -877,12 +877,15 @@ Decided by the pull request, each with its reason:
    The session runs the next model named for it that has not ended, else the default of its program (`access.running`, `programs.session_model`).
    That holds for the model of a `subagent.request`, the setting for subagents, the task's model, a role model, the owner's default and a session's binding.
    The access decision, the answer to a child's registration and the device state name the same model, and it is a preference, so it bars no access.
+   A device decides none of it (rule E-76): a subagent the hub lists runs the model of its entry, and only one without an entry keeps the model its request named (`prompts.resume.child_model`).
    A workgroup default gives a new task its combination without the model (`pinning.for_new_task`).
+   A person's settings can still be saved with the ended model in them, since a client repeats the stored one with every save; no request can choose it anew (`me.routes.check_model`).
    No stored row changes.
    Reason: a session that fails on the end day helps nobody, and the provider answers no request for the model.
 3. **A running session keeps its access.**
    The order stays on its subscription over the end day; the session takes the other model with its next start or resume.
    A turn that still asks for the ended model gets the provider's refusal, as before.
+   A running subagent whose gateway checks its order after the end day is refused (`model_not_served`), as for every other model the hub names in place of the running one.
 4. **`gpt-5.2-codex` runs on no access.**
    The provider removed it for a subscription login on 2026-04-14 (<https://learn.chatgpt.com/docs/changelog>) and names 2026-07-23 for the API (<https://developers.openai.com/api/docs/deprecations>).
    The first day is `FamilyModel.kinds`, the second `FamilyModel.retires`; the end day of the API never hides a model for a subscription that still runs it, since each access kind has its own evidence.

@@ -4390,6 +4390,7 @@ what the runner does: it carries the order out and reports facts.
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
   runs on, as a preference.
+  Once the device state lists the subagent, its resume runs the model of its entry, also when its request named another one: whether a model still runs is the hub's decision (`prompts.resume.child_model`, rule E-76).
   The hub may name the model of such a subagent as the one of its task owner's setting for
   subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
   task's, which the runner starts the child on in the same way.

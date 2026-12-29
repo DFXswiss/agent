@@ -12,7 +12,7 @@ import pytest
 
 from agent_guest.schema import SchemaSet
 from agent_runner.errors import RunnerError
-from agent_runner.model.catalog import PACKAGED, CatalogInvalid, Price, load_catalog, parse_catalog
+from agent_runner.model.catalog import PACKAGED, Price, load_catalog, parse_catalog
 
 REPO = Path(__file__).resolve().parents[4]
 FLASH = "deepseek/deepseek-v4.1-flash-1017"
@@ -167,18 +167,3 @@ def test_invalid_catalogs_name_the_first_bad_place(data: object, where: str) -> 
     with pytest.raises(RunnerError) as caught:
         parse_catalog(data)
     assert (caught.value.code, caught.value.name) == ("model_catalog_invalid", where)
-
-
-def test_a_model_ends_with_its_day_or_with_the_last_access_that_allows_it() -> None:
-    """`Catalog.retired` (ADR-1027 amendment of 2026-12-29): from the day `retires` names on, and for a model no access
-    allows any more; a day of the wrong form is no catalog."""
-    data = json.loads(PACKAGED.read_text(encoding="utf-8"))
-    [model] = [name for name in data["access"]["subscription"]["allowed"] if "retires" in data["models"][name]]
-    day = data["models"][model]["retires"]
-    found = parse_catalog(data)
-    assert (found.retired(model, "2026-01-01"), found.retired(model, day)) == (False, True)
-    assert not found.retired(data["access"]["platform"]["default"], day)
-    assert found.retired("no-such-model", "2026-01-01")
-    data["models"][model]["retires"] = "soon"
-    with pytest.raises(CatalogInvalid):
-        parse_catalog(data)

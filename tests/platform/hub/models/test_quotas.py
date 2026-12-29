@@ -409,3 +409,19 @@ def test_a_limit_of_an_own_subscription_is_named_at_its_provider(keys: Keys, sub
         "limited": {"at": format_time(now), "until": format_time(until), "readable": True},
     }
     assert all(row["limited"] is None for row in found.values())
+    # once it passed no provider names it, wherever it is kept; the field for older clients keeps the latest one
+    passed = now - timedelta(seconds=1)
+    keys.execute("UPDATE hub.access_limit SET at = %s, until = %s", now - timedelta(hours=1), passed)
+    if by_owner(subscription_kind, True):
+        keys.execute(
+            "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+            " VALUES (%s, %s, %s, true, %s, %s)",
+            keys.bill.scene.writer.id,
+            now - timedelta(hours=1),
+            passed,
+            keys.device.id,
+            now,
+        )
+    own = _quotas(keys)["own"]
+    assert [row["limited"] for row in own["providers"]] == [None] * len(SUBSCRIPTIONS)
+    assert (own["limited"] is None) is not by_owner(subscription_kind, True)

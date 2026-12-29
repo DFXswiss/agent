@@ -330,7 +330,7 @@ def _login(account: Account, entry: SubscriptionKind, kinds: set[str]) -> str | 
     """What is wrong with the own login of one provider (`MISSING`, `EXPIRED`, `UNREADABLE`), None when it works."""
     if entry.kind not in kinds:
         return MISSING
-    record, body = read_record(account, entry.kind)
+    record, body = read_record(account, entry.kind, devices=True)
     if body is None:
         return MISSING if record is None else UNREADABLE
     return EXPIRED if _expired(body) else None

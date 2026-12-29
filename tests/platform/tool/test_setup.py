@@ -34,6 +34,7 @@ from tests.platform.kind_cases import ROOT, body_of, each_kind
 
 from .conftest import Tool, browser_confirms, make_tool, pair_user, post_form, start_pair
 from .hubfake import HubFake, User
+from .seeding import assign_device
 
 
 def private_org(hub: HubFake, user: User) -> str:
@@ -1302,18 +1303,21 @@ def test_pair_reports_no_display_name_when_me_fails_later(tool: Tool, hub: HubFa
     assert (result["ok"], result["display_name"]) == (True, None)
 
 
-def _stored(hub: HubFake, account: User, kind: str, body: dict[str, Any]) -> None:
-    """The user's own readable record of `kind`."""
+def _stored(
+    hub: HubFake, account: User, kind: str, body: dict[str, Any], author: tuple[str, Any] | None = None
+) -> None:
+    """The user's own readable record of `kind`, written by `author` (its ID and signing key), else by the user."""
+    writer, key = author or (account.id, account.identity.sig)
     header = new_header(
         id=uuid7(),
         owner=account.id,
         kind=kind,
         version=1,
         epoch=1,
-        author=account.id,
+        author=writer,
         ts="2026-01-01T00:00:00.000Z",
     )
-    record = seal_credential(account.cred_keys[1], header, body_json(body), account.identity.sig)
+    record = seal_credential(account.cred_keys[1], header, body_json(body), key)
     hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
 
 
@@ -1360,6 +1364,27 @@ def test_diagnose_judges_the_login_of_every_provider(
     assert reasons() == [f"{family}_expired"]
     hub.credentials[(account.id, subscription_kind)] = UNREADABLE
     assert reasons() == [f"{family}_unreadable"]
+
+
+@each_kind()
+def test_a_login_a_device_stored_is_read_by_status_and_diagnose(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """A login on a platform device is stored by that device: an entitled one is an author of the record, as for
+    `credentials list` (ADR-082 section 9.5); a device nobody entitled is none."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    hub.devices[account.id] = [{"device_id": device, "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    body, stranger = body_of(subscription_kind), hub.certify_device()[0]
+
+    def shown(author: str) -> tuple[Any, Any, list[str]]:
+        _stored(hub, account, subscription_kind, body, author=(author, hub.platform_devices[author].sig))
+        [row] = tool.run("status")[1]["credentials"]
+        reasons = [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+        return row["token_kind"], row["expires_at"], reasons
+
+    assert shown(device) == ("oauth_login", body["expires_at"], [])
+    assert shown(stranger) == (None, None, [f"{BY_KIND[subscription_kind].family}_unreadable"])
 
 
 @each_kind()
