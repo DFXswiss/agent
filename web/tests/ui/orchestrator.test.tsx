@@ -28,6 +28,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { OrchestratorAction } from '../../src/ui/screens/session/OrchestratorAction';
 import { AgentsSection } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { answerOf } from '../core/agents/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN } from './chat-world';
 
@@ -158,7 +159,7 @@ function hub(s: Scene, agents: unknown[] = []) {
     handovers.push(body as { ct: string; sig: string });
     return { pairing_id: s.pairing, session_id: MAIN };
   });
-  s.t.client.on('GET /v1/me/agents', () => ({ agents }));
+  s.t.client.on('GET /v1/me/agents', (_body, target) => answerOf(agents, target));
   return handovers;
 }
 

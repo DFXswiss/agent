@@ -105,7 +105,7 @@ export class SimHub {
   readonly renewals: string[] = [];
   readonly log: { method: string; target: string; body: string; signed: boolean }[] = [];
   /** Answer a path with a failure instead (`METHOD target` → failure or answer override). */
-  readonly override = new Map<string, HubFailure | ((body: unknown) => unknown)>();
+  readonly override = new Map<string, HubFailure | ((body: unknown, target: string) => unknown)>();
   now = T0;
 
   /** A new invitation; answers its code text (what the link carries). Registration needs `inv_sig` (ADR-043). */
@@ -176,7 +176,7 @@ export class SimHub {
       if (override instanceof HubFailure) throw override;
       result =
         override !== undefined
-          ? await override(body)
+          ? await override(body, target)
           : await this.#route(method, target, body, user, signed ? headers['agent-key']! : null);
     } catch (error) {
       if (!(error instanceof HubFailure)) throw error;
