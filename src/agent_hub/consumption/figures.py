@@ -112,15 +112,33 @@ _FIGURES = {
 }
 """The SQL of each figure over the sums of the task (`_KEPT_SUMS`), its live rollups `lv` and their egress `le`
 (`_LIVE`)."""
-_REFRESH = (
-    f"WITH {_LIVE},"
-    f" now_is AS MATERIALIZED (SELECT t.id, {', '.join(f'{_FIGURES[name]} AS {KEPT[name]}' for name in ORDERS)}"
+_NOW = (
+    f"SELECT t.id, {', '.join(f'{_FIGURES[name]} AS {KEPT[name]}' for name in ORDERS)}"
     " FROM hub.task t LEFT JOIN live lv ON lv.task_id = t.id LEFT JOIN live_egress le ON le.task_id = t.id"
-    f"{_KEPT_SUMS} WHERE t.id = ANY(%(tasks)s))"
+    f"{_KEPT_SUMS} WHERE t.id = ANY(%(tasks)s)"
+)
+"""The figures of the tasks from `live`, `live_egress` and the stored rows."""
+_KEEP = (
     f" UPDATE hub.task_figure f SET {', '.join(f'{column} = n.{column}' for column in KEPT.values())}"
     f" FROM now_is n WHERE f.task_id = n.id AND ({', '.join(f'f.{column}' for column in KEPT.values())})"
     f" IS DISTINCT FROM ({', '.join(f'n.{column}' for column in KEPT.values())})"
 )
+_REFRESH = f"WITH {_LIVE}, now_is AS MATERIALIZED ({_NOW}){_KEEP}"
+"""The figures of a batch, computed and kept in one statement."""
+_PART = (
+    f"WITH {_LIVE} SELECT (SELECT l.cpu FROM live l), (SELECT l.mem FROM live l), (SELECT e.amount FROM live_egress e)"
+)
+"""The live sums of some entities of one task. Every row of `live` and `live_egress` belongs to one entity, so the sums
+and peaks of the parts add up to those of the task."""
+_WHOLE = (
+    "WITH live AS (SELECT %(task)s::uuid AS task_id, %(cpu)s::float8 AS cpu, %(mem)s::bigint AS mem),"
+    f" live_egress AS (SELECT %(task)s::uuid AS task_id, %(amount)s::numeric AS amount) {_NOW}"
+)
+"""The figures of one task from the added parts of its live sums."""
+_KEEP_ONE = (
+    f"WITH now_is AS (SELECT %s::uuid AS id, {', '.join(f'%s::bigint AS {column}' for column in KEPT.values())}){_KEEP}"
+)
+"""Keep the figures `_WHOLE` answered."""
 _AT_WORK = (
     "SELECT s.task_id FROM hub.session s WHERE s.ended_at IS NULL"
     " UNION SELECT s.task_id FROM hub.wg w JOIN hub.session s ON s.wg_id = w.id AND s.ended_at >= %s"
@@ -170,17 +188,54 @@ def _batches(tasks: Sequence[UUID], live: Live) -> Iterator[list[UUID]]:
         yield batch
 
 
+def _named(entities: Sequence[tuple[str, str, UUID]]) -> dict[str, list[Any]]:
+    """The values of `_LIVE` for (`entity_kind`, `entity_id`, `task_id`) of each entity."""
+    return {name: [row[place] for row in entities] for place, name in enumerate(("kinds", "ids", "owners"))}
+
+
+def _refresh_large(connection: Connection, task: UUID, entities: Sequence[tuple[str, str, UUID]], now: datetime) -> int:
+    """Compute and keep the figures of one task with more than `ENTITIES` live entities; the number of changed rows.
+    Its live sums are read in parts of `ENTITIES`, so no statement grows with the task. All reads see one snapshot: a
+    fold that commits meanwhile is wholly in the stored totals or wholly in the parts. The write follows in a
+    transaction of its own, because a row changed since the snapshot would refuse it there."""
+    with connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        _no_jit(connection)
+        parts = [
+            connection.execute(_PART, _named(entities[start : start + ENTITIES]), prepare=False).fetchall()[0]
+            for start in range(0, len(entities), ENTITIES)
+        ]
+        # a sum that was measured in no part stays null, never 0
+        cpu, mem, amount = ([value for value in column if value is not None] for column in zip(*parts, strict=True))
+        values = {
+            "task": task,
+            "tasks": [task],
+            "now": now,
+            "cpu": sum(cpu) if cpu else None,
+            "mem": max(mem, default=None),
+            "amount": sum(amount) if amount else None,
+        }
+        found = connection.execute(_WHOLE, values, prepare=False).fetchone()
+    if found is None:  # the task is gone
+        return 0
+    with connection.transaction():
+        return connection.execute(_KEEP_ONE, found, prepare=False).rowcount
+
+
 def refresh(connection: Connection, tasks: Sequence[UUID], now: datetime) -> int:
     """Compute the figures of the tasks at `now` and keep those that changed; the number of changed rows. Every batch
     is one statement in a transaction of its own, so it holds its rows no longer than it runs and a failure loses no
-    batch before it. The caller has no transaction open. Planned for its own values (`prepare=False`): a kept plan does
-    not know how few tasks it is for."""
+    batch before it; a task with more than `ENTITIES` live entities is read in parts (`_refresh_large`). The caller has
+    no transaction open. Planned for its own values (`prepare=False`): a kept plan does not know how few tasks it is
+    for."""
     live = live_entities(connection)
     changed = 0
     for batch in _batches(tasks, live):
         entities = [(kind, entity, task) for task in batch for kind, entity in live.get(task, ())]
-        kinds, ids, owners = ([row[place] for row in entities] for place in range(3))
-        values = {"tasks": batch, "now": now, "kinds": kinds, "ids": ids, "owners": owners}
+        if len(entities) > ENTITIES:
+            changed += _refresh_large(connection, batch[0], entities, now)
+            continue
+        values = {"tasks": batch, "now": now, **_named(entities)}
         with connection.transaction():
             _no_jit(connection)
             changed += connection.execute(_REFRESH, values, prepare=False).rowcount
