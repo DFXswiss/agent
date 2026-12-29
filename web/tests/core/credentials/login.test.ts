@@ -251,23 +251,40 @@ describe('the second agent program’s login', () => {
     },
   );
 
-  it('runs the primary login by hand and by itself, with the options of its device', async () => {
-    const t = await credWorld();
-    accept(t);
-    const options = ['login.program', 'subscriptions.addresses', 'login.program_options'];
-    announce(t, options);
-    await startPrimaryProgramLogin(t.context, t.device.id, 'manual');
-    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
-    announce(t, [...options, 'vnc']);
-    await startPrimaryProgramLogin(t.context, t.device.id, 'automatic');
-    // `extended`: a check for humans waits for the person, with its screen where the device can offer it
-    const automatic = { kind: 'openai_subscription', mode: 'automatic', extended: true };
-    expect([(await opened(t, 0)).body, (await opened(t, 1)).body, (await opened(t, 2)).body]).toEqual([
-      { kind: 'openai_subscription' },
-      automatic,
-      { ...automatic, vnc: true },
-    ]);
-  });
+  it.each([
+    {
+      program: 'claude',
+      start: startLogin,
+      options: KEEPING,
+      manual: { mode: 'manual', email: 'claude@example.com' },
+      named: {},
+    },
+    {
+      program: 'openai',
+      start: startPrimaryProgramLogin,
+      options: ['login.program', 'subscriptions.addresses', 'login.program_options'],
+      manual: { kind: 'openai_subscription' },
+      named: { kind: 'openai_subscription' },
+    },
+  ])(
+    'runs the primary login of $program by hand and by itself, with the options of its device',
+    async ({ start, options, manual, named }) => {
+      const t = await credWorld();
+      accept(t);
+      const send = (mode: 'manual' | 'automatic') => start(t.context, t.device.id, mode, 'claude@example.com');
+      announce(t, options);
+      await send('manual');
+      await send('automatic');
+      announce(t, [...options, 'vnc']);
+      await send('manual');
+      await send('automatic');
+      // `extended`: a check for humans waits for the person, with its screen where the device can offer it
+      const automatic = { ...named, mode: 'automatic', extended: true };
+      const bodies = [];
+      for (const index of [0, 1, 2, 3]) bodies.push((await opened(t, index)).body);
+      expect(bodies).toEqual([manual, automatic, manual, { ...automatic, vnc: true }]);
+    },
+  );
 
   it.each(['claude', 'openai'] as const)(
     'logs a stored subscription of %s in only on a device that keeps its mailbox, a new one on every device',

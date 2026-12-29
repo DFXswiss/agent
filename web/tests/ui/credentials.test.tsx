@@ -1257,6 +1257,28 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
   });
 
+  it.each([true, false])('waits for the person at a check for humans (with a screen: %s)', async (screened) => {
+    const t = await programWorld();
+    const features = [...BOTH_LOGINS, ...(screened ? ['vnc'] : [])];
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+    await seed(t, 'mailbox', MAILBOX);
+    const d = device(t);
+    credentialsPage(t);
+    await open();
+    expect(await screen.findByTestId(at('mode.automatic'))).toBeChecked();
+    fireEvent.click(await screen.findByTestId(at('start')));
+    await screen.findByTestId(at('waiting'));
+    // without `extended` the device gives the login up at the check at once
+    expect(await d.opened(0)).toEqual({ ...p.automatic, ...(screened && { vnc: true }) });
+    if (screened) await d.respond(0, { step: 'needs_human', vnc_available: true });
+    else await d.respond(0, { step: 'verify', frame: 1 });
+    expect(await screen.findByTestId('claude.verify.loading')).toBeVisible();
+    expect(screen.getByTestId('claude.verify.relay')).toBeEnabled();
+    expect(screen.queryByTestId('browser.takeover.start') !== null).toBe(screened);
+    await d.respond(0, { step: 'done', email }, true);
+    expect(await screen.findByTestId(at('connected'))).toHaveTextContent(email);
+  });
+
   // only an automatic login of a stored record is compared with the account it had
   it.each([
     [true, 'automatic', 'own account'],

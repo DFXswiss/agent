@@ -725,11 +725,12 @@ def open_shown(
     answer: dict[str, Any],
     keys: dict[int, bytes],
     *,
+    kind: str,
     org: str | None = None,
-    kind: str = KIND,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """`open_own` for a command that only shows the login: of either kind it opens exactly a `readable` body, so one
-    with a field a later version added too; `Unverifiable` with `params_invalid` for any other."""
+    with a field a later version added too; `Unverifiable` with `params_invalid` for any other. The caller names the
+    kind: none stands for the other."""
     header, body = open_own(account, record_id, answer, keys, org=org, kind=kind, added=True)
     if not readable(kind, body):
         raise Unverifiable("params_invalid")
