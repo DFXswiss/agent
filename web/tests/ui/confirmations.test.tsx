@@ -19,6 +19,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
+import { readOn } from './reach';
 import { askedAct, HEAD, NODE } from '../core/personacts/acts-hub';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn(), seal: vi.fn() }));
@@ -429,6 +430,33 @@ describe('the list page of the confirmations', () => {
     expect(calls).toContainEqual(['GET', '/v1/me/step-confirmations?limit=100', undefined]);
     fireEvent.click(within(items[0]!).getByTestId('confirmations.decline'));
     expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.declined'));
+  });
+
+  it('reads on at the end of the list and shows a request of both pages once', async () => {
+    const all = many(105);
+    let reads = 0;
+    const calls = mountSection(
+      {
+        'GET /v1/me/step-confirmations': () => {
+          reads += 1;
+          // the last request of the first page moved to the second one while the reader scrolled
+          return reads === 1
+            ? { confirmations: all.slice(0, 100), cut: true, next_before: 'next', total: 105 }
+            : { confirmations: all.slice(99), cut: false, next_before: null, total: 105 };
+        },
+      },
+      null,
+      [],
+      { features: { step_confirmation: true } },
+    );
+    await screen.findAllByTestId('confirmations.item');
+    for (const shown of [75, 100]) {
+      readOn('confirmations.all.rows');
+      expect(screen.getAllByTestId('confirmations.item')).toHaveLength(shown);
+    }
+    readOn('confirmations.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('confirmations.item')).toHaveLength(105));
+    expect(calls.map(([, target]) => target)).toContain('/v1/me/step-confirmations?before=next&limit=100');
   });
 
   it('says so when no agent waits', async () => {

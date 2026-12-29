@@ -550,6 +550,27 @@ describe('AgentsSection', () => {
     expect(screen.queryByTestId('agents.item.menu.more')).toBeNull();
   });
 
+  it('lists every agent, live and earlier, on its page without a filter', async () => {
+    let agents: unknown[] = [];
+    const targets: string[] = [];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => {
+        targets.push(target);
+        return answerOf(agents, target);
+      },
+    });
+    agents = await manyAgents(w);
+    mount(w, <AccountCards />, '/settings/agents');
+    await waitFor(() => expect(screen.getAllByTestId('agents.item').length).toBeGreaterThan(0));
+    // the hub is asked for no half of the list
+    expect(targets.every((target) => !target.includes('state='))).toBe(true);
+    toEnd('agents.all.rows');
+    const states = screen.getAllByTestId('agents.item').map((item) => item.dataset.state);
+    expect(states).toHaveLength(72);
+    expect(states.filter((state) => state === 'active')).toHaveLength(12);
+    expect(states.filter((state) => state === 'revoked')).toHaveLength(60);
+  });
+
   it('lists the whole account audit on its page and reads on with the cursor', async () => {
     const w = await world({
       'GET /v1/me/agents': (_m, target) => answerOf([], target),

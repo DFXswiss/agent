@@ -34,6 +34,7 @@ import { BODY, company, COMPANY, type IdentityHub, own, OWN, SECOND, sealed, wor
 import { explained } from './explained';
 import { MAIN, mount, TASK } from './chat-world';
 import { labelDevice } from './device-labels';
+import { readOn } from './reach';
 
 type World = { t: CredWorld; hub: IdentityHub };
 
@@ -264,13 +265,19 @@ describe('own accounts in the settings', () => {
     t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => {
       throw new HubError('forbidden', 403);
     });
-    settings(t);
+    const { router } = settings(t);
     const items = await screen.findAllByTestId('github.accounts.item');
     fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
     const alert = await screen.findByTestId('github.accounts.release-not-moved');
     expect(alert).toHaveAttribute('data-promoted', 'false');
     expect(alert).toHaveTextContent('did not become primary');
     expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
+    // the page of every workgroup to release it to again says the same, and names each with its organization
+    await act(async () => router.navigate('/settings/connections/github?list=release-again'));
+    expect(await screen.findByTestId('github.release-again.intro')).toHaveTextContent('did not become primary');
+    const waiting = screen.getByTestId('github.release-again.item');
+    expect(waiting).toHaveAttribute('data-wg', t.wg);
+    expect(waiting).toHaveTextContent(`${t.wg.slice(0, 8)} (${t.org.slice(0, 8)})`);
   });
 
   it("lists only the user's own accounts, never a company account of the organization", async () => {
@@ -405,6 +412,24 @@ describe('own accounts in the settings', () => {
     await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('github.accounts.remove'));
     expect(screen.getByTestId('github.accounts.remove.dialog')).toHaveTextContent('octo-11');
+  });
+
+  it('reads a further page of the accounts at the end of the page of all of them', async () => {
+    const { t, hub } = await setup();
+    const ids = many(27);
+    for (const [n, id] of ids.entries())
+      own(hub, id, await sealed(t, { id, body: { ...BODY, login: `octo-${String(n).padStart(2, '0')}` } }));
+    settings(t, '/settings/connections/github');
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(25));
+    readOn('github.accounts.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(27));
+    // every account once, whichever page named it
+    expect(new Set(screen.getAllByTestId('github.accounts.item').map((item) => item.dataset.identity))).toEqual(
+      new Set(ids),
+    );
+    expect(t.client.of('GET /v1/me/github-identities').map(({ target }) => target)).toContain(
+      `/v1/me/github-identities?owner=${t.me.id}&before=25&limit=25`,
+    );
   });
 
   it('keeps the account being connected again among the ten when a later read moves it behind them', async () => {
