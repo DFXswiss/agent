@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 
 from agent_platform import credentials, credkey, ownlogins, subaddresses, subscriptions
+from agent_platform.account import Account
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -666,6 +668,59 @@ def test_a_released_record_needs_more_than_the_address_while_an_account_is_unkno
     else:
         assert version_of(hub, held) == 1
         assert primary_of(hub, account, subscription_kind) == new
+
+
+@each_kind()
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("beside", ["same-kind", "full-login"])
+def test_a_token_a_person_enters_counts_every_login_without_an_address(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, beside: str, use: str, subscription_kind: str
+) -> None:
+    """Whatever kind of login the record of an unknown account holds, a released one takes no token by the address
+    alone; only the login that is kept up to date unasked leaves another kind out (Review 1 of #4321)."""
+    new = {**pasted(subscription_kind), "token": "opaque-new", "email": "seat@example.com"}
+    held = further(hub, account, subscription_kind, {**new, "token": "opaque-old", **KEPT_WORDS[use]})
+    login = {**new, "token": "opaque-beside"} if beside == "same-kind" else full_login(subscription_kind)
+    # it names no address, as each provider's form leaves it out
+    nameless = {"email": None} if "email" in body_of(subscription_kind) else {}
+    unnamed = {**{name: value for name, value in login.items() if name != "email"}, **nameless}
+    other = further(hub, account, subscription_kind, unnamed)
+    code, answer = paste(tool, subscription_kind, new["token"])
+    assert (code, answer["stored"], version_of(hub, other)) == (0, True, 1), answer
+    if use == "nobody":
+        assert (answer["subscription_id"], version_of(hub, held)) == (held, 2)
+        assert (account.id, subscription_kind) not in hub.credentials
+    else:
+        assert version_of(hub, held) == 1
+        assert primary_of(hub, account, subscription_kind) == new
+
+
+@each_kind()
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("case", ["opaque", "same-account", "same-token"])
+def test_an_address_nobody_proves_finds_no_record(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, use: str, subscription_kind: str
+) -> None:
+    """Review 2 of #4350: the rule of every provider. Without the word of the provider, of the token or of the person
+    for the address, only the same token or the account ID the token names finds a record, whomever that one serves."""
+    new = pasted(subscription_kind)
+    if case == "opaque":  # neither side names an account ID
+        new = {**new, "token": "opaque-new", "email": "seat@example.com"}
+    old = {"opaque": {**new, "token": "opaque-old"}, "same-account": pasted(subscription_kind, "old")}.get(case, new)
+    held = further(hub, account, subscription_kind, {**old, **KEPT_WORDS[use]})
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        logins, closed = ownlogins.own_logins(opened, subscription_kind)
+    finally:
+        opened.close()
+
+    def found(*, proven: bool) -> tuple[str | None, bool]:
+        login, unclear = ownlogins.holding(logins, new, "seat@example.com", closed=closed, proven=proven)
+        return None if login is None else login.id, unclear
+
+    assert found(proven=True) == (held, False)
+    known = case == "same-token" or (case == "same-account" and program_account.account_of(new) is not None)
+    assert found(proven=False) == ((held, False) if known else (None, True))
 
 
 @each_kind()

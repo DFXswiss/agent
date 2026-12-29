@@ -16,25 +16,32 @@
     ["kind", "text"],
     ["generation", "text"],
     ["generation_sig", "bytea"],
-    ["confirmed_generation", "text"]
+    ["confirmed_generation", "text"],
+    ["reopened", "boolean"],
+    ["reopened_at", "timestamp with time zone"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
-    ["renewal_handover_proof", "O", ["row", "before", "update"], "renewal_handover_proof"]
+    ["renewal_handover_proof", "O", ["row", "before", "update"], "renewal_handover_proof"],
+    ["renewal_handover_reopened", "O", ["row", "before", "insert"], "renewal_handover_reopened"]
   ],
   "notes": {
     "columns": [
       "the pending renewals handed to a central executor (ADR-538 section 6, migration 20261211140635_renewal_handover)",
       "the kind and the generation of a renewal (migration 20261229075000_renewal_generation)",
-      "the generation a confirmation names (migration 20261229090300_renewal_proof)"
+      "the generation a confirmation names (migration 20261229090300_renewal_proof)",
+      "a renewal opened again although it holds a confirmation (migration 20261229123000_renewal_reopened)",
+      "when a renewal was opened again, which its end does not clear (migration 20261229133000_renewal_reopened_at)"
     ],
     "primary_key": [
       "ADR-538 section 6, step P2 (20261211140635_renewal_handover)"
     ],
     "triggers": [
       "a confirmation that does not name the generation of its row is skipped, also one of the previous hub code",
-      "(migration 20261229090300_renewal_proof)"
+      "(migration 20261229090300_renewal_proof)",
+      "a new copy of a renewal opened again is marked like its sibling (migration 20261229123000_renewal_reopened),",
+      "and none of a renewal that ended is stored (migration 20261229133000_renewal_reopened_at)"
     ]
   }
 }

@@ -572,6 +572,7 @@ async def _present_login(context: Any, pool: Pool, record_id: str) -> subscripti
         held = found = await subscriptions.cached(conn, record_id)
         behind = held is not None and await cache.superseded(conn, held.record)
     if held is None or behind:
+        pool.shared.pop(name, None)  # before the read: the token may be withdrawn, and the read may be cancelled
         found = await _fetch(context, pool, record_id, stale=behind)
     elif _stale(pool, name):
         found = await _fetch(context, pool, record_id, stale=True) or held
@@ -584,11 +585,39 @@ async def _present_login(context: Any, pool: Pool, record_id: str) -> subscripti
     return None if behind else found
 
 
+async def _still_entry(context: Any, pool: Pool, found: subscriptions.Subscription) -> bool | None:
+    """Whether the entry of `found`, the record the pool read before, stays. The same record is not opened again, but
+    its author is checked again: one a new pairing replaced or the person revoked since is no writer any more, and the
+    entry leaves the pool (ADR-082 section 9.14). None: another read brought a withdrawal or the deletion of the
+    record meanwhile."""
+    record_id = found.id
+    try:
+        await subscriptions.verify(context, record_id, found.owner, found.record)
+    except RecordRefused:
+        pool.note(f"shared:{record_id}", "invalid", f"shared_unusable id={record_id} reason=invalid")
+        return False
+    async with store_session(context.pool) as conn:
+        serves = await cache.serves(conn, found.record)
+    return not _expired(pool, SHARED_PREFIX + record_id) if serves else None
+
+
 async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) -> bool:
-    """Read one listed shared subscription into the pool; True when it is an entry now. A token that expired is never
-    handed out again from the device's copy: the record is fetched from the hub first (a renewal on another device
+    """Read one listed shared subscription into the pool (`_entry`); True when it is an entry now. A record that changed
+    while its author was checked is out of the pool at once and is read a second and last time."""
+    stays = await _entry(context, pool, record_id, owner)
+    if stays is None:
+        pool.shared.pop(SHARED_PREFIX + record_id, None)
+        stays = await _entry(context, pool, record_id, owner)
+    return stays is True
+
+
+async def _entry(context: Any, pool: Pool, record_id: str, owner: str) -> bool | None:
+    """One read of `_shared_entry`; None when the record changed while its author was checked. A token that expired is
+    never handed out again from the device's copy: the record is fetched from the hub first (a renewal on another device
     whose hint this device missed, HOT-26); while the hub has nothing newer the entry stays out. Neither is one of a
-    login this device knows a newer one of an entry (`_present_login`)."""
+    login this device knows a newer one of an entry (`_present_login`). An entry whose login this device knows to be no
+    longer the present one leaves the pool before the record is read again. The entry of a login the copy already
+    replaced gives way once that copy is opened, or leaves when the opening fails or is cancelled."""
     name = SHARED_PREFIX + record_id
     found = await _present_login(context, pool, record_id)
     if found is None or found.owner != owner or found.primary:
@@ -596,21 +625,17 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
     known, (_version, sig) = pool.uses.get(name), found.state
     same = known is not None and known.version == found.version and pool.read.get(name, sig) == sig
     if same and name in pool.shared:
-        # the same record is not opened again, but its author is checked again: one a new pairing replaced or the
-        # person revoked since is no writer any more, and the entry leaves the pool (ADR-082 section 9.14)
-        try:
-            await subscriptions.verify(context, record_id, owner, found.record)
-        except RecordRefused:
-            pool.note(f"shared:{record_id}", "invalid", f"shared_unusable id={record_id} reason=invalid")
-            return False
-        return not _expired(pool, name)
+        return await _still_entry(context, pool, found)
     try:
-        async with subscriptions.opened(context, found) as body:
+        async with subscriptions.opened(context, found, serving=True) as body:
             token, use = parse_token(str(body.get("token", "")).encode()), _use(owner, found.version, body.get("use"))
             expiry = _expiry(body.get("expires_at"))
     except CredentialUnavailable as exc:
         pool.note(f"shared:{record_id}", exc.reason, f"shared_unusable id={record_id} reason={exc.reason}")
         return False
+    except BaseException:  # also a cancelled read: a former login of the record never stays in the pool
+        pool.shared.pop(name, None)
+        raise
     if token is None or use is None:
         pool.note(f"shared:{record_id}", "unused", f"shared_unusable id={record_id} reason=unused")
         return False

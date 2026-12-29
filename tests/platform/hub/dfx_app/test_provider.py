@@ -136,6 +136,7 @@ def test_another_app_is_refused(made: DfxAppProvider, github: GitHub, field: str
         ({"account": {"id": 1001, "login": "../x", "type": "Organization"}}, "installation_mismatch"),
         ({"account": "DFXswiss"}, "installation_mismatch"),
         ({"target_type": "User"}, "installation_mismatch"),
+        ({"permissions": None}, "installation_mismatch"),  # no permission dictionary: no grant (Review 2 of #4357)
         ({"suspended_at": "2026-12-19T00:00:00Z"}, "installation_suspended"),
     ],
 )
@@ -164,6 +165,81 @@ def test_a_refused_verification_drops_every_kept_token(made: DfxAppProvider, git
     assert not made.kept_keys()
     with pytest.raises(DfxAppError):
         made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+
+
+def test_a_verification_that_no_longer_shows_a_permission_drops_its_kept_tokens(
+    made: DfxAppProvider, github: GitHub, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Finding 6 of Review 2 of #4187 (security): the organization takes `statuses: write` back from the installation.
+    The next verification that passes drops every kept token whose permissions name it, and only those: the token of
+    `merge` (no `statuses`) stays and is used without a new exchange. A client made before gets no token any more,
+    refused from memory without a request (`permission_missing`). No line names a token. Red on develop: the token of
+    `status.hub` stayed kept and went on being handed out after the verification, until its renewal (about 55 min)."""
+    status_client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    assert {key.permissions for key in made.kept_keys()} == {
+        (("metadata", "read"), ("statuses", "write")),
+        tuple(sorted(made.identity.operations["merge"].permissions.items())),
+    }
+    github.installation["permissions"]["statuses"] = "read"
+    with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
+        made.verify()
+    assert {dict(key.permissions).get("statuses") for key in made.kept_keys()} == {None}
+    mints, sent = len(github.mints()), len(github.requests())
+    with pytest.raises(DfxAppError) as raised:
+        status_client.request("GET", "/repos/DFXswiss/agent")
+    assert (raised.value.code, raised.value.message, raised.value.unsent) == ("permission_missing", "statuses", True)
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)  # the kept token of `merge`: no new exchange
+    assert (len(github.mints()), len(github.requests())) == (mints, sent)
+    assert "dfx_app.tokens_dropped installation_id=4242 count=1" in caplog.text
+    assert "ghs_" not in caplog.text
+
+
+def test_a_verification_that_shows_the_same_permissions_keeps_every_token(made: DfxAppProvider, github: GitHub) -> None:
+    """The unchanged grant drops nothing: the kept tokens stay and are used without a new exchange."""
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    kept = made.kept_keys()
+    made.verify()
+    assert made.kept_keys() == kept
+    client.request("GET", "/repos/DFXswiss/agent")
+    assert len(github.mints()) == 1
+
+
+def test_a_missing_installation_drops_every_kept_token(made: DfxAppProvider, github: GitHub) -> None:
+    """As a suspended one (`test_a_refused_verification_drops_every_kept_token`): GitHub no longer knows the
+    installation, so every token is dropped."""
+    made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    github.installation_status = 404
+    with pytest.raises(DfxAppError, match="installation_missing"):
+        made.verify()
+    assert not made.kept_keys()
+
+
+def test_a_failed_verification_drops_nothing_and_no_kept_token_outlives_the_bound(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """A verification GitHub does not answer drops nothing and proves nothing: the kept token is handed out while the
+    last passing verification is at most `VERIFY_SECONDS` old, and after that only once a verification passes again.
+    Red on develop: a client made before went on getting its kept token until the token's renewal, however long the
+    verifications failed."""
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    kept = made.kept_keys()
+    github.installation_status = 500
+    with pytest.raises(DfxAppError, match="unavailable"):
+        made.verify()
+    assert made.kept_keys() == kept  # dropped nothing
+    github.clock[0] += VERIFY_SECONDS - 1
+    client.request("GET", "/repos/DFXswiss/agent")  # within the bound: the kept token
+    sent = len(github.requests())
+    github.clock[0] += 2
+    with pytest.raises(DfxAppError) as raised:
+        client.request("GET", "/repos/DFXswiss/agent")
+    assert (raised.value.code, raised.value.unsent) == ("unavailable", True)
+    assert len(github.requests()) == sent
+    assert made.kept_keys() == kept  # still nothing dropped by the failure itself
+    github.installation_status = 200
+    client.request("GET", "/repos/DFXswiss/agent")  # verified again first, then the kept token
+    assert len(github.mints()) == 1
 
 
 def test_the_installation_must_be_on_exactly_the_account_the_organization_chose(
@@ -710,6 +786,59 @@ def test_the_coordinator_writes_its_own_status_and_the_approval_role_its_check(
         f"/repos/DFXswiss/agent/statuses/{HEAD}",
         "/repos/DFXswiss/agent/check-runs",
     ]
+
+
+DISPLAYED = {
+    "name": "test",
+    "status": "in_progress",
+    "details_url": "https://github.com/DFXswiss/agent/actions/runs/1",
+    "output": {"title": "running", "summary": "running"},
+}
+
+
+def test_the_coordinator_shows_a_run_and_changes_what_it_shows(made: DfxAppProvider, github: GitHub) -> None:
+    client = made.role("coordinator").client("run.display", "DFXswiss/agent", tenant=TENANT)
+    client.request("POST", "/repos/DFXswiss/agent/check-runs", json={**DISPLAYED, "head_sha": HEAD})
+    client.request("PATCH", "/repos/DFXswiss/agent/check-runs/7", json=DISPLAYED)
+    assert [(call.method, call.path) for call in github.requests()] == [
+        ("POST", "/repos/DFXswiss/agent/check-runs"),
+        ("PATCH", "/repos/DFXswiss/agent/check-runs/7"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        ("agent/approval", "approval_forgery"),
+        ("Agent/Approval", "approval_forgery"),
+        ("agent/ci", "display_forgery"),
+        ("agent/hub", "display_forgery"),
+        ("release gate", "display_forgery"),
+        ("Release Record", "display_forgery"),
+        ("heavy test rows", "display_forgery"),
+        ("test (workflow_dispatch)", "display_forgery"),
+        (" agent/approval", "body_refused"),
+        ("", "body_refused"),
+        (None, "body_refused"),
+    ],
+)
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_no_display_carries_the_name_of_a_verdict(
+    made: DfxAppProvider, github: GitHub, method: str, name: str | None, code: str
+) -> None:
+    """ADR-3794: neither a new check run nor a change of one - of the approval's as well - says a verdict's name."""
+    client = made.role("coordinator").client("run.display", "DFXswiss/agent", tenant=TENANT)
+    body = {**DISPLAYED, "name": name, "status": "completed", "conclusion": "success"}
+    path = "/repos/DFXswiss/agent/check-runs"
+    sent = (path, {**body, "head_sha": HEAD}) if method == "POST" else (f"{path}/7", body)
+    with pytest.raises(DfxAppError) as raised:
+        client.request(method, sent[0], json=sent[1])
+    assert raised.value.code == code
+    # and an update may not leave the name out, which would keep the approval's own
+    unnamed = {key: value for key, value in body.items() if key != "name"}
+    with pytest.raises(DfxAppError, match="body_refused"):
+        client.request("PATCH", f"{path}/7", json=unnamed)
+    assert not github.requests()
 
 
 def test_graphql_follows_the_operations_rules(made: DfxAppProvider, github: GitHub) -> None:

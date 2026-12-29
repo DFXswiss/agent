@@ -1408,7 +1408,7 @@ Work for a workgroup, a task or a person passes the decision before it starts an
 - A merge grant and a merge order name person, repository and base; the workgroup column stays as the place of origin and no longer decides.
   They have effect only while the person may write to the repository by the same decision.
   Every open one is kept: the same person, repository and base in two workgroups become one with the later end, and the proposal names each whose effect gets wider.
-  Who may set a grant stays as it is: a merge manager, not every admin (`src/agent_hub/merging/managers.py`).
+  Who may set a grant stays as it is: an admin or a merge manager (`src/agent_hub/merging/managers.py`, ADR-1660, amendment of 2026-12-29).
 - Auto-merge of one pull request has one setting and one state per pull request (`hub.repository_pull_merge`); the setting per task (ADR-695) stays with the task.
 - Auto-merge takes a pull request only while at least one of its links belongs to a workgroup the repository is assigned to; a link of another workgroup neither starts nor holds it.
 - The responsible task of a pull request is chosen among the tasks of workgroups the repository is assigned to; when that assignment ends, the next linked task becomes responsible, or none.

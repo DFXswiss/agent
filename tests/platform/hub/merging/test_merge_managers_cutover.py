@@ -1,12 +1,9 @@
-"""U-HUB-merging (ADR-1660, owner decision of 2026-12-18): the cutover from admin-set grants to merge managers.
+"""U-HUB-merging (ADR-1660, owner decisions of 2026-12-18 and 2026-12-29): an organization without a merge manager.
 
-On a hub that ran #1660 the organization has grants an admin set and no merge manager yet. These tests start from
-exactly that state: the old grants keep covering requests and stay listed and revocable with the same shapes, an admin
-appoints the first manager (also themself) and nothing else is needed, the writes of grants and the freeze answer
-`not_merge_manager` until then while every member still reads the freeze, and neither a session's refusal nor the hub's
-own automatic paths depend on a merge manager.
-
-Red on the old state: an admin set grants and froze merges (`org:admin`); there was no manager to bootstrap."""
+These tests start from an organization that has grants an admin set and no merge manager: the old grants keep covering
+requests and stay listed and revocable with the same shapes, an admin sets grants and freezes at once, the writes of a
+member answer `not_merge_manager` until an admin appoints that member, while every member still reads the freeze, and
+neither a session's refusal nor the hub's own automatic paths depend on a merge manager."""
 
 from __future__ import annotations
 
@@ -84,7 +81,7 @@ def no_manager(checkpoints: Checkpoints) -> None:
 
 def test_a_grant_set_before_the_cutover_stays_valid_listed_and_revocable(checkpoints: Checkpoints) -> None:
     """(a) A grant an admin set under #1660 covers its person's requests, the executor merges them, the list answers it
-    with the same fields, and a manager appointed later revokes it - nobody re-sets it."""
+    with the same fields, and an admin revokes it without an appointment - nobody re-sets it."""
     scene_ = checkpoints.scene
     grant = old_grant(checkpoints, scene_.writer.id)
     no_manager(checkpoints)
@@ -105,9 +102,7 @@ def test_a_grant_set_before_the_cutover_stays_valid_listed_and_revocable(checkpo
         None,
     )
     revoke = f"{grants_path(checkpoints)}/{grant}/revoke"
-    assert error(scene_.admin.browser.post(revoke, json={})) == NOT_MANAGER  # no manager yet
-    body = {"person_id": scene_.admin.id}
-    assert error(scene_.admin.browser.post(managers_path(checkpoints), json=body))[0] == 200
+    assert error(scene_.writer.browser.post(revoke, json={})) == NOT_MANAGER
     status, revoked = error(scene_.admin.browser.post(revoke, json={}))
     assert (status, set(revoked), revoked["revoked_by"], revoked["set_by"]) == (
         200,
@@ -141,28 +136,28 @@ def test_the_routes_of_1660_keep_their_shapes_and_gain_only_can_manage(checkpoin
     assert (status, set(revoked)) == (200, GRANT_KEYS)
 
 
-def test_at_the_cutover_an_admin_appoints_the_first_manager_and_nothing_else_is_needed(
-    checkpoints: Checkpoints,
-) -> None:
-    """(c) With no manager: grant set and revoke and the freeze write answer `not_merge_manager` (the admin too), every
-    member still reads the freeze; the admin appoints themself and may then set grants and freeze at once."""
+def test_without_a_manager_an_admin_manages_at_once_and_a_member_once_appointed(checkpoints: Checkpoints) -> None:
+    """(c) With no manager: grant set and revoke and the freeze write answer a member `not_merge_manager`, every member
+    still reads the freeze, and an admin does all three without an appointment; a member an admin appoints does too."""
     scene_ = checkpoints.scene
-    admin = scene_.admin.browser
+    admin, writer = scene_.admin.browser, scene_.writer.browser
     no_manager(checkpoints)
     grant = old_grant(checkpoints, scene_.reader.id)
     body = {"person_id": scene_.writer.id, "repo": REPO, "base": "develop"}
-    for actor in (scene_.admin, scene_.writer):
-        assert error(actor.browser.post(grants_path(checkpoints), json=body)) == NOT_MANAGER
-        assert error(actor.browser.post(f"{grants_path(checkpoints)}/{grant}/revoke", json={})) == NOT_MANAGER
-        assert error(actor.browser.put(freeze_path(checkpoints), json={"frozen": True})) == NOT_MANAGER
+    assert error(writer.post(grants_path(checkpoints), json=body)) == NOT_MANAGER
+    assert error(writer.post(f"{grants_path(checkpoints)}/{grant}/revoke", json={})) == NOT_MANAGER
+    assert error(writer.put(freeze_path(checkpoints), json={"frozen": True})) == NOT_MANAGER
     for actor in (scene_.admin, scene_.writer, scene_.reader):
         shown = error(actor.browser.get(freeze_path(checkpoints)))
-        assert shown == (200, {"frozen": False, "set_by": None, "set_at": None, "can_manage": False})
-    status, appointed = error(admin.post(managers_path(checkpoints), json={"person_id": scene_.admin.id}))
-    assert (status, appointed["person_id"], appointed["set_by"]) == (200, scene_.admin.id, scene_.admin.id)
+        can_manage = actor is scene_.admin
+        assert shown == (200, {"frozen": False, "set_by": None, "set_at": None, "can_manage": can_manage})
     assert error(admin.post(grants_path(checkpoints), json=body))[0] == 200
     assert error(admin.post(f"{grants_path(checkpoints)}/{grant}/revoke", json={}))[0] == 200
     assert error(admin.put(freeze_path(checkpoints), json={"frozen": True}))[1]["frozen"] is True
+    no_manager(checkpoints)
+    status, appointed = error(admin.post(managers_path(checkpoints), json={"person_id": scene_.writer.id}))
+    assert (status, appointed["person_id"], appointed["set_by"]) == (200, scene_.writer.id, scene_.admin.id)
+    assert error(writer.put(freeze_path(checkpoints), json={"frozen": False}))[1]["frozen"] is False
     assert error(scene_.reader.browser.get(freeze_path(checkpoints)))[1]["can_manage"] is False
 
 

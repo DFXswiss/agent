@@ -143,6 +143,7 @@ def wire(context: Any) -> bool:
         if installation is None or found is None:
             return False
         scope = found
+        # its kept tokens end `KEPT_SECONDS` after their exchange: no pass asks GitHub about them (ADR-1759 section 3)
         own = github_access.InstallationTokens(installation, scope)
         writer = AppWriter(own, access=scope.permission, api_url=installation.api_url)
         label = "the organization's installation"
@@ -157,7 +158,8 @@ def wire(context: Any) -> bool:
 def execute(context: Any) -> int:
     """One pass; the number of requests moved (logged when there were some), 0 while the feature is off. With a wired
     writer the pass first asks GitHub's word on the acting installation when due (outside the transaction) and reads
-    the organization's list again (one keyed statement, ADR-1778)."""
+    the organization's list again (one keyed statement, ADR-1778); it asks nothing about the writer's tokens, whose
+    bound is their own (`github_access.KEPT_SECONDS`, `dfx_app.verify`)."""
     if not context.config.features.enabled(MERGE_EXECUTOR):
         return 0
     if not _Wired.done:

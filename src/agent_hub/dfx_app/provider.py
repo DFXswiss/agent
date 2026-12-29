@@ -38,14 +38,33 @@ the merge writer, the coordination writes and the approval check - takes its tok
   present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
   installation: `forbidden`), whatever the provider's own verifications said meanwhile (ADR-1759 section 3). Only
   `not_granted` ends a merge `workflows_permission_missing`; `forbidden` puts it back (`merging.github_writer`).
+- **Withdrawn permissions** (finding 6 of Review 2 of #4187): every verification that passes - the provider's own
+  (`verify`), a further installation's (`verify_further`) and the head read installation's (`verify_head_read`), each
+  in the job `dfx_app.verify` every 300 seconds - drops every kept token of that installation whose permissions it no
+  longer grants at their level (`_drop_withdrawn`); a verification that shows the installation suspended, missing or
+  on another account drops all its tokens (`_refuse`, `_end_further`, `_refuse_head`). Every use of a kept token, also
+  of a client made before, checks it against the installation's present verification (`_token`: `permission_missing`)
+  and hands it out only while that verification is at most `VERIFY_SECONDS` old; the provider's own is verified again
+  first (`_fresh`), another installation's is `unavailable` or `head_read_stale`. A mint keeps its token in the same
+  hold of the lock as its request, and the drop runs in the hold that takes the verification, so a token GitHub gave
+  before a withdrawal is never kept after the drop. A failed or unanswered verification of the provider's own or a
+  further installation drops nothing and proves nothing: then `VERIFY_SECONDS` bounds every use; but a further
+  installation's check takes a withdrawal GitHub showed before a listing that fails after it (`_withdraw_further`),
+  and any failed verification of the head read installation ends it and drops its tokens (`_refuse_head`).
+  So a kept token is dropped at the first passing verification whose
+  read of the installation came after the withdrawal (normally within one interval of the job, 300 seconds, and that
+  pass), and it is never handed out later than `VERIFY_SECONDS` (600 seconds) after the withdrawal, whatever
+  GitHub answers meanwhile; a request it was handed to before runs to its end. It costs no request to GitHub: the
+  verifications run anyway, and `_fresh` asks only when the job's verification has not passed for `VERIFY_SECONDS`.
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`), refuses a
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
-  those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text write of `pull.text` with exactly the field
-  `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
+  those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
+  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends the text write of `pull.text`
+  with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
   mutations of ADR-1471.
@@ -90,7 +109,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   repositories its account's owners selected are read. A definite refusal, and a name the
   organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
   (`TRANSIENT`) keeps the last verification, whose tokens are refused (`unavailable`) once it is older than
-  `VERIFY_SECONDS`. Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
+  `VERIFY_SECONDS`. A withdrawal GitHub showed for the installation is taken before its repositories are listed: the
+  kept verification keeps only the smaller permissions and every token beyond them is dropped, so a listing that
+  fails after it never brings the larger grant back (`_withdraw_further`, Review 2 of #4357).
+  Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
   provider's own binding ends them all.
 - **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
   which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
@@ -109,11 +131,12 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import logging
 import re
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
@@ -122,7 +145,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, results
+from agent_hub.dfx_app import boundary, display, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
@@ -143,6 +166,7 @@ from agent_hub.pulls.github_app import (
     iso,
 )
 
+LOG = logging.getLogger("agent_hub.dfx_app")
 USER_AGENT = "agent-hub-dfx-app"
 VERIFY_SECONDS = 600
 """A verification older than this is stale and is renewed before the next token (`verify`)."""
@@ -177,6 +201,12 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
         ("POST", re.compile(r"issues/[0-9]{1,10}/labels")),
     ),
     "approval.check": (
+        ("POST", re.compile(r"check-runs")),
+        ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
+    ),
+    # the check runs that only show a run on the page of a pull request (ADR-3794): only the names and the form of
+    # `display.refusal`, so never `agent/approval` or another verdict
+    "run.display": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
@@ -813,6 +843,7 @@ class DfxAppProvider:
                 raise self._refuse("installation_suspended", status)
             verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
             self._account, self._verified, self._refusal = account, verified, None
+            self._drop_withdrawn(self._app.installation_id, verified.permissions)
             return verified
 
     def _fresh(self) -> Verified:
@@ -908,20 +939,19 @@ class DfxAppProvider:
 
     def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
         """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
-        refused nothing is answered, and a stale binding is verified again before a new token is minted. A token of
-        `UNKEPT` is minted at every call and never kept (module docstring)."""
+        refused nothing is answered, a stale binding is verified again before a kept token is handed out or a new one
+        is minted, and a token whose permissions the installation's present verification no longer grants is dropped
+        and refused `permission_missing` (module docstring, "Withdrawn permissions"). A token of `UNKEPT` is minted at
+        every call and never kept (module docstring)."""
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
-            # a token of another installation, also of a client made before: only while the verification of this very
-            # installation holds and is fresh (module docstring, "Further installations", "Head read installation")
-            if key.installation_id in self._further:
-                self._current_further(key.installation_id)
-            elif (
-                key.installation_id != self._app.installation_id
-                and self._current_head().installation_id != key.installation_id
-            ):
-                raise DfxAppError("head_read_mismatch")
+            # every use of a kept token, also of a client made before, holds only while the installation's present
+            # verification grants its permissions (module docstring, "Withdrawn permissions")
+            missing = _missing(self._granted_now(key.installation_id), key.permissions)
+            if missing is not None:
+                self._tokens.pop(key, None)
+                raise DfxAppError("permission_missing", message=missing)
             kept = self._tokens.get(key)
             if kept is not None and self._clock() < kept.renew_at:
                 return kept.value
@@ -963,6 +993,20 @@ class DfxAppProvider:
             if _kept(key):
                 self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
+
+    def _granted_now(self, installation_id: int) -> Mapping[str, str]:
+        """The permissions the present verification of `installation_id` shows; called by `_token` under the lock. A
+        token of another installation, also of a client made before, holds only while the verification of this very
+        installation holds and is fresh (module docstring, "Further installations", "Head read installation"); of the
+        provider's own one only while its verification is fresh, else it is verified again first (`_fresh`)."""
+        if installation_id in self._further:
+            return self._current_further(installation_id).permissions
+        if installation_id == self._app.installation_id:
+            return self._fresh().permissions
+        head = self._current_head()
+        if head.installation_id != installation_id:
+            raise DfxAppError("head_read_mismatch")
+        return head.permissions
 
     def installed_repositories(self) -> frozenset[str] | None:
         """The repositories the organization selected for its chosen installation, as GitHub reports them (`GET
@@ -1238,6 +1282,7 @@ class DfxAppProvider:
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
             self._further_open = still - this
+            self._drop_withdrawn(installation_id, result.permissions)
         else:
             self._end_further(installation_id)
             self._further_open = still - this if ask == self._further_asks[installation_id] else still | this
@@ -1266,6 +1311,8 @@ class DfxAppProvider:
             result: Further | str
             try:
                 account, granted, asked = self._named("further", installation_id, account_id)
+                # a withdrawal GitHub just showed counts before the listing, which may fail after it (`TRANSIENT`)
+                self._withdraw_further(installation_id, account_id, granted)
                 repos = self._installed(installation_id, account.login)
                 if repos is None:
                     raise DfxAppError("invalid_answer")
@@ -1276,6 +1323,22 @@ class DfxAppProvider:
                 self._unrefused(refusals)
                 outcome[installation_id] = self._take_further(installation_id, account_id, ask, result)
         return outcome
+
+    def _withdraw_further(self, installation_id: int, account_id: int, granted: Mapping[str, str]) -> None:
+        """Take a withdrawal that GitHub's answer for a verified further installation shows (`granted`), before its
+        repositories are listed (Review 2 of #4357, finding 4): its kept verification keeps each permission only at the
+        smaller of its level and the shown one, with its time, and every kept token of it beyond `granted` is dropped,
+        so a listing that fails after it (`TRANSIENT`, which keeps the last verification) never brings the larger grant
+        back. It only ever narrows: a wider grant counts only with a check that passed in full (`_take_further`), and an
+        installation of another account or none verified is left alone."""
+        with self._lock:
+            kept = self._further.get(installation_id)
+            if kept is None or kept.account.id != account_id:
+                return
+            smaller = _smaller(kept.permissions, granted)
+            if smaller != dict(kept.permissions):
+                self._further = {**self._further, installation_id: replace(kept, permissions=smaller)}
+            self._drop_withdrawn(installation_id, granted)
 
     def _unrefused(self, refusals: int) -> None:
         """Under the lock: raises when the provider's own binding was refused since its count of refusals was
@@ -1340,6 +1403,7 @@ class DfxAppProvider:
                 for key in [key for key in self._tokens if key.installation_id == kept.installation_id]:
                     del self._tokens[key]
             self._head, self._head_refusal = head, None
+            self._drop_withdrawn(head.installation_id, head.permissions)
         return head
 
     def _head_checked(self, installation_id: int, account_id: int) -> HeadRead:
@@ -1445,6 +1509,24 @@ class DfxAppProvider:
         with self._lock:
             self._tokens.pop(key, None)
 
+    def _drop_withdrawn(self, installation_id: int, granted: Mapping[str, str]) -> int:
+        """Under the lock: drop every kept token of `installation_id` whose permissions the verification that passed
+        just now (`granted`) no longer grants at their level, and answer how many (module docstring, "Withdrawn
+        permissions"). The other installations' tokens and those it still grants stay. A mint keeps its token in the
+        same hold of the lock as its request, and this runs in the hold that takes the verification, so a token
+        GitHub gave before the withdrawal and kept after this drop cannot exist."""
+        with self._lock:
+            dropped = [
+                key
+                for key in self._tokens
+                if key.installation_id == installation_id and _missing(granted, key.permissions) is not None
+            ]
+            for key in dropped:
+                del self._tokens[key]
+        if dropped:
+            LOG.info("dfx_app.tokens_dropped installation_id=%d count=%d", installation_id, len(dropped))
+        return len(dropped)
+
     def drop_if(self, key: TokenKey, token: str) -> None:
         """Forget the token of `key` GitHub refused (`401`), only while it is still the kept one."""
         with self._lock:
@@ -1456,6 +1538,28 @@ class DfxAppProvider:
 def _kept(key: TokenKey) -> bool:
     """Whether the token of `key` may be kept: not when its permissions name `UNKEPT`."""
     return UNKEPT not in key.permissions
+
+
+def _smaller(kept: Mapping[str, str], granted: Mapping[str, str]) -> dict[str, str]:
+    """Each permission of `kept` (a verification's) at the smaller of its level and the one `granted` shows, without one
+    `granted` no longer shows at any level (`_withdraw_further`)."""
+    smaller: dict[str, str] = {}
+    for permission, level in kept.items():
+        shown = granted.get(permission, "")
+        if shown == level or LEVELS.get(shown, 0) >= LEVELS.get(level, len(LEVELS) + 1):
+            smaller[permission] = level
+        elif LEVELS.get(shown, 0) > 0:
+            smaller[permission] = shown
+    return smaller
+
+
+def _missing(granted: Mapping[str, str], permissions: tuple[tuple[str, str], ...]) -> str | None:
+    """The first of `permissions` that `granted` (a verification's permissions) does not grant at its level, None when
+    it grants them all (module docstring, "Withdrawn permissions")."""
+    for permission, level in permissions:
+        if LEVELS.get(granted.get(permission, ""), 0) < LEVELS.get(level, len(LEVELS) + 1):
+            return permission
+    return None
 
 
 def _only(repositories: object, repo: str) -> bool:
@@ -1554,6 +1658,15 @@ class ScopedClient:
             raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")
+        self._check_named(method, body)
+
+    def _check_named(self, method: str, body: Any) -> None:
+        """What the hub shows on a commit carries no name of a verdict."""
+        name = self.operation.name
+        if name == "run.display":
+            refused = display.refusal(method, body, self._provider.approval_names)
+            if refused is not None:
+                raise DfxAppError(refused)
         if name == "status.hub" and isinstance(body, dict):
             context = str(body.get("context", "")).strip().lower()
             if context in self._provider.approval_names:

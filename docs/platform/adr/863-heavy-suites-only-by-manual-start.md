@@ -60,6 +60,7 @@ guard runs per real pull request event.
    A manual run runs everything with its coverage gates: the four legacy shards, `timing` and `pytest` with
    `fail_under`; all platform shards, the Linux guest tests and `combine` with the 100 % gate (`plan` selects
    everything for an event that is no pull request).
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 9: the branch is that of an open pull request, `develop`, `staging` or `main`; the workflow refuses every other one.
    Start one with `gh workflow run <workflow> --ref <branch>`, or on
    GitHub Actions -> the workflow -> Run workflow, and only when a person asks for it.
 2. **The label `CI` restarts only the fast checks.**

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -15,6 +16,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.central import renewals as handed
+from agent_runner.central import role
 from agent_runner.credentials import program_records, subscriptions
 from agent_runner.crypto import central as crypto
 from agent_runner.crypto.log import vectors as v
@@ -337,6 +339,50 @@ def test_a_hand_over_that_fails_keeps_the_row_and_is_never_written_here(store_ds
 
 
 @EVERY_KIND
+def test_a_renewal_reaches_an_executor_that_sorts_after_the_first_request(
+    store_dsn: str, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finding: of nine executors the only one the hub hands the renewal to sorted last, and every request named
+    the first eight alone."""
+    refusal = (400, {"error": "params_invalid"})
+    waits: Json = {"handed": True, "confirmed": False, "outcome": None}
+    refused: Json = {"handed": True, "confirmed": True, "outcome": "refused"}
+
+    async def body(rig: Rig) -> None:
+        record = await rig.pending()
+        desired = central(rig.env, OTHER)
+        [found] = role.executors(rig.env.context, desired).values()
+        every = {device: replace(found, device=device) for device in sorted(pid(f"executor-{n}") for n in range(9))}
+        monkeypatch.setattr(role, "executors", lambda _context, _desired: every)
+        polls = rig.poller()
+
+        async def tick(step: int, *answers: Json | tuple[int, Json]) -> list[list[str]]:
+            """The executors each request of one tick named."""
+            rig.hub.posts.clear()
+            rig.hub.answers = list(answers)
+            await polls.tick(desired, DUE + step * renewal.RETRY_S)
+            assert rig.hub.answers == []
+            return [[item["device"] for item in post["items"]] for post in rig.hub.posts]
+
+        both = [list(every)[:8], list(every)[8:]]
+        assert await tick(1, refusal, waits) == both
+        assert rig.lines() == [f"runner.central handed_over id={record} base=1 executors=9"]
+        # nobody takes it, and a refusal of the first ones while the last one still has its copy: the row stays
+        assert await tick(2, refusal, refusal) == both
+        assert rig.lines()[-1] == f"runner.central handover_failed id={record} error=HubRefusal code=params_invalid"
+        assert await tick(3, refused, waits) == both
+        # any other refusal says nothing of the executors
+        assert await tick(4, refused, (403, {"error": "forbidden"})) == both
+        assert await tick(5, (403, {"error": "forbidden"})) == both[:1]
+        assert (await rig.rows(), rig.records.puts) == ([(record, 1)], [])
+        # an end needs no further request
+        assert await tick(6, {**refused, "outcome": "superseded"}) == both[:1]
+        assert await rig.rows() == []
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
 @pytest.mark.parametrize(("outcome", "mark"), [("written", 2), ("superseded", None), ("gone", None), ("refused", None)])
 def test_only_a_written_hand_over_keeps_what_was_noted_of_its_version(
     store_dsn: str, kind: str, outcome: str, mark: int | None
@@ -645,6 +691,72 @@ def test_how_a_taken_renewal_ended_is_what_the_executor_confirms(store_dsn: str,
         ]
         header = rig.records.served[newer].record["header"]
         assert (header["version"], header["author"]) == (2, pid("alice"))  # the newer login stays
+        assert await rig.rows() == []
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("since", ["two-edits", "mark"])
+def test_a_renewal_opened_again_is_recovered_into_what_was_written_since(store_dsn: str, kind: str, since: str) -> None:
+    """The hand-over holds the only copy of the rotated refresh token: two edits of the owner or the mark of a device
+    that lost the race replaced the record, and the renewed login is written into it."""
+
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        item = entry(rig, record, renewed(rig, record))
+        if since == "two-edits":
+            rig.add(login(name="Renamed", note="Edited twice"), version=3, record_id=record)
+        else:
+            left = {name: value for name, value in login().items() if "token" not in name and name != "expires_at"}
+            rig.add({**left, "relogin": renewal.RELOGIN}, version=2, record_id=record)
+        version = 4 if since == "two-edits" else 3
+        desired = central(rig.env, DEVICE, renewals=[item])
+        polls = rig.poller()
+        for at in (0, renewal.RETRY_S, 2 * renewal.RETRY_S):
+            await polls.tick(desired, NOW + at)
+        found = rig.records.opened(record)
+        tokens = (codes.access_token(SEED, 7), codes.refresh_token(SEED, 7))
+        assert (found["token"], found["refresh_token"], "relogin" in found) == (*tokens, False)
+        assert found["name"] == ("Renamed" if since == "two-edits" else "Team")
+        assert rig.records.served[record].record["header"]["version"] == version
+        assert {(done["handover_id"], done["outcome"]) for done in rig.hub.confirms} == {
+            (item["handover_id"], "written")
+        }
+        assert await rig.rows() == []
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_a_renewal_opened_again_never_replaces_a_competing_one_with_a_newer_access_token(
+    store_dsn: str, kind: str
+) -> None:
+    """Another device renewed the same version and the provider kept the refresh token (`renewal.outdated`)."""
+
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        older = make_record(
+            login(codes.access_token(SEED, 7), expires_at=time_text(NOW + 2 * LIFETIME)),
+            owner=ALICE,
+            kind=kind,
+            version=2,
+            author=OTHER,
+            record_id=record,
+        )
+        item = entry(rig, record, older)
+        rig.add(
+            login(codes.access_token(SEED, 8), expires_at=time_text(NOW + 3 * LIFETIME)), version=2, record_id=record
+        )
+        desired = central(rig.env, DEVICE, renewals=[item])
+        polls = rig.poller()
+        for at in (0, renewal.RETRY_S, 2 * renewal.RETRY_S):
+            await polls.tick(desired, NOW + at)
+        header = rig.records.served[record].record["header"]
+        assert (header["version"], header["author"]) == (2, pid("alice"))
+        assert {(done["handover_id"], done["outcome"]) for done in rig.hub.confirms} == {
+            (item["handover_id"], "superseded")
+        }
         assert await rig.rows() == []
 
     run(store_dsn, body, kind)

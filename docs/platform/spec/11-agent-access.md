@@ -700,10 +700,18 @@ commands and options as `agent-platform <group> --help` lists them):
     Else no further record is written, so the login reaches nobody whose record did not hold it: `connect`, `setup-token` and `credentials set-subscription` store it as the primary one, `sync` stores nothing.
     `sync` keeps the `login_token` up to date: of several records of the address with different uses it still writes into the one that holds a `login_token` when that is the only one, or when all that hold one have the same use, under the rules above.
     Without such a record `sync` answers `own_ambiguous`.
+    Into a released record that holds a `login_token` `sync` also writes by the address alone beside a record that opens, holds another kind of login and has no known address; only one that does not open, or a `login_token` without a known address, holds that write back.
+    The address finds a record only when it is proven to be the one of this very token: the provider named the account and the address for it, the token names the address itself, or the person typed it with the token (`--email`).
+    The address of the local login is no proof, because the keychain may hold the login of another account; without a proof only the same token, or the account ID the token names, finds a record, whomever that one serves.
+    `sync` then stores nothing while the user has further records and no primary one (`own_unproven`), and `waiting` names those of the local address whose `login_token` it would renew; `connect` stores the login as the primary one.
+    The same token in a record whose address nothing names is not written while the provider refuses it (`unchanged`).
+    `connect` and `sync` write a login token into every record of the address that holds a `login_token` and has the same use, each only in the state that was compared.
+    The answer names the further ones in `renewed`, and in `waiting` those that changed meanwhile or were refused, which the next `sync` writes; a record its owner logged out stays out beside another one.
+    The hub refuses an account twice for a primary record alone; `setup-token` and `credentials set-subscription` write one record.
     Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
     When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
     A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
-    Before the login is stored no address the hub keeps is written over: only the missing ones are added with the kept address (`PUT /v1/subscriptions/{id}/addresses`, at most 50 in one request), and a refusal there leaves the record as it was.
+    Before the login is stored no current address the hub keeps is written over: only the missing ones and those of an older epoch are added with the kept address (`PUT /v1/subscriptions/{id}/addresses`, at most 50 in one request), and a refusal there leaves the record as it was.
     Another address than the kept one goes with the write of the login itself, so a refused login changes no stored address.
     `sync` writes an unchanged token for that by the rule above; when that write gets no verified address, the answer `unchanged` still names the record, whom it serves and `next`.
     A write by the kind, one that brings another address and a move back to a person bring the first 50 themselves, and the others follow right after it.
@@ -715,6 +723,7 @@ commands and options as `agent-platform <group> --help` lists them):
     The list `addresses_incomplete` has one entry per subscription and cause, with its `id`, its `orgs` and the `cause`: `no_key` for a missing member key, else the code of the log, of the address or of the refused request.
     The change is stored all the same, and the refusal names the fields of its result: a `logout` its `status` and `revoke_at`, `claude connect`, `sync`, `setup-token` and `credentials set-subscription` `stored`, `subscription_id`, `version`, `email`, `use` or `own_sessions`, and `replaced`.
     A move back moves the other subscriptions first; its refusal names in `addresses_incomplete` those concerned, in `moved` the ones that moved and in `failed` the items that ended failed with their reason.
+    The hub's state of an item counts: one another transfer moved before a late failure is reported is moved, never failed.
     When the user left an organization or its epoch was raised just before a record is replaced, organizations and keys are read again and the addresses sent once more.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
     A hub that does not know `expected_sig` stores nothing over a stored record (`hub_refused` with `signature_hub_outdated`), by its ID as by its kind, and so for every change of a subscription (`rename`, `note`, `use`, `mailbox`, `logout`): the hub must be updated first.
@@ -728,9 +737,12 @@ commands and options as `agent-platform <group> --help` lists them):
     The own records are those the hub lists and those only `own_addresses` names (a record before its first measurement, or one whose account nobody names).
     Only the same token settles that nothing is stored before the provider is asked for the account; an address is compared after it, because the local login's may be the one of another account.
     When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
+    That answer names by their IDs in `unknown` the records that hold the login back and in `waiting` the released ones of the address whose `login_token` it would renew (empty without one).
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
     It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`) or because its address leaves open which own record holds it (`own_ambiguous`)
+    It says the same once while nothing proves whose login it is (`own_unproven`): it names the record that waits, that the provider is asked again every hour, and the new sign-in to Claude Code that helps when this stays
+    For `own_unreadable` it names the IDs of `unknown` and `waiting` with `subscriptions login --id` and `subscriptions remove --id` for each of `unknown`, and says so again when they change; it advises `claude connect` only while no released record waits, because `sync` would leave that one stale after it
     A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
   - Effect: run `claude setup-token` locally (browser approval only), store as `setup_token`
@@ -1042,7 +1054,8 @@ commands and options as `agent-platform <group> --help` lists them):
     a record a replaced agent of the user wrote last is `unverifiable` `author_not_writer` with `next` `credentials rotate --force` (only such a record: a foreign or revoked author gets no `next`), whose rotation re-signs it: the primary records in the rotation (§9.5's rule;
     a record under an epoch only a former agent wrapped above the newest epoch of the user, the actor or an active agent is deleted instead, ADR-082 §9.15), the further GitHub identities, subscriptions and mailboxes right after it (`github_resealed`, `subscriptions_resealed`, `mailboxes_resealed`, or `*_rewrap_error`;
     then the personal vault items, `vault_resealed`), opened with the re-signer's rule of ADR-082 §9.14 (an agent replaced by a higher generation of the user at the same `seq` and not revoked by its owner before, chain ending at an agent that is not revoked or that the hub revoked only because its session ended, listed by the hub as revoked for `replaced` or, ended with its orchestrator session,
-    `session_ended`, for what it signed before it was replaced, 300 s clock margin); the checks around every writing command run the same further steps once per replaced agent not yet handled (`upkeep.resigned`), also after another client rotated - for every replaced agent, also one a pairing on another computer replaced (ADR-082 §9.14 names the accepted residual risk);
+    `session_ended`, for what it signed before it was replaced, 300 s clock margin, a subscription whatever its `ts`, which may be the one of the version it replaced);
+    the checks around every writing command run the same further steps once per replaced agent not yet handled (`upkeep.resigned`), also after another client rotated - for every replaced agent, also one a pairing on another computer replaced (ADR-082 §9.14 names the accepted residual risk);
     `credentials rotate` re-signs also for one handled before and runs the further steps also when no rotation is owed or one is blocked (`credentials_blocked` then carries their results); a write over a primary record a former agent wrote (replaced or disconnected) is refused (`author_not_writer`);
     `github connect --token -` (ADR-065) reads an existing GitHub token from stdin only and sends it only inside the `github.connect` request sealed to the device, which checks and stores it; `github connect --from-gh` (KOR-65) does the same with the token of this computer's GitHub CLI login (`gh auth token --hostname github.com`;
     none: `github_login_missing`), so an agent connects GitHub without a browser in one command; `github connect --app oauth_app|github_app` names the device flow (default: the device's preferred one, the OAuth App when set up); `github status` names login, scopes, source and whether the platform minted the token, `disconnect` whether the devices revoke it at GitHub
@@ -1529,7 +1542,7 @@ Before the token is stored (HOT-39, ADR-081 §8) the tool reads the provider's p
 https://api.anthropic.com/api/oauth/profile`, `AGENT_PLATFORM_ANTHROPIC_PROFILE_URL` overrides it; the headers of the
 usage endpoint) and sends the account as `account_ref` (hex SHA-256 of `claude-account:` and the lower-case account
 UUID, never the address) beside the sealed record.
-`401`/`403` stores the token without it; any other failure is
+`401`/`403` stores the token without it, but into no further record by the address of the local login (`own_unproven`, §8.4); any other failure is
 `claude_account_unreadable` and nothing is stored.
 A setup token has no profile scope and the usage endpoint refuses it
 too, so its account is never named: a setup-token copy of an organization's account (`claude setup-token`, or a device

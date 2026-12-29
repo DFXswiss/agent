@@ -736,7 +736,7 @@ def put_item(
         version=stored.version,
         now=now,
         may_write=lambda device: writes_for(connection, device, source, root_key),
-    ):
+    ) or claims.reopened_waits(connection, record_id, now=now):
         raise HubError("conflict", detail={"reason": "in_use"})  # its device could write nothing after the move
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)
@@ -752,10 +752,13 @@ def put_item(
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
     address = given.checked(kind, header["epoch"], new=True)
+    # the same login at its new owner: one that ended stays ended
+    kept = records.STILL_ENDED.format(c="credential", version="%s")
     connection.execute(
-        "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
+        f"UPDATE hub.credential SET {kept}, owner_id = %s, owner_kind = %s, version = %s, epoch = %s, header_text = %s,"
         " ct = %s, sig = %s, updated_at = %s, is_primary = %s, address_epoch = %s, address = %s WHERE id = %s",
         (
+            header["version"],
             target,
             target_kind,
             header["version"],
@@ -868,7 +871,8 @@ def fail_item(
 
 _RESEAL = (
     "UPDATE hub.credential c SET version = u.version, epoch = %s, header_text = u.header_text, ct = u.ct, sig = u.sig,"
-    " updated_at = %s FROM unnest(%b::uuid[], %b::integer[], %b::text[], %b::bytea[], %b::bytea[])"
+    f" updated_at = %s, {records.STILL_ENDED.format(c='c', version='u.version')}"
+    " FROM unnest(%b::uuid[], %b::integer[], %b::text[], %b::bytea[], %b::bytea[])"
     " AS u(id, version, header_text, ct, sig) WHERE c.id = u.id"
 )
 """Every record of a rotation sealed again under the new epoch (`rotate_org`): one statement over the primary key for
@@ -1097,7 +1101,8 @@ _UPLOADED_BYTES = f"SELECT coalesce(sum(octet_length(ct)), 0) FROM hub.org_rotat
 """The ciphertext of an upload (`MAX_UPLOAD_BYTES`); PostgreSQL reads each length from its row, not the ciphertext."""
 _RESEAL_UPLOADED = (
     "UPDATE hub.credential c SET version = r.version, epoch = r.epoch, header_text = r.header_text, ct = r.ct,"
-    f" sig = r.sig, updated_at = %s FROM hub.org_rotation_record r WHERE r.{_UPLOADED.replace(' AND ', ' AND r.')}"
+    f" sig = r.sig, updated_at = %s, {records.STILL_ENDED.format(c='c', version='r.version')}"
+    f" FROM hub.org_rotation_record r WHERE r.{_UPLOADED.replace(' AND ', ' AND r.')}"
     " AND r.epoch = %s AND r.author_key = %b AND c.id = r.credential_id"
 )
 """`_RESEAL` from the uploaded records: no record passes through the request that switches the key."""

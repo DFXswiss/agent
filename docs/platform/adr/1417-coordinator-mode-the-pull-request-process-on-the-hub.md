@@ -542,7 +542,9 @@ Everything below holds only where the hub leads: since 2026-12-28 for the tasks 
   The job `quick_checks` that came before it here is gone since [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md).
 - **To-dos and hints never hold a step.**
   Every review and closing job says that nothing is pushed to a head with a clean Review 1 and that to-dos and hints go into a later pull request (`texts.LEADS`).
-  Review 2 of such a head is ordered also while the session's turn runs, once its light checks are green (ADR-3478), and the session gets it at once (ADR-3486).
+  The exceptions are ordered by the hub: a merge blocker, a red check, a conflict, and the missing rows of the heavy runs.
+  The last is one push that changes nothing but the CSV files with these rows, so the new head keeps Review 1 (ADR-3478).
+  Review 2 of such a head is ordered also while the session's turn runs, once its light checks and its verdict `heavy test rows` are green (ADR-3478), and the session gets it at once (ADR-3486).
 - **A conflict is ordered at once**, without the wait for auto-fix or for the list of files, also while the turn runs.
   Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
   It takes the place of the head's own job that no session got yet; when the conflict ends without a new head, that job comes again (`machine._overtakes`, `_withdrawn`).

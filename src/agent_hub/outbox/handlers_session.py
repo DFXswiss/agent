@@ -94,6 +94,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         cut_prompt=body.prompt_event_id,
         after_turn=prepared,
         move_plan=planned,
+        clock=item.push.clock,
     )
     # ADR-775 section 3: a transition the device wrote after its claim of a start outside the permitted access closes it
     # - only one that changed the state: the current state again (a resync report, `_rewait`) stores no model access

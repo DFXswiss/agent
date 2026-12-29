@@ -1765,6 +1765,87 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
     assert after(_put(writer, sealed(writer, 8), 7, logout=True, address=own_address()), 8) == [(writer.id, 2, [kind])]
 
 
+LOGIN_STATE = f"SELECT c.version, c.ended_version, {records.LOGGED_IN} FROM hub.credential c WHERE c.id = %s"
+"""The version of a record, the one that ended its login, and whether it holds a login."""
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+@pytest.mark.parametrize("owner", ["organization", "person"])
+def test_a_further_record_stays_logged_out_until_a_login(desk: Any, owner: str, kind: str) -> None:
+    """The version a logout by ID stored is kept (`hub.credential.ended_version`), also over a new name and the write of
+    a device that made no login; a login of the owner's client or of the platform itself ends it."""
+    studio = _studio(desk)
+    org, record_id, device = owner == "organization", str(uuid7()), studio.scene.device
+    author = studio.scene.admin if org else studio.scene.writer
+    _online(studio, device)
+
+    def sealed(version: int, by: Any) -> Json:
+        if not org:
+            body = {**body_of(kind), "token": f"t{version}", "refresh_token": f"r{version}"}
+            return dict(desk.record(author, kind, record_id=record_id, version=version, author=by, body=body))
+        if kind == KIND:
+            return _sealed(studio, by, record_id, version)
+        return first_program._org_record(studio, record_id, version, by)
+
+    def after(answer: Any, version: int) -> tuple[Any, ...]:
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        [found] = studio.rows(LOGIN_STATE, record_id)
+        return tuple(found)
+
+    def by_owner(version: int, **said: Any) -> tuple[Any, ...]:
+        return after(_put(author, sealed(version, author), version - 1, **said), version)
+
+    def by_device(version: int, **said: Any) -> tuple[Any, ...]:
+        body = {"owner_id": studio.org if org else author.id, "record": sealed(version, device), **said}
+        url = f"/v1/device/subscriptions/{record_id}"
+        return after(desk.client(device).put(url, json={**body, "expected_version": version - 1}), version)
+
+    assert by_owner(1, **({"org_id": studio.org} if org else {})) == (1, None, True)
+    assert by_owner(2, logout=True) == (2, 2, False)
+    assert by_owner(3, same_login=True) == (3, 3, False)
+    assert by_device(4) == (4, 4, False)
+    assert by_owner(5) == (5, None, True)
+    assert by_device(6) == (6, None, True)
+    assert by_owner(7, logout=True) == (7, 7, False)
+    # the platform's own login names the account's address without a request
+    named: Json = {"address": own_address(studio.org_epoch()), "addresses": [org_address(studio.org)]} if org else {}
+    assert by_device(8, **(named or {"address": own_address()})) == (8, None, True)
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_a_logged_out_record_stays_so_at_its_new_owner(desk: Any, kind: str) -> None:
+    """A move writes the same login under another key (`orgowned.put_item`), so one that ended is none there either, and
+    one that is there stays one."""
+    studio = _studio(desk)
+    person, record_id = studio.promote(studio.scene.writer), str(uuid7())
+    login = PROGRAM_LOGIN if kind == KIND else first_program._body()
+
+    def own(version: int) -> Json:
+        return dict(desk.record(person, kind, record_id=record_id, version=version, body=login))
+
+    def moved(direction: str, version: int) -> tuple[Any, ...]:
+        if direction == "to_user":
+            record = own(version)
+        elif kind == KIND:
+            record = _sealed(studio, person, record_id, version)
+        else:
+            record = first_program._org_record(studio, record_id, version, person)
+        job, started = _transfer(studio, person, direction, record_id)
+        assert started.status_code == 200, started.text
+        answer = _item(studio, person, job, record, version - 1, use={"pool": False, "orgs": []})
+        assert (answer.status_code, answer.json()["version"]) == (200, version), answer.text
+        [found] = studio.rows(LOGIN_STATE, record_id)
+        return tuple(found)
+
+    assert desk.put(person, own(1), 0).status_code == 200
+    assert moved("to_org", 2) == (2, None, True)
+    assert moved("to_user", 3) == (3, None, True)
+    ended = _put(person, own(4), 3, logout=True, use={"pool": False, "orgs": []})
+    assert ended.status_code == 200, ended.text
+    assert moved("to_org", 5) == (5, 5, False)
+    assert moved("to_user", 6) == (6, 6, False)
+
+
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])
 @pytest.mark.parametrize("owner", ["organization", "person"])
 def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(

@@ -100,15 +100,18 @@ What existed (and is reused, not duplicated):
   `credential` **when the owner holds a model credential that serves the task** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies).
   A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds`, the release rule of ADR-788).
+  An own API key the choice of the program leaves out beside a logged-out own subscription serves no ordinary task ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of pull request #4288, point 2).
   A further subscription released to nobody or only to another organization starts no attempt.
   A person's released one of the second program counts by the same rule while a device of the task's organization opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md); `agent_hub.subscriptions.shared.Release.needs`).
   One the hub's verdict does not verify starts none either (`agent_hub.subscriptions.verdict`), nor one only the operator's pool releases when an operator restricted the task to a device that is no platform device.
   A verdict that holds for one kind of device alone counts only while the organization has a device of that kind.
-  For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`, by `agent_hub.models.access.pool_org`).
+  For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`); on a device where none serves it, an own access of a program that device runs counts (`model_kinds.own_kinds`).
+  They count when one device the task may run on opens them, not only the device it failed on: each device is judged alone, with its own organizations, features and platform state, for either program (`agent_hub.scheduler.reach.hosted_records`); a task an operator tied to one device counts that one alone.
   A login of an organization's own subscription continues the waiting hosted orchestrators of its members (`model_retry.after_org_credential`), and the task row names that organization (`serving_org_id`), so no client asks the owner for a login that continues nothing.
   A login of a person's further subscription continues the owner's waiting tasks it serves (`model_retry.after_own_record`), for both agent programs, whether the owner or the platform itself made it.
   A use that releases a subscription to someone it did not serve before continues them as well, a person's and an organization's; a new name, note or mailbox (`same_login`) continues none.
   A logout continues none, by kind or by ID: its client says `logout` ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "The login of the own sessions moves for both programs", point 6).
+  The hub keeps the version that ended the login (`hub.credential.ended_version`), so a session that fails after the logout does not take it for a login either.
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the

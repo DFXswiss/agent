@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations, pinning, session_types
+from agent_hub.agents import combinations, hosted_choice, pinning, session_types
 from agent_hub.agents.combinations import ALLOWED
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
@@ -464,6 +464,23 @@ def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Ke
 
 
 @EITHER
+def test_a_logged_out_subscription_never_brings_its_program(keys: Keys, bound: None, second: bool) -> None:
+    """A record its owner logged out of (`records.LOGGED_IN`) is no candidate for a new hosted orchestrator, of either
+    program: the fuller one with a login wins, and with none left the owner's own login decides. Beside a logged-out one
+    of the second program the first one is pinned, whose walk does not read that record (`Combination.gated`)."""
+    pinned = {False: (pinning.FIRST, None), True: (pinning.SECOND, None)}
+    free, other = _subscription(keys, second, 0), _subscription(keys, not second, 60)
+    assert _hosted(keys) == CHOSEN[second]
+    logout = "UPDATE hub.credential SET ended_version = version WHERE id = %s"
+    keys.execute(logout, free)
+    assert _hosted(keys) == pinned[not second]
+    keys.execute(logout, other)
+    assert _hosted(keys) == pinned[False]
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    assert _hosted(keys) == pinned[second]
+
+
+@EITHER
 @pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
 def test_a_subscription_brings_its_program_only_for_a_device_whose_verdict_verifies_it(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, there: bool
@@ -614,20 +631,23 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
         with keys.hub.pool.connection() as connection:
             pinning.store(connection, task, pinning.SECOND, T0)
     access_cases.lacking(_desk(keys), case, session)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)  # only a device that runs its program counts
     failed, attempt = UUID(session), object()
+    serves = {failed: model_kinds.Served(True)}
     monkeypatch.setattr(retry, "planned", lambda *_args: attempt)
 
-    def judged() -> tuple[dict[UUID, bool], bool, bool, bool]:
+    def judged() -> tuple[dict[UUID, model_kinds.Served], bool, bool, bool]:
         """`model_kinds.pooled`, the platform's own attempt, the one after the failure and the one after a login."""
         with keys.hub.pool.connection() as connection, connection.transaction():
             row = lock_task(connection, task)
             assert row is not None
-            facts = dict(model_kinds.facts_of(connection, failed, case.reason))
+            facts, now = dict(model_kinds.facts_of(connection, failed, case.reason)), keys.hub.clock()
+            kinds = frozenset({case.kind})
             return (
                 model_kinds.pooled(connection, {failed: facts}),
-                recovery._model_credential(connection, row, failed, case.reason),
-                model_retry.planned(connection, row, failed, case.reason, keys.hub.clock()) is attempt,
-                model_retry._served(connection, row, session_id=failed, facts=facts, kinds=frozenset({case.kind})),
+                recovery._model_credential(connection, row, failed, case.reason, now),
+                model_retry.planned(connection, row, failed, case.reason, now) is attempt,
+                model_retry._served(connection, row, session_id=failed, facts=facts, kinds=kinds, now=now),
             )
 
     def stored(record: str, minutes: int) -> None:
@@ -642,18 +662,19 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     record = _org_record(keys) if second else _further(keys, writer, 20)
     _holds_key(keys)
     stored(record, -1)
-    assert judged() == ({failed: True}, True, False, False)
+    assert judged() == (serves, True, False, False)
     # a newer one a stranger signed serves nothing, though the device opens it (`access.pool_org`)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
-    if second:
-        stranger = org_credential(keys, _desk(keys).org, case.kind, forged=True)
-    else:
-        stranger = _further(keys, writer, 20, forged=True)
+    stranger = (
+        org_credential(keys, _desk(keys).org, case.kind, forged=True)
+        if second
+        else _further(keys, writer, 20, forged=True)
+    )
     stored(stranger, 1)
-    assert judged() == ({failed: True}, True, False, False)
+    assert judged() == (serves, True, False, False)
     keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [stranger, own])
     stored(record, 1)
-    assert judged() == ({failed: True}, True, True, True)
+    assert judged() == (serves, True, True, True)
     # a record whose use names the organization no more serves it no more, whoever owns it (`shared.SERVES_OWNER`)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
     assert judged() == ({}, False, False, False)
@@ -661,9 +682,9 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     lent = _further(keys, writer, 20, kind=case.kind)
     stored(lent, 1)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS, PROGRAM_PERSONAL)
-    assert judged() == ({failed: True}, True, True, True)
+    assert judged() == (serves, True, True, True)
     stored(lent, -1)
-    assert judged() == ({failed: True}, True, False, False)
+    assert judged() == (serves, True, False, False)
 
 
 @BOTH
@@ -687,6 +708,7 @@ def test_what_counts_for_a_hosted_orchestrator_is_read_without_a_write(
     else:
         _further(keys, writer, 20)
     access_cases.lacking(_desk(keys), case, session)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)  # only a device that runs its program counts
     _holds_key(keys)
     failed = UUID(session)
     written = "SELECT (SELECT count(*) FROM hub.access_candidate) + (SELECT count(*) FROM hub.access_candidate_list)"
@@ -863,6 +885,62 @@ def test_the_placement_of_the_hosted_orchestrator_takes_what_its_decision_takes_
     found, lacking = host.placed()
     assert found.served == {device.id: frozenset({first}), other.id: frozenset({first})}
     assert (found.hosted, found.own, lacking) == (frozenset({device.id, other.id}), None, set())
+
+
+@BOTH
+def test_a_logged_out_subscription_of_the_first_organization_hides_no_login_of_the_second(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """The choice of the program, the placement and the decision take the first organization by ID with a login, for
+    either program. Red before: all three stopped at the first one with a subscription. With both logged out the session
+    waits for a login, on the first one, never on its owner's own subscription."""
+    host = _Orchestrator(keys, named)
+    # a person has one private organization, and the choice asks only the others (`hosted_choice.OWNER_ORGS`)
+    keys.execute("UPDATE hub.org SET private = false WHERE id = %s", host.later)
+    device, other = host.devices
+    if host.second:
+        _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    program = named["agent_program"]
+
+    def ends(record: str) -> None:
+        keys.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", record)
+
+    def chosen() -> tuple[str | None, frozenset[str]]:
+        root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+        with keys.hub.pool.connection() as connection:
+            return hosted_choice.program(connection, UUID(host.writer), UUID(host.wg), root, now)
+
+    def counted() -> dict[str, frozenset[str]]:
+        """What the login of a failed one is judged by (`model_kinds.pooled`)."""
+        ids = [device.id, other.id]
+        with keys.hub.pool.connection() as connection:
+            walk = reach.walked(connection, host.task(host.sessions[device.id]), host.writer)
+            return reach.hosted_records(connection, host.private, host.writer, walk, ids, platform=None)
+
+    first, later = host.held(keys.org), host.held(host.later)
+    ends(first)
+    assert chosen() == (program, frozenset({program}))
+    assert host.decided(device) == Order("subscription", SHARED, later)
+    assert counted() == {device.id: frozenset({later}), other.id: frozenset({first})}
+    # the other device acts in the first organization alone: it is left out while a login serves elsewhere
+    waiting = host.decided(other)
+    assert waiting is not None
+    assert waiting.kind is None
+    found, lacking = host.placed()
+    assert found.served == {device.id: frozenset({later}), other.id: frozenset()}
+    assert (found.hosted, lacking) == (frozenset({device.id, other.id}), {other.id})
+    assert host.left_out() == {other.id}
+
+    ends(later)
+    assert chosen() == (None, frozenset({program}))
+    for each in host.devices:
+        waiting = host.decided(each)
+        assert waiting is not None
+        assert waiting.kind is None
+    assert counted() == dict.fromkeys((device.id, other.id), frozenset({first}))
+    found, lacking = host.placed()
+    assert (found.served, lacking) == (dict.fromkeys((device.id, other.id), frozenset({first})), set())
+    assert host.left_out() == set()
 
 
 @BOTH

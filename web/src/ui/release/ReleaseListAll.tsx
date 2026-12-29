@@ -47,7 +47,7 @@ const entryText = (entry: Entry): string =>
 const entrySort = (entry: Entry): string => (entry.part === 'pulls' ? (entry.pull.title ?? '') : nameOf(entry));
 const entryRow = (entry: Entry) => ({ 'data-part': entry.part });
 const inPart = (entry: Entry, values: Readonly<Record<string, string>>): boolean =>
-  (values[PART_KEY] ?? '') === '' || values[PART_KEY] === entry.part;
+  values[PART_KEY] === '' || values[PART_KEY] === entry.part;
 
 function EntryRow({ item }: RowProps<Entry>) {
   const { t } = useI18n();
@@ -84,7 +84,7 @@ function Entries({ place }: { readonly place: PullPlace | null }) {
   const [round, setRound] = useState(0);
   const parts = PARTS.filter((part) => part === chosen);
   const read = useHubPages<PartPage>(
-    `${chosen ?? ''} ${round}`,
+    `${chosen} ${round}`,
     on && place !== null
       ? async (at, first) => {
           const page = await loadEntries(app.tasks, place.wg, place.pull.number, {

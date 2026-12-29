@@ -1129,12 +1129,12 @@ describe('merge grants', () => {
     }));
     const { unmount } = renderGrants(t);
     expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
-    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only a merge manager');
+    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only an admin or a merge manager');
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
     // the freeze is said to every reader
     expect(await screen.findByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true');
     expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
-    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only a merge manager');
+    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only an admin or a merge manager');
     unmount();
     // the hub ended the right meanwhile: its refusal is said in words, the code on request
     manage = true;
@@ -1145,10 +1145,10 @@ describe('merge grants', () => {
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     const failed = await screen.findByTestId('merge.freeze.failed');
     expect(failed).toHaveAttribute('data-code', 'forbidden');
-    expect(failed).toHaveTextContent('Only a merge manager of the organization sets merge grants and the freeze');
+    expect(failed).toHaveTextContent('Only an admin or a merge manager of the organization sets merge grants');
   });
 
-  it('takes the right from the hub, not from a role: an admin who is no merge manager gets no control', async () => {
+  it('takes the right from the hub, never from a role it reads: without can_manage no control', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));
@@ -1196,6 +1196,26 @@ describe('merge grants', () => {
     fireEvent.click(screen.getByTestId('merge.grants.save'));
     await waitFor(() => expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(1));
     expect(screen.getByTestId('merge.grants.action_failed')).toHaveAttribute('data-code', 'forbidden');
+  });
+
+  it('says "more than" where the hub stopped counting the grants and the managers', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
+      grants: [grant(t)],
+      next_before: 'p2',
+      total: 10_001,
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    renderGrants(t);
+    expect(await screen.findByTestId('merge.grants.count')).toHaveTextContent(/^more than 10,000$/);
+    // the managers of the same card, counted up to the same bound
+    t.client.on(`GET ${MANAGERS(t)}`, () => ({
+      managers: [{ id: GRANT, person_id: t.me.id, set_by: t.me.id, set_at: TIME, ended_by: null, ended_at: null }],
+      next_before: 'p2',
+      total: 10_001,
+    }));
+    inProviders(t, <MergeManagersSection org={t.org} wg={t.wg} admin={false} candidates={[]} />);
+    expect(await screen.findByTestId('merge.managers.count')).toHaveTextContent(/^more than 10,000$/);
   });
 
   it('chooses the person of a grant in the searchable picker', async () => {

@@ -25,8 +25,8 @@ hub answered (KONZEPT E-58).
   other refusal comes as it is (`mode_needs_instruction`, `not_found`, `request_invalid`).
 - **Live progress.** `merge show --follow` reads the request again every `FOLLOW_SECONDS` until it ended or `--timeout`
   seconds passed; it reads the hub only, never GitHub.
-- **Grants, freeze and managers.** Who may set a grant or freeze merges is the hub's decision: a merge manager of the
-  organization, a dedicated right (the owner's decision of 2026-12-18, amending ADR-1660), never a session; an admin
+- **Grants, freeze and managers.** Who may set a grant or freeze merges is the hub's decision: every admin of the
+  organization, and a merge manager (ADR-1660, amendments of 2026-12-18 and 2026-12-29), never a session; an admin
   appoints and ends merge managers (`merge managers|manager-set|manager-end`). The hub says with `can_manage` whether
   the caller manages; the tool refuses nothing on its own and shows `not_merge_manager` as the hub's refusal. The
   freeze holds no text.
@@ -263,8 +263,8 @@ def freeze_of(answer: object) -> dict[str, Any]:
 
 
 def _can_manage(answer: dict[str, Any]) -> dict[str, bool]:
-    """The hub's `can_manage` of an answer (the caller is a live merge manager of the organization), or nothing for a
-    hub before the merge-manager right; `response_invalid` for another value."""
+    """The hub's `can_manage` of an answer (the caller is an admin or a live merge manager of the organization), or
+    nothing for a hub before the merge-manager right; `response_invalid` for another value."""
     if "can_manage" not in answer:
         return {}
     if not isinstance(answer["can_manage"], bool):
@@ -561,8 +561,9 @@ def _managers(org: str) -> str:
 
 
 def merge_managers(account: Account, org: str) -> dict[str, Any]:
-    """The merge managers of an organization: the people who set grants and the freeze (the owner's decision of
-    2026-12-18: a dedicated right), every live one and the newest ended ones, and `can_manage` of the caller."""
+    """The merge managers of an organization: the members who set grants and the freeze beside its admins (the
+    owner's decisions of 2026-12-18 and 2026-12-29), every live one and the newest ended ones, and `can_manage` of the
+    caller."""
     answer = call(account, "GET", _managers(org))
     found = {"org_id": org, "managers": _list_of(answer, "managers", manager_of), "cut": answer["cut"]}
     return {**found, **_can_manage(answer)}
@@ -728,8 +729,8 @@ def register(tree: Tree) -> None:
         group,
         "grant-set",
         command(_grant_set),
-        "grant one person merge requests of one repository into one base (as the hub allows: a merge manager, never"
-        " a session); a release base needs --release",
+        "grant one person merge requests of one repository into one base (as the hub allows: an admin or a merge"
+        " manager, never a session); a release base needs --release",
         writes=True,
         example="agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop",
         words="mergerecht erteilen berechtigen merge grant set",
@@ -757,8 +758,8 @@ def register(tree: Tree) -> None:
         group,
         "freeze",
         command(_freeze),
-        "the organization's merge freeze: shown, or with --on/--off set (as the hub allows: a merge manager, never a"
-        " session)",
+        "the organization's merge freeze: shown, or with --on/--off set (as the hub allows: an admin or a merge"
+        " manager, never a session)",
         writes=True,
         example="agent-platform merge freeze --org <org_id>",
         words="mergestopp einfrieren notfall merge freeze emergency stop",
@@ -772,7 +773,7 @@ def register(tree: Tree) -> None:
         group,
         "managers",
         command(_managers_cmd),
-        "the merge managers of an organization: who may set merge grants and the freeze",
+        "the merge managers of an organization: who may set merge grants and the freeze beside its admins",
         example="agent-platform merge managers --org <org_id>",
         words="mergeverwalter verwalter mergerechte verwalten merge managers manage",
         then="agent-platform merge manager-set --org <org_id> --person <user_id>",

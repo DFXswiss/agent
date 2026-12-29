@@ -182,25 +182,30 @@ def _eligible(connection: Connection, session_id: UUID) -> bool:
     return bool(row[0])
 
 
-def _model_credential(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
+def _model_credential(
+    connection: Connection, task: TaskRow, session_id: UUID, cause: str | None, now: datetime
+) -> bool:
     """A credential gives the session its access (`model_kinds.serving`: of the agent program and kind its task runs
-    on), so the platform could not use it: the owner's own access or a subscription released to the task's
-    organization, for a hosted orchestrator one of the organization that serves it (`model_kinds.pooled`)."""
+    on), so the platform could not use it: the owner's own access the next attempt takes (`rechoice.takes`) or a
+    subscription released to the task's organization, for a hosted orchestrator one of the organization that serves it
+    (`model_kinds.pooled`) or an own access of a program that a device without such an organization runs
+    (`model_kinds.own_kinds`)."""
     facts = model_kinds.facts_of(connection, session_id, cause)
     pool = model_kinds.pooled(connection, {session_id: facts}).get(session_id)
-    if pool is not None:
-        return pool
-    kinds = model_kinds.serving(facts)
+    if pool is not None and pool.counts:
+        return True
+    own = model_kinds.own_kinds(facts, pool)
+    kinds = rechoice.takes(connection, {session_id: (task, facts, own)}, now)[session_id]
     if not kinds:
         return False
     found = connection.execute(
         f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s) AND {model_kinds.SERVES} LIMIT 1",
         (task.owner_id, sorted(kinds)),
     ).fetchone()
-    return found is not None or model_kinds.released_to(connection, task, session_id, cause)
+    return found is not None or model_kinds.released_to(connection, task, session_id, kinds)
 
 
-def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
+def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None, now: datetime) -> bool:
     """The failure is one the platform answers with its own attempt (module docstring, "When"; without the checks of
     the session's stop and of what it takes)."""
     if task.state == "closed" or not _eligible(connection, session_id):
@@ -208,7 +213,7 @@ def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str
     return applies_on(
         cause,
         device=lambda: health.device_access(connection, session_id),
-        credential=lambda: _model_credential(connection, task, session_id, cause),
+        credential=lambda: _model_credential(connection, task, session_id, cause, now),
     )
 
 
@@ -503,7 +508,7 @@ def planned(
     due; at the limit the hub gives up and records it (module docstring). `placing`: the session never got a VM, so
     the limit holds the attempt back instead (`Plan.held`), and it is placed again also without a prompt: a session
     that started without one (KONZEPT E-56) waits for its person on the next device as it would have here."""
-    if not _applies(connection, task, session_id, cause):
+    if not _applies(connection, task, session_id, cause, now):
         return None
     stopped, interrupted = failover.held(connection, session_id)
     if stopped or was == STOPPING:

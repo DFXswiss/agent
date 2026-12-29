@@ -1194,7 +1194,7 @@ def _wake(
     stopped, _interrupted = failover.held(connection, session)
     return (
         "waits"
-        if stopped or newest[1] == STOPPING or not _may_restart(connection, task, session)
+        if stopped or newest[1] == STOPPING or not _may_restart(connection, task, session, now)
         else _start(connection, task, now=now, online_seconds=online_seconds, effects=effects, later=True)
     )
 
@@ -1289,6 +1289,7 @@ def _restarts(
     task: TaskRow,
     session: UUID,
     facts: RestartFacts,
+    now: datetime,
     *,
     applies: Callable[[str | None], bool] | None = None,
     attempts: int | None = None,
@@ -1309,7 +1310,7 @@ def _restarts(
         return True
     if cause not in recovery.CAUSES and cause not in health.ACCESS_CAUSES:
         return False
-    found = recovery._applies(connection, task, session, cause) if applies is None else applies(cause)
+    found = recovery._applies(connection, task, session, cause, now) if applies is None else applies(cause)
     if not found:
         return False
     return (recovery.attempt_number(connection, task.id) if attempts is None else attempts) <= recovery.MAX_ATTEMPTS
@@ -1321,7 +1322,7 @@ class _Probed(Exception):
 
 
 def _startable(
-    connection: Connection, candidates: dict[UUID, UUID], noticed: Sequence[tuple[UUID, Item]]
+    connection: Connection, candidates: dict[UUID, UUID], noticed: Sequence[tuple[UUID, Item]], now: datetime
 ) -> list[UUID]:
     """The tasks of `candidates` (each task with its newest main session that ended, in the order of the report's
     items) the report may start, at most `STARTS_PER_REPORT`, the first in that order: the conditions of `_conflict`
@@ -1332,11 +1333,16 @@ def _startable(
     candidate (`start_facts`, with the facts of HOT-51's decision, `recovery.applies_on`, and HOT-51's count of
     attempts, `recovery.ATTEMPT_NUMBER_SQL`), run in a savepoint that is rolled back after its read, so its probe of the
     task rows keeps no lock; a report reads the same few statements whatever its candidates and refusals - a few more
-    only for each candidate that is a hosted orchestrator without an access (`model_kinds.pooled`) -, and its one
-    read is bounded by the report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope:
-    `_conflict` and `_wake` decide every condition again under the report's locks, and a task whose facts changed in
-    between waits for the next report."""
-    from agent_hub.sessions import model_kinds, recovery  # noqa: PLC0415 - recovery imports this area (contexts.store)
+    only for each candidate that is a hosted orchestrator without an access (`model_kinds.pooled`), and for each owner
+    whose task without an access has its program chosen again (`rechoice.takes`) -, and its one read is bounded by the
+    report's items (`ITEMS_MAX`). Read without keeping a lock, as `_watched` reads the scope: `_conflict` and `_wake`
+    decide every condition again under the report's locks, and a task whose facts changed in between waits for the next
+    report."""
+    from agent_hub.sessions import (  # noqa: PLC0415 - recovery imports this area (contexts.store)
+        model_kinds,
+        rechoice,
+        recovery,
+    )
 
     if not candidates:
         return []
@@ -1360,19 +1366,27 @@ def _startable(
     with suppress(_Probed), connection.transaction():  # a savepoint `_Probed` rolls back: the probe keeps no lock
         facts = {cast(UUID, row[0]): row for row in connection.execute(start_facts(), params).fetchall()}
         raise _Probed
+    # a hosted orchestrator an organization serves runs on that organization's subscriptions, and on an own access only
+    # where a device uses one of its kind
+    asked = {session: row[18] for session, row in facts.items() if row[18] is not None}
+    pool = model_kinds.pooled(connection, asked)
+    own = {
+        session: (TaskRow(*facts[session][1:7]), found, model_kinds.own_kinds(found, pool.get(session)))
+        for session, found in asked.items()
+    }
+    kinds = rechoice.takes(connection, own, now)
+    counted = {session for session, found in pool.items() if found.counts}
     # whose owner has no own access that serves the session, but a subscription released to the task's organization, as
     # `recovery._applies` counts it: read at once for the whole report
-    kinds = {session: model_kinds.serving(row[18]) for session, row in facts.items() if row[18] is not None}
     released = model_kinds.released(
         connection,
         {
             session: model_kinds.Waiting(facts[session][2], facts[session][4], served)
             for session, served in kinds.items()
-            if served.isdisjoint(facts[session][14])
+            if session not in counted and served.isdisjoint(facts[session][14])
         },
     )
-    # a hosted orchestrator an organization serves runs on that organization's subscriptions alone
-    pool = model_kinds.pooled(connection, {session: facts[session][18] for session in kinds})
+    counted |= released
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
@@ -1385,19 +1399,19 @@ def _startable(
             return bool(row[12]) and recovery.applies_on(
                 cause,
                 device=lambda: bool(row[13]),
-                credential=lambda: pool.get(session, session in released or not kinds[session].isdisjoint(row[14])),
+                credential=lambda: session in counted or not kinds[session].isdisjoint(row[14]),
             )
 
         attempts = None if row[17] is None else int(row[17])
         facts_of = (row[7], row[8], row[9], bool(row[10]))
-        if _restarts(connection, task, session, facts_of, applies=applies, attempts=attempts):
+        if _restarts(connection, task, session, facts_of, now, applies=applies, attempts=attempts):
             chosen.append(task_id)
             if len(chosen) == STARTS_PER_REPORT:
                 break
     return chosen
 
 
-def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
+def _may_restart(connection: Connection, task: TaskRow, session: UUID, now: datetime) -> bool:
     """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
     them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
     (`recovery._applies`: a reason of `recovery.CAUSES`, a missing model access only while the owner holds a credential
@@ -1410,7 +1424,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     most one start per stop of a person-caused session; the notice then waits for the next session a person or HOT-51
     starts)."""
     row = connection.execute(_RESTART_FACTS, (session,)).fetchone()
-    return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])))
+    return row is not None and _restarts(connection, task, session, (row[0], row[1], row[2], bool(row[3])), now)
 
 
 def _start_at(connection: Connection, task_id: UUID, now: datetime) -> datetime:
@@ -1471,8 +1485,21 @@ def _start(
     scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
     session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request, #2397 on `develop`,
     V17). `decided`: the placement the caller decided before it took the task's row (`placement`; the sweep of
-    auto-fix, so it holds no row while the placement reads)."""
+    auto-fix, so it holds no row while the placement reads).
+
+    After a start without a model access the hub chooses the program it chose itself again before the placement
+    (`agent_hub.sessions.rechoice.after_failure`; a report starts at most `STARTS_PER_REPORT` tasks, so it makes no more
+    choices than that). With `decided` that runs under the audit lock `placed` tries, as every choice does, and when the
+    program changed the placement decided for the former one is void: the scheduler's worker places the session, as for
+    `later`, so no placement reads under the row."""
+    from agent_hub.sessions import rechoice  # noqa: PLC0415 - its imports reach this area
+
     at = _start_at(connection, task.id, now)
+    if decided is not None and placed is not None:
+        placed()
+        placed = None
+    if rechoice.after_failure(connection, task, at) and decided is not None:
+        decided, later = None, True
     decision: Decision
     if decided is not None:
         decision = decided
@@ -1981,7 +2008,7 @@ _KEY_SHARE = (
 """The key share of every reported link's row, in the order of the keys (`_lock`)."""
 
 
-def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
+def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item], now: datetime) -> frozenset[UUID]:
     """The locks of the report, taken before any other lock of the transaction: the prompt locks, then a key share of
     the reported links' rows, then the audit lock - before any watch, notice or task row (`agent_hub.tasks.service.
     _prompt_time` takes the prompt lock, then the audit lock, then rows):
@@ -2020,7 +2047,7 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
         if scope is not None and scope.task_open and scope.session_state in ENDING:
             candidates.setdefault(scope.task_id, scope.session_id)
             ended.append((scope.session_id, item))
-    tasks = frozenset(_startable(connection, candidates, ended))
+    tasks = frozenset(_startable(connection, candidates, ended, now))
     for task_id in sorted(tasks, key=str):
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
     # one statement for every link (a report holds at least one item, `WatchRequest`), locked in the order of the keys
@@ -2072,7 +2099,7 @@ def report(
     only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). The pull request an
     item of a link of the core organization `core_org` names is kept with its watch (`_named`, module docstring "The
     state from the hub's reader")."""
-    locked = _lock(connection, view, device, items)
+    locked = _lock(connection, view, device, items, now)
     # each link's `untold` at the start, of the workgroups the device reads (no other link is framed)
     before = _untold_all(
         connection, [item for item in items if view.reads_wg(item.wg_id)], now=now, online=online_seconds

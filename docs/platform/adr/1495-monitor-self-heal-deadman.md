@@ -85,6 +85,7 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
 - Notices and messages are listed only while the newest main session of the owner's hosted orchestrator is live, and before this change nothing placed an ended one again.
 - The monitor sweep (`agent_hub.monitorops.orchestrator`, after the monitors' own transactions) places a new main session of the owner's hosted orchestrator (the one `GET /v1/me/orchestrator` names) when the owner has an undelivered notice or an open orchestrator message and that session has ended (`stopped` or `failed`).
   It uses the ordinary path (`create_main_session`, the scheduler's decision), with the start reason `monitor_notice`, no prompt and no `triggered_by`.
+  Like every other placement of a main session it takes only a device that runs the orchestrator's program (since 2026-12-29).
   Once it is live, the listing above delivers.
 - Not placed: for a closed orchestrator task; after a session a person stopped (`failover.held`); at the cap of three such placements of the task within the hour; before 30 s, 120 s, then 600 s after such a placement that ended `failed` (`placement.backoff`, the numbers of `agent_hub.sessions.recovery`) - the rules of §1.
 - Recovery does not fit here either: the orchestrator's session is placed without an instruction to repeat, and its cap counts this reason's placements of the hour, not attempts in a row since a person's session (§1).

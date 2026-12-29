@@ -1,5 +1,5 @@
 """`due-tests.yml`: exactly the heavy test runs a branch touches, one after the other on one hosted runner, started by a
-person (ADR-2968).
+person (ADR-2968), and only on the head branch of an open pull request (ADR-3794).
 
 These tests hold its preparation to the workflows of the suites and run the scripts of its steps under bash with a
 stand-in for `scripts/due_tests.py`, whose own tests are in `test_due_tests.py`. What only a run on GitHub shows is not
@@ -17,6 +17,8 @@ from typing import Any
 
 import pytest
 import yaml
+
+from tests.platform import dispatch_status as ds
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -70,11 +72,13 @@ def of_suite(suite: str) -> list[dict[str, Any]]:
 
 def test_it_holds_no_right_to_write_and_posts_nothing() -> None:
     data = load("due-tests.yml")
-    assert data["permissions"] == {"contents": "read"}
+    assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
     assert list(data["jobs"]) == ["due-tests"]
     assert "permissions" not in JOB
-    source = (WORKFLOWS / "due-tests.yml").read_text(encoding="utf-8")
-    assert not re.search(r"secrets\.|github\.token|GH_TOKEN|git push|gh api", source)
+    # the token reaches the first step alone, which runs before any code of the branch is there
+    assert STEPS[0]["env"] == {"GH_TOKEN": "${{ github.token }}", "LEADS": ""}
+    rest = yaml.safe_dump({**data, "jobs": {"due-tests": {**JOB, "steps": STEPS[1:]}}})
+    assert not re.search(r"secrets\.|github\.token|GH_TOKEN|git push|gh api", rest)
     # what a person or the branch names reaches a script only through its environment
     assert "${{" not in text(STEPS)
 
@@ -168,6 +172,131 @@ def bash(start: str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess[
     script = step(start)["run"]
     command = ["bash", "-e", "-c", script]
     return subprocess.run(command, cwd=tmp_path, env=full, capture_output=True, text=True, check=False)
+
+
+REFUSE = "Refuse a branch"
+REPOSITORY = "DFXswiss/agent"
+HEAD = {"ref": "fix/a", "repo": {"full_name": REPOSITORY}}
+
+
+def refuses(tmp_path: Path, answer: str, fails: int = 0, **env: str) -> subprocess.CompletedProcess[str]:
+    """The first step against a stand-in for `gh`, which filters `answer` with the step's own `--jq` as `gh` does,
+    after `fails` questions without an answer."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tmp_path / "answer").write_text(answer, encoding="utf-8")
+    (tools / "gh").write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$@" > asked\necho >> count\n'
+        '[ "$(wc -l < count)" -gt "$STAND_IN_FAILS" ] || exit 1\n'
+        'while [ "$1" != --jq ]; do shift; done\njq -r "$2" answer\n',
+        encoding="utf-8",
+    )
+    (tools / "sleep").write_text("#!/bin/bash\n", encoding="utf-8")
+    for tool in ("gh", "sleep"):
+        (tools / tool).chmod(0o755)
+    full = {
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "GH_TOKEN": "none",
+        "GITHUB_REF": "refs/heads/fix/a",
+        "GITHUB_REPOSITORY": REPOSITORY,
+        "GITHUB_REPOSITORY_OWNER": "DFXswiss",
+        "GITHUB_WORKFLOW": "due-tests",
+        "LEADS": "",
+        "STAND_IN_FAILS": str(fails),
+        **env,
+    }
+    return bash(REFUSE, tmp_path, **full)
+
+
+def pull(**changed: Any) -> str:
+    return json.dumps([{"number": 3588, "state": "open", "head": HEAD, **changed}])
+
+
+def test_the_branch_of_an_open_pull_request_is_let_through(tmp_path: Path) -> None:
+    done = refuses(tmp_path, pull())
+    assert (done.returncode, done.stdout) == (0, "Open pull request: 3588\n"), done.stderr
+    asked = (tmp_path / "asked").read_text(encoding="utf-8")
+    assert asked.startswith(
+        "api\n--method\nGET\nrepos/DFXswiss/agent/pulls\n-f\nstate=open\n-f\nhead=DFXswiss:fix/a\n--jq\n"
+    )
+
+
+def test_a_question_without_an_answer_is_asked_again(tmp_path: Path) -> None:
+    done = refuses(tmp_path, pull(), fails=2)
+    assert (done.returncode, done.stdout) == (0, "Open pull request: 3588\n"), done.stderr
+
+
+@pytest.mark.parametrize("lead", ["develop", "staging", "main"])
+def test_a_suite_starts_on_a_long_lived_branch_without_a_pull_request_and_due_tests_does_not(
+    lead: str, tmp_path: Path
+) -> None:
+    """The one script of every heavy workflow (`dispatch_status.BRANCH_RUN`); only the names in `LEADS` differ."""
+    ref = {"GITHUB_REF": f"refs/heads/{lead}", "GITHUB_REF_NAME": lead}
+    (tmp_path / "suite").mkdir()
+    done = refuses(tmp_path / "suite", "[]", 0, LEADS=ds.LEADS, **ref)
+    assert done.returncode == 0, done.stdout
+    assert not (tmp_path / "suite" / "asked").exists()  # nothing is asked
+    (tmp_path / "due").mkdir()
+    assert refuses(tmp_path / "due", "[]", 0, **ref).returncode == 1
+    # a branch or a tag whose name only holds one of them is none of them
+    for number, other in enumerate((f"refs/heads/{lead}-x", f"refs/tags/{lead}")):
+        folder = tmp_path / f"other{number}"
+        folder.mkdir()
+        name = other.split("/", 2)[2]
+        assert refuses(folder, "[]", LEADS=ds.LEADS, GITHUB_REF=other, GITHUB_REF_NAME=name).returncode == 1
+
+
+def test_one_branch_may_be_the_head_of_two_pull_requests(tmp_path: Path) -> None:
+    two = json.dumps([*json.loads(pull()), *json.loads(pull(number=3589))])
+    done = refuses(tmp_path, two)
+    assert (done.returncode, done.stdout) == (0, "Open pull request: 3588, 3589\n"), done.stderr
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param("[]", id="no pull request"),
+        pytest.param(pull(state="closed"), id="a closed one"),
+        pytest.param(pull(head={**HEAD, "ref": "fix/a-helper"}), id="another branch"),
+        pytest.param(pull(head={**HEAD, "ref": "Fix/a"}), id="another case"),
+        pytest.param(pull(head={**HEAD, "repo": {"full_name": "someone/agent"}}), id="the branch of a fork"),
+        pytest.param(pull(head={**HEAD, "repo": None}), id="a deleted fork"),
+        pytest.param("", id="an empty answer"),
+        pytest.param('{"message": "Not Found"}', id="no list"),
+        pytest.param("<html>", id="no JSON"),
+    ],
+)
+def test_every_other_branch_is_refused(answer: str, tmp_path: Path) -> None:
+    """A run on a helper branch is on no head of a pull request, so nobody would see it there (ADR-3794)."""
+    done = refuses(tmp_path, answer)
+    assert done.returncode == 1
+    assert done.stdout.startswith("::error::")
+    assert "Start due-tests on the branch of the pull request itself (ADR-3794)." in done.stdout
+
+
+def test_a_failed_question_and_a_tag_are_refused(tmp_path: Path) -> None:
+    (tmp_path / "one").mkdir()
+    done = refuses(tmp_path / "one", pull(), fails=3)
+    assert (done.returncode, done.stdout.partition(" did not say")[0]) == (1, "::error::GitHub")
+    for number, ref in enumerate(("refs/tags/fix/a", "refs/pull/3588/merge", "")):
+        folder = tmp_path / f"ref{number}"
+        folder.mkdir()
+        done = refuses(folder, pull(), GITHUB_REF=ref)
+        assert (done.returncode, done.stdout.partition(" is no branch")[0]) == (1, f"::error::{ref}")
+        assert not (folder / "asked").exists()
+
+
+def test_the_refusal_comes_before_everything_else() -> None:
+    """The first step, without a condition, and nothing that lets the job go on after it."""
+    first = STEPS[0]
+    assert first == step(REFUSE)
+    assert set(first) == {"name", "env", "run"}
+    assert not {"continue-on-error", "defaults", "if", "container"} & set(JOB)
+    assert "defaults" not in load("due-tests.yml")
+    after = {str(step.get("if") or "") for step in STEPS[1:]}
+    # a later step runs after a failed one only behind the step `select`, which a refused run never reaches
+    assert all("steps.select.outcome == 'success'" in condition for condition in after if "always()" in condition)
+    assert not any(word in condition for condition in after for word in ("failure()", "cancelled()"))
 
 
 @pytest.fixture

@@ -214,6 +214,10 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
+    # a refusal for the missing permission `workflows` waits for the grant only where the job of the shared provider
+    # watches it (`merging.policy.grant_watched`, `automerge.granted`): with the organization's own installation as
+    # the writer nothing would clear that wait (Review 2 of #4187 at 515e2272)
+    merging_policy.set_grant_watched(merging_jobs.source_of(context, config)[0] == merging_jobs.SHARED)
     # the writer of the installation's organization: the full one of the orchestration while the switch `hub_pr_live` is
     # on, else the Ready-only one while the hub marks a pull request ready itself; without the one App none
     ready_writer.register(config, wanted=ready_writer.wanted)
@@ -233,6 +237,7 @@ def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
     merging_policy.set_hand_over(False)
+    merging_policy.set_grant_watched(False)
     ready_writer.unregister()
 
 

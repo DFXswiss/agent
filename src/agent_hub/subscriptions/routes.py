@@ -84,7 +84,8 @@ subscription the hosted orchestrators of its members, of a person's the owner's 
 releases the record to the pool, an organization or its person for the first time (`store.releases_further`), also when
 the login stayed, and a transfer after which the record serves someone it did not serve before (`store.serves`). A new
 name, note or mailbox, a use that releases it no further, a logout, a device's renewal, a re-seal and the repeat of a
-stored item continue none.
+stored item continue none. The version a logout stored is kept (`records.LOGGED_IN`): until a login is stored the record
+counts for no task that waits for an access, also not for one that reports its failure after the logout.
 """
 
 from __future__ import annotations
@@ -1091,6 +1092,7 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             given=given(body.address, body.addresses),
             expected_sig=sig_bytes(body.expected_sig),
             compared=None if other is None else _compared(other.id, other.version, other.sig),
+            said="ended" if body.logout is not None else "kept" if body.same_login is not None else "login",
         )
         if body.same_login is not None and change.stored:
             claims.carry(connection, [record_id])
@@ -1402,6 +1404,9 @@ async def put_device_subscription(
             )
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
+        # a login the owner asked for, or one the platform made itself, which names the account's address without a
+        # request; renewals and re-seals name none
+        account = body.request_id is not None or body.address is not None
         change = records.put_identity(
             connection,
             owner=owner,
@@ -1416,14 +1421,12 @@ async def put_device_subscription(
             create=create,
             given=given(body.address, body.addresses, needed=body.request_id is not None),
             expected_sig=sig_bytes(body.expected_sig),
+            said="login" if account or body.renewed is True else "kept",
         )
         if body.request_id is not None and not bind_record(
             connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
-        # a login the owner asked for, or one the platform made itself, which names the account's address without a
-        # request; renewals and re-seals name none
-        account = body.request_id is not None or body.address is not None
         if change.stored:
             # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
             # a new account, so it ends the stored addresses and brings its own; renewals and re-seals keep them, and an
@@ -1443,8 +1446,16 @@ async def put_device_subscription(
                 replace=account,
                 required=(owner_id,) if account and org else (),
             )
+            if found is not None:
+                claims.written(
+                    connection,
+                    record_id,
+                    device,
+                    login=change.version if account else None,
+                    renewed=body.renewed is True,
+                    now=now,
+                )
             if found is not None and not account:
-                claims.carry(connection, [record_id], writer=device, renewed=body.renewed is True)
                 accounts.login_renewed(
                     connection, record_id, version=found.version, stored_at=found.updated_at, now=now
                 )

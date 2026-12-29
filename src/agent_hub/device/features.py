@@ -344,6 +344,11 @@ PROGRAM_RENEWAL = "central.program_renewal"
 `agent_runner.central.renewals`). An older executor files every one as one of the first kind, so the hub hands a pending
 renewal of the second kind only to an executor that announced this (`agent_hub.central.renewals.hand_over`); without one
 the runner device keeps and writes it itself, as before. Every runner of the release announces it."""
+RENEWAL_FRESHNESS = "central.renewal_freshness"
+"""The central executor never writes the access token of a handed renewal over a newer one of the same refresh token
+(`agent_runner.quota.renewal.outdated`, for both kinds of subscriptions). An older executor does not compare, so the hub
+lists and hands a renewal it opened again (`hub.renewal_handover.reopened`) only to an executor that announced this;
+every other renewal goes to every executor (`agent_hub.central.renewals`). Every runner of the release announces it."""
 OWN_WORDS = "subscriptions.own_words"
 """The runner takes a person's primary record of the first agent program for the login of the own sessions with a name,
 a note or a mailbox too (ADR-1882 as amended on 2026-12-29). An older one takes a record with a name, a note or a use
@@ -549,7 +554,11 @@ it as well of a fully configured central executor, and the clients then treat th
 
 Since `central.program_renewal` (ADR-538 step P2) every runner announces one more, so the largest valid announcement is
 70 tokens and 72 leaves room for two. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
-for it, only of a fully configured central executor."""
+for it, only of a fully configured central executor.
+
+Since `central.renewal_freshness` (ADR-538 step P2) every runner announces one more, so the largest valid announcement
+is 71 tokens and 72 leaves room for one. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more
+token for it, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -585,6 +594,28 @@ def announced(connection: Connection, device_id: object, feature: str) -> bool:
         return feature in kept.features
     row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
     return row is not None and bool(row[0])
+
+
+RENEWAL_HEADER = "agent-renewal-features"
+"""The header of a request in which the asking runner names those of `RENEWAL_ABILITIES` it has."""
+RENEWAL_ABILITIES = frozenset({PROGRAM_RENEWAL, RENEWAL_FRESHNESS})
+
+
+def renewal_abilities(value: str | None) -> frozenset[str] | None:
+    """What the header `RENEWAL_HEADER` of a request names; None without the header, from a runner of before it."""
+    return None if value is None else RENEWAL_ABILITIES.intersection(parse_features(value))
+
+
+def asking(connection: Connection, device_id: object, named: frozenset[str] | None) -> frozenset[str]:
+    """Those of `RENEWAL_ABILITIES` the runner has that sent the present request, which named `named`
+    (`renewal_abilities`). `device.features` holds what the last live channel announced, and after a rollback the older
+    runner asks before its channel is back: so `RENEWAL_FRESHNESS` counts only when the request names it. A runner that
+    announces it names its abilities in every request, so a request without them is another, older runner's and has
+    none. Only while the last announcement is one of before both does it still tell `PROGRAM_RENEWAL`."""
+    if named is not None:
+        return named
+    announced_before = features_of(connection, device_id)
+    return frozenset() if RENEWAL_FRESHNESS in announced_before else announced_before & {PROGRAM_RENEWAL}
 
 
 OTHER_ANNOUNCED = (

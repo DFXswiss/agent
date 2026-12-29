@@ -433,7 +433,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (edit: wg:write, the organization's: admin)
 - Route: `/o/:org/w/:wg/settings/merge-grants`
   - Screen: the full list of the merge grants of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
-  - Right: wg:read (revoke: merge manager)
+  - Right: wg:read (revoke: admin or merge manager)
 - Route: `/o/:org/w/:wg/settings/merge-managers`
   - Screen: the full list of the merge managers of the organization, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: org:member (end a right: admin)
@@ -5573,7 +5573,8 @@ sends nothing more.
 No subscription of either agent program is stored without the e-mail address of its account (contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md).
 
 - Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
-  A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
+  A change of a stored record (name, note, mailbox, use) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
+  The logout of the primary record names `address` as well, because a hub from before `logout` takes it for a new login.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
 - The first name or note of the person's own login of the first provider is refused (`own_words_device_outdated`) while a device of the person did not announce `subscriptions.own_words`; an older runner would take it for a further subscription (ADR-1882 as amended on 2026-12-29).
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
@@ -6479,7 +6480,8 @@ The long-task monitor
    (`log_rollback`) or fork (`log_fork`) → **blocking error screen** for that org ("The server presented an
    inconsistent membership history"), no further reads or writes in that org, with the evidence (heads) for support.
    The first run of a page load compares the answer with the head stored before its request, a later run extends the log this tab verified.
-   A stored head at or below the verified one must lie on the verified log; a newer one, which another tab of the browser stored meanwhile, is no rollback and is kept: comparing and saving are one transaction.
+   A stored head at or below the verified one must lie on the verified log; a newer one, which another tab of the browser stored meanwhile, is no rollback and is kept.
+   A save replaces only the stored head that was compared, in one transaction; one that another tab stored meanwhile is compared first, and the log is used only after that.
    A run that fails with a transient hub error (`unavailable`, including an unreachable hub, or `rate_limited`) fires
    its trigger again after a backoff of 1 s → 30 s with jitter until a run succeeds; a refusal still blocks the org
    (KOR-05).
