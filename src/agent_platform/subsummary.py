@@ -14,8 +14,8 @@ tool's.
   (`categories`, with `free_again` and `not_recovering`: per reason `reason`, `count` and, from a hub that names them,
   `subscriptions` - each `id` (the hub's key), `provider` and `name` as in `accounts`, and `next`, the command that
   logs it in again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none
-  for one the platform renews, the primary record or a shared one; `preview_lines`: every line of the
-  category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the
+  for one the platform renews or a shared one; `preview_lines`: every line of the category's preview, one per
+  provider, each with its own `free_again` and `not_recovering` - with several lines the
   category's two lists hold every line's items, each with its `provider`, and its line names each provider,
   `_per_line`), with every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or
   not and when (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is

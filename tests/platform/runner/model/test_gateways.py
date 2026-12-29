@@ -30,6 +30,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
+from ..credentials.kit import WALL, make_record
 from ..sessions.kit import desired, session_id
 from ..sync.fakehub import SCHEMAS
 from .kit import (
@@ -87,6 +88,27 @@ def test_a_new_record_version_is_provisioned_again_and_an_unchanged_one_is_not(s
         assert f"credential_renewed session_id={sid} access=api_key" in "\n".join(found.lines)
         await step(found)
         assert len(credentials(found)) == 1
+
+    run(store_dsn, body)
+
+
+def test_an_own_subscription_stored_again_at_its_version_is_provisioned_again(store_dsn: str) -> None:
+    """The owner removed the record and stored another login under its ID: version 1 as before."""
+
+    async def body(env: Env) -> None:
+        found = await running(env, "subscription")
+        attach(found)
+        await step(found)
+        assert credentials(found) == []  # nothing changed since the start
+        slot = (desired().owner_id, "claude_subscription")
+        former = env.hub.records[slot]["header"]["id"]
+        fresh = subscription_body("test-oauth-token-STOREDAGAIN-0123456789abcdef")
+        env.hub.records[slot] = make_record(fresh, kind=slot[1], owner=slot[0], record_id=former, ts=WALL + 1)
+        await cache.refresh_owner(env.context, slot[0])
+        for _round in range(2):  # once, and the next round finds the login it holds
+            await step(found)
+            [(sid, credential)] = credentials(found)
+            assert (sid, fresh["token"] in credential["auth_value"]) == (session_id(), True)
 
     run(store_dsn, body)
 
@@ -387,18 +409,18 @@ def test_a_version_that_changes_while_the_record_is_opened_is_not_claimed(
 ) -> None:
     async def body(env: Env) -> None:
         found = await running(env, "api_key")
-        real = cache.opened_header
+        real = cache.opened_copy
         changes: list[str] = []
 
         @contextlib.asynccontextmanager
         async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
-            async with real(context, owner, kind) as header_body:
+            async with real(context, owner, kind) as copy_body:
                 # the credential step stores a new version (or purges) while the record is open
                 async with env.pool.connection() as conn:
                     await conn.execute(changes.pop(0))
-                yield header_body
+                yield copy_body
 
-        monkeypatch.setattr(cache, "opened_header", opened)
+        monkeypatch.setattr(cache, "opened_copy", opened)
         changes.append("UPDATE runner.credential_cache SET version = 2")
         opening = await access.owner_opened(found.session_env, desired().owner_id, "anthropic_api_key")
         assert isinstance(opening, access.Opened)

@@ -473,14 +473,31 @@ def _into(
     return {"stored": True, **stored, "email": email, **_whom(held.id, held.use)}
 
 
-def _nothing_stored(reason: str, holder: OwnLogin | None, primary: str) -> dict[str, Any]:
+def _primary(account: Account, kind: str, record_id: str) -> dict[str, Any]:
+    """`_whom` of the primary record of `kind`, which serves the own sessions unless the use kept in it, or a name
+    without a use, leaves them out: the answer says that then, as a login on a device does (`creds.left_out`), and
+    names no `use`."""
+    from agent_platform import creds  # noqa: PLC0415 - it reads the modules that import this one
+
+    left_out = creds.left_out(account, kind)
+    return {"subscription_id": record_id, **left_out} if left_out else _whom(record_id, OWN_SESSIONS)
+
+
+def _incomplete(account: Account, error: PlatformError, kind: str, record_id: str, email: object) -> None:
+    """Names the stored login in the `addresses_incomplete` of its write, by the same rule as `_primary`."""
+    from agent_platform import creds  # noqa: PLC0415 - it reads the modules that import this one
+
+    creds.add_incomplete(account, error, kind, subscription_id=record_id, email=email, use=OWN_SESSIONS)
+
+
+def _nothing_stored(account: Account, kind: str, reason: str, holder: OwnLogin | None, primary: str) -> dict[str, Any]:
     """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
     command that changes that (`_whom`), as every other answer about it: the own record `holder`, else the primary one
     with the ID `primary`. With `OWN_UNREADABLE` no record is known to hold the login, so none is named."""
     if reason != "unchanged":
         return {"stored": False, "reason": reason, "email": None}
     if holder is None:
-        return {"stored": False, "reason": reason, "email": None, **_whom(primary, OWN_SESSIONS)}
+        return {"stored": False, "reason": reason, "email": None, **_primary(account, kind, primary)}
     return {"stored": False, "reason": reason, "email": holder.address, **_whom(holder.id, holder.use)}
 
 
@@ -508,8 +525,9 @@ def store(
     `subscription_duplicate_account` when the hub refuses the account, or when it is the account of `refused` (then the
     hub is not asked). Without a primary record a login one of the user's own records holds goes into that one
     (`_into`), compared again when that one changed meanwhile. The answer names the record that holds the login and
-    whom it serves (`_whom`); so does the `addresses_incomplete` of a login that is stored while its address is still
-    due for an organization (`subaddresses.add_stored`), whose `next` is the command that stores it."""
+    whom it serves (`_whom`, the primary one's by the use stored in it, `_primary`); so does the `addresses_incomplete`
+    of a login that is stored while its address is still due for an organization (`subaddresses.add_stored`), whose
+    `next` is the command that stores it."""
     kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
@@ -559,7 +577,9 @@ def store(
         try:
             result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first)
         except _Skipped as skipped:
-            return _nothing_stored(skipped.reason, _holding(own, token, None, str(body["kind"])), target[0])
+            return _nothing_stored(
+                account, kind, skipped.reason, _holding(own, token, None, str(body["kind"])), target[0]
+            )
         except _Moved:
             continue
         except _Held as held:
@@ -568,12 +588,12 @@ def store(
                 continue
             return written
         except PlatformError as error:
-            subaddresses.add_stored(error, subscription_id=target[0], email=body["email"], use=OWN_SESSIONS)
+            _incomplete(account, error, kind, target[0], body["email"])
             if error.fields.get("hub_error") != DUPLICATE:
                 raise
             raise _duplicate(token, named[-1]) from None
         # an answer about one of the own records names that one already
-        return {"email": body["email"], **_whom(target[0], OWN_SESSIONS), **result}
+        return {"email": body["email"], **_primary(account, kind, target[0]), **result}
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
