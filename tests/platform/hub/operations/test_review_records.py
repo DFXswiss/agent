@@ -379,6 +379,26 @@ def test_a_head_without_a_change_is_never_recorded_as_reviewed(
 
 
 @in_addition
+@pytest.mark.parametrize(
+    ("head", "base", "empty"), [(HEAD, "develop", True), (OLD, "develop", False), (HEAD, "staging", False)]
+)
+def test_the_kept_facts_name_a_head_without_a_change_before_the_reader_counted(
+    ops: Ops, head: str, base: str, empty: bool
+) -> None:
+    """The build of the facts may read GitHub's count first; facts of another head or base say nothing of this one."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, number, org_id, %s, %s, '{\"no_change_yet\": true}', true, read_at, read_at"
+        " FROM hub.core_pull WHERE repo_id = %s",
+        head, base, repo,
+    )  # fmt: skip
+    wanted = refused("no_change_yet") if empty else ACCEPTED
+    assert told(ops.register(verdict(ops, session)).json()) == wanted
+
+
+@in_addition
 @pytest.mark.parametrize(("files", "head"), [(1, HEAD), (0, OLD), (None, None)])
 def test_a_head_with_a_change_or_without_a_count_of_its_own_is_recorded(
     ops: Ops, files: int | None, head: str | None

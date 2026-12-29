@@ -21,8 +21,9 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 - the head is not the head the hub keeps for it: `stale_head`;
 - the session's task has no link of the pull request (`hub.core_pull_task`, `core_pull_task_pull`, any role, as the
   hub ties every task that worked on, read or reviewed it): `not_reviewer`;
-- the head adds nothing to its base by the reader's count of its changed files (`agent_hub.pulls.unchanged`), so there
-  is nothing a review could pass: `no_change_yet`, for both runs, never while the count of the head is not known;
+- the head adds nothing to its base by the reader's count of its changed files or by the kept facts of auto-merge
+  (`agent_hub.pulls.unchanged.known`), so there is nothing a review could pass: `no_change_yet`, for both runs, never
+  while neither knows it of the head;
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
   `review_recorded`.
 
@@ -158,7 +159,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
 from agent_hub.pulls import signals as pull_signals
-from agent_hub.pulls.unchanged import NO_CHANGE_YET, unchanged
+from agent_hub.pulls.unchanged import NO_CHANGE_YET, known
 from agent_hub.records import hub_records, kinds, lists, notes, outside, outside_light, review, store
 from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
@@ -221,17 +222,17 @@ only while `pull_records_all_repositories` is on, so one statement tells a coord
 for the overview and one the organization does not list at all apart; while the switch is off `REPO` is read."""
 PULL = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
-    f" AND ct.number = p.number AND ct.task_id = %(task)s), {unchanged('p')} FROM hub.core_pull p"
+    f" AND ct.number = p.number AND ct.task_id = %(task)s), {known('p')} FROM hub.core_pull p"
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
 )
 """The kept head of the pull request, whether the session's task has a link of it (key
 `core_pull_repo_id_number_key`, then the links of the pull request by `core_pull_task_pull`) and, last, whether the
-head adds nothing to its base (`agent_hub.pulls.unchanged`)."""
+head adds nothing to its base, by the reader's count or the kept facts (`agent_hub.pulls.unchanged.known`)."""
 PULL_HELD = PULL + " FOR NO KEY UPDATE OF p"
 """`PULL`, the row held to the end of the registration (module docstring)."""
 PULL_RESPONSIBLE_HELD = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
-    f" AND ct.number = p.number AND ct.task_id = %(task)s), p.responsible_task, {unchanged('p')}"
+    f" AND ct.number = p.number AND ct.task_id = %(task)s), p.responsible_task, {known('p')}"
     " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s"
     " FOR NO KEY UPDATE OF p"
 )

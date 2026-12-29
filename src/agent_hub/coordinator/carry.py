@@ -16,7 +16,8 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
   a message-only change, or a head that changes nothing - is `carried` with the evidence `tree`; the same tree on
   another merge base is no proof (a merge of the base resolved by keeping the own side keeps the tree and changes the
   own diff). Else the same `patch_id` of the own diffs is `carried` with the evidence `patch_id`, another one
-  `changed`. A comparison that may be cut (`MAX_FILES` files, a next page) or a file without a patch (binary, too
+  `changed`. So is a head that adds nothing to its base (`NOTHING`), whatever its tree: nothing of what was reviewed
+  is left. A comparison that may be cut (`MAX_FILES` files, a next page) or a file without a patch (binary, too
   large, a mode change) proves no patch-id: `unproven`, unless tree and merge base prove it. Review 2 carries over
   only when its comment's block names the older head with the integer defects 0 and, where the approval policy names
   the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else `unproven`; a Review 2 record
@@ -237,6 +238,10 @@ def patch_id(files: object) -> str | None:
     return hashlib.sha256(joined.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+NOTHING = patch_id([])
+"""The patch-id of a head that adds nothing to its base."""
+
+
 @dataclass(frozen=True)
 class Due:
     """A task whose head lacks the judgement of a run (module docstring, "Due")."""
@@ -397,6 +402,8 @@ async def _judged(reads: Reads, found: Candidate, now: datetime) -> Carry:
     if found.run == 2 and not await reads.review2_counts(found):
         return judged
     (base, mine), (their_base, theirs) = await reads.diff(head), await reads.diff(found.head)
+    if mine == NOTHING:
+        return replace(judged, outcome=CHANGED, evidence=PATCH_ID)
     tree = await reads.tree(head)
     if tree is not None and tree == await reads.tree(found.head) and base is not None and base == their_base:
         return replace(judged, outcome=CARRIED, evidence=TREE, value=tree)

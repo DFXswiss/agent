@@ -194,6 +194,18 @@ def test_the_same_tree_on_the_same_merge_base_carries_both_runs(
     assert github.paths().count(f"{PREFIX}/compare/{BASE}...{HEAD}") == 1
 
 
+@pytest.mark.parametrize("before", [[], [changed_file()]], ids=["empty before", "taken back"])
+def test_a_head_without_a_change_inherits_nothing(app: GitHubApp, github: GitHub, before: list[Any]) -> None:
+    """#4190 and #4195: nothing of what was reviewed is left, also where the earlier head was empty as well and holds
+    the same tree on the same merge base."""
+    compared(github, HEAD, [])
+    compared(github, OLD, before)
+    commit(github, HEAD, TREE)
+    commit(github, OLD, TREE)
+    [found] = judge(app, due(1), AT) or []
+    assert (found.outcome, found.evidence, found.value) == ("changed", "patch_id", None)
+
+
 def test_the_same_tree_on_a_moved_merge_base_is_judged_by_its_own_diff(app: GitHubApp, github: GitHub) -> None:
     """A merge of the moved base whose conflict was resolved by keeping the own side keeps the tree, but the own diff
     now reverts the base's change: no carry by the tree, the patch-ids decide - here `changed`; a comparison that names

@@ -16,3 +16,14 @@ NO_CHANGE_YET = "no_change_yet"
 def unchanged(pull: LiteralString) -> LiteralString:
     """The SQL condition that the head of the row `pull` (an alias of `hub.core_pull`) adds nothing to its base."""
     return "coalesce(" + pull + ".changed_files = 0 AND " + pull + ".changed_files_head = " + pull + ".head_sha, false)"
+
+
+def known(pull: LiteralString) -> LiteralString:
+    """`unchanged`, or the kept facts of auto-merge name it for exactly the head and base of the row `pull` (one probe
+    of the primary key of `hub.core_pull_facts`): their build reads GitHub by itself, so it may know it before the
+    reader's count (`agent_hub.automerge.hubfacts`)."""
+    return (
+        "(" + unchanged(pull) + " OR EXISTS (SELECT 1 FROM hub.core_pull_facts k WHERE k.repo_id = " + pull + ".repo_id"
+        " AND k.number = " + pull + ".number AND k.head_sha = " + pull + ".head_sha AND k.base_ref = " + pull + ".base"
+        " AND k.facts ->> 'no_change_yet' = 'true'))"
+    )
