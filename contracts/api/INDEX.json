@@ -1489,7 +1489,8 @@
       "section": "4.6",
       "auth": "browser",
       "rights": [
-        "wg:write"
+        "wg:write",
+        "org:admin"
       ],
       "path_params": {
         "org": "uuid",

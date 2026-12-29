@@ -738,7 +738,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
     `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
     `outdated` (1 to 50, `400 request_invalid` at `/outdated` otherwise) gives what a row of the list of workgroups shows (contracts/changes/LISTS-ADMIN.md): `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first ones with these VMs alone, and no `members`;
-    each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`, with `holds_total`, `sessions_total` and `without_state_total`.
+    each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`; `holds_total`, `sessions_total` and `without_state_total` count all of them.
 - Endpoint: `GET /v1/workgroups/{wg}/placement` / `PUT …/placement`
   - Right: wg:read / wg:write
   - Request → Response: → / `{device_id:uuid|null,vm_id:string|null,vm_per_task?:bool,session_vm_cpus?:int}` → `{placement:{device_id,vm_id}|null,effective_placement:null,default_stale:bool,vm_per_task:bool,session_vm_cpus:int}`: a workgroup has no default device (rule E-78, ADR-075 §6 as changed):
@@ -1031,7 +1031,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The device applies its own rules (ADR-093 §§1, 5): a request moves a session held `checkpoint_impossible` (it continues without the state of the old VM, from `checkpoint_at` or fresh) only when the device had reported that hold before `requested_at` (ADR-093 addendum HOT-24).
     `vms[].upgrade` of `GET /v1/workgroups/{wg}` is the same status.
     Both serve the status as the device reported it with what the hub derives from it (KONZEPT E-58, clients compute neither): `status` `switching`, `moves` (waiting without holds:
-    it moves at the next pass) or `held`, and `without_state:[{session_id,checkpoint_at|null}]`, the sessions a switch by hand continues without the state of the old VM (the `checkpoint_impossible` holds that name a session)
+    it moves at the next pass) or `held`, `without_state:[{session_id,checkpoint_at|null}]`, the sessions a switch by hand continues without the state of the old VM (the `checkpoint_impossible` holds that name a session),
+    and `holds_total`, `sessions_total` and `without_state_total`, the numbers of all of each list (contracts/changes/VM-UPGRADE-SHOWN.md);
+    the hub stores what it derives with the report (`hub.vm.upgrade_shown`, KONZEPT E-101) and computes none of it while it answers
 - Endpoint: `GET /v1/workgroups/{wg}/device-candidates`
   - Right: wg:write
   - Request → Response: `?before=&limit=&search=` (all optional) → platform devices `{device_id,platform_seq,pub,online,capacity}` ordered by free capacity: online first, then the stored free figure while every online device has one, then the free RAM, then the smallest ID; without paging at most 10 000 (the newest enrolments, `truncated`); a page keeps the order `enrolled_at DESC, id DESC`;
@@ -1139,12 +1141,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
     when the hub last ordered a fix, the newest order `{id, state, at}` and the step that unblocks a blocked one `{reason, url}` (`url` the install link of the platform's App on a fork's owner for `fork_unwritable` where the owner is known, else null).
     A missing, malformed or over-long `pull` list is `400 request_invalid` at `/pull`; audit `read.org.pulls_auto_fix`; while the switch is off the route does not exist (`404`).
 - Endpoint: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` **(ADR-1088 §7; feature `auto_fix_conflicts`)**
-  - Right: wg:write on the workgroup of the pull request's newest task link; org:admin for a pull request no task is linked to yet
+  - Right: wg:write on the workgroup of the pull request's newest task link, or org:admin while that workgroup is not archived (ADR-1660, amendment of 2026-12-29); org:admin alone for a pull request no task is linked to yet
   - Request → Response: `{setting}` (`on` or `off`) → the pull request's `auto_fix` (as the read above): a person switches auto-fix of one pull request of the hub's central state on or off (`hub.pr_fix_setting`, updated in place; a pull request without a row is `on`).
     A session's request (an agent whose pairing belongs to a session) is `403 forbidden`; the user's hosted orchestrator switches it for its user (ADR-1528).
     `off` outdates an open order that was not handed yet (never sent, it is cleared and uses up nothing); a handed one runs to its end.
     `on` again makes the hub's next decision order a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before (ADR-1088 §4).
-    The same setting changes nothing; audit `pr.auto_fix_setting {pull_id, setting}`; a person without the right `403 forbidden`; a pull request the central state does not hold in the organization `404`; while the switch is off the route does not exist (`404`).
+    The same setting changes nothing; audit `pr.auto_fix_setting {pull_id, setting}`; a member without the right `403 forbidden`; a pull request the central state does not hold in the organization `404`, and every pull request for a person who is no active member of it; while the switch is off the route does not exist (`404`).
     While another request holds the pull request longer than 50 ms (`agent_hub.autofix.store.LOCK_WAIT_MS`, ADR-1088 §14) it answers `503 unavailable` with `Retry-After: 1` and changes nothing.
 - Endpoint: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` **(ADR-650)**
   - Right: wg:read
@@ -1167,7 +1169,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     with `&before=&limit=` one page of the tasks of all named tags together as on the workgroup route, a task under several tags once, with `next_before`, `total` and `first_review_at` beside `places` (LISTS-TOOK-PART);
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
     and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
-    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total` (at most 1000 pairs of a task and a tag; with more `total` is null; anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
+    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total`:
+    the tasks of at most 1000 pairs of a task and a tag with involvement rows, and the tasks of the links, which are read apart and count toward no such pair; with more pairs `total` is null (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
@@ -3995,6 +3998,7 @@ a renewal of the login on a device never holds the write back, the device writes
 While the switch `org_subscriptions` is on (ADR-1892) an active admin writes a subscription of the organization the same way, sealed under the organization's current credential epoch, and creates one with `org_id`.
 All of this holds for `openai_subscription` records alike, a person's and an organization's, `use` included (ADR-1882 as amended on 2026-12-27); an organization's primary one is written here too, and a new one of an organization needs the switch `org_program_subscriptions` (`400 request_invalid`, `/record/header/kind`).
 The caller's own ID in `use.orgs` is the use for the own sessions, which any number of a person's records can have: such a record serves every session of its owner and nobody else's; the write that adds it says `use.own` true, which is `400 request_invalid` at `/use/own` without that ID or for a record of an organization.
+The hosted orchestrator runs on such a record only while no organization of its owner serves it (ADR-320).
 A ChatGPT record an organization owns without `use` and without a mirror serves that organization.
 A Claude one is then measured only, because a runner from before 2026-12-27 refuses a body that names no use; the clients seal and name the organization's use in a new or moved one, and `PUT /v1/device/subscriptions/{id}` mirrors it for a new record of a runner that announced `model.program_personal`.
 An organization holds at most 200 subscriptions of each agent program, the primary one included, counted apart (`size_exceeded` with `detail.reason` `first_program_full` or `second_program_full`, the program that is full) |
@@ -4064,7 +4068,7 @@ For an `openai_subscription` record a former owner with an active `program.login
 A `claude_subscription` record is refused in the same way while its former owner has a `claude.login` that did not end, the person's own or one an active admin sent for the organization.
 A record of either kind is refused in the same way, in both directions, while a device may still write a renewal it claimed for the stored version (`renewal_claim`, at most 7 days): it may hold the only new refresh token.
 Only the claim of a device that may write for the owner now counts, not one of a removed device or of one without the owner's credential key.
-A record of either kind is refused in the same way while a renewal of it that the hub opened again waits (`renewal_handover.reopened`, at most 7 days), because its executor drops it once the record is another owner's.
+A record of either kind is refused in the same way while a renewal of it that the hub opened again waits (`renewal_handover.reopened`, at most 7 days), because its executor drops it once the record is another owner's; the condition is the one of `POST /v1/device/renewal-claims` (§6.1).
 The claim ends with its device's write or return, with a login of the person, and with a newer claim of another device whose renewal is stored (`renewed`).
 A move after which the record serves someone it did not serve before (its use, or its person as the primary record) continues the tasks it then serves, as a use does that releases it further; a repeat of a done item continues none.
 What that record becomes is judged here again by what the new owner holds now, with the refusals `exists` and `second_program_full` of the start.
@@ -4719,6 +4723,7 @@ row a reader does not see.
   - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives the first devices, by ID descending, and at most as many VMs of each, with `devices_total` and `vms_total` and `vms_total` of each device; every figure stays the one of the whole answer.
     `?part=devices` gives one page of the devices, by ID descending without `sort`, `?part=vms` one page of the VMs by kind and ID, each with `before`, `limit`, `next_before` and `total`; `orgs`, `images` and `ci_pulls` then hold only what the listed rows name, and the numbers count the entries of the stored answer under the filters.
     A request reads the rows it needs by the index the build stores with the answer (`hub.fleet_answer.pages`, `agent_hub.platform.fleet_pages`).
+    The build stores the numbers of the answer there as well (KONZEPT E-101): a request moves them only by the devices an operator changed since, and counts itself only what a search `q` finds.
     `devices` takes `device`, `presence` (`online`, `offline`, or `paused` for a closed one, online or not), `kind`, `attention=1` (the host needs attention, `08-monitoring.md` §1.2), `q` and `sort` (`name`, `state`, `memory`, `cpu`, `disk_use`, `active`, `vms`) with `dir` (`asc` without it).
     `sort=name` and `q` know the host name, the hardware name and the ID: a label is sealed.
     `vms` takes `device`, `group`, `state` and `q` (the ID of the VM, its session or its task).
@@ -5432,16 +5437,18 @@ judges only the newest of each device, the one with the highest `seq`.
     The header `Agent-Renewal-Features` names what the asking runner does with handed renewals (`central.program_renewal`, `central.renewal_freshness`; every runner of this release sends it with every request of its hub client, a hub of before ignores it).
     The features of the live channel do not tell that: after a rollback the older runner of the same certificate asks before its channel is back.
     A renewal that ended (`written`, `gone`, `superseded`) gets no further copy, also for an executor certified or joined since: the answer is `handed: true` with `confirmed: true` and its `outcome`, also while no executor would get it.
+    This holds as well for a hand-over at the same time as the confirmation: its copy ends with the renewal or is not stored (02-data-model.md §2.7).
     Only a request without a generation after a deletion of the ID is still stored, because the hub cannot tell which login it means.
     The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
-    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused` and every executor that may get the renewal has one (a request names at most 8, so a device with more sends several): the device deletes its row.
-    While one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
+    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused` and every executor that may get the renewal has one sealed to its valid certification (a request names at most 8, so a device with more sends several): the device deletes its row.
+    While one copy is refused and another - of another executor or of the same executor's newer certification - is still open, or an executor certified again has none for its new certification yet, it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
+    Once a record of the ID was deleted, a confirmation of a copy without a generation ends only that copy, because another one may be of the next login; every executor then confirms its own.
     The confirmation names that generation in the store, which skips one that does not (02-data-model.md §2.7): a hub release from before the generations answers `{}` and ends nothing then, the row stays listed, and the executor confirms it again.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**
@@ -6341,6 +6348,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a runner that obeys access orders no longer reads the list, a runner before it skips that own subscription in its selection).; `vm_switch:[vm_id]` – the device's live workgroup VMs a member asked to switch to the newest golden now, oldest request first, until the VM is current or deleted; always present, so the runner knows the hub reads `upgrade`/`replaced_by` of `vm_state` (ADR-093 §5);
     `vm_switch_at:{vm_id:time}` – the time of each request; `vm_upgrade_version` (always 2) – the hub also reads the hold reason `checkpoint_impossible` and the hold field `checkpoint_at` (a runner reports `checkpoint_missing` without `checkpoint_at` to a hub without it; ADR-093 addendum HOT-24).
     `subscriptions.usage_unknown` (ADR-103 §1) is the constant true, sent by every hub that accepts `usage.subscription_unknown`; absent from an older hub.
+    `subscriptions.usage_parts` is the constant true, sent by every hub that accepts `usage.parts`; absent from an older hub, and a runner then leaves them out.
     `subscriptions.primary_renewal` is the constant true, sent by every hub that accepts the renewal of a person's `claude_subscription` without a request (`renewal: true` of `PUT /v1/device/credentials/{owner}/claude_subscription` below); absent from an older hub, and a runner then renews no such login.
     The device the hub names renews it, as every other login: only a central executor once one is eligible for the owner, an ordinary runner until then (05-runner.md §10.6a).
     `subscriptions.renewal_claims` is the constant true, sent by every hub that serves `POST /v1/device/renewal-claims` and takes `quota.unopened`; absent from an older hub, and a runner then reads this state anew right before a renewal and renews only while the answer names it.
@@ -6596,6 +6604,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record, nor one of the last 24 hours on the login it still holds; the same device may claim again.
     `claimed: false` changes nothing, and the device asks the provider for nothing.
     It is also the answer to every device while a renewal of the record that the hub opened again waits for its central executor, at most 7 days from `hub.renewal_handover.reopened_at` (ADR-092 §2), unless the claims prove a later login (02-data-model.md §2.7, `renewal_claim`).
+    A copy its executor cannot open since it was certified again counts only while its sender may still hand the renewal over, as a rule 24 hours (same place).
     The executor that carries that renewal out writes it without a claim.
     A granted claim has a `claim_id` of its own.
     `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
@@ -6811,8 +6820,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Its device is then left out of that judgement like one that refused the ticket, and where no other device could ever take the start the ticket ends `closed`.
     While nothing is placed for the caller (the switch off, or no `work.placed`) such a `poll` is answered like a `close`, but a ticket whose VM started on a placement answers that placement.
     On another kind, and with `refuse` or `close`, the field is `400 request_invalid`; a judgement left to the hub's worker takes the word of the ticket's newest `poll`.
-    A device whose runner is below version 179 or unknown counts here as one without `work.placed`, as the caller and as the device that would take the VM (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
-    Such a runner refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run` (contracts/changes/ML-18-PLACED-TEST-VM-CORES.md), and one below 141 may delete a disk the hub still keeps.
+    A request of the kind `work` may name `scope` (`task`, `session`, `browser` or `run`, contracts/changes/ML-18-PLACED-VM-SCOPE.md): what the VM is for, the scope the runner's own executors set, sent while the device state carries `work_start_scope`.
+    On another kind the field is `400 request_invalid`.
+    The one-core rule of `work_vm_one_core_all` spares only a start named `run` while the session's `test.run` runs; a start without `scope`, from any runner version, is one of an older runner: judged by the running `test.run` alone, as before, and never placed (a ticket placed before is settled as one of a caller without `work.placed`).
+    A `poll` with `unready` and without `scope` of a caller for whom the hub places (the switch on, `work.placed`, `KEPT_DISK_VERSION` or newer) is neither closed nor judged: it answers `waiting` without `poll_after_ms`, opens no ticket, keeps the time of an open one and answers a placed one with its placement, until a `poll` names the scope.
+    A runner whose request naming `scope` is refused `400 request_invalid` (a hub before the field) sends that one request once more without it, and its next request names the scope again.
+    A placement keeps the scope of the request that made it, and the target's `work_placements` name it.
+    A device whose runner is below `agent_hub.device.runner_version.KEPT_DISK_VERSION` or unknown counts here as one without `work.placed`, as the caller and as the device that would take the VM.
+    Such a runner names no scope and holds no ordinary placed VM to the cap, one older than the raise `runner_raises/PR-4329.json` refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run` (contracts/changes/ML-18-PLACED-TEST-VM-CORES.md), and one below 141 may delete a disk the hub still keeps.
     Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub looks for no new placement and still settles the placements it made before.
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
@@ -6825,15 +6840,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
     A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The session's calls reach a placed VM between two devices as the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint.
-    The switch's environments are in `src/agent_hub/features.json`: on in `dev`, `stg` and `prd`, off in `local`.
-    In `dev` it went on first, by the owner's order of 2026-12-26, as the means of the acceptance run on `dev` with three devices; in `stg` and `prd` it went on by the owner's decision of 2026-12-29 with #4319, for which that run was no condition any more.
-    That acceptance run is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
-    A placement in production needs the release into `main`, its rollout and runners of version 179 or newer on both devices (`KEPT_DISK_VERSION`).
+    The switch's current values per environment are in `src/agent_hub/features.json`.
+    It went on first in `dev` by the owner's order of 2026-12-26, and in `stg` and `prd` by the owner's decision of 2026-12-29 with #4319, for which no acceptance run was a condition; the acceptance run on `dev` with three devices is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
+    A placement in production needs the release into `main`, its rollout and runners of `KEPT_DISK_VERSION` or newer on both devices.
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
   - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped`: it had stopped the VM and keeps the disk, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
-    A placement that does not run yet does not start on a target whose runner fell below version 179 or is unknown (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), whatever the target received before.
+    A placement that does not run yet does not start on a target whose runner fell below `agent_hub.device.runner_version.KEPT_DISK_VERSION` or is unknown, whatever the target received before.
     Every report of it but `refused` and `ended`, also `started`, ends a first start `cancelled` with the reason `withdrawn` and gives its ticket back.
     Every report of such a resume but `ended` puts it back to `stopped` with the reason `device_outdated` and its first `kept_until`.
     A report of a stopped placement answers `stopped`: the target ends the VM and keeps its disk; `ended` then says that the disk is gone and ends the placement.
@@ -6857,9 +6871,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
     `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
     A refusal, a lease that ran out before the VM ran (`device_lost`), or a VM that does not run 5 minutes after the resume (`start_timeout`, also while the target reports) answers that poll `stopped` with the reason.
-    So does a target whose runner fell below version 179 or is unknown before the VM ran (`device_outdated`).
+    So does a target whose runner fell below `KEPT_DISK_VERSION` or is unknown before the VM ran (`device_outdated`).
     The first `kept_until` stays then; the poll does not carry it, only the answer of a stop or a resume and the target's `work_placements` do.
-    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below version 179 or unknown, or without `work.placed`.
+    At once and without a change the resume is answered `stopped` with `device_offline` for a target the hub does not see online, and with `device_outdated` for one whose runner is below `KEPT_DISK_VERSION` or unknown, or without `work.placed`.
     `resumed_at` is the time of the newest resume and never repeats; the source names the last one it knows, none before the first.
     A stop or a resume with an older value changes nothing and answers the placement as it is, so a source without an answer repeats its resume with the same value before it stops the VM.
     A repeated stop of a stopped placement moves `resumed_at` on by one millisecond without a resume (one millisecond after the placement before the first resume): a resume sent before that stop and delivered after it names an older value and starts nothing, also when the target was offline meanwhile.
@@ -7528,16 +7542,19 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
   - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
-    `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?,boundaries?}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; never null.
+    `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?,boundaries?,base_sha?}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; never null.
     `before_sha` is the head the branch was at before, null for a write that created the branch; it is kept for the record and proves nothing.
     `boundaries` (only of a push, at most 4 SHAs) are the head's boundary commits: reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; their absence means the device could not name them, so the head has no proof.
+    `base_sha` (only with `boundaries`, which the runner names only with it) is the head of the default branch the walk passed over, the push result's `base`.
+    The hub counts the boundaries only while that head lies on the default branch's line since its last rewrite (`core_default_head`, 02-data-model.md); a row without it proves nothing.
     `repo` is the repository the write moved: a push or a creation of a branch routed to a fork, and every rebase (which rewrites a fork), name the fork, so a branch of a fork is never a write to the repository it belongs to; `branch` (1 to 255 characters, as `core_head_write` keeps it) is cut to 255 characters by the runner.
     The runner reads the hub's list of core repositories for it when its own is older than five minutes, waits at most 2 s for it and asks no more for a minute after a failure, and leaves the field out whenever the hub does not answer that read; it never takes an older list (`agent_runner.contexts.involvement.written`)
-  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head and its boundaries, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
+  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head, its boundaries and their `base_sha`, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
 - `item_kind`: `usage`
-  - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?}`
+  - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?,parts?}`
     `subscription_id` (only to a hub with `subscriptions.api >= 2`): the subscription record that served the requests, or null (05-runner.md §6.2).
     `subscription_unknown` (the constant true, only to a hub with `subscriptions.usage_unknown`): a subscription the runner cannot name may have served them; the hub keeps the access kind `unknown`
+    `parts` (2 to 100 of `{at,delta}`, only to a hub with `subscriptions.usage_parts`): the requests `delta` adds up, so each is charged by the use its subscription had at its time (`12-billing.md` §4)
   - Effect: `usage_counter` += delta; token charge (`12-billing.md` §4)
 - `item_kind`: `quota`
   - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8; with `read_copy` it is named only while the stored record is that copy)
@@ -8698,10 +8715,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); branch not protected; with any merge rule of the workgroup (KOR-51, ADR-094 §6) not the repository's default branch (`branch_protected`); commit created by an earlier `github.commit` of this task; fast-forward only (`non_fast_forward`)
   - Dedupe fields: repo, branch, commit sha
   - Window: 24 h
-  - Result: `{branch,sha,url,commits,before,boundaries}` (ref update without force; creates the branch ref if missing); `commits` (FIX-03): `[{sha,verification:{verified,reason}}]` - GitHub's `commit.verification` of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already).
+  - Result: `{branch,sha,url,commits,before,boundaries,base}` (ref update without force; creates the branch ref if missing); `commits` (FIX-03): `[{sha,verification:{verified,reason}}]` - GitHub's `commit.verification` of every commit of the task the push brought onto the branch, newest first (empty when the branch was at the commit already).
     `before` (ADR-695 addendum of 2026-12-29): the head the branch was at before the push, null when the push created it, the commit itself when the branch was at it already (a guest before the change `ADR-695-push-before` gets the result without it).
     `boundaries` (ADR-695 addendum of 2026-12-29, `agent_runner.github.push.boundaries`): the head's boundary commits, at most 4 SHAs - reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; null when the runner could not name them.
-    The runner hands them to the hub with `written` (section `operation_transition`)
+    `base` (ADR-695 addendum of 2026-12-29, `agent_runner.github.push.walked`): the head of the repository's default branch the walk of the boundaries passed over, null without boundaries (a guest before the change `ADR-695-push-base` gets the result without it).
+    The runner hands both to the hub with `written` (section `operation_transition`)
 - Type: `github.create_pull_request`
   - Params: `{repo,head,base,title,body?,draft?}`
   - Formal checks (runner): allow-list (when set); title 1–256; title and body first by the name rule (ADR-657: no name of a vendor or model of AI, no generated-with footer, no co-author trailer of AI; `params_invalid` pointer `/params/title` or `/params/body`, message `vendor_names=<codes>: …` with line and column);

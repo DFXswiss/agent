@@ -566,7 +566,7 @@ user_settings: settings | user_id:uuid model_access:code model_id:word locale:co
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid
-  taken_at:time
+  taken_at:time upgrade_shown:json
 wg: logs | id:uuid@ids org_id:uuid is_default:flag created_seq:number archived_seq:number
   session_vm_cpus:number
 wg_access: logs | wg_id:uuid user_id:uuid access:code granted_seq:number revoked_seq:number inherited:flag
@@ -645,11 +645,12 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
+core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
   form:code check_run_id:number
 core_head_write: corepulls | operation_id:uuid org_id:uuid task_id:uuid repo_id:uuid branch:clear head_sha:code
-  before_sha:code created:flag boundaries:codes at:time
+  before_sha:code created:flag boundaries:codes at:time base_sha:code
 core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clear seen_sha:code seen_at:time
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
@@ -1154,7 +1155,7 @@ wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_
   published_kind:code published_by:uuid published_at:time disputed_at:time
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
-  started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time
+  started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code
 work_start: operations | seq:number session_id:uuid caller:uuid ticket:code cpus:number memory_mib:number kind:code
   created_at:time expires_at:time retry_at:time target:uuid closed_at:time disk_mib:number reason:code yield_pool:flag
   operation_id:uuid granted_at:time room_elsewhere:flag rollout_at:time vault_items:uuids held:json wg_id:uuid

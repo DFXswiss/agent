@@ -35,7 +35,8 @@ time it was observed at:
 - Of two readings that name a window at the same time the higher use stands, then the later reset, then the severity,
   whichever arrives first.
 
-So the same reports leave the same windows in every order.
+So the same reports leave the same windows in every order. Both ways keep, compare and show the use of a window as one
+number (`used_of`), and an answer names every window that stands, however many reports they are from.
 
 The stored times are believed only with the windows they were written with. The hub before them, which runs again after
 a rollback, changes the windows and leaves the times as they are; so every row carries a `mark` of the whole state it
@@ -53,9 +54,10 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
@@ -97,9 +99,30 @@ def complete(
     return not platform()
 
 
+def _real(used: float) -> float:
+    """The use as `hub.quota_snapshot` keeps it (`real`); -0.0 is 0.0, as `jsonb` keeps it."""
+    return float(struct.unpack("f", struct.pack("f", used))[0]) + 0.0
+
+
+@lru_cache(maxsize=65_536)
+def used_of(used: float) -> float:
+    """The use as both ways keep, compare and show it: the shortest number of the same `real`, the one the database
+    writes for it, so 33.3 stays 33.3, and 99.999999 is 100. A `real` has at most 9 digits."""
+    real = _real(used)
+    shorter = (float(f"{real:.{digits}g}") for digits in range(1, 9))
+    return next((found for found in shorter if _real(found) == real), float(f"{real:.9g}"))
+
+
+def windows_of(stored: Iterable[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
+    """The windows a report names or a record keeps, with the use of `used_of`, as every reader takes them: another hub
+    keeps the number with all the digits the device sent."""
+    return [{**item, "used_percent": used_of(item["used_percent"])} for item in stored or ()]
+
+
 @dataclass(frozen=True)
 class Window:
-    """A window that stands: what the reading of the time `at` said of it, and the device of that reading."""
+    """A window that stands: what the reading of the time `at` said of it, and the device of that reading. Its use is
+    that of `used_of`, wherever it comes from."""
 
     name: str
     used: float
@@ -107,6 +130,9 @@ class Window:
     severity: str | None
     at: datetime
     device: UUID
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "used", used_of(self.used))
 
 
 @dataclass(frozen=True)
@@ -188,15 +214,9 @@ def _newest(one: datetime | None, other: datetime | None) -> datetime | None:
     return max((at for at in (one, other) if at is not None), default=None)
 
 
-def _real(used: float) -> float:
-    """The use as `hub.quota_snapshot` keeps it (`real`), so that both ways compare the same figure; -0.0 is 0.0, as
-    `jsonb` keeps it."""
-    return float(struct.unpack("f", struct.pack("f", used))[0]) + 0.0
-
-
 def _rank(window: Window) -> tuple[float, datetime, str]:
     """Which of two readings of a window at the same time stands."""
-    return _real(window.used), window.resets or datetime.min.replace(tzinfo=UTC), window.severity or ""
+    return window.used, window.resets or datetime.min.replace(tzinfo=UTC), window.severity or ""
 
 
 def mark_of(kept: Kept) -> str:

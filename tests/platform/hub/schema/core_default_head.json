@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["branch", "text"],
+    ["sha", "text"],
+    ["line", "bigint"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "indexes": [
+    "(repo_id, id DESC) INCLUDE (branch, sha, line)",
+    "(repo_id, line) INCLUDE (branch, sha)"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "branch"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the heads the delivered pushes left on a listed core repository's default branch, each with its line: the row",
+      "that began the run of pushes that were not forced and each started where the one before ended (ADR-695,",
+      "addendum of 2026-12-29, migration 20261229160000_core_default_head); the repository's organization, as every",
+      "core table names it (ADR-1137), by which the backup selects the rows"
+    ],
+    "primary_key": [
+      "one per delivered push, in the order the hub kept them"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID and its default branch, which GitHub's push delivery names in the clear"
+    ],
+    "indexes": [
+      "the newest row of a repository, its current line, and the heads of a line, the check of a proof's base_sha in",
+      "hub.core_head_chain"
+    ],
+    "writer": [
+      "a row is never changed or deleted: the hub's own record of the default branch's line"
+    ]
+  }
+}

@@ -22,6 +22,7 @@ from agent_runner.credentials import cache
 from agent_runner.github import operator
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
+from agent_runner.operations import records
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.requests.service import service_for
 
@@ -488,7 +489,8 @@ def test_connect_then_read_and_write_a_pull_request_with_the_operators_token(
             await PRECHECKS["github.comment"](precheck_request(env, "github.comment", second))
         assert hidden.value.code == "repo_not_accessible"
         pull = await EXECUTORS["github.get_pull_request"](context_for(env, {"repo": REPO, "number": 1, "brief": False}))
-        assert SCHEMAS.errors("ops/github.get_pull_request.result.json", pull) == []
+        # the session gets the result without its device-only keys (`records.DEVICE_ONLY`)
+        assert SCHEMAS.errors("ops/github.get_pull_request.result.json", records.stripped(pull)) == []
         assert (pull["number"], pull["title"], pull["head"]["ref"]) == (1, "Feature", "feature")
         assert [(c["author"], c["body"]) for c in pull["comments"]] == [("other-user", "Looks good.")]
         branch = await EXECUTORS["github.create_branch"](

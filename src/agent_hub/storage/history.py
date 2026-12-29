@@ -4,11 +4,12 @@ The live tables keep their rows, columns, indexes and readers. What the hub dele
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
-unusable. The hub reads `hub.row_history` for three things, the first two through an index:
+unusable. The hub reads `hub.row_history` for four things, the first three through an index:
 
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
+- the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -426,9 +427,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_platform",
             ),
         ),
-        # no bump column: a repeated `vm_state` moves `state_at` (outbox/handlers_vm.py), and its version keeps the time
-        # the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c)
-        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        # `state_at` is no bump column: a repeated `vm_state` moves it (outbox/handlers_vm.py), and its version keeps
+        # the time the VM entered its state, which no other place holds once a later update replaces the row (task
+        # 01a2699c); `upgrade_shown` follows from `upgrade` and never changes without it
+        # (20261229181000_vm_upgrade_shown)
+        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",), bumped=("upgrade_shown",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
         # kept; the trigger fires only for a change of what it watches (`changed`), so a poll that only renews the lease
@@ -1655,6 +1658,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
             " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
         ),
+        "core_default_head": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
+            " repository's default branch with the head it left and its line (ADR-695 addendum of 2026-12-29,"
+            " 20261229160000_core_default_head, automerge/heads.py)",
+        ),
         "audit_read_wait": (
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
@@ -1976,8 +1985,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261229090300_renewal_proof opened again, 20261229104700_renewal_reopened_ended ended again and"
             " 20261229123000_renewal_reopened marked (reopened) are kept in hub.row_history by those migrations, so the"
             " confirmation that takes the place of a marked row's former one loses nothing; so are the open copies"
-            " 20261229133000_renewal_reopened_at ended or marked like their sibling, and reopened_at, set with the"
-            " mark, is never cleared",
+            " 20261229133000_renewal_reopened_at ended or marked like their sibling and those"
+            " 20261229170000_renewal_settled ended, and reopened_at, set with the mark, is never cleared",
         ),
         "minted_handover": (
             "kept",

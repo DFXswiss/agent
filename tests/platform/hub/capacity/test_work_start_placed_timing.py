@@ -77,7 +77,8 @@ from agent_hub.workplace import store
 from agent_hub.workplace import stream as workstream
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_work_start import waits
-from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
+from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded
+from tests.platform.hub.capacity.test_work_start_timing import body as unscoped
 from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -102,6 +103,13 @@ _RUNNER = "UPDATE hub.device SET runner_version = %(version)s WHERE id = %(devic
 _DUE = "UPDATE hub.work_start SET retry_at = %(now)s WHERE session_id = %(session)s AND closed_at IS NULL"
 """The ticket's retry time has come, without moving the clock past the load scores of the estate."""
 _ENDS = "SELECT state, reason FROM hub.work_placement WHERE session_id = %s ORDER BY created_at, id"
+
+
+def body(session: str, ticket: int, action: str = "poll") -> dict[str, Any]:
+    """A work start that names its scope: only such a start is placed (contracts/changes/ML-18-PLACED-VM-SCOPE.md)."""
+    return {**unscoped(session, ticket, action), "scope": "task"}
+
+
 UNOFFERED = "poll of an unoffered size, once placed"
 """An open ticket the hub placed while the switch was on, in a size the caller's class does not offer."""
 PLACEMENT_HELD = ", placement lock held"

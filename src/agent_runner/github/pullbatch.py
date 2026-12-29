@@ -74,7 +74,7 @@ MAX_PULLS = 50
 NAME = "BackgroundPulls"
 """The operation name of the query (the GitHub double answers it by this name)."""
 FIELDS = (
-    "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner }"
+    "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner databaseId }"
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
     " title body changedFiles author { __typename }"
 )
@@ -144,7 +144,8 @@ def textual(pull: dict[str, Any]) -> bool:
 
 def rest(repo: str, node: object) -> tuple[dict[str, Any], bool, dict[str, str]] | None:
     """A pull request of `repo` in the answer in the form of `GET /pulls/{n}` (`state`, `merged`, `mergeable`,
-    `mergeable_state` `dirty` of a conflict, `head` and `base` with `ref`, `sha` and the head's `repo`), whether
+    `mergeable_state` `dirty` of a conflict, `head` and `base` with `ref`, `sha` and the head's `repo` with its
+    `full_name` and, where GitHub names it, its `id`), whether
     `mergeable` is settled, and the tips of its branches in `repo` (the head's only when the head is a branch of `repo`,
     not of a fork); None for a node outside that form."""
     if not isinstance(node, dict):
@@ -168,12 +169,17 @@ def rest(repo: str, node: object) -> tuple[dict[str, Any], bool, dict[str, str]]
     name = head_repo.get("nameWithOwner") if isinstance(head_repo, dict) else None
     if head_repo is not None and not (isinstance(name, str) and REPO_RE.fullmatch(name)):
         return None
+    # GitHub's ID of the repository of the head as REST names it (`head.repo.id`, `pulls.head_repo`), where it names one
+    named = head_repo.get("databaseId") if isinstance(head_repo, dict) else None
+    if not isinstance(named, int) or isinstance(named, bool) or named < 1:
+        named = None
+    source = None if name is None else {"full_name": name} if named is None else {"full_name": name, "id": named}
     pull: dict[str, Any] = {
         "number": number,
         "state": state[0],
         "merged": state[1],
         "mergeable": MERGEABLE[mergeable],
-        "head": {"ref": head_ref, "sha": head_sha, "repo": None if name is None else {"full_name": name}},
+        "head": {"ref": head_ref, "sha": head_sha, "repo": source},
         "base": {"ref": base_ref, "sha": base_sha},
     }
     if mergeable == "CONFLICTING":

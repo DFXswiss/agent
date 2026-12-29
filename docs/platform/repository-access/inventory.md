@@ -602,7 +602,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   It is a history to which rows are only added, with many tasks of any workgroup.
   The one task is derived from it without looking at the workgroup (`H/pulls/tasks.py:29-38`) and stored in `responsible_task`.
 - **What hangs on it.**
-  The workgroup of the responsible task decides who may switch auto-fix (`H/autofix/setting.py:45-58`), whose hub-leads setting holds (item 27) and for whom the hub starts checks (item 14).
+  The workgroup of the responsible task decides who may switch auto-fix (`H/autofix/setting.py:53-63`), whose hub-leads setting holds (item 27) and for whom the hub starts checks (item 14).
 - **Target.**
   Still one responsible task per pull request, chosen only among tasks of workgroups the repository is assigned to.
   When the assignment of its workgroup ends, the next linked task becomes responsible, or none.
@@ -963,7 +963,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/github/{owner}` | `pulls/routes.py:579` | repositories of an owner, counts, lists of tests | Row, Count |
 | `GET /orgs/{org}/github/{owner}/entries` | `pulls/routes.py:599` | rows per repository and branch, number of the task | Row, Task |
 | `GET /orgs/{org}/pulls/{pull}` | `pulls/routes.py:637` | the whole pull request, checks and reviews | Row |
-| `GET /orgs/{org}/pulls/auto-fix` | `autofix/routes.py:80` | state of auto-fix, and that the pull request exists | Row |
+| `GET /orgs/{org}/pulls/auto-fix` | `autofix/routes.py:81` | state of auto-fix, and that the pull request exists | Row |
 | `GET /orgs/{org}/person-acts` | `personacts/routes.py:53` | state, branches and open conditions of a pull request, who acted | Row |
 | `GET /orgs/{org}/pulls/{pull}/todos` | `records/routes.py:244` | to-dos with task ID | Row, Task |
 | `GET /orgs/{org}/pulls/{pull}/records` | `records/routes.py:408` | head, reviews, models, GitHub login, session ID | Row, Task |
@@ -1082,7 +1082,7 @@ The two routes with the filter Platform name no repository and stay as they are.
 | `GET /device/pr-watch` | `contexts/routes.py:481` | watched pull requests and names of core repositories | Device |
 | `GET /device/pr-links/{wg}/{epoch}/{tag}` | `contexts/routes.py:468` | link with outcome, body sealed | Device |
 | `GET /device/ci-starts` | `cistart/routes.py:141` | repository, number, head, checks | Device |
-| `GET /device/fix-orders` | `autofix/routes.py:124` | repository, number, head, base | Device |
+| `GET /device/fix-orders` | `autofix/routes.py:125` | repository, number, head, base | Device |
 | `GET /device/notices` | `notices/routes.py:76` | texts with repository, number and head | exit 9 |
 | `GET /device/state` | `device/routes.py:257` | merge rules and repositories of open pull requests | Device |
 | `GET /device/pull` | `device/routes.py:362` | sealed events with parameters of operations | none, sealed |
@@ -1120,7 +1120,7 @@ RA-06 closes them, except where the table names another package.
 | Route | Handler in `H/` | What the answer tells today | Package |
 |---|---|---|---|
 | `POST /orgs/{org}/pulls/ignores` | `pulls/routes.py:341` | whether the pull request is known | RA-07 |
-| `PUT /orgs/{org}/pulls/{pull}/auto-fix` | `autofix/routes.py:108` | whether the pull request is known | RA-07 |
+| `PUT /orgs/{org}/pulls/{pull}/auto-fix` | `autofix/routes.py:109` | whether the pull request is known | RA-07 |
 | `PUT /orgs/{org}/pull-overview` | `pulls/routes.py:554` | list of repositories, to admins | none |
 | `PUT /orgs/{org}/merge-rules` | `automerge/routes.py:181` | whether a repository is listed, to admins | none |
 | `POST /orgs/{org}/measuring-runs` | `measuring/routes.py:162` | whether a repository is measured, to admins | none |

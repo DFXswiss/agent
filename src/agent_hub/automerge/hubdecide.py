@@ -153,11 +153,12 @@ class Waiting(NamedTuple):
        own pass takes it after the build's commit. A pass that hands an attempt over takes a turn after the hand-over's
        commit for it. So what an entry's mark stands for was committed before the snapshot of every pass whose mark is
        higher.
-    2. `settled` is the highest mark of a pass that settled the entry, `seen` the highest mark of a read that found it
-       finished. A pass with the mark m writes the entry - settles it or caches skipped links - only while `settled` is
-       at most m and the entry's build is not newer than the one the pass read; it then writes m. It removes the entry,
-       read no longer finished, only while `seen` is at most m. Otherwise the entry holds a newer read, and the pass
-       leaves it as it is. Every pass that read it finished raises `seen` to its mark.
+    2. `settled` is the highest mark of a pass that settled the entry (or of a build's own pass, rule 7), `seen` the
+       highest mark of a read that found it finished. A pass with the mark m writes the entry - settles it or caches
+       skipped links - only while `settled` is at most m and the entry's build is not newer than the one the pass read;
+       it then writes m. It removes the entry, read no longer finished, only while `seen` is at most m. Otherwise the
+       entry holds a newer read, and the pass leaves it as it is. Every pass that read it finished raises `seen` to its
+       mark.
     3. What a pass wrote to the database itself it writes whatever the entry holds: one it handed an attempt of is
        asked in turn (`live`) on the newer of both builds, with the turn `_settle` takes after the hand-over's commit;
        one of which it took an attempt's outcome and ordered nothing is, only where rule 2 leaves the entry to a newer
@@ -166,13 +167,26 @@ class Waiting(NamedTuple):
        unless it read a newer build or it is a build's own pass, whose build may carry facts under the same build time
        (`hubfacts._carry`): that pass takes its build as `_enter` takes a newer one and writes its mark.
     5. Skipped links (`decided`) are written only under rule 2, with the build and generation that pass read; rule 3
-       writes none. A newer build or another generation voids them.
+       writes none. A newer build, another generation or a build's own pass (rule 7) voids them.
     6. The other writers: `_enter` raises `seen` to its pass's mark and otherwise only raises the build (a waiting or
        due again entry then is due now, a due one keeps its place without skipped links) and never touches a live one
        but for `seen`; `again` makes waiting entries due now and
        raises the generation, so a pass that read before it lets nothing wait; `_asked_live` makes a live entry due now
        when its snapshot shows no live attempt (one handed over after that snapshot is read live again by the next
-       pass); `_bounded` drops the entries that would be taken last."""
+       pass); `_bounded` drops the entries that would be taken last, whose marks stay (rule 8).
+    7. The carry revision: a build's own pass voids the skipped links of its entries and writes its mark into
+       `settled` and `seen` when it takes the mark (`_mark`), before its snapshot begins. Its build may carry facts
+       under the same build time (`hubfacts._carry` after the hub's Ready), so links decided before it are decided
+       again: by rule 2 no pass with a lower mark writes them back, and every pass with a higher mark reads none,
+       whether the build's pass settles before or after it.
+    8. A pull request without an entry keeps its marks (`_GONE`): the mark of a carry (rule 7), of the pass that
+       removed its entry (rule 2) and the marks of an entry `_bounded` dropped. Whoever enters it next - `_enter` or
+       `_settle`, the only two that make an entry - starts it with those marks, so rules 2 and 7 hold for it as for an
+       entry, whatever order the passes take: a pass with a lower mark enters it due now, without skipped links, and
+       its next pass decides it again; a pass with a mark not below them settles it as one without an entry, with its
+       own mark, so no older pass lets one it did not reach wait. At most `WAITING_MAX` pull requests keep marks of
+       their own; past that the oldest are forgotten into one floor for all (`_GONE_FLOOR`), so a pass below it
+       decides again and never skips."""
 
     built: datetime
     """The build of its facts it was found or decided on."""
@@ -193,17 +207,17 @@ class Waiting(NamedTuple):
     """The links of it the last pass decided on `built` in `generation` while it did not go through it in full (it split
     the pull request at `DECIDE_PER_PASS`, a lock or `HAND_OVERS_PER_PASS` ended it): the next sweep skips them while
     the build and the generation are the same (`_candidates`), so no link is decided twice on the same state (Review 1
-    of #4209 at 0d8224c9). A build's own pass (`decide_finished` with `pulls`) skips nothing and starts them anew with
-    what it decided: a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready,
-    which calls no `again`; Review 1 of #4209 at 229a75d0)."""
+    of #4209 at 0d8224c9). A build's own pass (`decide_finished` with `pulls`) voids them with its mark (rule 7),
+    skips nothing and starts them anew with what it decided: a build may carry new facts under the same build time
+    (`hubfacts._carry` after the hub's Ready, which calls no `again`; Review 1 of #4209 at 229a75d0)."""
     generation: int = -1
     """The generation (`_GENERATION`) of the pass that decided `decided`."""
     settled: int = 0
-    """The highest mark written into it (rules 1 and 2): the mark of the pass that last settled it, a turn that pass
+    """The highest mark written into it (rules 1, 2 and 7): the mark of the pass that last settled it, a turn that pass
     took before its snapshot began - not the turn at which it settled (Review 1 of #4320 at 3eb9e02f) -, or, for one
     that pass handed an attempt of, the turn `_settle` takes after the hand-over's commit (rule 3, Review 1 of #4320 at
-    2fed9df8); 0: no pass did. A pass with a lower mark leaves it as it is but for rule 3 (Review 1 of #4209 at
-    0d8224c9 and at ac436270)."""
+    2fed9df8), or the mark of a build's own pass that has not settled yet (rule 7); 0: no pass did. A pass with a lower
+    mark leaves it as it is but for rule 3 (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
     seen: int = 0
     """The highest mark of a read that found it finished (rule 2): a pass that read it, whether it reached it or not,
     and the windows that found it (`_enter`); never below `settled`. A pass with a lower mark that reads it no longer
@@ -227,6 +241,11 @@ more). One the windows find while every entry is due is found again and gets a p
 one leaves, the newest build first; until then it is not decided, as the list keeps no memory of what it left out -
 which takes more finished pull requests of the hub than `WAITING_MAX` (`test_hubdecide_progress.py` keeps the list
 smaller than its finished pull requests)."""
+_GONE: dict[Pull, int] = {}
+"""The highest mark of each pull request without an entry in `WAITING` (`Waiting` rule 8), the one written last at the
+end; it leaves when an entry is made for the pull request. Memory only, under `_WAITING_LOCK`, at most `WAITING_MAX`."""
+_GONE_FLOOR = [0]
+"""The highest mark `_GONE` forgot past `WAITING_MAX` pull requests: the mark of every pull request without an entry."""
 _TURNS = itertools.count(1)
 """The turns of `Waiting.turn`, taken under `_WAITING_LOCK`."""
 _WAITING_LOCK = threading.Lock()
@@ -608,11 +627,48 @@ def _generation() -> int:
         return _GENERATION[0]
 
 
-def _mark() -> int:
+def _mark(carried: Collection[Pull] = ()) -> int:
     """A turn taken by a pass before its snapshot begins (`_TURNS`, `Waiting` rule 1): an entry with a higher mark
-    (`Waiting.settled`) was settled by a read that may have seen more than this one."""
+    (`Waiting.settled`) was settled by a read that may have seen more than this one. A build's own pass names its pull
+    requests (`carried`): with the same turn their skipped links are void and the turn is their mark (`Waiting` rule 7),
+    so no pass with a lower mark restores links decided before the build and no pass with a higher one skips them."""
     with _WAITING_LOCK:
-        return next(_TURNS)
+        mark = next(_TURNS)
+        for pull in carried:
+            entry = WAITING.get(pull)
+            if entry is None:
+                _keep_marks(pull, mark)  # rule 8: whoever enters it later starts it with this mark
+                continue
+            settled, seen = max(entry.settled, mark), max(entry.seen, mark)
+            WAITING[pull] = entry._replace(decided=frozenset(), settled=settled, seen=seen)
+        return mark
+
+
+def _keep_marks(pull: Pull, mark: int) -> None:
+    """Keep the mark of a pull request without an entry (`Waiting` rule 8); the caller holds `_WAITING_LOCK`. Past
+    `WAITING_MAX` pull requests the oldest is forgotten into `_GONE_FLOOR`."""
+    if mark <= _GONE_FLOOR[0]:
+        return
+    _GONE[pull] = max(_GONE.pop(pull, 0), mark)  # written last, so forgotten last
+    while len(_GONE) > WAITING_MAX:
+        oldest = next(iter(_GONE))
+        _GONE_FLOOR[0] = max(_GONE_FLOOR[0], _GONE.pop(oldest))
+
+
+def _marks_of(pull: Pull) -> int:
+    """The marks an entry made now for `pull` starts with (`Waiting` rule 8), which leave `_GONE` with it; the caller
+    holds `_WAITING_LOCK` and makes the entry."""
+    return max(_GONE.pop(pull, 0), _GONE_FLOOR[0])
+
+
+def _entry_of(pull: Pull, built: datetime, stamp: int) -> Waiting | None:
+    """The entry a pass with the mark `stamp` settles (`_settle`); the caller holds `_WAITING_LOCK` and writes one.
+    A pull request without an entry whose kept marks are above `stamp` is entered due now with them, which rule 2
+    then keeps; marks not above it leave it to `_settle` without an entry, settled with `stamp` (`Waiting` rule 8)."""
+    entry = WAITING.get(pull)
+    if entry is None and (kept := _marks_of(pull)) > stamp:
+        return Waiting(built, next(_TURNS), settled=kept, seen=kept)
+    return entry
 
 
 def _due(entry: Waiting, now: datetime) -> bool:
@@ -651,21 +707,23 @@ def _bounded(now: datetime) -> None:
     excess = len(WAITING) - WAITING_MAX
     if excess > 0:
         ranked = sorted(WAITING.items(), key=lambda item: _last(item[1], now))
-        for pull, _entry in ranked[-excess:]:
+        for pull, entry in ranked[-excess:]:
             del WAITING[pull]
+            _keep_marks(pull, entry.seen)  # rule 8; `seen` is never below `settled`
 
 
 def _enter(found: dict[Pull, datetime], now: datetime, mark: int = 0) -> None:
     """Put what the windows found into the waiting list, the newest build first: a pull request it does not hold is due
-    now, and so is one it holds of an older build that waits or is due again (new facts are decided at once); one with a
-    live attempt keeps it, and a due one keeps its place. `mark`: the mark of the pass whose snapshot the windows read
-    (`Waiting.seen`, rule 6)."""
+    now, with the marks it kept (`Waiting` rule 8), and so is one it holds of an older build that waits or is due again
+    (new facts are decided at once); one with a live attempt keeps it, and a due one keeps its place. `mark`: the mark
+    of the pass whose snapshot the windows read (`Waiting.seen`, rule 6)."""
     newest = sorted(found.items(), key=lambda item: (-item[1].timestamp(), str(item[0][0]), item[0][1]))
     with _WAITING_LOCK:
         for pull, built in newest:
             entry = WAITING.get(pull)
             if entry is None:
-                WAITING[pull] = Waiting(built, next(_TURNS), seen=mark)
+                gone = _marks_of(pull)  # rule 8
+                WAITING[pull] = Waiting(built, next(_TURNS), settled=gone, seen=max(gone, mark))
                 continue
             seen = max(entry.seen, mark)
             if built > entry.built and not entry.live:
@@ -1045,8 +1103,9 @@ def _settle(
             entry = WAITING.get(pull)
             if pull not in read.pulled and entry is not None and entry.seen <= stamp:
                 del WAITING[pull]  # rule 2: never one a newer read found finished, a live attempt included
+                _keep_marks(pull, stamp)  # rule 8: no older pass enters it again as if it were the newest read
         for pull, built in read.pulled.items():
-            entry = WAITING.get(pull)
+            entry = _entry_of(pull, built, stamp)
             keys = read.examined.get(pull)
             gone = frozenset(through.get(pull, ()))
             of = frozenset(wgs.get(pull, set()) | {key[0] for key in keys or ()})
@@ -1110,7 +1169,8 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
 
     now = clock()
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
-    mark = _mark()  # before the snapshot: what another pass settles after it is kept (`_settle`)
+    # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
+    mark = _mark(() if pulls is None else pulls)
     read = _read_pass(transaction, pool, now, mark, pulls)
     went = _decide_links(pool, read, now, pulls=pulls, patient=patient)
     _settle(read, went.decided, went.ordered, now, generation, mark=mark, ended=went.ended)

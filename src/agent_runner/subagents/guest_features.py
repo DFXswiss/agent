@@ -238,8 +238,18 @@ def without_push_before(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-PUSH_FIELDS = frozenset({"before", "boundaries"})
+PUSH_FIELDS = frozenset({"before", "boundaries", "base"})
 """The fields of the result of `github.push` a guest before `PUSH_BEFORE` does not know."""
+
+
+def without_push_base(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `PUSH_BASE` accepts: the result of a `github.push` without
+    `base`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and {"branch", "sha", "url"} <= result.keys() and "base" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "base"}
+    return out
 
 
 def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -309,6 +319,7 @@ def older_forms(
         (VM_ROOM_WAITING, without_vm_room),
         (VERIFICATION, without_verification),
         (PUSH_BEFORE, without_push_before),
+        (PUSH_BASE, without_push_base),
         (SHA256, without_sha256),
         (APP_LOGINS, without_app_logins),
         (MAC_BOOKING, task_scope),
@@ -342,6 +353,10 @@ VERIFICATION = Change("FIX-03")
 PUSH_BEFORE = Change("ADR-695-push-before")
 """The guest change that knows `before` and `boundaries` in the result of `github.push`, the head the branch was at
 before and the boundary commits of the head (ADR-695 addendum of 2026-12-29)."""
+
+PUSH_BASE = Change("ADR-695-push-base")
+"""The guest change that knows `base` in the result of `github.push`, the head of the default branch the walk of the
+boundaries passed over (ADR-695 addendum of 2026-12-29)."""
 
 RUN_FILES = Change("ADR-2488")
 """The guest change that knows the result files of a `test.run`: `files` and `files_from` in its parameters and its

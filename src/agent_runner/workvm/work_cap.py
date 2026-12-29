@@ -20,6 +20,10 @@ The hub names no scope `run`: the test VM of one `test.run` is no work VM of the
 the owner's words, corrected on 2026-12-24, ADR-2054). An older hub with the switch `work_vm_one_core_all` on still
 names it, and the runner applies what the hub names.
 
+A work start names its scope to the hub while the device state carries `work_start_scope` (`start_scope`), and the
+hub names it in the order of a placement: the target holds a placed VM by that scope (`placed_scope`) to the cap and
+the bound of its kind, and samples it with the purpose of that scope (contracts/changes/ML-18-PLACED-VM-SCOPE.md).
+
 No sentence offers a larger work VM (the owner's decision of 2026-12-22, in the owner's words: "es sollen nur 1 core
 arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden"); each names the rule (`CLOSING`).
 """
@@ -99,6 +103,37 @@ def reports_job_disk(desired: Mapping[str, object] | None) -> bool:
     contracts/changes/JOB-DISK.md): only then does the runner ask the work VM for it and name it, so an older hub never
     gets a field it refuses."""
     return (desired or {}).get("report_job_disk") is True
+
+
+def names_scope(desired: Mapping[str, object] | None) -> bool:
+    """The hub takes the scope of a work start and names it in the orders of a placement (`work_start_scope` of the
+    device state, contracts/changes/ML-18-PLACED-VM-SCOPE.md): only then does a work start name it, so an older hub
+    never gets a field it refuses, and only then is an order without it an ordinary work VM (`placed_scope`)."""
+    return (desired or {}).get("work_start_scope") is True
+
+
+SCOPES = frozenset({"task", "session", "browser", "run"})
+"""The scopes a work start names (`contracts/api/device-work-start.request.json`): those of the work VMs a session's
+device asks the hub for. A login VM and the VM of a CI check never ask as kind `work`."""
+ORDINARY = "task"
+"""The scope a placed VM is held as when the hub that takes scopes names none: an ordinary work VM (closed by
+default)."""
+
+
+def start_scope(scope: str, named: bool) -> dict[str, str]:
+    """The field `scope` of a work start of a VM of `scope`, while the hub takes it (`named`, `names_scope`); nothing
+    otherwise and for a scope outside `SCOPES`."""
+    return {"scope": scope} if named and scope in SCOPES else {}
+
+
+def placed_scope(order: Mapping[str, object], named: bool) -> str | None:
+    """What a VM the hub placed on this device is for, by its order: the scope the order names, else `ORDINARY` while
+    the hub takes scopes (`named`); None from a hub before them, whose placed VMs keep the bound of the test VMs and no
+    cap here (as since #4329). A scope outside `SCOPES` is `ORDINARY`, never a test VM."""
+    found = order.get("scope")
+    if found is None:
+        return ORDINARY if named else None
+    return found if isinstance(found, str) and found in SCOPES else ORDINARY
 
 
 PURPOSES = {"run": "test_run", "ci": "ci"}

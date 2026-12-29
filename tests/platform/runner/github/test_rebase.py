@@ -776,6 +776,19 @@ def test_the_precheck_names_the_head_the_upstream_and_the_attribution(monkeypatc
     }
 
 
+def test_the_forks_github_id_reaches_the_plain_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4423: the pre-check's `GET /repos/{fork}` names the fork's immutable ID, and the result names it as
+    `head_repo_id` (kept only in this device's plain column, `records.DEVICE_ONLY`), so a rename of the fork never
+    loses the rebase's pull request (`contexts.store.pull_of_branch`); an answer without an ID names none."""
+    git, c = world()
+    git.fork["id"] = 2002
+    found = precheck(git, monkeypatch, {"expected_sha": c["c2"]}, {c["c2"]})
+    assert found.data["repo_id"] == 2002
+    assert run(git, data={"repo_id": 2002})["head_repo_id"] == 2002
+    git, _c = world()
+    assert "head_repo_id" not in run(git)
+
+
 @pytest.mark.parametrize(
     ("change", "code"),
     [

@@ -374,9 +374,13 @@ Notes:
     Corrected after Review 2 of #4390, as 12 is no upper bound: each of these causes costs exchanges on top, all on the App's own bucket and none in a request path.
     Early expiry: a kept token is exchanged again once less than `TOKEN_EXPIRY_MARGIN` 300 s is left before the expiry GitHub named, and a token given with no more than that left is refused and kept not; no bound of its own, at most one exchange per ask of the executor.
     Eviction after a `401`: the writer drops the token and asks once more (`github_writer._call`), one exchange per such answer, at most one per call of H-62 to H-66.
-    A failed exchange (`not_granted`, `scope_refused`, `unreachable`): nothing is kept and the request goes back `unwritten`, looked at again after `executor.RECHECK_SECONDS` 60 s, so at most one per permission set and look, 60 an hour per request.
-    A late answer: an exchange that took 300 s or longer is dropped and followed by at most one fresh exchange per ask (Review 2 of #4390, finding 1).
-    WORKFLOWS: one exchange per write that asks for it, and one more after its `401` (above).
+    A failed exchange keeps nothing; corrected after Review 2 of #4420, its bound depends on where it fails and what follows.
+    The first token of an attempt (WRITE, or WORKFLOWS refused only for now): the request goes back `unwritten` without an attempt, looked at again after `executor.RECHECK_SECONDS` 60 s, so at most one per permission set and look, 60 an hour per request.
+    WORKFLOWS refused for good (`not_granted`): `github_writer._lacking` asks WRITE once (`_granted`), then the request ends `refused` with `workflows_permission_missing`, or a head not known goes on with WRITE; at most two exchanges, once per attempt.
+    The token of the one write more (`_again`) refused only for now: the write ends `unclear`, which costs an attempt, so at most `executor.MAX_ATTEMPTS` 3 per request.
+    A failed token of the read after an unclear answer (`executor._retried`): `_unread` puts it back with an attempt after 60 s, and after `MAX_ATTEMPTS` 3 it ends `failed`, so at most 3 per request.
+    A late answer: a token past its age or expiry bound where it is published, also after waiting for the lock, is dropped and followed by at most one fresh exchange per ask, and a second late one is `unreachable` (Review 2 of #4390 and of #4420).
+    WORKFLOWS: one exchange per write that asks for it, one more after its `401` (above), and one more after a late answer; a second late one is `unreachable`, a refusal only for now, bounded as above.
     No executor pass asks GitHub anything about them, which saves the up to 12 reads an hour of H-02a, and a writer that writes nothing costs none.
     A merge call's answer with those words beside a sign of a merge (`merged`, a commit SHA) is `unclear`, and an error of H-65 with those words on another field or of another type is no refusal (`github_writer._merge_signs`, `_enqueue_refusal`).
     Every answer of H-64 and H-65 has one class before any other branch (`github_writer.merge_class`, `enqueue_class`): an unclear one adds no write, only the reads named below.
