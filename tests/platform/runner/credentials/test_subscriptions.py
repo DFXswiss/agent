@@ -6,6 +6,7 @@ login of this device (keeping name, note and use) and re-sealed under the newest
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -1239,6 +1240,82 @@ def test_a_login_stored_while_the_owners_list_is_on_its_way_stays(
         await subscriptions.sync_owner(env.context, ALICE, kind)
         assert await _held(env, record, kind, primary=primary) == (None if deleted else 1)
         assert (ALICE in cache.unread(env.context)) is not deleted
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("answer", [503, 403, None], ids=["unavailable", "refused", "cancelled"])
+def test_what_a_list_proves_gone_leaves_before_a_maybe_newer_copy_is_read(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, answer: int | None
+) -> None:
+    """One login is deleted, and another one comes while the list is on its way. The list names neither. The deleted one
+    is out of either cache before the other one is read, however that read ends, and the other one is asked again."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        hub.state_api = 9
+        newer, deleted = sorted((uuid7(), uuid7()))  # the records are taken in the order of their IDs
+        hub.add(RELEASED, owner=ALICE, kind=kind)
+        await _take_login(env, hub, deleted, kind, RELEASED, at=(5, 0, primary))
+        del hub.served[deleted]
+        env.hub.records.pop((ALICE, kind), None)
+        client = cache._sync(env.context).client
+        request = client.request
+        found: list[int | None] = []
+
+        async def reading(method: str, target: str, *args: Any, **options: Any) -> Any:
+            if newer in target:
+                found.append(await _held(env, deleted, kind, primary=primary))
+                if answer is None:
+                    raise asyncio.CancelledError
+            return await request(method, target, *args, **options)
+
+        async def late(*args: Any, **options: Any) -> Any:
+            listed = await request(*args, **options)
+            monkeypatch.setattr(client, "request", request)
+            await _take_login(env, hub, newer, kind, RELEASED, at=(1, 0, False))
+            if answer is not None:
+                hub.refusals[newer] = (answer, {"error": "unavailable" if answer == 503 else "forbidden"})
+            cache.unread(env.context).clear()
+            monkeypatch.setattr(client, "request", reading)
+            return listed
+
+        monkeypatch.setattr(client, "request", late)
+        ends: Any = pytest.raises(asyncio.CancelledError) if answer is None else contextlib.nullcontext()
+        with ends:
+            await subscriptions.sync_owner(env.context, ALICE, kind)
+        assert found == [None]
+        assert await _held(env, newer, kind, primary=False) == 1
+        assert ALICE in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_a_cancelled_read_of_the_owner_after_a_list_without_its_record_is_made_again(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        hub.state_api, record = 9, uuid7()
+        hub.add(RELEASED, owner=ALICE, kind=kind)
+        await _take_login(env, hub, record, kind, RELEASED, at=(5, 0, True))
+        del hub.served[record]
+        client = cache._sync(env.context).client
+        request = client.request
+
+        async def reading(method: str, target: str, *args: Any, **options: Any) -> Any:
+            if "/credentials/" in target:
+                raise asyncio.CancelledError
+            return await request(method, target, *args, **options)
+
+        cache.unread(env.context).clear()
+        monkeypatch.setattr(client, "request", reading)
+        with pytest.raises(asyncio.CancelledError):
+            await subscriptions.sync_owner(env.context, ALICE, kind)
+        assert ALICE in cache.unread(env.context)
 
     run(store_dsn, body)
 

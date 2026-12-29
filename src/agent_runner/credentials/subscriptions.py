@@ -396,6 +396,9 @@ async def _gone_at_owner(context: Any, record_id: str, kind: str, *, proven: boo
             still = verified and isinstance(header, Mapping) and header.get("id") == record_id
             if not still and (not proven or await cache.purge(context, owner, kind, record_id=record_id)):
                 cache.unread(context).add(owner)
+        except BaseException:  # also a cancelled read: the notice of the hub is cleared, so this device asks again
+            cache.unread(context).add(owner)
+            raise
 
 
 async def present(context: Any, record_id: str, kind: str) -> Subscription | None:
@@ -649,27 +652,45 @@ def _outdated(held: Login | None, version: int, read: Login | None) -> bool:
     return read is not None and read[:2] == held[:2] and read[2] != held[2]
 
 
-async def _fetch_listed(context: Any, owner: str, record_id: str, kind: str) -> None:
+async def _fetch_listed(context: Any, owner: str, record_id: str, kind: str) -> bool:
     """`fetch` of a listed record; a failure is logged and noted (`cache.read_failed`). Whatever a change notice owed
-    is done with it (`cache.owed`), unless the read may succeed later."""
+    is done with it (`cache.owed`), unless the read may succeed later. False when it failed."""
+    read = True
     try:
         await fetch(context, record_id, kind)
     except Exception as exc:
         detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
         _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
+        read = False
         if cache.read_failed(context, owner, exc):
-            return
+            return read
     cache.owed(context).pop((record_id, kind), None)
+    return read
 
 
-async def _leave(context: Any, owner: str, kind: str, gone: Sequence[str], asked: cache.Asked) -> None:
-    """The copies by their ID the owner's list, `asked` for then, no longer names are purged. One this device cached
-    since is maybe newer than the list: the record itself is read, which purges it after a `404`."""
+async def _leave(context: Any, kind: str, gone: Sequence[str], asked: cache.Asked) -> list[str]:
+    """The copies by their ID the owner's list, `asked` for then, no longer names are purged, but for those this device
+    cached since: they are maybe newer than the list and are answered, for `_ask_again`."""
+    newer = []
     for record_id in gone:
         if cache.settled_after(context, record_id, kind, asked):
-            await _fetch_listed(context, owner, record_id, kind)
+            newer.append(record_id)
         else:
             await purge(context, record_id, kind)
+    return newer
+
+
+async def _ask_again(context: Any, owner: str, kind: str, newer: Sequence[str]) -> None:
+    """Read each of `_leave`'s records itself, which purges it after a `404`. Only once every copy that is proven gone
+    has left, because a read may take long. A copy that stays without an answer, also after a cancelled read, is asked
+    for again with the next reconcile (`cache.unread`)."""
+    for record_id in newer:
+        read = False
+        try:
+            read = await _fetch_listed(context, owner, record_id, kind)
+        finally:
+            if not read:
+                cache.unread(context).add(owner)
 
 
 async def sync_listed(
@@ -701,10 +722,11 @@ async def sync_listed(
     # a proof is asked for with every try of a pending renewal: what a notice owes stays for the next list
     owed: set[str] = set() if proof else _owed(context, owner, kind, by_id)
     first_held = None if under is None else str(under[1]["header"]["id"])
-    await _leave(context, owner, kind, sorted(set(held) - set(listed)), asked)
+    newer = await _leave(context, kind, sorted(set(held) - set(listed)), asked)
     if first_held is not None and first_held not in listed:  # the same login under its owner
         proven = not cache.settled_after(context, owner, kind, asked)  # else maybe stored after the list was made
         await _gone_at_owner(context, first_held, kind, proven=proven)
+    await _ask_again(context, owner, kind, newer)
     for record_id, version in sorted(listed.items()):
         if not first and record_id in primary:
             if record_id in held:
