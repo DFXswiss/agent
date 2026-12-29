@@ -1019,6 +1019,24 @@ def test_a_chosen_use_replaces_the_permission_sealed_with_a_name(
     assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_logout_of_the_own_login_keeps_its_address_for_every_organization(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The hub takes it by its kind and ends the addresses stored before; the organizations beyond the ones a single
+    request names get theirs right after it."""
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    for name in ("Acme", "Beta"):
+        team(tool, name)
+    rid = own_login(hub, account, kind)
+    assert tool.run("subscriptions", "logout", "--id", rid)[1]["status"] == "not_logged_in"
+    found = state_of(hub)
+    [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
+    assert [len(put["addresses"]) for put in found.address_puts] == [1, 1]
+    members = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
+    assert (len(members), found.sealed[rid]) == (3, members - {first})
+
+
 @BOTH
 @pytest.mark.parametrize("form", onelist.FORMS)
 def test_the_own_login_of_either_provider_is_logged_in_again_by_its_id(
