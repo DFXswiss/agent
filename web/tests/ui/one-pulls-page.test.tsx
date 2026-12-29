@@ -216,7 +216,12 @@ describe('the overview "Pull Requests" (switch on)', () => {
       hub: '6',
       release: '0',
     });
-    expect(card('kinds')).toEqual({ feature: '77', release: '4', 'no-task': '5', repos: '14' });
+    expect(card('kinds')).toEqual({ feature: '77', release: '4', 'no-task': '5' });
+    // the repositories follow no age, so their number stands in no card that names one
+    const repos = screen.getByTestId('pulls.one.repos');
+    expect(repos).toHaveTextContent(/^Repositories of the setting: 14$/);
+    expect(pathOf(repos.getAttribute('href'))).toBe(`/o/${t.org}/pulls/repos`);
+    expect(paramsOf(repos.getAttribute('href'))).toEqual({ person: 'all', age: '3d' });
     for (const id of ['holds', 'next', 'kinds'])
       expect(screen.getByTestId(`pulls.one.${id}.age`)).toHaveTextContent('Older than 3 days');
     const open = `/o/${t.org}/pulls/open`;
@@ -226,7 +231,6 @@ describe('the overview "Pull Requests" (switch on)', () => {
       ['kinds', 'feature', open, { kind: 'feature' }],
       ['kinds', 'release', open, { kind: 'release' }],
       ['kinds', 'no-task', open, { otask: 'none' }],
-      ['kinds', 'repos', `/o/${t.org}/pulls/repos`, {}],
     ] as const) {
       const href = countRow(id, item).getAttribute('href');
       expect(pathOf(href), item).toBe(path);
@@ -320,9 +324,13 @@ describe('the overview "Pull Requests" (switch on)', () => {
       age: '7d',
       wg: one,
     });
-    expect(paramsOf(countRow('kinds', 'repos').getAttribute('href'))).toEqual({ person: 'mine', age: '24h', wg: one });
+    expect(paramsOf(screen.getByTestId('pulls.one.repos').getAttribute('href'))).toEqual({
+      person: 'mine',
+      age: '24h',
+      wg: one,
+    });
     // a person's pull request always has a responsible task, and one person needs no list of persons
-    expect(card('kinds')).toEqual({ feature: '77', release: '4', repos: '14' });
+    expect(card('kinds')).toEqual({ feature: '77', release: '4' });
     expect(screen.queryByTestId('pulls.summary.figure.people')).toBeNull();
     // the workgroups stand once, above everything they change
     const tabs = screen.getAllByTestId('pulls.level');
@@ -404,6 +412,7 @@ describe('the addresses of the former page', () => {
     ['person=all&state=untold&sort=oldest', 'all', { person: 'all', state: 'untold', sort: 'oldest' }, ''],
     ['person=all&auto=waiting#list', 'all', { person: 'all', auto: 'waiting' }, ''],
     ['person=all&sort=oldest#q=lib', 'all', { person: 'all', sort: 'oldest' }, '#q=lib'],
+    ['person=all#list&q=lib', 'all', { person: 'all' }, '#q=lib'],
     // the search of the merged ones: the filters and the order are those of the open list only
     ['person=all&state=untold&sort=newest#obligations&q=lib', 'obligations', { person: 'all' }, '#q=lib'],
   ])('leads %s to the list of the links', async (from, page, query, hash) => {
@@ -500,6 +509,12 @@ describe('the states of the overview', () => {
     expect(await screen.findByTestId('pulls.not-found')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveAttribute('data-count', '1234'));
     expect(linkReads(t)).toEqual([]);
+    cleanup();
+    // a filter of a former list has no list to lead to there: the page stands and is read
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&state=untold&wg=${wg}`);
+    expect(await screen.findByTestId('pulls.not-found')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('pulls.one.age.all')).toHaveAttribute('data-count', '1234'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`);
   });
 
   it('shows a dash for each figure after a failed read, and reads again on "Reload"', async () => {
@@ -520,6 +535,7 @@ describe('the states of the overview', () => {
     expect(within(screen.getByTestId('pulls.one.ages')).queryByRole('link')).toBeNull();
     expect(countRow('holds', 'red')).toHaveTextContent('–');
     expect(countRow('holds', 'red')).not.toHaveAttribute('data-count');
+    expect(screen.getByTestId('pulls.one.repos')).toHaveTextContent('Repositories of the setting: –');
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('open-pulls.reload'));
@@ -542,7 +558,7 @@ describe('the states of the overview', () => {
     expect(await screen.findByTestId('pulls.one.uncounted')).toHaveAttribute('data-count', '1');
     expect(screen.getByTestId('pulls.one.uncounted')).toHaveTextContent('Their pull requests are in no figure');
     expect(screen.getByTestId('pulls.one.ages.figure.all')).toHaveTextContent('–');
-    expect(countRow('kinds', 'repos')).toHaveAttribute('data-count', '2');
+    expect(screen.getByTestId('pulls.one.repos')).toHaveAttribute('data-count', '2');
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
     cleanup();
     // a zero beside a repository without a count is no "nothing matches"
@@ -911,6 +927,50 @@ describe('the list pages of a workgroup (switch on)', () => {
     await act(() => router.navigate(page(t, 'all', '?person=all&held=unknown&reason=not_core')));
     await waitFor(() => expect(asked()).toMatchObject({ state: 'unknown', reason: 'not_core' }));
     await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^60 in total$/));
+    // a reason the filter does not know is never asked for
+    await act(() => router.navigate(page(t, 'all', '?person=all&held=unknown&reason=gone')));
+    await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^69 in total$/));
+    expect(linkReads(t).some((call) => call.target.includes('gone'))).toBe(false);
+  });
+
+  it('says the reason of an unknown state once, and "Opened" only where the hub knows the opening', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const lost = { person_id: t.me.id, state: 'unknown', opened_at: null };
+    const merge = {
+      setting: 'on',
+      conditions: null,
+      effective: true,
+      state: 'waiting',
+      refusals: 0,
+      updated_at: '2026-12-20T10:00:00.000Z',
+    };
+    const same = {
+      ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })),
+      ...lost,
+      state_reason: 'not_tied',
+      auto_merge: { ...merge, reason: 'not_tied' },
+    };
+    const other = {
+      ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
+      ...lost,
+      state_reason: 'not_tied',
+      auto_merge: { ...merge, reason: 'checks' },
+    };
+    // the hub answers the link's own time where it holds no opening
+    const items = [
+      { ...same, opened_at: same.created_at },
+      { ...other, opened_at: '2026-12-01T08:00:00.000Z' },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 2 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all', '?person=all&held=unknown'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    const [first, second] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent(/^Auto-merge: waiting$/);
+    expect(within(second!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: waiting –');
+    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
+    expect(within(second!).getByTestId('pulls.age')).toHaveTextContent(/^Opened/);
   });
 
   it('never finds a link without details by the search', async () => {

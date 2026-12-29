@@ -390,8 +390,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - heading: "Pull Requests" with what "open" means behind the i symbol (C15), and the time of the hub's count (`counted_at` of the answer)
     - filters and chart: the filters "Responsible person" and "Age" of the whole page, what they filter behind the i symbol beside them, and directly below them the chart, whose title and legend name the person, the workgroup and the age of the hub's answer (`counts`), with the hub's `gaps`, `slots` and `stale`
     - workgroup: with a person chosen the tabs stand above every figure, since the hub counts a person within one workgroup (`?wg=`, the default without it); without one they stand at the linked ones, which alone depend on it
-    - figures of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and repository" (feature, release, without a responsible task while no person is chosen, repositories)
-    - the repositories without a current read are named with their number, because their pull requests are in no figure
+    - figures of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
+    - below the cards the number of the setting's repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure
     - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
     - then "Who worked on a pull request?", closed until asked for (C6); "Link a pull request" stands on the list of the open linked ones and the entry of the production release on the list of the release pull requests
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
@@ -3244,7 +3244,7 @@ The task list links here
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,
-  the rest as one counted link "+n", "more than" beyond the 10,000 the hub counts), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
+  the rest as one link "…" without a number, because the hub stores none of the rest), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
   The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
@@ -4144,7 +4144,9 @@ Until the setting names a task no run can start, and the page says so.
   The first column holds `owner/name#n` as the link to GitHub, the title, the author, the task and the responsible person; the task is left out in the task's own tab.
   Below them stand the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict and "Details".
   The second column holds the state in words with its tone, the conflict state and the checks; for a pull request of unknown state the reason in words, and after a failed read the kept state with the error, which wraps inside its column.
-  The third column holds the auto-merge line; the fourth says "Opened …" with the time GitHub opened the pull request, and "Linked …" for one whose time the hub does not know.
+  The third column holds the auto-merge line, without its reason where the second column says the same one already; the fourth says "Opened …" with the time GitHub opened the pull request, and "Linked …" for one a person linked whose time the hub does not know.
+  A link the hub stores as `ended` shows as merged or closed, never with a merge state kept from before.
+  After "Link a pull request" the form says that the lists show the pull request once the hub has stored its state, among the open ones or under "State unknown".
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
   "Details" holds who opened it, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
   The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).

@@ -247,7 +247,9 @@ export function HubAll({ scope }: { readonly scope: PullsScope }) {
 function HubUnknown({ scope }: { readonly scope: PullsScope }) {
   const { t } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
-  const [reason] = useQueryParam(REASON_KEY);
+  const [named] = useQueryParam(REASON_KEY);
+  // a reason the filter does not know counts as not chosen: the hub refuses it
+  const reason = UNKNOWN_REASONS.find((value) => value === named) ?? '';
   const sorts = useHubSorts(TIME_SORTS);
   const own = useMemo(
     (): FilterDef[] => [

@@ -143,15 +143,15 @@ describe('the sub-line of the head', () => {
     return t;
   }
 
-  it('names up to three pull requests by number and counts the rest in one link to the tab', async () => {
+  it('names up to three pull requests by number and leads to the rest with one link without a number', async () => {
     const t = await subLine(5);
     const line = screen.getByTestId('task.subline');
     const pulls = within(line).getAllByTestId('task.subline.pull');
     expect(SHOWN_PULLS).toBe(3);
     expect(pulls.map((pull) => pull.textContent)).toEqual(['#1', '#2', '#3']);
-    expect(line).toHaveTextContent('#42·Research·#1,#2,#3,+2');
+    expect(line).toHaveTextContent('#42·Research·#1,#2,#3,…');
     const more = within(line).getByTestId('task.subline.more');
-    expect(more).toHaveAccessibleName('2 more pull requests');
+    expect(more.getAttribute('aria-label')).not.toMatch(/\d/);
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
@@ -162,7 +162,7 @@ describe('the sub-line of the head', () => {
     expect(within(line).queryByTestId('task.subline.more')).toBeNull();
   });
 
-  it('counts the rest from the total of the hub, and names no number where the hub stores none', async () => {
+  it('names no number of the rest, also where the hub answers a total: it would be computed here', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { number: 42 }) as TaskRow;
     const items = await Promise.all(
@@ -176,15 +176,13 @@ describe('the sub-line of the head', () => {
       mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
       return screen.queryByTestId('task.subline.more');
     };
-    const counted = await shown();
-    expect(counted).toHaveTextContent(/^\+9,998$/);
-    expect(counted).toHaveAccessibleName('9,998 more pull requests');
-    // no total: more than three are read, or the hub has a further page - the way to them stands without a number
-    for (const uncounted of [
+    // more than three are read, or the hub has a further page: the way to them stands without a number
+    for (const next of [
+      answer,
       { items, next_cursor: null, total: null },
       { items: items.slice(0, 2), next_cursor: 'c', total: null },
     ]) {
-      answer = uncounted;
+      answer = next;
       expect(await shown()).toHaveTextContent(/^…$/);
       expect(screen.getByTestId('task.subline.more').getAttribute('aria-label')).not.toMatch(/\d/);
     }

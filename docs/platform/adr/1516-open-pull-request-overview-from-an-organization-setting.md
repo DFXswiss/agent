@@ -351,7 +351,7 @@ The page `/o/:org/pulls` is an overview:
   A linked pull request whose state the hub does not know has a figure of its own, with one figure per reason, and is in no other one.
 - From top to bottom: the heading with the time of the count, the filters "Responsible person" and "Age", the chart, the figures, the pull requests linked to tasks, and the closed lookup "Who worked on a pull request?".
 - The title and the legend of the chart name the person, the workgroup and the age the hub's answer counts.
-- The figures of the repositories of the setting: how many are open, in all and by age side by side with the chosen age marked, and for the chosen age what holds them (`states`), who acts next (`next`), and their kind, those without a responsible task and the repositories.
+- The figures of the repositories of the setting: how many are open, in all and by age side by side with the chosen age marked, and for the chosen age what holds them (`states`), who acts next (`next`), and their kind with those without a responsible task; below them the number of the repositories, which follows no age.
 - The figures of the linked ones: open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen.
   "With a conflict" is not repeated there, because the state "Conflict" stands above, and neither is an age.
 - With a person chosen every figure counts within one workgroup, as the hub counts a person; the workgroup tabs then stand above all of them, else above the linked ones, which alone depend on the workgroup.

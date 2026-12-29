@@ -390,7 +390,7 @@ async function readLinks(
   org: string,
   wg: string,
   query: string,
-  task: string | null = null,
+  task: string | null,
 ): Promise<Page> {
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;

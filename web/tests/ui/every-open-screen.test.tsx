@@ -103,7 +103,8 @@ describe('the list page', () => {
       // the first page is not read again for the second
       if (pages === 2) expect(asked.map((query) => query.get('after'))).toEqual([null, id(1)]);
     }
-    expect(screen.getByTestId('pulls.open.capped')).toHaveTextContent(String(MAX_PAGES));
+    // the limit of the page, not the number of the rows it holds (40 here)
+    expect(screen.getByTestId('pulls.open.capped')).toHaveTextContent('The list shows at most 2,000 pull requests');
   }, 30_000);
 
   it('shows the total as the hub answers it, also against its rows, counts nothing itself and shows none for null', async () => {
@@ -149,6 +150,11 @@ describe('the list page', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=all&wg=${t.wg}`);
     await screen.findByTestId('pulls.every.row');
     expect(asked.at(-1)!.toString()).toBe('kind=all');
+    expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
+    // a workgroup the person cannot read has no name here
+    cleanup();
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${id(99)}`);
+    await screen.findByTestId('pulls.every.row');
     expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
   });
 

@@ -316,6 +316,12 @@ describe('the parts of the list', () => {
       person: OTHER,
     });
     expect(queryOf({}, 'newest', null, 'all', undefined, 'a-wg').wg).toBe('');
+    // a value of an older link the hub knows no more is never asked for: the hub refuses it
+    expect(queryOf({ ostate: 'review', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
+      state: '',
+      next: '',
+    });
+    expect(queryOf({ ostate: 'red' }, 'newest', null, 'all').state).toBe('red');
     expect(queryOf({ otask: 'none' }, 'state', null, 'release').person).toBe('none');
     expect(queryOf({ otask: 'none' }, 'state', OTHER, 'release').person).toBe(OTHER);
     expect(Object.keys(STATE_TONE)).toEqual([...STATES]);

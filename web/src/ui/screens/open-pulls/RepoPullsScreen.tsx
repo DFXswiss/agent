@@ -28,7 +28,7 @@ import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
-import { SORT_KEY } from '../../../core/calm/query';
+import { addressWith, SORT_KEY } from '../../../core/calm/query';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -36,6 +36,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { openPullsPath, repoPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
 import { useNamedChoices, usePersonChoice } from './filters';
+import { WG_KEY } from './onePage';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -137,9 +138,11 @@ export function RepoPullsScreen() {
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const { app } = useAppEnv();
   const { person, age } = useNamedChoices();
+  const [wg] = useQueryParam(WG_KEY);
   if (!useStore(pullsOnePageOn, app.store)) return <RepoPulls />;
-  // the route names an owner, so the repository always has an address
-  return <Navigate to={repoPullsPath(org, `${owner}/${name}`, person, age, true)!} replace />;
+  // the route names an owner, so the repository always has an address; the workgroup a person's list holds stays
+  const to = repoPullsPath(org, `${owner}/${name}`, person, age, true)!;
+  return <Navigate to={addressWith(to, { [WG_KEY]: wg })} replace />;
 }
 
 function RepoPulls() {

@@ -198,7 +198,7 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
       }
       data-testid="pulls.state"
       data-state={state}
-      data-at={display.kind === 'ended' ? display.at : undefined}
+      data-at={display.kind === 'ended' ? (display.at ?? undefined) : undefined}
     >
       <StateLabel
         // a failed read in three words on the row; the reason, a sentence of up to four lines on a phone, stands in the
@@ -414,6 +414,8 @@ export function PullRow({
       )}
     </>
   );
+  // the reason the state's cell says already, which the auto-merge line does not repeat
+  const said = display.kind === 'unknown' ? display.reason : null;
   const detailsContent = (
     <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
       {display.kind === 'failed' && (
@@ -427,7 +429,7 @@ export function PullRow({
         </p>
       )}
       {writer && <PersonChange org={org} link={link} />}
-      <AutoMergeBlock link={link} writer={writer} part="settings" />
+      <AutoMergeBlock link={link} writer={writer} part="settings" said={said} />
       <AutoFixBlock org={org} link={link} writer={writer} part="details" />
       <Involved org={org} link={link} />
     </div>
@@ -518,7 +520,7 @@ export function PullRow({
         </span>
       </div>
       <div className={`${CELL} text-sm text-gray-700`} data-testid="pulls.cell.next">
-        <AutoMergeBlock link={link} writer={writer} part="line" />
+        <AutoMergeBlock link={link} writer={writer} part="line" said={said} />
       </div>
       {/* above the row's hit area, as the notes and the menu: the time is a control of its own (C7) that the area
           would cover */}

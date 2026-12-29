@@ -240,6 +240,17 @@ describe('displayOf', () => {
     expect(endedOf({ outcome: null, outcomeAt: null })).toBeNull();
     expect(endedOf({ outcome: 'closed', outcomeAt: 'at' })).toEqual({ outcome: 'closed', at: 'at' });
   });
+
+  it('shows a link the hub stores as ended as merged or closed, also before its outcome is booked', () => {
+    const none = { outcome: null, outcomeAt: null };
+    expect(endedOf({ ...none, state: 'open', stateReason: null })).toBeNull();
+    const merged = endedOf({ ...none, state: 'ended', stateReason: 'merged' });
+    expect(merged).toEqual({ outcome: 'merged', at: null });
+    // the conflict the hub kept from before the merge neither shows nor makes the row read it
+    const kept: PullWatch = { state: 'conflict', checkedAt: '2026-12-12T09:00:00.000Z', current: true };
+    expect(displayOf(REF, null, merged, kept)).toMatchObject({ kind: 'ended', state: 'merged', at: null });
+    expect(readsByItself(merged, kept)).toBe(false);
+  });
 });
 
 let seq = 0;

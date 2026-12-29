@@ -12,8 +12,8 @@
 //    above everything they change;
 // 5. how many are open, in all and older than each age (`Ages`), the chosen age marked: the same four figures with
 //    every age, so the page compares them;
-// 6. for the chosen age, which each card names: what holds them (`states`), who acts next (`next`), and their kind, those
-//    without a responsible task and the repositories (`Breakdown`);
+// 6. for the chosen age, which each card names: what holds them (`states`), who acts next (`next`), and their kind with
+//    those without a responsible task (`CountCard`); below them the repositories of the setting, which follow no age;
 // 7. the pull requests linked to tasks of the chosen workgroup (`Linked`): a different set, the only one with auto-merge,
 //    notices and obligations, and the ones whose state the hub does not know, with the reasons;
 // 8. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
@@ -134,7 +134,9 @@ function Complete() {
   const { choice: ageChoice, age } = useAgeChoice();
   const named = useNamedChoices();
   const found = usePullsScope(wg);
-  const former = useFormerList();
+  const meant = useFormerList();
+  // a workgroup that is not found has no list to lead to: the page stands and says so
+  const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
   // a workgroup that is not found counts nobody's pull requests; without a person the figures do not depend on it
   const counted = person === null || found.kind !== 'not-found';
   const read = useAges(org, person, wg, aged, ready && counted && former === null);
@@ -320,14 +322,12 @@ function CountCard({
   age,
   items,
   info,
-  children,
 }: {
   readonly id: string;
   readonly title: string;
   readonly age: AgeChoice | null;
   readonly items: readonly CountEntry[];
   readonly info: string;
-  readonly children?: ReactNode;
 }) {
   const { t } = useI18n();
   const testId = `pulls.one.${id}`;
@@ -358,7 +358,6 @@ function CountCard({
         framed={false}
         testId={`${testId}.rows`}
       />
-      {children}
     </Card>
   );
 }
@@ -385,7 +384,8 @@ function Figures({
 }) {
   const { t, locale } = useI18n();
   const named = useNamedChoices();
-  if (chosen?.reposTotal === 0) return <Empty />;
+  const repos = chosen?.reposTotal;
+  if (repos === 0) return <Empty />;
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age, [WG_KEY]: wg };
   /** The list of every open pull request with the choices of the page and `changes`. */
   const list = (changes: AddressChanges) => addressWith(everyOpenPath(org), { ...choices, ...changes });
@@ -453,55 +453,53 @@ function Figures({
             count: figures?.all.next[next],
           }))}
         />
-        <div id="repos" className="min-w-0 scroll-mt-4">
-          <CountCard
-            id="kinds"
-            title={t('pulls.one.kinds.title')}
-            info={t('pulls.one.kinds.info')}
-            age={age}
-            items={[
-              {
-                id: 'feature',
-                label: t('pulls.every.feature.title'),
-                to: list({ [KIND_KEY]: 'feature' }),
-                count: figures?.feature.open,
-              },
-              {
-                id: 'release',
-                label: t('pulls.every.release.title'),
-                to: list({ [KIND_KEY]: 'release' }),
-                count: figures?.release.open,
-              },
-              // a person is the responsible one of a task, so none of theirs is without one
-              ...(everyone
-                ? [
-                    {
-                      id: 'no-task',
-                      label: t('pulls.one.kinds.no-task'),
-                      to: list({ [EVERY_KEYS.task]: NO_TASK }),
-                      count: figures?.all.noTask,
-                    },
-                  ]
-                : []),
-              {
-                id: 'repos',
-                label: t('pulls.one.kinds.repos'),
-                to: addressWith(allReposPath(org), choices),
-                count: chosen?.reposTotal,
-              },
-            ]}
-          >
-            {chosen !== null && chosen.uncounted > 0 && (
-              <p
-                className="border-t border-gray-200 px-4 py-3 text-sm text-yellow-800"
-                data-testid="pulls.one.uncounted"
-                data-count={chosen.uncounted}
-              >
-                {t('pulls.one.uncounted', { count: formatNumber(chosen.uncounted, locale) })}
-              </p>
-            )}
-          </CountCard>
-        </div>
+        <CountCard
+          id="kinds"
+          title={t('pulls.one.kinds.title')}
+          info={t('pulls.one.kinds.info')}
+          age={age}
+          items={[
+            {
+              id: 'feature',
+              label: t('pulls.every.feature.title'),
+              to: list({ [KIND_KEY]: 'feature' }),
+              count: figures?.feature.open,
+            },
+            {
+              id: 'release',
+              label: t('pulls.every.release.title'),
+              to: list({ [KIND_KEY]: 'release' }),
+              count: figures?.release.open,
+            },
+            // a person is the responsible one of a task, so none of theirs is without one
+            ...(everyone
+              ? [
+                  {
+                    id: 'no-task',
+                    label: t('pulls.one.kinds.no-task'),
+                    to: list({ [EVERY_KEYS.task]: NO_TASK }),
+                    count: figures?.all.noTask,
+                  },
+                ]
+              : []),
+          ]}
+        />
+      </div>
+      {/* the repositories are those of the setting whatever age is chosen, so their number stands in no card of the age */}
+      <div id="repos" className="flex min-w-0 scroll-mt-4 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <Link
+          className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
+          to={addressWith(allReposPath(org), choices)}
+          data-testid="pulls.one.repos"
+          data-count={repos}
+        >
+          {t('pulls.one.repos', { count: repos === undefined ? NO_FIGURE : formatNumber(repos, locale) })}
+        </Link>
+        {chosen !== null && chosen.uncounted > 0 && (
+          <p className="min-w-0 text-yellow-800" data-testid="pulls.one.uncounted" data-count={chosen.uncounted}>
+            {t('pulls.one.uncounted', { count: formatNumber(chosen.uncounted, locale) })}
+          </p>
+        )}
       </div>
     </section>
   );

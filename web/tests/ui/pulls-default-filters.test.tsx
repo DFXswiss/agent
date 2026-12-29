@@ -391,7 +391,7 @@ describe('nothing matches the filters', () => {
     switches(t);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
     const nothing = await screen.findByTestId('pulls.one.nothing');
-    expect(nothing).toHaveTextContent('No open pull request matches these filters.');
+    expect(nothing).toHaveTextContent('No open pull request in the repositories of the setting matches these filters.');
     expect(within(nothing).getAllByRole('button')).toHaveLength(1);
     expect(screen.getByTestId('open-pulls.person').nextElementSibling).toBe(screen.getByTestId('open-pulls.history'));
     expect(screen.getByTestId('open-pulls.history').nextElementSibling).toBe(nothing);

@@ -2,9 +2,10 @@
 // phones: a person pastes a pull-request address in the workgroup's "Pull requests" view and links it to a task (the
 // hub stores an opaque tag and a sealed body only). The state of a pull request comes from the hub alone (ADR-1137,
 // ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
-// organization, so it cannot tie the link to a pull request: the link's state is unknown, and the row says why. The fix of a conflict, its instruction and
-// "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`. The history of the
-// open pull requests spans its card below 861 px and is drawn by uPlot above it (ADR-3670).
+// organization, so it cannot tie the link to a pull request: the link's state is unknown, and the row says why. The fix
+// of a conflict, its instruction and "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and
+// `ui/pulls`. The history of the open pull requests spans its card below 861 px and is drawn by uPlot above it
+// (ADR-3670).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -112,7 +113,9 @@ test('a pull request the hub does not keep is named as such in the row', async (
   await panel.getByTestId('pulls.link.submit').click();
   await expect(panel.getByTestId('pulls.link.created')).toBeVisible();
   const row = panel.getByTestId('pulls.item');
-  await expect(row).toHaveAttribute('data-state', 'failed');
+  // the read by hand fails; once the hub's job stored that it cannot tie the link, a new read of the list says so
+  const unread = /^(failed|unknown)$/;
+  await expect(row).toHaveAttribute('data-state', unread);
   // linking the same pull request again shows the task it is linked to, by its handle and title (06-web.md section
   // 12.3a: the link form)
   await panel.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
@@ -121,7 +124,7 @@ test('a pull request the hub does not keep is named as such in the row', async (
   // "Check again" (in the row's menu) reads the hub once more; a person's link can be removed (apart in the same menu)
   await row.getByTestId('pulls.actions.more').click();
   await row.getByTestId('pulls.recheck').click();
-  await expect(row).toHaveAttribute('data-state', 'failed');
+  await expect(row).toHaveAttribute('data-state', unread);
   await row.getByTestId('pulls.actions.more').click();
   await expect(row.getByTestId('pulls.unlink')).toHaveAttribute('data-destructive', 'true');
   await row.getByTestId('pulls.unlink').click();
