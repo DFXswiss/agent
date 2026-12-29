@@ -530,6 +530,7 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   Without either, the hub compares the subscriptions of both programs in the organizations of its owner by one rule for both (`agent_hub.agents.hosted_choice`): the free one with the highest selection figure wins, and while none is free the one released first.
   A tie favours no program: it goes to the subscription with the fewest placements, then to the smallest ID of the record.
   The second program chosen like this is pinned; the first one needs no pin, because a hosted orchestrator without one walks the subscriptions of the first program.
+  While no organization of its owner has a subscription its owner's own accesses decide, and one that found no access and never worked is chosen again (section "Amendment (2026-12-29, pull request #4288)", points 6 and 7).
 - **Devices.**
   A window and a hosted orchestrator of the second program go only to a device whose runner announced `program.sessions`; without one the session waits with `combination_unavailable` (`device_runtime`), as it does without the program's runtime.
   A subagent of such a session is of neither type: its first placement and every next attempt ask only for its program's runtime (`agent_hub.scheduler.load.inputs`, `child`).
@@ -926,3 +927,14 @@ Decided by the pull request, each with its reason:
    `by_hub` and `model_by_default` never change.
 5. **The attempts of these tasks are created right after the answer.**
    The write of the login creates up to two attempts of other tasks itself; the choice reads every subscription of the workgroup, so it stays out of that request ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).
+6. **A hosted orchestrator takes part by its own rule.**
+   The hub gives it no pin for the first program, so one created while its organization had no subscription continued only with a login of the first one.
+   Without a pin, without a named model and without work it now continues with a subscription of either program of an organization of its owner, and the hub makes the choice of section 13 again before the attempt.
+   The second program chosen like this is pinned with `by_hub`, so it is as open as the first one.
+   A second program pinned before this release carries no `by_hub` and stays: the stored row does not tell the hub's choice from a person's.
+7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
+   It walks those then as every session does, but it got the first program whatever its owner held.
+   Now the choice of a new task (section 5) decides among them, at the creation and before the next attempt.
+8. **The renewed choice takes no lock of its own.**
+   It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
+   The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.

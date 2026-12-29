@@ -137,6 +137,23 @@ def test_a_hosted_orchestrator_accepts_the_subscription_of_its_program_whatever_
     assert model_kinds.accepted({**facts, "hosted": True, "detail": "device_runtime"}) == set()
 
 
+@pytest.mark.parametrize("preference", ["auto", "api_key", "platform"])
+@pytest.mark.parametrize("pin", [None, combinations.ALLOWED[0]], ids=["unpinned", "pinned"])
+def test_a_hosted_orchestrator_whose_program_the_hub_chooses_again_accepts_the_subscriptions_of_both(
+    monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination | None, preference: str
+) -> None:
+    """Also without a combination, as the hub leaves one with the first program. While the switch is off only the first
+    program runs, so only its subscription counts."""
+    pinned = None if pin is None else [pin.program, pin.family, pin.kind]
+    facts = {"reason": PINNED, "detail": "credential", "pinned": pinned, "preference": preference, "hosted": True}
+    _bound(monkeypatch, on=True)
+    assert model_kinds.accepted({**facts, "open": True}).intersection(KINDS) == set(KINDS)
+    assert model_kinds.accepted({**facts, "open": False}).intersection(KINDS) == {FIRST_PROGRAM[0]}
+    assert model_kinds.accepted({**facts, "open": True, "detail": "device_runtime"}) == set()
+    _bound(monkeypatch, on=False)
+    assert model_kinds.accepted({**facts, "open": True}).intersection(KINDS) == {FIRST_PROGRAM[0]}
+
+
 ORG, ADMINED, POOLED, ELSEWHERE = (str(uuid4()) for _ in range(4))
 OWNER = uuid4()
 FIRST_ONLY = frozenset(FIRST_PROGRAM)

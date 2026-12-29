@@ -51,7 +51,10 @@ which subscription a session runs on is the access decision's, made anew for eve
   placement that ended counts twice. A captured task without a session waits for nobody and does not count. The
   choices of tasks that start now are made one after the other (`CHOICE_LOCK`), each until its task is stored, so
   simultaneous creations see each other. A subagent only reads them: its registration holds the audit lock, which a
-  creation takes after this one.
+  creation takes after this one. The choice made again after a start without an access (`agent_hub.sessions.rechoice`)
+  only reads them for the same reason: it is made under its task's lock, which holds the audit lock and so makes those
+  choices one after the other. It misses only a creation that chose and did not store its task yet, so at worst equal
+  accesses get their tasks unevenly.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
 - **A tie favours no program**: equal figures, release times or numbers of sessions go to the fewest placements, then to
   the smallest ID of the record, which names no program.
@@ -206,7 +209,8 @@ class Asked:
     only: str | None = None
     """The one program whose accesses take part, None for both: a next attempt keeps its program (`again`)."""
     starts: bool = False
-    """The task starts with its creation, so its choice is made under `CHOICE_LOCK`."""
+    """The task starts with its creation, so its choice is made under `CHOICE_LOCK`; never for a caller that holds the
+    audit lock (module docstring)."""
 
 
 @dataclass(frozen=True)

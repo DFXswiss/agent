@@ -1597,10 +1597,13 @@ Four places on the hub still gave one program less than the other.
    - A task that holds a dedicated Mac has its reviewer on that Mac under the same conditions.
    - A test workgroup still has no reviewer of another program than its task's: its sessions share one VM, for both programs.
    - A reviewer that waits, and the next attempt of a failed one, also counts the parent's device once its runner takes a child placed later (`subagent.beside`); `no_device` means that neither that device nor another one could ever start it.
+     A parent's runner that announced `subagent.beside` but not `child.program` counts there too: it cannot start the reviewer from the registration answer, but it can later from its entry of the device state, which names the program.
+     So the request waits instead of falling back while another device runs the program and none has room now; where no other device runs it, the request falls back with `no_device` at once.
    - Reason: the deviation stood only because the registration answer named no program, and it has named one since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6.
 2. **A task without any access goes on with a login of either program.**
    While nobody has an access the hub gives a new task the first program, so only a login of that one continued it.
    Now a login of either one does, and the next attempt chooses program and role model again; what a person chose stays.
+   The same holds for a hosted orchestrator, which has no pin while the hub gave it the first program.
    The rules are the amendment of 2026-12-29 of ADR-1027 (pull request #4288).
 3. **A logout by ID continues no task.**
    A write by ID that says `logout` stores the logged-out record and starts nothing, as the write by kind does; without the word it is a login, so an older client keeps working.

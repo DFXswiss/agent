@@ -18,6 +18,15 @@ person's follow-up (`agent_hub.tasks.service.add_prompt`).
 - The role model the hub stored for the program (`hub.task.model_by_role`, ADR-1012 section 4) is chosen again with it;
   a task with a model a person chose keeps both.
 - An owner who prefers DFX access is left with the combination there is: no login of theirs serves the task then.
+- A hosted orchestrator (ADR-320) is chosen again by its own rule (`agent_hub.agents.hosted_choice`): the subscriptions
+  of its owner's organizations, whatever its owner prefers, and the owner's own accesses only while none of those has
+  one. The hub gives it no combination for the first program (`agent_hub.agents.pinning`), so one without a combination
+  is open as well; it gets one once the second program wins, and one that has a combination keeps having one.
+- No choice here takes the lock of the choices of new tasks (`choice.CHOICE_LOCK`, so `choice.Asked.starts` stays
+  false). Every caller holds the lock of the task and with it the global audit lock (`agent_hub.sessions.taskstate`),
+  and a creation takes the audit lock while it holds the lock of the choices: taken here, the two could wait for each
+  other. The audit lock makes the choices here one after the other. Only a creation that chose and did not store its
+  task yet is not seen: two equal accesses may then get their tasks unevenly, and nothing else depends on it.
 """
 
 from __future__ import annotations
@@ -27,7 +36,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.agents import choice, combinations, session_types
+from agent_hub.agents import choice, combinations, hosted_choice, pinning, session_types
 from agent_hub.agents.combinations import Combination
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, TASK_HANDLING
 from agent_hub.handling import settings as handling_settings
@@ -38,16 +47,18 @@ from agent_hub.sessions.taskstate import TaskRow
 
 Connection = psycopg.Connection[Any]
 OPEN_SQL = (
-    "SELECT h.handling, h.model_id, h.analysis IS NOT NULL OR COALESCE(h.agent_profile->>'name', '') = %s,"
+    "SELECT h.handling, h.model_id, h.analysis IS NOT NULL, COALESCE(h.agent_profile->>'name', '') = %s,"
     " (SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = h.owner_id),"
     " c.agent_program, c.provider_family, c.access_kind, c.access_key"
-    " FROM hub.task h JOIN hub.task_combination c ON c.task_id = h.id WHERE h.id = %s AND "
+    + model_kinds.CHOICE_JOIN
+    + " WHERE h.id = %s AND "
     + model_kinds.CHOSEN_AGAIN
     + " AND EXISTS (SELECT 1 FROM hub.session f WHERE f.task_id = h.id AND f.depth = 0 AND f.state = 'failed'"
     " AND f.state_reason = ANY(%s))"
 )
 """The task when the hub chooses its program again (module docstring), else no row: its handling and model, whether it
-gets no role model (an analysis, a hosted orchestrator), its owner's access preference and its combination."""
+is an analysis and whether a hosted orchestrator (both get no role model), its owner's access preference and its
+combination, null for a hosted orchestrator without one."""
 STORE_SQL = (
     "UPDATE hub.task_combination SET agent_program = %s, provider_family = %s, access_kind = %s, access_key = %s"
     " WHERE task_id = %s"
@@ -61,9 +72,12 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> None:
     if known is None or not known.features.enabled(MULTI_AGENT):
         return
     row = connection.execute(OPEN_SQL, (ORCHESTRATOR, task.id, list(model_kinds.REASONS))).fetchone()
-    if row is None or not model_kinds.of_both(row[3]):
+    if row is None:
         return
-    handling, model, special = row[:3]
+    handling, model, analysis, hosted, preference, *held = row
+    if not hosted and not model_kinds.of_both(preference):
+        return
+    special = analysis or hosted
     asked = choice.Asked(
         task.owner_id,
         task.org_id,
@@ -74,9 +88,17 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> None:
         window=session_types.types(connection, [task.id]).get(str(task.id)) == session_types.WINDOW,
         handling=None if special else handling,
     )
-    found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+    if hosted:
+        found = hosted_choice.combination(connection, asked)
+        if found.kind == combinations.PLATFORM:
+            return  # DFX access, which only the first program runs: it stays as it is, as for an owner who prefers it
+    else:
+        found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
     chosen = (found.program, found.family, found.kind, found.access)
-    if chosen != tuple(row[4:]):
+    if held[0] is None:
+        if found.further:  # a hosted orchestrator of the first program needs no combination (`pinning`)
+            pinning.store(connection, task.id, found, now)
+    elif chosen != tuple(held):
         connection.execute(STORE_SQL, (*chosen, task.id))
     role = None if special else _role_model(connection, task, handling, found, known)
     if role != model:

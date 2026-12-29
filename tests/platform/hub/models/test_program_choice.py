@@ -20,7 +20,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.agents import choice, combinations, defaults, review2_fallback
+from agent_hub.agents import choice, combinations, defaults, pinning, review2_fallback
 from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
@@ -39,7 +39,8 @@ from agent_hub.features import OFF
 from agent_hub.models import access as decision
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED, facts_of
-from agent_hub.scheduler import load, reschedule, settings
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import child_retry, model_kinds, model_retry
 from agent_hub.sessions.effects import Effects
@@ -78,11 +79,13 @@ from tests.platform.hub.models.test_review_child import (
     _gates,
     _record_of,
 )
-from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record
+from tests.platform.hub.models.test_review_child_org import _again as _decided_again
+from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record, _refuse
 from tests.platform.hub.models.test_session_types import _window
 from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.usage.support import window
 
 FIRST, SECOND = "claude_subscription", "openai_subscription"
@@ -1530,6 +1533,182 @@ def test_the_platforms_own_attempt_chooses_the_program_again(keys: Keys, kind: s
     causes = "SELECT recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
     assert keys.rows(causes, task) == [(None,), (combinations.UNAVAILABLE,)]
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@both
+def test_an_access_only_the_device_refused_keeps_the_program_of_the_platforms_own_attempt(
+    keys: Keys, kind: str
+) -> None:
+    """The start failed because of its device (`health.device_access`): the attempt tries the same program on another
+    one, although a subscription of the other program is free, for either program."""
+    held = _shared(keys, kind, 10)
+    task, first = _new(keys)
+    assert _order(keys, first)[:3] == ("subscription", SHARED, held)
+    _refuse(keys, first, keys.device.id, "unreadable")
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] is None
+    _shared(keys, OTHER[kind], 0)
+    _fails(keys, first)
+    with keys.hub.pool.connection() as connection:
+        assert health.device_access(connection, first)
+    causes = "SELECT recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
+    assert keys.rows(causes, task) == [(None,), (combinations.UNAVAILABLE,)]
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+# --- a hosted orchestrator created while nobody had an access ---
+
+
+def _orchestrator(keys: Keys, chosen: str | None = None, **request: Any) -> tuple[str, str]:
+    """A hosted orchestrator of the writer in their private organization, created while nobody had an access, and its
+    main session, which did not fail yet: without a combination, as the hub leaves it with the first program, with the
+    second one the hub gave it (`chosen`), or with the combination its request named."""
+    task, session = _new(keys, **request)
+    if not request:
+        access_cases.unpinned(_desk(keys), task)
+    if chosen == SECOND:
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, UUID(task), dataclasses.replace(pinning.SECOND, by_hub=True), keys.hub.clock())
+    private = _private_org(keys, keys.device)
+    profile = json.dumps(BUILTIN[ORCHESTRATOR].as_json())
+    keys.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", private, session)
+    keys.execute(
+        "UPDATE hub.task SET org_id = %s, agent_profile = %s, model_id = NULL, model_by_role = false WHERE id = %s",
+        private,
+        profile,
+        task,
+    )
+    _features(keys, keys.device, *RUNS, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    return task, session
+
+
+def _finds_nothing(keys: Keys, session: str) -> None:
+    """The main session's start finds no model access, with the reason of its task: pinned or not."""
+    pinned = keys.rows(
+        "SELECT 1 FROM hub.task_combination c JOIN hub.session s ON s.task_id = c.task_id WHERE s.id = %s", session
+    )
+    _desk(keys).walk(session, "vm_assigning")
+    keys.hub.clock.advance(1)
+    _desk(keys).transition(session, "failed", combinations.UNAVAILABLE if pinned else decision.UNAVAILABLE)
+
+
+def _given(keys: Keys, kind: str, path: str) -> str:
+    """A subscription of `kind` starts to serve the organization on `path`, and the worker did its work after it: a
+    login of the organization's primary or further record, the release of a person's record to it, or one through the
+    operator's pool. Its record."""
+    writer = keys.bill.scene.writer.id
+    if path in {"primary", "further"}:
+        record = org_further(keys, keys.bill.scene.admin, 10, kind, primary=path == "primary")
+    else:
+        pool = path == "pool"
+        if pool:
+            keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+            keys.bill.platform(keys.device)
+            _grant_operator_subscriptions(keys, writer)
+        record = _further(keys, writer, 10, fetched=keys.hub.clock(), orgs=[] if pool else None, pool=pool, kind=kind)
+    now, effects = keys.hub.clock.advance(1), Effects()
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", now, record)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        if path in {"primary", "further"}:
+            model_retry.after_org_credential(connection, UUID(keys.org), kind, now, effects)
+        else:
+            model_retry.after_own_record(connection, UUID(writer), kind, now, effects)
+    scheduler_signals.bind(_desk(keys).hub.app.state.hub)
+    effects.flush()
+    scheduler_signals.wait()
+    return record
+
+
+def _combinations(keys: Keys, task: str) -> list[tuple[Any, ...]]:
+    """As `_pin`; empty for a hosted orchestrator without a combination."""
+    return keys.rows("SELECT agent_program, access_kind, by_hub FROM hub.task_combination WHERE task_id = %s", task)
+
+
+@pytest.mark.parametrize(
+    ("kind", "path"),
+    [
+        (SECOND, "primary"),  # an organization holds a primary record of the second program alone
+        *((kind, path) for path in ("further", "released", "pool") for kind in KINDS),
+    ],
+)
+def test_a_subscription_of_either_program_continues_a_hosted_orchestrator_without_a_program(
+    keys: Keys, kind: str, path: str
+) -> None:
+    """Red before: without a combination only one of the first program did. The hub chooses its program before the
+    attempt, and the first one leaves it without a combination."""
+    task, first = _orchestrator(keys)
+    _finds_nothing(keys, first)
+    record = _given(keys, kind, path)
+    [failed, second] = _mains(keys, task)
+    assert failed == first
+    assert _combinations(keys, task) == ([(CODEX, "subscription", True)] if kind == SECOND else [])
+    assert _order(keys, second)[:3] == ("subscription", SHARED, record)
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_an_own_access_of_either_program_continues_a_hosted_orchestrator_no_organization_serves(
+    keys: Keys, kind: str, access: str
+) -> None:
+    """It walks its owner's own accesses then, as every session."""
+    task, first = _orchestrator(keys)
+    _finds_nothing(keys, first)
+    assert _connected(keys, kind, access) == 0
+    [failed, second] = _mains(keys, task)
+    assert failed == first
+    assert _combinations(keys, task) == ([(CODEX, access, True)] if kind == SECOND else [])
+    assert _order(keys, second)[:2] == (access, "own")
+
+
+@both
+def test_a_program_the_hub_gave_a_hosted_orchestrator_is_open_for_the_other_one(keys: Keys, kind: str) -> None:
+    """It never worked, so a subscription of the other program continues it, whichever it has."""
+    task, first = _orchestrator(keys, chosen=kind)
+    _finds_nothing(keys, first)
+    record = _given(keys, OTHER[kind], "further")
+    [_failed, second] = _mains(keys, task)
+    assert _combinations(keys, task) == [(PROGRAM[OTHER[kind]], "subscription", True)]
+    assert _order(keys, second)[:3] == ("subscription", SHARED, record)
+
+
+@both
+def test_a_program_a_person_named_for_a_hosted_orchestrator_stays(keys: Keys, kind: str) -> None:
+    task, first = _orchestrator(keys, **_combination(kind))
+    _finds_nothing(keys, first)
+    _given(keys, OTHER[kind], "further")
+    assert _mains(keys, task) == [first]
+    _given(keys, kind, "further")
+    assert len(_mains(keys, task)) == 2
+    assert _combinations(keys, task) == [(PROGRAM[kind], "subscription", False)]
+
+
+@both
+def test_a_hosted_orchestrator_that_worked_keeps_its_program(keys: Keys, kind: str) -> None:
+    """Its conversation belongs to that program: a subscription of the other one starts nothing."""
+    task, session = _orchestrator(keys, chosen=kind)
+    before = _combinations(keys, task)
+    reason = combinations.UNAVAILABLE if before else decision.UNAVAILABLE
+    _desk(keys).transition(_working(keys, session), "failed", reason)
+    with keys.hub.pool.connection() as connection:
+        facts = model_kinds.facts_of(connection, UUID(session), reason)
+    assert (facts["hosted"], facts["open"]) == (True, False)
+    assert model_kinds.accepted(facts).intersection(KINDS) == {kind}
+    _given(keys, OTHER[kind], "further")
+    assert _mains(keys, task) == [session]
+    assert _combinations(keys, task) == before
+
+
+@both
+def test_the_platforms_own_attempt_chooses_the_program_of_a_hosted_orchestrator_again(keys: Keys, kind: str) -> None:
+    """The subscription is older than the session that did not find it (HOT-51), so no login continues the task."""
+    task, first = _orchestrator(keys)
+    record = org_further(keys, keys.bill.scene.admin, 10, kind)
+    before = keys.hub.clock() - timedelta(hours=1)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, record)
+    _finds_nothing(keys, first)
+    causes = "SELECT recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
+    assert keys.rows(causes, task) == [(None,), (decision.UNAVAILABLE,)]
+    assert _combinations(keys, task) == ([(CODEX, "subscription", True)] if kind == SECOND else [])
 
 
 @pytest.mark.parametrize("state", ["open", "named", "alive", "worked"])
