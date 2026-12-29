@@ -5,6 +5,7 @@ checks; and with a mock transport: a lost race on create/update, unexpected comp
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,23 @@ TIP = f"POST /{REPO}.git/git-upload-pack"
 """The one request a push reads the tip of its branch with (`gitdata.tip`)."""
 MOVED = [f"GET /{REPO}.git/info/refs", f"POST /{REPO}.git/git-receive-pack"]
 """How a push creates or moves its branch (`gitsend.move`): GitHub counts neither request."""
+
+
+def unwalked(lines: list[str]) -> list[str]:
+    """A journal without the requests of the walk to the default branch (`push.boundaries`): the repository's answer
+    and the compare from the default branch by its name, which every push asks once."""
+    prefix = f"GET /repos/{REPO}/compare/"
+
+    def walk(line: str) -> bool:
+        if line == f"GET /repos/{REPO}":
+            return True
+        return line.startswith(prefix) and not ops_sha(line.removeprefix(prefix).split("...", 1)[0])
+
+    return [line for line in lines if not walk(line)]
+
+
+def ops_sha(text: str) -> bool:
+    return len(text) in (40, 64) and all(c in "0123456789abcdef" for c in text)
 
 
 def refs(github: GitHub) -> dict[str, str]:
@@ -64,11 +82,12 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             "url": f"{PUBLIC}/{REPO}/tree/work",
             "commits": [{"sha": first, "verification": valid}],
             "before": None,  # the push created the branch (ADR-695 addendum of 2026-12-29)
+            "boundaries": [],  # every commit besides the default branch is the task's own
         }
         assert SCHEMAS.errors("ops/github.push.result.json", created.result) == []
         # the repository's answer the checkout read is still fresh: the commit's writes are writes of content (#2272,
         # `quota.CONTENT_WRITES`), so no push of this test reads `GET /repos/{r}` again
-        assert r.journal()[start:] == [
+        assert unwalked(r.journal()[start:]) == [
             TIP,
             *MOVED,
         ]
@@ -77,7 +96,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         start = len(r.journal())
         forward = await r.run(sid, "github.push", {"repo": REPO, "branch": "refs/heads/work", "commit_sha": second})
         assert forward.state == "succeeded", forward.answer
-        assert r.journal()[start:] == [
+        assert unwalked(r.journal()[start:]) == [
             TIP,
             *MOVED,
             # no compare and no read of the commit: GitHub named its parent and its verification when the daemon
@@ -99,14 +118,14 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             {"sha": third, "verification": valid},
         ]
         # two brought commits of this daemon: no compare and no read of a commit
-        assert r.journal()[start:] == [TIP, *MOVED]
+        assert unwalked(r.journal()[start:]) == [TIP, *MOVED]
         second = fourth
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})
         assert same.state == "succeeded"
         assert same.result is not None
         assert same.result["before"] == second  # at the commit already: it names no head before
-        assert r.journal()[start:] == [TIP]
+        assert unwalked(r.journal()[start:]) == [TIP]
         start = len(r.journal())
         back = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
         assert (back.state, back.error_code) == ("failed", "non_fast_forward")
@@ -348,27 +367,27 @@ H, C, M, F, X, B = (letter * 40 for letter in "1234ab")
         ("in the default branch", {}, set(), []),
     ],
 )
-async def test_the_boundaries_of_a_head_are_the_commits_where_the_tasks_own_end(
+def test_the_boundaries_of_a_head_are_the_commits_where_the_tasks_own_end(
     case: str, ahead: dict[str, list[str]], mine: set[str], found: list[str]
 ) -> None:
     """Review 1 of #4172 at 526a4942: the proof of a head is about its content; every parent is walked from the head to
     the default branch, the task's own commits are passed over, and what remains is named."""
     head = next(iter(ahead), H)
     graph = _Graph(ahead)
-    assert await push.boundaries(graph, REPO, head, mine) == found, case  # type: ignore[arg-type]
+    assert asyncio.run(push.boundaries(graph, REPO, head, mine)) == found, case  # type: ignore[arg-type]
     assert graph.asked[-1] == f"/repos/{REPO}/compare/develop...{head}"
 
 
-async def test_too_many_boundaries_or_too_many_commits_name_none() -> None:
+def test_too_many_boundaries_or_too_many_commits_name_none() -> None:
     many = {H: [f"{n}" * 40 for n in "56789"], **{f"{n}" * 40: [B] for n in "56789"}}
-    assert await push.boundaries(_Graph(many), REPO, H, {H}) is None  # type: ignore[arg-type]
+    assert asyncio.run(push.boundaries(_Graph(many), REPO, H, {H})) is None  # type: ignore[arg-type]
 
     class Long(_Graph):
         async def request(self, method: str, path: str) -> _Answer:
             answer = await super().request(method, path)
             return _Answer({**answer.data, "total_commits": 251}) if "/compare/" in path else answer
 
-    assert await push.boundaries(Long({H: [B]}), REPO, H, {H}) is None  # type: ignore[arg-type]
+    assert asyncio.run(push.boundaries(Long({H: [B]}), REPO, H, {H})) is None  # type: ignore[arg-type]
 
 
 def test_the_area_registers_executors_and_prechecks_of_part_two() -> None:
