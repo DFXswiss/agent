@@ -1710,11 +1710,11 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     ticket carries that one's attempt (`_carried`), a ticket before its retry time its wait: none of them grants or
     places, as the report and the cancel of an attempt write its rows without that lock. A new ticket, and every other
     open one whose retry time has passed, go to the judged path (`_dispatch_run` under the lock); one that became due
-    after the unlocked read is handed over the same way, after the savepoint is rolled back. While another transaction holds the ticket's row (a report, a judgement) its
-    attempt is answered as an unlocked read finds it, under the task's and the session's rows and only to a request of
-    the ticket's own operation, cores, model access and vault items (`same`); `Ended` when the session is over then, the
-    attempt is over and waits to be settled (`runplace.overdue`), or one of those two rows is held as well and the
-    attempt lives."""
+    after the unlocked read is handed over the same way, after the savepoint is rolled back. While another
+    transaction holds the ticket's row (a report, a judgement) its attempt is answered as an unlocked read finds it,
+    under the task's and the session's rows and only to a request of the ticket's own operation, cores,
+    model access and vault items (`same`); `Ended` when the session is over then, the attempt is over and waits
+    to be settled (`runplace.overdue`), or one of those two rows is held as well and the attempt lives."""
     if req.action != "poll":
         return None
     key = (req.session_id, req.ticket, device, req.kind)
