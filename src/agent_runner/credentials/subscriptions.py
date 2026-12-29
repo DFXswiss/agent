@@ -390,10 +390,15 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
     return await _told(context, found, kind)
 
 
+def _under_owner(found: Subscription, kind: str) -> bool:
+    """Whether the record is cached under its owner (`_as_primary`): a primary one of the second program."""
+    return found.primary and kind != KIND
+
+
 async def _told(context: Any, found: Subscription | None, kind: str) -> Subscription | None:
     """`found`, once the listeners of a stored record heard of a primary one of the second program, as after
     `cache.fetch`; not under the lock of the fetch."""
-    if found is not None and found.primary and kind != KIND:
+    if found is not None and _under_owner(found, kind):
         await cache._stored(context, found.owner, kind)
     return found
 
@@ -408,13 +413,13 @@ async def _fetched(
         header, _key = await verify(context, record_id, owner, record, kind)
         cache.answered(context, record_id, record_id, kind, asked)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
-        # a primary record of the second program goes to its owner's cache (`_as_primary`), under the owner's lock
-        owners = cache._fetch_lock(context, owner, kind) if primary and kind != KIND else nullcontext()
+        under_owner = _under_owner(found, kind)  # then it is written under the owner's lock too
+        owners = cache._fetch_lock(context, owner, kind) if under_owner else nullcontext()
         async with owners:
             async with session(context.pool) as conn, conn.transaction():
                 take = functools.partial(_take, context, conn, found, kind, asked)
                 stored = await cache.taken(conn, found.record, take)
-            if stored and primary and kind != KIND:
+            if stored and under_owner:
                 cache.settled(context, owner, kind)
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict", primary_of=owner if primary else None)
@@ -465,7 +470,7 @@ async def _take(context: Any, conn: AsyncConnection[Any], found: Subscription, k
     lower = current is not None and current.version > found.version
     if current is not None and lower and not cache.stored_again(current.record, found.record):
         return False
-    if found.primary and kind != KIND:
+    if _under_owner(found, kind):
         if not await _as_primary(context, conn, found, kind, asked):
             return False
         await _dropped(conn, found.id, kind)  # no purge: the record exists, as the primary one
