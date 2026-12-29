@@ -746,9 +746,10 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
 
 def _given_up(held: Iterable[Access], judged: Iterable[Judged]) -> frozenset[str]:
     """The devices on which every own subscription that bars the organization's (`judged`: not refused, no login
-    needed) gives way to another record of its account (`Access.yields`)."""
+    needed) gives way to another record of its account (`Access.yields`); a candidate is known by its record's ID
+    (`Draft.name`)."""
     barring = {found.item.key for found in judged if found.item.reason != REFUSED}
-    yields = [item.yields for item in held if item.key in barring]
+    yields = [item.yields for item in held if str(item.record) in barring]
     return frozenset.intersection(*yields) if yields else frozenset()
 
 

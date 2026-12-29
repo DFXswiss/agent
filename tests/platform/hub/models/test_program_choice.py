@@ -1295,9 +1295,7 @@ def test_a_used_up_own_login_leaves_the_organizations_to_the_devices_where_it_gi
 
     def chosen() -> tuple[str, str | None]:
         scene, config = keys.bill.scene, keys.hub.config
-        asked = choice.Asked(
-            UUID(writer), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock()
-        )
+        asked = choice.Asked(UUID(writer), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock())
         with keys.hub.pool.connection() as connection:
             found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
         return found.program, found.access

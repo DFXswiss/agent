@@ -25,8 +25,8 @@ which no device measures any more. So it blocks nobody's own login of that accou
 write that may have changed the login the record counts again with the next measurement of the new version, which the
 device takes at once; from an older runner, which does not name the copy it read, with the next one at least `SETTLED`
 later. That wait is one of the records above alone, of either program: a person's primary record knows none, and there
-the naming of its upload stays (`NAME`). Until then an own login stored before is no duplicate either. A renewal by a device, a transfer
-(`login_renewed`) and a key rotation (`logins_kept`) keep the login and carry the naming on.
+the naming of its upload stays (`NAME`). Until then an own login stored before is no duplicate either. A renewal by a
+device, a transfer (`login_renewed`) and a key rotation (`logins_kept`) keep the login and carry the naming on.
 
 - `refuse_duplicate(connection, user, ref, kind)`: `409 subscription_duplicate_account` when `ref` is an organization's
   subscription for the user (the upload of `PUT /v1/me/credentials/{kind}`).
@@ -92,11 +92,7 @@ _HOLDING = (
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = %(kind)s AND "
     + RELEASABLE.format(c="hc")
     + " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
-    " WHERE h.account_ref = {ref} AND "
-    + NAMED_NOW
-    + " AND EXISTS (SELECT 1"
-    + _SHARED_ORGS
-    + ")"
+    " WHERE h.account_ref = {ref} AND " + NAMED_NOW + " AND EXISTS (SELECT 1" + _SHARED_ORGS + ")"
 )
 HOLDS = f"SELECT EXISTS (SELECT 1{_HOLDING.format(ref='%(ref)s', user='%(user)s')})"
 DUPLICATES = (
