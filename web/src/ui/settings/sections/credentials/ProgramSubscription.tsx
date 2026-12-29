@@ -22,10 +22,9 @@ type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 /** What a login entered by hand is made of beside its token (module comment). */
 interface Form {
   readonly title: string;
-  /** The field beside the token: its name, its label and the explanation behind its (i), null without one. */
+  /** The field beside the token: its name and its label. The address has an explanation behind its (i). */
   readonly field: 'email' | 'expires';
   readonly label: string;
-  readonly info: string | null;
   /** The body of the token and that field, null when nothing can be saved yet. */
   readonly body: (token: string, value: string) => unknown;
   /** Whether the token itself has to name the account's address. */
@@ -37,7 +36,6 @@ const FORMS: Readonly<Record<Program, Form>> = {
     title: 'credentials.claude.title',
     field: 'email',
     label: 'credentials.claude.email',
-    info: 'credentials.program-subscription.email.info',
     body: longTokenBody,
     named: false,
   },
@@ -45,7 +43,6 @@ const FORMS: Readonly<Record<Program, Form>> = {
     title: 'credentials.program-subscription.title',
     field: 'expires',
     label: 'credentials.program-subscription.expires-label',
-    info: null,
     body: programSubscriptionBody,
     named: true,
   },
@@ -114,9 +111,9 @@ export function ProgramSubscription({
         )}
         <InfoRow
           info={
-            form.info !== null && (
-              <Info topic={t(form.label)} testId={`${testId}.${form.field}.info`}>
-                {t(form.info)}
+            form.field === 'email' && (
+              <Info topic={t(form.label)} testId={`${testId}.email.info`}>
+                {t('credentials.program-subscription.email.info')}
               </Info>
             )
           }
