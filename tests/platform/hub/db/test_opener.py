@@ -239,6 +239,7 @@ class _Pool:
     def __init__(self) -> None:
         self.stats = {"requests_waiting": 0, "pool_available": 0}
         self.checks = 0
+        self.max_size = 10
 
     def get_stats(self) -> dict[str, int]:
         return self.stats
@@ -304,6 +305,56 @@ def test_the_openings_leave_a_pause_unless_a_borrower_waits(alone: Alone) -> Non
     times = _times(alone, 8)
     assert times[-1] - times[0] < 7 * opener_module.PAUSE_SECONDS
     assert alone.used == ["cold, a borrower waits"] * 8  # it is not kept by the warm-up
+
+
+def test_the_catalogs_are_read_beside_the_first_connection_of_a_borrower_that_waits(alone: Alone) -> None:
+    """The borrower gets its connection meanwhile; the pools' last one is opened once that of the reads is closed, so
+    there are never more connections than the pools hold. With a connection open, or nobody waiting, none is read."""
+    begun, go = threading.Event(), threading.Event()
+    reading: list[_Connection] = []
+
+    def beside(connection: Any) -> None:
+        reading.append(connection)
+        begun.set()
+        go.wait(10)
+
+    alone.opener.beside = beside
+    for pool in alone.pools:
+        pool.max_size = 1
+    alone.pools[0].stats["requests_waiting"] = 1
+    thread, first = _ask(alone, alone.lanes[0], _Connection)
+    thread.join(10)
+    assert isinstance(first[0], _Connection)
+    assert begun.wait(10)
+    assert reading[0] is not first[0]
+    alone.pools[1].stats["requests_waiting"] = 1
+    thread, second = _ask(alone, alone.lanes[1], _Connection)
+    time.sleep(0.1)
+    assert second == []
+    go.set()
+    thread.join(10)
+    assert isinstance(second[0], _Connection)
+    assert reading[0].closed
+    assert len(reading) == 1
+
+
+def test_an_error_of_the_reads_beside_reaches_no_borrower(alone: Alone, caplog: pytest.LogCaptureFixture) -> None:
+    def fail(connection: Any) -> None:
+        del connection
+        raise psycopg.OperationalError("the connection broke")
+
+    alone.opener.beside = fail
+    caplog.set_level("INFO", logger="agent_hub.db")
+    thread, got = _ask(alone, alone.lanes[0], _Connection)  # nobody waits: warmed, nothing beside it
+    thread.join(10)
+    assert alone.opener._helper is None
+    got[0].there.close()
+    _until(lambda: alone.pools[0].checks == 1)
+    alone.pools[0].stats["requests_waiting"] = 1
+    thread, got = _ask(alone, alone.lanes[0], _Connection)
+    thread.join(10)
+    assert isinstance(got[0], _Connection)
+    _until(lambda: "reading the catalogs beside the first connection ended" in caplog.text)
 
 
 def test_the_next_connection_goes_where_a_borrower_waits_then_where_the_fewest_are_idle(alone: Alone) -> None:

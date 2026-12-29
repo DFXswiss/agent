@@ -468,10 +468,14 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
             sent.clear()
             pool_module.configure_cold(connection, wanted)
             assert sent == [pool_module.SESSION, *pool_module.COLD_READS][: before + 1]
-    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+        sent.clear()
+        pool_module.read_beside(connection)
+        assert sent == [pool_module.SESSION, *reversed(pool_module.COLD_READS[:-2])]
+    pool =pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
     try:
         assert pool.opener is not None
         assert pool.opener.cold is pool_module.configure_cold
+        assert pool.opener.beside is pool_module.read_beside
     finally:
         pool.close()
 

@@ -265,11 +265,24 @@ def configure_cold(connection: psycopg.Connection[Any], wanted: Callable[[], boo
 
     No read begins while `wanted` says that a borrower waits: the connections open one after the other, so each read
     delays every borrower that waits, and with six requests at once some went over 100 ms (V16.PR4284). The first
-    statement of such a borrower reads the rest of the catalogs itself."""
+    statement of such a borrower reads the rest of the catalogs itself, on the first connection after a restart beside
+    `read_beside`."""
     configure(connection)
     for read in COLD_READS:
         if wanted():
             return
+        with suppress(psycopg.errors.LockNotAvailable):
+            _session(connection, read)
+
+
+def read_beside(connection: psycopg.Connection[Any]) -> None:
+    """`COLD_READS` without the two plans, the last one first, on a connection of its own, while a borrower already has
+    the first connection after a restart (`agent_hub.db.opener.Opener._read_beside`). The borrower's statement reads
+    the same pages from the front, so in this order the two meet in the middle (V16.PR4284)."""
+    configure(connection)
+    for read in reversed(COLD_READS):
+        if "EXPLAIN" in read:
+            continue
         with suppress(psycopg.errors.LockNotAvailable):
             _session(connection, read)
 
@@ -466,7 +479,9 @@ def open_served_pool(
     the hub serves (`agent_hub.device.rehearsal.prepare`), and later on each connection that replaces one that reached
     its age, before it is lent (`HubPool.prepare_later`); on a connection without them the next read of the state
     prepares them (`agent_hub.device.routes`)."""
-    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure_cold)
+    opener = Opener(
+        warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure_cold, beside=read_beside
+    )
     opener.start()
     try:
         pool = _open_lanes(dsn, timeout, opener)
