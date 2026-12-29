@@ -6483,7 +6483,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     - no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/github-account` **(new, ADR-3819)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` or `github.person_act` (`403 forbidden` otherwise)
-  - Request → Response: `{account_id, record_sig}` → `{}`: the account GitHub named for the token of the requester's own record, and the signature of that record; it becomes the person's account and is proven for this record (`hub.github_account.proof_account`, `proof_sig`), and the audit row `request.write` commits with it.
+  - Request → Response: `{account_id, record_sig}` → `{}`: the account GitHub named for the token of the requester's own record, and the signature of that record; it becomes the person's account and is proven for this record (`hub.github_account.proof_account`, `proof_record`, `proof_sig`), and the audit row `request.write` commits with it.
     `409 conflict` reason `credential_changed` when that record is not the person's present one any more: nothing changes.
     What the person named within 15 minutes before and was not read for this account shows `outside.waiting` true and is read again by the job `personacts.pulls`
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`

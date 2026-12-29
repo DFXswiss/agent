@@ -1017,7 +1017,7 @@ person_pull: corepulls | person_id:uuid org_id:uuid repo:clear number:number ask
   word:code author_id:number waiting:flag stale:flag frozen:flag methods:codes method:code acts:json
   ruled:codes
 github_account: corepulls | user_id:uuid account_id:number named_at:time confirmed_at:time proven_account:number
-  proof_account:number proof_sig:bytes
+  proof_account:number proof_record:uuid proof_sig:bytes
 github_right: corepulls | repo_id:uuid account_id:number org_id:uuid role:code read_at:time expired_at:time
 release_own: corepulls | wg_id:uuid number:number org_id:uuid offer:json changed_at:time
 release_todos_due: deploys | repo_id:uuid org_id:uuid requested_at:time counted_at:time requests:number

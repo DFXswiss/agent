@@ -4,20 +4,24 @@
   which the hub cannot open. A name proves nothing: it decides what the page offers.
 - **Proven** (`prove`, `POST /v1/device/requests/{id}/github-account`): the person writes their record themselves, so
   the number in it proves nothing either. The central executor asks GitHub whose token it opened (`GET /user`) and names
-  that account and the signature of the record. Both must hold now (`LIVE`): the person's account is that one, and
-  their primary `github` record is the very one GitHub was asked with. So a disconnect, another record in its place and
-  every new version end the proof with their own commit, whichever route writes them, and an answer about an earlier
-  record is refused (`RECORD_CHANGED`) and takes nobody's place. Before a write the executor names the record again
-  (`proven`). An executor from before names none: the number it finds in the record takes the place of the named one
-  (`confirm`), proves nothing and lets nothing be written outside the kept repositories (`store.ask`).
-- **Held** (`hold`, `proven`): whoever decides a write by a proof, an account or a right keeps the person's present
-  record and their account locked until the transaction ends, so the right that is read is the proven account's. One
-  order for everybody: the person's row (`requests.store.lock_user`, `credentials.records.lock_owner`), their device
-  requests, the act, the record, the account, the audit. Who needs none of the first ones begins further on, and nobody
-  goes back.
-- **An older hub** counts `proven_account`, which names no record. This one never fills it: each statement here clears
-  it, and the database does with every write of the record (the triggers `credential_ends_proof_*`), whichever hub
-  writes. So a hub that is rolled back has GitHub name the account again.
+  that account and the signature of the record. The proof keeps the account, the record's ID and its signature, and
+  counts only while all three fit (`LIVE`): the person's account is that one, and their primary `github` record is the
+  very one GitHub was asked with. An answer about an earlier record is refused (`RECORD_CHANGED`) and takes nobody's
+  place. Before a write the executor names the record again (`proven`). An executor from before names none: the number
+  it finds in the record takes the place of the named one (`confirm`), proves nothing and lets nothing be written
+  outside the kept repositories (`store.ask`).
+- **Ended** by the database, whichever hub writes (migration `20261228231500_person_proof_record`): every write of the
+  person's primary `github` record - stored, changed, removed, made primary or not primary any more - clears the proof
+  in its own commit, so a record that becomes primary again is proven anew; and so does another account.
+- **Held** (`prove`, `hold`, `proven`): whoever stores a proof or decides a write by a proof, an account or a right
+  locks the person's present record first and their account after it, both until the transaction ends. A proof takes the
+  record for itself, a decision shares it with other decisions, and every write of the record takes it before it clears
+  the proof: of a proof, a decision and a write of the record one waits for the other, also while the person has no
+  account row yet. One order for everybody: the person's row (`requests.store.lock_user`,
+  `credentials.records.lock_owner`), their device requests, the act, the record, the account, the audit. Who needs none
+  of the first ones begins further on, and nobody goes back. ADR-3819 lists every pair of writers.
+- **An older hub** counts `proven_account`, which names no record. The database keeps that column null whoever writes,
+  so an older hub, beside this one or after a rollback, has no proof and refuses what needs one.
 - **Read in the background** (`run_pass`, the job `personacts.rights`): the collaborators of each coordinated repository
   of the App's organization in which a member named an account, and the role GitHub gives each named one; an account
   GitHub does not list has none (`none`). A failed read leaves the rights to age out. A pass takes the repositories
@@ -60,30 +64,30 @@ RECORD_CHANGED = "credential_changed"
 _RECORD = "c.kind = 'github' AND c.owner_kind = 'user' AND c.is_primary"
 LIVE = (
     "(a.proof_account = a.account_id AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = a.user_id"
-    f" AND {_RECORD} AND c.sig = a.proof_sig))"
+    f" AND {_RECORD} AND c.id = a.proof_record AND c.sig = a.proof_sig))"
 )
-"""The account `a` is proven (module docstring), never null while `a` is a row: a proof has both columns or none."""
+"""The account `a` is proven (module docstring), never null while `a` is a row: a proof has all its columns or none."""
 _NAME = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at) VALUES (%(user)s, %(account)s, %(now)s)"
     " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at = EXCLUDED.named_at,"
-    " confirmed_at = NULL, proof_account = NULL, proof_sig = NULL, proven_account = NULL"
-    " WHERE hub.github_account.account_id <> EXCLUDED.account_id RETURNING account_id"
+    " confirmed_at = NULL WHERE hub.github_account.account_id <> EXCLUDED.account_id RETURNING account_id"
 )
 _CONFIRM = (
     "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%(user)s, %(account)s,"
     " %(now)s, %(now)s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at ="
     " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.named_at"
-    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at, proven_account = NULL"
+    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at"
 )
-"""The proof stays as it is: it holds for its own account alone (`LIVE`)."""
-_PRESENT = f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %(user)s AND {_RECORD} AND c.sig = %(record)s FOR SHARE"
-"""The person's present record; no write of it commits before the proof did."""
+"""Another account than the proven one ends the proof with either statement (trigger `github_account_proof`)."""
+_PRESENT = f"SELECT c.id FROM hub.credential c WHERE c.owner_id = %(user)s AND {_RECORD} AND c.sig = %(record)s"
+"""The person's present record while it is the one with the signature `record`."""
 _PROVE = (
-    "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account, proof_sig) VALUES"
-    " (%(user)s, %(account)s, %(now)s, %(now)s, %(account)s, %(record)s) ON CONFLICT (user_id) DO UPDATE SET"
-    " account_id = EXCLUDED.account_id, named_at = CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN"
-    " hub.github_account.named_at ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at,"
-    " proof_account = EXCLUDED.proof_account, proof_sig = EXCLUDED.proof_sig, proven_account = NULL"
+    "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account, proof_record,"
+    " proof_sig) VALUES (%(user)s, %(account)s, %(now)s, %(now)s, %(account)s, %(id)s, %(record)s)"
+    " ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id, named_at ="
+    " CASE WHEN hub.github_account.account_id = EXCLUDED.account_id THEN hub.github_account.named_at"
+    " ELSE EXCLUDED.named_at END, confirmed_at = EXCLUDED.confirmed_at, proof_account = EXCLUDED.proof_account,"
+    " proof_record = EXCLUDED.proof_record, proof_sig = EXCLUDED.proof_sig"
 )
 _PROVEN = (
     "SELECT a.account_id FROM hub.github_account a WHERE a.user_id = %(user)s AND a.proof_sig = %(record)s"
@@ -160,19 +164,21 @@ def confirm(connection: Connection, user: UUID, account: int, now: datetime) -> 
 
 def prove(connection: Connection, user: UUID, account: int, record: bytes, now: datetime) -> None:
     """GitHub named `account` for the token of the person's own record with the signature `record`, which the central
-    executor opened; `409 conflict` when that is not the person's present record. The caller holds no lock of
-    `hub.audit` yet: the writers of a record take that one after the record too."""
+    executor opened; `409 conflict` when that is not the person's present record. The record is locked first, for this
+    proof alone (module docstring, "Held"). The caller holds no lock of `hub.audit` yet: the writers of a record take
+    that one after the record too."""
     params = {"user": user, "account": account, "record": record, "now": now}
-    if connection.execute(_PRESENT, params).fetchone() is None:
+    present = connection.execute(f"{_PRESENT} FOR NO KEY UPDATE", params).fetchone()
+    if present is None:
         raise HubError("conflict", detail={"reason": RECORD_CHANGED})
-    connection.execute(_PROVE, params)
+    connection.execute(_PROVE, {**params, "id": present[0]})
 
 
 def proven(connection: Connection, user: UUID, record: bytes) -> int | None:
     """The person's account while it is proven with exactly the record `record` (its signature), else None. Both stay
     locked until the transaction ends (module docstring, "Held")."""
     params = {"user": user, "record": record}
-    if connection.execute(_PRESENT, params).fetchone() is None:
+    if connection.execute(f"{_PRESENT} FOR SHARE", params).fetchone() is None:
         return None
     row = connection.execute(_PROVEN, params).fetchone()  # a statement of its own: it sees what the first waited for
     return None if row is None else int(row[0])
@@ -180,7 +186,8 @@ def proven(connection: Connection, user: UUID, record: bytes) -> int | None:
 
 def hold(connection: Connection, user: UUID) -> None:
     """Keep the person's present record and their account as they are until the transaction ends (module docstring,
-    "Held"). The caller holds the person's row, without which no record of theirs is written either."""
+    "Held"). The caller holds the person's row, without which no record of theirs is written either. While they have no
+    account row, only a name can be stored meanwhile, which proves nothing: a proof waits for the record."""
     for statement in _HOLD:
         connection.execute(statement, {"user": user})
 

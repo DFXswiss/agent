@@ -75,18 +75,20 @@ def named(checkpoints: Checkpoints, user: str, account: int = ACCOUNT, *, confir
     the person has connected now (`connect`)."""
     now = checkpoints.outbox.hub.clock()
     desk = checkpoints.outbox.desk
-    present = "SELECT sig FROM hub.credential WHERE owner_id = %s AND kind = 'github' AND is_primary"
-    signature = desk.rows(present, user)[0][0] if confirmed else None
+    present = "SELECT id, sig FROM hub.credential WHERE owner_id = %s AND kind = 'github' AND is_primary"
+    record, signature = desk.rows(present, user)[0] if confirmed else (None, None)
     desk.execute(
-        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account, proof_sig)"
-        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (user_id) DO UPDATE SET account_id = EXCLUDED.account_id,"
-        " confirmed_at = EXCLUDED.confirmed_at, proof_account = EXCLUDED.proof_account,"
+        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account, proof_record,"
+        " proof_sig) VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (user_id) DO UPDATE SET"
+        " account_id = EXCLUDED.account_id, confirmed_at = EXCLUDED.confirmed_at,"
+        " proof_account = EXCLUDED.proof_account, proof_record = EXCLUDED.proof_record,"
         " proof_sig = EXCLUDED.proof_sig",
         user,
         account,
         now,
         now if confirmed else None,
         account if confirmed else None,
+        record,
         signature,
     )
 

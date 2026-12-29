@@ -2638,11 +2638,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
 - Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`; ADR-3819, migration `20261228231500_person_proof_record`)
-  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proof_account` bigint NULL and `proof_sig` bytea NULL (both or neither), `proven_account` bigint NULL (counted by a hub from before `proof_sig` alone, never written any more, cleared by every write here and, through the triggers `credential_ends_proof_*` on `credential`, by every write of the person's primary `github` record); index (`account_id`)
+  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proof_account` bigint NULL, `proof_record` uuid NULL and `proof_sig` bytea NULL (all or none),
+    `proven_account` bigint NULL (dead: the trigger `github_account_proof` keeps it null, whoever writes); index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
     A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`.
-    `proof_account` (ADR-3819) is the account GitHub named for the person's token to the central executor, and `proof_sig` the signature of the record that token came from;
-    the proof counts only while `proof_account` equals `account_id` and the person's primary `github` record in `credential` has exactly this signature, so every write of that record ends it
+    `proof_account` (ADR-3819) is the account GitHub named for the person's token to the central executor, `proof_record` the ID and `proof_sig` the signature of the record that token came from;
+    the proof counts only while `proof_account` equals `account_id` and the person's primary `github` record in `credential` has exactly this ID and signature.
+    Every write of that record clears the proof in its own commit (triggers `credential_ends_proof_*` on `credential`), and so does another account (trigger `github_account_proof`)
 - Table: `github_right` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history), `expired_at` NULL (since when the right is too old to be shown, set by the job `personacts.settle`; migration `20261228164000_person_offers`)
   - Notes: the right GitHub gives a named account in a coordinated repository, read by the job `personacts.rights` every two minutes; it counts for 15 minutes after its read (`rights.MAX_AGE`), and an account GitHub does not list has the role `none`

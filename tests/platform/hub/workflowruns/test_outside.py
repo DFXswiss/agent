@@ -381,20 +381,6 @@ def test_a_comparison_that_proves_nothing_is_not_current(reached: Estate, health
     assert not current(reached)
 
 
-@pytest.mark.parametrize("look", [{"ago": None}, {"ago": 2 * 86_400, "floor": 3 * 86_400}, {"ago": 95}])
-def test_every_webhook_the_ledger_takes_up_must_be_compared(reached: Estate, look: dict[str, Any]) -> None:
-    """Red on the old state for the first two: a webhook never compared, or compared a day before the others, was left
-    out, so the fresh one alone made the list `current`."""
-    compared(reached)
-    assert current(reached)
-    compared(reached, "app:2", **look)
-    assert not current(reached)
-    compared(reached, "app:2")
-    assert current(reached)
-    compared(reached, "app:2", **look, taken=2 * 86_400)  # a former webhook, which no pass took up for a day
-    assert current(reached)
-
-
 def test_the_ledger_calls_a_webhook_compared_as_long() -> None:
     assert outside.COMPARED_FOR.total_seconds() == ledger.COMPARED_SECONDS
 

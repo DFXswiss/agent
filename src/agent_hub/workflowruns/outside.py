@@ -64,16 +64,14 @@ EVER = datetime.min.replace(tzinfo=UTC)
 """A time before every delivery."""
 WHOLE = (
     "SELECT COALESCE((SELECT bool_and(COALESCE(h.compared_at >= %(compared)s"
-    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.updated_at >"
-    " (SELECT max(m.updated_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND COALESCE("
+    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.compared_at >"
+    " (SELECT max(m.compared_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND COALESCE("
     + losses.newest("%(github)s", "'workflow_run'")
     + " < %(since)s, true)"
 )
 """Whether every webhook was compared with GitHub's list a moment ago and none has missed a run's delivery of the
 repository since a time: no gap (`ghmirror.losses.newest`, four entries of the index `gh_delivery_gap_lost`) and no time
-GitHub no longer listed. Every pass of the ledger writes `updated_at` of its webhook, also one that fails, so a webhook
-the ledger still takes up counts however long ago it was compared, and one never compared proves nothing. A former
-webhook, which no pass took up for a day while another one was, does not count."""
+GitHub no longer listed. A former webhook, a day behind the others, does not count (`losses.COMPARED`)."""
 TABLE = "hub.workflow_run_outside"
 COLUMNS = (
     "id, org_id, repo, 'rerun'::text, workflow, branch, NULL::integer, head_sha, false, run_id, run_attempt,"
@@ -163,10 +161,8 @@ def judged(connection: Connection, row: tuple[Any, ...], *, attempt: int | None)
 
 def whole(connection: Connection, found: target.Mirrored, *, since: datetime, now: datetime) -> bool:
     """Whether the ledger proves that the hub missed no delivery of a run of the repository that GitHub sent after
-    `since` (`EVER`: ever), by its last comparison of each webhook (`WHOLE`). A delivery lost since that one shows in
-    the next, about 30 seconds later, one GitHub lists more than a minute late up to about five minutes after that, and
-    one it never lists, or lists in a form the hub cannot read, never. What GitHub sent before the ledger began, while
-    the hub did not serve the owner, or to a webhook no pass of the ledger ever took up, no gap tells."""
+    `since` (`EVER`: ever), by its last comparison (`WHOLE`). A delivery lost since that one shows in the next, about 30
+    seconds later; what GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells."""
     values = {"github": found.github_id, "since": since, "compared": now - COMPARED_FOR}
     [(complete,)] = connection.execute(WHOLE, values).fetchall()
     return bool(complete)

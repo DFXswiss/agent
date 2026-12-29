@@ -1311,9 +1311,10 @@ class Estate:
                 (new_id(), new_id(), org, writer.id, now, now),
             ),
             (
-                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proven_account,"
-                " proof_account, proof_sig) VALUES (%s, 101, %s, %s, 101, 101, %s)",
-                (writer.id, now, now, bytes(64)),
+                # `proven_account` is always null (migration 20261228231500_person_proof_record)
+                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at, proof_account,"
+                " proof_record, proof_sig) VALUES (%s, 101, %s, %s, 101, %s, %s)",
+                (writer.id, now, now, new_id(), bytes(64)),
             ),
             (
                 "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) SELECT id, 101, org_id,"

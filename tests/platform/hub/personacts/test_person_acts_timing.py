@@ -73,8 +73,8 @@ INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct,
   created_at, is_primary)
 SELECT {V7}, a.user_id, 'github', 1, 1, '{{}}', '\\x00', sha512(a.user_id::text::bytea), %(now)s, 'user', %(now)s, true
   FROM hub.github_account a ON CONFLICT DO NOTHING;
-UPDATE hub.github_account a SET confirmed_at = %(now)s, proof_account = a.account_id, proof_sig = c.sig
-  FROM hub.credential c WHERE c.owner_id = a.user_id AND c.kind = 'github' AND c.is_primary;
+UPDATE hub.github_account a SET confirmed_at = %(now)s, proof_account = a.account_id, proof_record = c.id,
+  proof_sig = c.sig FROM hub.credential c WHERE c.owner_id = a.user_id AND c.kind = 'github' AND c.is_primary;
 INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id, role, state,
   draft, base, head, head_sha, node_id, conflict, word, waiting, frozen, methods, method, acts)
 SELECT %(user)s, %(org)s, 'dfxswiss/example', n, t.at, t.at, 'read', %(account)s, 'admin', 'open', false, 'develop',

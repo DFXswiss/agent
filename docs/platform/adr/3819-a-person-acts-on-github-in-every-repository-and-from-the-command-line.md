@@ -47,11 +47,11 @@ So neither a named number (`PUT /v1/me/github-account`) nor the number in the re
    The person's client sends the device request `credential.check` with the kind `github` to the central executor.
    It opens the person's record, asks GitHub with that token whose it is (`GET /user`), and hands the number and the signature of that record to the hub (`POST /v1/device/requests/{id}/github-account`).
 2. The proof holds for exactly that record.
-   The hub keeps the signature with the account (`hub.github_account.proof_sig`) and compares it with the person's present `github` record each time it asks for the proof.
-   So a disconnect, another record in its place and every new version of it end the proof with their own commit, whichever way they are written.
+   The hub keeps the account GitHub named, the record's ID and its signature together (`hub.github_account.proof_account`, `proof_record`, `proof_sig`), and all three must fit the person's account and primary `github` record each time it asks for the proof.
+   The database clears the proof with every write of that record: a disconnect, another record in its place, a new version, and a record made primary or not primary any more, whichever hub writes it ("When the proof ends").
    A new version also comes from the platform itself, when the person's keys rotate or a renewed token is stored; the account is then proven anew.
 3. An answer about an earlier record is refused (`409 conflict` `credential_changed`) and changes nothing.
-   The hub holds the present record while it stores the proof, so a disconnect at the same moment comes after it and ends it.
+   The hub locks the present record before it stores the proof, so a disconnect at the same moment comes after it and ends it, or before it and has it refused.
 4. For a repository the hub does not keep, nothing is read and nothing that was read is shown without the proof (`account_unconfirmed`).
    Until then every pull request answers alike, whether it exists or not.
 5. Another account named later ends the proof, and what was read for the old account is no longer shown.
@@ -65,6 +65,45 @@ So neither a named number (`PUT /v1/me/github-account`) nor the number in the re
    A person whose account was proven before the proof named a record is checked once more.
 8. The rollout of a release merged on GitHub without a merge grant asks for the same proof.
    ADR-3726 took the number of the person's own record there, which that person could have written.
+
+### When the proof ends
+
+Two triggers of the database keep this, so no code of a hub has to (migration `20261228231500_person_proof_record`):
+
+- `credential_ends_proof_*` on `hub.credential`: every write of a person's primary `github` record clears the proof of that person's account in the same commit.
+  It asks for the person alone and for no value of the proof, so it waits for whoever writes the account at that moment and clears what they wrote.
+- `github_account_proof` on `hub.github_account`: another account than the proven one ends the proof, and `proven_account`, the proof without a record a hub from before writes, is null after every write.
+
+A record that was primary before and is primary again keeps its old signature.
+Its old proof is gone all the same, because the change away from it cleared the proof; GitHub names the account once more.
+
+The table names each pair of writers.
+"Record" is the row of the person's primary `github` record, "account" the person's row in `hub.github_account`, and "waits" is until the other transaction has ended.
+Every line locks the record before the account.
+
+| Event | Beside it | Who locks what | Outcome |
+| --- | --- | --- | --- |
+| Proof (`rights.prove`) | nothing | record for itself, account | the proof of exactly this record counts |
+| Removal, new version or rotation, promotion of another record | nothing | the writer the record, its trigger the account | no proof |
+| A record stored as the primary one, or made primary while none was | nothing | the trigger the account | no proof |
+| The same change | a proof that began first | the change waits for the record | the proof is stored, then cleared: no proof |
+| The same change, begun first | a proof | the proof waits for the record, and then it is not the present one | `credential_changed`: no proof |
+| The same change | a proof while the person has no account row | as in the two lines before, because the record is what both wait for | no proof |
+| Record A primary, B, and A again | nothing | each change its record, its trigger the account | no proof, although A has its old signature |
+| A, B and A again | a proof of A that began first | the change waits for the record | no proof |
+| A, B and A again, begun first | a proof of A | the proof waits, and then finds A present | the proof counts: GitHub was asked with exactly this record |
+| Proof | another proof, with or without an account row | the later one waits for the record | the later one stands |
+| Decision about a write (`rights.hold`, `rights.proven`) | a change of the record | both the record | the decision is stored before the change, or finds no proof after it |
+| Decision about a write | a proof, with or without an account row | the decision shares the record, the proof takes it for itself | one waits for the other |
+| Decision about a write | another decision | both share the record and the account | none waits |
+| Another account named, also by a hub or an executor from before | nothing | account | no proof |
+| Another account named | a proof or a decision | account | the later one waits; the proof ends when another account comes after it |
+| A proof of a hub from before (`proven_account`) | a change of the record, in either order, with or without an account row | account | the value is null whoever commits last: that hub counts no proof |
+| A proof of a hub from before | the migration | the migration takes the whole table | what was stored before is cleared once, what comes later is null |
+| A restore of a backup | nothing: it holds every table alone | all tables | the proof of the file with the record of the file; `proven_account` null |
+
+A generation number of the record was considered and not taken.
+The lock of the record already puts a proof and a change in one order, and the change clears what it finds, so a number would only repeat what the empty columns say.
 
 ### The base and the head at the write
 
@@ -135,7 +174,7 @@ There is no feature switch.
 | --- | --- |
 | Somebody names another person's account to see its repositories | GitHub names the account of the token; before that nothing is read or shown |
 | A person writes a foreign number into their own record | the number in the record plays no part, only GitHub's answer does |
-| A proof that outlives its record | it holds for the signature of the present record alone, and a late answer about another one is refused |
+| A proof that outlives its record | every write of the record clears it, it holds for the ID and the signature of the present record alone, and a late answer about another one is refused |
 | A record whose token belongs to another account than its number | the executor names the record before a write, and the hub permits only the account GitHub named for it |
 | A forged confirmation | needs the person's passkey and the signature of the person's identity |
 | A replayed request | one request ID, one use of a confirmation, one permission to write |
@@ -167,8 +206,9 @@ The names of the repository, base and head of such a pull request are stored in 
   The token it writes with may then belong to another account than the record names: the hub judges the named account, and GitHub judges the token's.
   An updated central executor ends that.
 - A hub from before this change counts a proof without a record (`proven_account`).
-  The migration clears those proofs, this hub writes none, and the database clears one with every write of the person's record, so a hub that is rolled back has GitHub name the account again.
-  While an older hub runs beside this one it still accepts, for itself alone, the answer of an older executor: also a late one about a record the person replaced meanwhile, until the record changes again or another account is named.
+  From the migration on the database keeps that column null, so such a hub, beside this one during a rollout or after a rollback, has no proof at all.
+  It fails closed: outside the kept repositories it reads, shows and writes nothing, and it refuses the rollout of a release merged on GitHub without a merge grant.
+  Its acts in a kept repository stay as ADR-3726 decided, and only the hub with this change opens the rest again.
   An updated executor with an older hub writes nothing (`act_invalid`).
 
 ## Alternatives
