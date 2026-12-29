@@ -88,7 +88,7 @@
   "models": [
     {
       "model_id": "deepseek/deepseek-v4.1-flash-1017",
-      "model_label": null,
+      "model_label": "DeepSeek V4.1 Flash",
       "tokens": 12000,
       "computed_micro_usd": 2000,
       "share": 1,
