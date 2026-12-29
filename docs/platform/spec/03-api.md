@@ -6647,6 +6647,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A first `poll` that cannot write its ticket, because another writer holds the session's row longer than the hub waits for a row, answers the same and leaves no ticket.
     The hub never opens one after the answer (`starts.there`): the next `poll` opens it, and a `close` before that answers `closed` and nothing starts.
     A final answer that judgement found (`impossible`) is delivered by the next poll, also while the lock is held again: within 3 s, and only while the ticket is as the judgement left it, else it is judged anew.
+    When that new judgement is final as well, its answer is delivered within 30 s, so a runner that polls less often hears it too.
     A run whose attempts are used up ends without a judgement; an answer `waiting`, with `poll_after_ms` or before the ticket's retry time, may carry the `held_back` of the ticket's last judgement.
     While a rollout holds the caller's device closed, that answer names `rollout`, also to the first `poll` that opens the ticket, and counts the backstop anew as a judgement does (PR 3021).
     The time is 250 ms for a new ticket, grows with the age of one that was never judged and is 2,000 ms, the runner's usual interval, once it was judged (`later._poll_ms`): a start that waits for room is asked for as rarely as before.

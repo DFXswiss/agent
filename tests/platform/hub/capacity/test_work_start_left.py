@@ -203,8 +203,10 @@ def test_a_run_its_request_ends_settles_the_expired_attempt_of_another_ticket(
     ended.post()
     later.wait()
     scene.desk.execute("UPDATE hub.run_placement SET state = 'lost', reason = 'device_lost', ended_at = created_at")
+    # not due yet, so the older ticket holds no turn of the other one (`starts.AHEAD`)
     waits_again = "UPDATE hub.work_start SET target = NULL, reason = %s, retry_at = %s"
-    scene.desk.execute(waits_again, starts.REFUSED if ends == "attempts" else starts.DISK, scene.now())
+    reason = starts.REFUSED if ends == "attempts" else starts.DISK
+    scene.desk.execute(waits_again, reason, scene.now() + starts.RETRY)
     carrier.post()
     later.wait()
     answer = carrier.post().json()
@@ -262,6 +264,28 @@ def test_a_wait_past_the_backstop_is_judged_first_after_a_gap_of_its_polls(
     answer = found.post().json()
     assert answer["state"] == (GRANTED[kind] if roomy else starts.IMPOSSIBLE)
     assert roomy or answer["reason"] == starts.WAIT
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("figures", [NEVER, MINI_FULL])
+def test_a_runner_that_polls_slower_than_an_answer_stands_hears_the_final_one(
+    scene: Moves, kind: str, figures: dict[str, Any]
+) -> None:
+    """Every judgement is older than `starts.RETRY` at the next poll. Red before: each poll had the ticket judged anew,
+    so neither a disk no device ever holds nor the backstop ended the start."""
+    found = start(scene, kind)
+    states = []
+    for wait in (0, int(starts.BACKSTOP.total_seconds()), 4, 4, 4):
+        scene.desk.hub.clock.advance(wait)
+        scene.desk.online(scene.short, figures)
+        scene.desk.online(scene.room, figures)
+        states.append(found.post().json()["state"])
+        later.wait()
+    waiting = left(kind)["state"]
+    ended = states.index(starts.IMPOSSIBLE)
+    assert states[:ended] == [waiting] * ended
+    assert states[ended + 1 :] == ["closed"] * (len(states) - ended - 1)
+    assert found.row("closed_at IS NOT NULL") == (True,)
 
 
 def test_a_final_answer_nobody_was_told_yet_is_no_close_in_the_history(scene: Moves) -> None:

@@ -64,11 +64,13 @@ the hub's words: the worker's judgement leaves the ticket open with its reason, 
 elsewhere (`starts.untold`) and keeps the answer in memory (`Found`). The next poll is due at once: `left` delivers the
 kept answer and closes the ticket. It does so only while the ticket is as the worker left it (`retry_at` is the time of
 that judgement, which every later judgement, refusal or placement replaces) and for `starts.RETRY`, as long as every
-judgement of a ticket stands; an older one is made anew, since the devices may have changed. Only the close waits for
-that poll. Whatever else the judgement did stands with its commit: the end of an unstarted placement it withdrew
-(`work.withdraw`), of an expired attempt under which another ticket carried the operation (`starts._carried`), or a
-release it asked for. Were one of them undone, a target could still start the VM of a start that ended. A hub that
-restarted has no kept answer and judges again. A run that used up its attempts needs no judgement: they never come
+judgement of a ticket stands; an older one is made anew, since the devices may have changed. When that one is final too,
+its answer is told for `starts.LEASE` (`Found.stands`): else a runner that asks less often than `starts.RETRY` would
+never hear it, and its start would wait without an end. Only the close waits for that poll. Whatever else the
+judgement did stands with its commit: the end of an unstarted placement it withdrew (`work.withdraw`), of an expired
+attempt under which another ticket carried the operation (`starts._carried`), or a release it asked for. Were one of
+them undone, a target could still start the VM of a start that ended. A hub that restarted has no kept answer and
+judges again. A run that used up its attempts needs no judgement: they never come
 back, so `left` ends its ticket itself, after it settled an attempt whose lease ran out, its own or that of another
 ticket of its operation (`_carried`), as the poll without the lock does.
 
@@ -107,7 +109,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
@@ -391,7 +393,7 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         judged = _found.get(_key(device, req))
     if judged is not None and judged.retry_at != retry:
         judged = None  # the ticket was judged, refused or placed since
-    if judged is not None and judged.final and now - judged.at <= starts.RETRY:
+    if judged is not None and judged.final and now - judged.at <= judged.stands:
         db.execute(VOID_SQL, (seq,))
         return starts._end(db, seq, reason, judged.answer, now)
     rollout, counted_from = starts._rollout(db, seq, since, now)
@@ -478,11 +480,18 @@ class Refused:
 @dataclass(frozen=True)
 class Found:
     """What the worker's judgement at `at` answered and no request delivered yet (module docstring): the final answer
-    `impossible`, or a wait with its `held_back`; `retry_at` is that of the ticket as the judgement left it."""
+    `impossible`, or a wait with its `held_back`; `retry_at` is that of the ticket as the judgement left it. `again`:
+    the ticket's judgement before was final as well, and no poll came in time to tell it."""
 
     at: datetime
     retry_at: datetime
     answer: dict[str, Any]
+    again: bool = False
+
+    @property
+    def stands(self) -> timedelta:
+        """How long after the judgement a poll tells its final answer (module docstring)."""
+        return starts.LEASE if self.again else starts.RETRY
 
     @property
     def final(self) -> bool:
@@ -748,7 +757,11 @@ def _keep(key: Key, found: Found | None, now: datetime) -> None:
         for old in [one for one, kept in _found.items() if now - kept.at > starts.LEASE]:
             del _found[old]
         if found is not None:
-            _found[key] = found
+            before = _found.get(key)
+            again = found.final and before is not None and before.final
+            _found[key] = replace(found, again=again)
+        else:
+            _found.pop(key, None)  # granted, placed or closed: no final answer before it counts any more
 
 
 def wait() -> None:
