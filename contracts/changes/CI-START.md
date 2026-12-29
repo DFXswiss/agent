@@ -79,6 +79,8 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - Platform tool `get_task`: the optional input `ci_run` (the `run` of an entry of `ci`) reads the events of that run alone; the device route `GET /v1/device/tasks/{task}/ci` takes the run as `ref` for it.
   The runner checks the signed `ref` of each event itself, so an answer of a hub that does not know the parameter holds no event of another run.
 - An older runner refuses the type as unknown; an older hub refuses the registration, so the hub is deployed first.
+- `api/device-ci-starts.response.json`: new required list `session_reruns` in the form of `reruns`: the starts of `ci.rerun`, which stand in no other list; the four lists together hold at most 20.
+  An older runner or controller does not read it, so a controller from before the rule that a rerun never starts a heavy check for the first time takes no session's rerun: it stays open for a newer one or expires after an hour.
 
 ## Addendum 2026-12-29: ended checks run again (ADR-889)
 

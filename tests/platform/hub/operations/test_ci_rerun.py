@@ -89,6 +89,25 @@ def test_a_session_runs_ended_checks_again_for_the_owner_of_its_task(ops: Ops, a
     assert [tuple(row) for row in ops.desk.rows(STARTS)] == stored
 
 
+def test_the_device_reads_a_session_s_rerun_apart_from_a_member_s(ops: Ops, asking: tuple[str, str]) -> None:
+    """A controller from before the rule that a rerun starts no heavy check for the first time reads only `reruns`."""
+    _task, session = asking
+    start = _refused(ops, session, checks=["flow"])
+    member = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.ci_start"
+        " (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at, rerun)"
+        " SELECT %s, org_id, wg_id, repo, number, head_sha, '{coverage}', actor_id, state, created_at, true"
+        " FROM hub.ci_start WHERE id = %s",
+        member,
+        start["id"],
+    )
+    found = ops.fleet.client(ops.device).get("/v1/device/ci-starts").json()
+    assert [(item["id"], item["checks"]) for item in found["session_reruns"]] == [(start["id"], ["flow"])]
+    assert [(item["id"], item["checks"]) for item in found["reruns"]] == [(member, ["coverage"])]
+    assert (found["starts"], found["automatic"], found["cut"]) == ([], [], False)
+
+
 def test_a_refused_rerun_names_its_reason_and_stores_nothing(ops: Ops, asking: tuple[str, str]) -> None:
     task, session = asking
     assert _refused(ops, session, number=999) == {"error": "not_found"}

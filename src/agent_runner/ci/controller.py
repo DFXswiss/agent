@@ -131,13 +131,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    the read of the action fails a new command waits unseen for the next poll. Before a command starts checks, and when a
    command of another head is read the first time, the controller reads the action afresh, at most once per poll
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
-   A member's **rerun** (the runner's list `reruns`, ADR-889, amendment of 2026-12-29) takes the same way with its
-   names marked (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light
-   one that failed or passed, a light one that never started starts, and an open one goes on. It counts only from the
-   workgroup that bears the head's run (`StartIntent.wg`), and only when every heavy check it names ran on the head
-   under its definition before (`_known_run`), as the controller knows from its runs and its ledger, never from a status
-   of the head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check`
-   (`_start_judged`).
+   A **rerun** (ADR-889, amendment of 2026-12-29; a member's in the runner's list `reruns`, a session's in
+   `session_reruns`, which a controller from before `_known_run` does not read) takes the same way with its names marked
+   (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light one that failed
+   or passed, a light one that never started starts, and an open one goes on. It counts only from the workgroup that
+   bears the head's run (`StartIntent.wg`), and only when every heavy check it names ran on the head under its
+   definition before (`_known_run`), as the controller knows from its runs and its ledger, never from a status of the
+   head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check` (`_start_judged`).
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -2588,8 +2588,9 @@ class Controller:
         listed, others = (automatic, False) if isinstance(automatic, list) else ([], None)
         own = [start for start in listed if isinstance(start, Mapping)]
         idents = [start.get("id") for start in own]
-        reruns = answer.get("reruns")  # an older runner relays none
-        again = [start for start in reruns if isinstance(start, Mapping)] if isinstance(reruns, list) else []
+        # an older runner relays no such list; a session's stand apart from a member's only for an older controller
+        reruns = [answer.get(name) for name in ("reruns", "session_reruns")]
+        again = [start for some in reruns if isinstance(some, list) for start in some if isinstance(start, Mapping)]
         return [
             *(
                 {**start, "automatic": others}
@@ -2694,7 +2695,7 @@ class Controller:
             any(run.check.name == name for run in head.runs)
             or (*key, name) in self.ended_runs
             or any(
-                (orphan.repo, orphan.number, orphan.sha, orphan.version) == key and name in dict(orphan.checks)
+                (orphan.repo.lower(), orphan.number, orphan.sha, orphan.version) == key and name in dict(orphan.checks)
                 for orphan in self.orphans
             )
         )

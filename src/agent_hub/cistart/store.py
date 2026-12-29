@@ -58,7 +58,9 @@ A session's rerun (`BySession`) starts no check for the first time, because a se
 (ADR-889): it is refused `not_ended` when the hub keeps no end of a named check on the head (`ENDED`). The hub
 answers so at once from the results it keeps. Such a result only shows that something reported under the check's name;
 whether a heavy check itself ran on the head only the controller knows, and it refuses every rerun, a member's too, of
-one that did not (`unknown_check`, `agent_runner.ci.controller`).
+one that did not (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
+check, so the device reads the sessions' reruns in a list of their own (`session_reruns`) and never in `reruns`: such a
+controller, or the runner before it, takes none, and they expire.
 """
 
 from __future__ import annotations
@@ -203,14 +205,16 @@ TOTAL = (
 entries of the index of its pages (`ci_start_newest`), in the index's order; near that bound, on a table not yet
 vacuumed, the planner may scan and sort instead."""
 OPEN_OF_WGS = (
-    f"SELECT {S_COLUMNS}, s.rerun FROM hub.ci_start s{CURRENT}"
+    f"SELECT {S_COLUMNS}, s.rerun, EXISTS (SELECT 1 FROM hub.operation o WHERE o.id = s.id)"
+    f" FROM hub.ci_start s{CURRENT}"
     " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
     " ORDER BY s.actor_id IS NULL, CASE WHEN s.actor_id IS NOT NULL THEN row_number() OVER"
     " (PARTITION BY s.wg_id, s.actor_id IS NULL ORDER BY s.created_at, s.id) END, s.created_at, s.id LIMIT %s"
 )
 """The open starts of current heads the device reads, the members' first: the hub's own ones fill the places they leave,
 so however many of them wait, none keeps a member's start from the list. The members' go around among the workgroups,
-the oldest of each first, so a workgroup with many open starts keeps none of another one from the list."""
+the oldest of each first, so a workgroup with many open starts keeps none of another one from the list. A session's
+rerun carries the ID of its operation (`create`), which tells it from a member's (the last column)."""
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -550,15 +554,16 @@ def _wgs(found: DeviceView) -> list[str]:
 def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dict[str, Any]:
     """`GET /v1/device/ci-starts` (module docstring): the open starts of the device's workgroups whose head is the head
     of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}], automatic: [{id, repo,
-    number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], cut}`: the
-    members' oldest starts, those with `rerun` in `reruns` and no other list, then the hub's own oldest ones in the
-    places that are left (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so
-    all three together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never
-    cuts one from `automatic` alone. When more of the hub's own wait than fit, the places go around among them every
-    `TURN_S`, and those on the page stay oldest first."""
+    number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], session_reruns,
+    cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or, when a session asked, in
+    `session_reruns` of the same form and no other list, then the hub's own oldest ones in the places that are left
+    (`OPEN_OF_WGS`). A start of the hub's own stands in both lists and takes a place in each, so all four together hold
+    at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from `automatic`
+    alone. When more of the hub's own wait than fit, the places go around among them every `TURN_S`, and those on the
+    page stay oldest first."""
     wgs = _wgs(found)
     if not wgs:
-        return {"starts": [], "automatic": [], "reruns": [], "cut": False}
+        return {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False}
     since = now - timedelta(seconds=OPEN_FOR_S)
     rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_READ)).fetchall()
     members = [row for row in rows if row[7] is not None]
@@ -571,20 +576,22 @@ def open_starts(connection: Connection, found: DeviceView, now: datetime) -> dic
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
     reruns: list[dict[str, Any]] = []
+    by_session: list[dict[str, Any]] = []
     for row in [*members, *waiting]:
         own = row[7] is None
-        if len(starts) + len(automatic) + len(reruns) + (2 if own else 1) > DEVICE_SHOWN:
+        listed = len(starts) + len(automatic) + len(reruns) + len(by_session)
+        if listed + (2 if own else 1) > DEVICE_SHOWN:
             break
         start = {"id": str(row[0]), "repo": row[3], "number": row[4], "head_sha": row[5]}
         start["created_at"] = format_time(row[10])
         if row[13]:
-            reruns.append({**start, "wg_id": str(row[2]), "checks": list(row[6])})
+            (by_session if row[14] else reruns).append({**start, "wg_id": str(row[2]), "checks": list(row[6])})
             continue
         starts.append({**start, "checks": list(row[6])})
         if own:
             automatic.append(start)
-    shown = len(starts) + len(reruns)
-    return {"starts": starts, "automatic": automatic, "reruns": reruns, "cut": len(rows) > shown}
+    cut = len(rows) > len(starts) + len(reruns) + len(by_session)
+    return {"starts": starts, "automatic": automatic, "reruns": reruns, "session_reruns": by_session, "cut": cut}
 
 
 def end(

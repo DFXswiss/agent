@@ -80,6 +80,8 @@ class StartsLink(FakeLink):
         """How many of the next answers do not say whose start it is (an older hub or runner)."""
         self.mixed: tuple[str, ...] | None = None
         """The names a hub from before the list `automatic` gives its own starts, which it lists among the members'."""
+        self.by_session: set[str] = set()
+        """The reruns a session asked for, which the hub lists apart (`session_reruns`)."""
         self.keys: dict[str, str] = {}
         """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
 
@@ -105,7 +107,9 @@ class StartsLink(FakeLink):
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
             reruns = [item for item in listed if "wg_id" in item]
             starts = [item for item in listed if "checks" in item and item not in reruns]
-            return {"starts": starts, "automatic": automatic, "reruns": reruns}
+            by_session = [item for item in reruns if item["id"] in self.by_session]
+            reruns = [item for item in reruns if item not in by_session]
+            return {"starts": starts, "automatic": automatic, "reruns": reruns, "session_reruns": by_session}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
@@ -974,6 +978,15 @@ def test_a_rerun_after_a_restart_knows_the_run_of_a_heavy_check(tmp_path: Path, 
     _ticks(again, clock, 4)
     assert link.hub.ended[OTHER][0] == "taken"
     assert len(set(_lint_keys(link))) == (2 if ended else 1)
+
+
+def test_a_session_s_rerun_takes_the_way_of_a_member_s(tmp_path: Path) -> None:
+    """The runner relays it in the list `session_reruns`, which a controller from before `_known_run` does not read."""
+    control, link, _github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    link.by_session.add(OTHER)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 4)
+    assert (_lints(link), link.hub.ended[OTHER][0]) == (2, "taken")
 
 
 @pytest.mark.parametrize("release", [True, False])

@@ -14,7 +14,9 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   (ADR-3419) come in a list of their own (`automatic`) without check names: they order the light checks of the base's
   definition. The hub lists them among the others as well, by the same ID and with names, for a controller that does not
   know the list `automatic`. A member's reruns (`reruns`, ADR-889, amendment of 2026-12-29) come in a third list, with
-  their workgroup: each runs its named checks again whatever their end was.
+  their workgroup: each runs its named checks again whatever their end was. Those a session asked for come in a fourth
+  one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
+  check for the first time does not read (`Controller._known_run`).
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
   start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -105,6 +107,12 @@ def _rerun(item: object) -> dict[str, Any] | None:
     return {**start, "wg_id": wg}
 
 
+def _reruns(found: object) -> list[dict[str, Any]]:
+    """The reruns of one list of the hub's answer that fit (`_rerun`); none for an answer without the list."""
+    items = found if isinstance(found, list) else []
+    return [start for start in (_rerun(item) for item in items) if start is not None]
+
+
 def _starts(found: object, *, automatic: bool = False) -> list[dict[str, Any]]:
     """The starts of one list of the hub's answer that fit (`_start`); none for an answer without the list."""
     items = found if isinstance(found, list) else []
@@ -127,6 +135,8 @@ class HubStarts:
     a hub from before that list, whose own starts stand among the members' (`Controller._intend`)."""
     reruns: list[dict[str, Any]] = field(default_factory=list)
     """The members' open reruns of the last `open` (module docstring), which the area relays as `reruns`."""
+    session_reruns: list[dict[str, Any]] = field(default_factory=list)
+    """The sessions' open reruns of the last `open` (module docstring), which the area relays as `session_reruns`."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """The open starts, the members' and the hub's own, in `automatic` the hub's own alone and in `reruns` the
@@ -134,7 +144,7 @@ class HubStarts:
         none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
         once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
         starts checks beside the action."""
-        self.automatic, self.reruns = [], []
+        self.automatic, self.reruns, self.session_reruns = [], [], []
         if not fresh and self.clock() < self.off_until:
             return []
         try:
@@ -154,10 +164,9 @@ class HubStarts:
         starts = _starts(answer.get("starts"))[:STARTS_MAX]
         own = answer.get("automatic")
         self.automatic = _starts(own, automatic=True)[: STARTS_MAX - len(starts)] if isinstance(own, list) else None
-        again = answer.get("reruns")
-        found = [_rerun(item) for item in again] if isinstance(again, list) else []
         left = STARTS_MAX - len(starts) - len(self.automatic or [])
-        self.reruns = [start for start in found if start is not None][:left]
+        self.reruns = _reruns(answer.get("reruns"))[:left]
+        self.session_reruns = _reruns(answer.get("session_reruns"))[: left - len(self.reruns)]
         return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:

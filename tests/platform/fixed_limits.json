@@ -6876,6 +6876,8 @@
    "/properties/automatic/maxItems": "page",
    "/properties/reruns/maxItems": "page",
    "/properties/reruns/items/properties/checks/maxItems": "answer",
+   "/properties/session_reruns/maxItems": "page",
+   "/properties/session_reruns/items/properties/checks/maxItems": "answer",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },
