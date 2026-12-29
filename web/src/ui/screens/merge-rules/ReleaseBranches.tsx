@@ -161,7 +161,12 @@ export function ReleaseBranchesCard({ org, admin }: { readonly org: string; read
       live = false;
     };
   }, [app, org, round]);
-  const put = useCallback((value: ReleaseBranches) => setKept({ org, value: { status: 'ready', value } }), [org]);
+  // the answer of a save that ends after the switch to another organization leaves what is kept of that one
+  const put = useCallback(
+    (value: ReleaseBranches) =>
+      setKept((current) => (current?.org === org ? { org, value: { status: 'ready', value } } : current)),
+    [org],
+  );
   const read = kept?.org === org ? kept.value : LOADING;
   return (
     <Card

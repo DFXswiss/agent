@@ -4,12 +4,14 @@
 // base, both reviews without a rule, `both` for every pull request, the release gate for `main` alone), a refused save, read-only for a member, a failed
 // read with "Reload"; the core reads refuse an answer outside the contract. On the landing page also the card of the
 // organization's release branches (ADR-3800, amendment of 2026-12-29).
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { loadMergeRules } from '../../src/core/repos/mergeRules';
 import { loadReleaseBranches } from '../../src/core/repos/releaseBranches';
 import { MergeRulesAllScreen, MergeRulesScreen } from '../../src/ui/screens/merge-rules/MergeRulesScreen';
+import { ReleaseBranchesCard } from '../../src/ui/screens/merge-rules/ReleaseBranches';
 import { taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { withoutLazyScreens } from './lazy-screens';
@@ -346,6 +348,17 @@ describe('the core read of the rules', () => {
   });
 });
 
+/** The card of one organization, then of another. */
+function Switching({ from, to }: { readonly from: string; readonly to: string }) {
+  const [org, setOrg] = useState(from);
+  return (
+    <>
+      <button type="button" onClick={() => setOrg(to)} data-testid="switch" />
+      <ReleaseBranchesCard org={org} admin />
+    </>
+  );
+}
+
 describe('the release branches', () => {
   const part = (name: string) => screen.getByTestId(`release-branches.${name}`);
   const sent = (t: Awaited<ReturnType<typeof page>>['t']) =>
@@ -390,6 +403,33 @@ describe('the release branches', () => {
     fireEvent.click(part('save'));
     expect(await screen.findByTestId('release-branches.failed')).toHaveAttribute('data-code', 'params_invalid');
     expect(part('names')).toHaveValue('main, MAIN');
+  });
+
+  it('keeps the list of another organization when a save of the first one ends late', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-0000000000b2';
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    t.client.on(`GET /v1/orgs/${t.org}/release-branches`, () => RELEASES);
+    t.client.on(`GET /v1/orgs/${other}/release-branches`, () => ({ ...RELEASES, branches: ['trunk'] }));
+    t.client.on(`PUT /v1/orgs/${t.org}/release-branches`, async (body) => {
+      await held;
+      return { ...RELEASES, ...(body as object) };
+    });
+    mount(t, [{ path: '/', element: <Switching from={t.org} to={other} /> }], '/');
+    await screen.findByTestId('release-branches.form');
+    fireEvent.change(part('names'), { target: { value: 'main' } });
+    fireEvent.click(part('save'));
+    fireEvent.click(screen.getByTestId('switch'));
+    expect(await screen.findByTestId('release-branches.stored')).toHaveTextContent('trunk');
+    await act(async () => {
+      release();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+    expect(sent(t)).toEqual([{ branches: ['main'] }]);
+    expect(part('stored')).toHaveTextContent('trunk');
+    expect(part('names')).toHaveValue('trunk');
+    expect(screen.queryByTestId('release-branches.saved')).toBeNull();
   });
 
   it('is read-only for a member', async () => {

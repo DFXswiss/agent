@@ -699,30 +699,7 @@ def register(tree: Tree) -> None:
         choices=("on", "off"),
         help="whether every head of the repository needs its light checks' own verdict on its test rows (as stored)",
     )
-    releases = tree.group("release-branches", "the branches whose runs a session never re-runs", parent=group)
-    sub = tree.command(
-        releases,
-        "show",
-        lambda account, args, context: release_branches(account, args.org),
-        "the organization's release branches, whose runs a session never re-runs outside its own pull requests",
-        example="agent-platform repo release-branches show --org <org_id>",
-        words="release branch branches main master staging re-run rerun setting regel sitzung wiederholen",
-        then="agent-platform repo release-branches set --org <org_id> --branch <name>...",
-    )
-    sub.add_argument("--org", required=True)
-    sub = tree.command(
-        releases,
-        "set",
-        lambda account, args, context: release_branches_set(account, args),
-        "set the whole list of the organization's release branches (org admins); it counts with the next re-run",
-        writes=True,
-        example="agent-platform repo release-branches set --org <org_id> --branch main --branch staging",
-        words="release branch branches setzen ändern hinzufügen entfernen rerun set change add remove",
-        then="agent-platform repo release-branches show --org <org_id>",
-    )
-    sub.add_argument("--org", required=True)
-    sub.add_argument("--branch", action="append", metavar="NAME", help="a branch, in any case (repeatable, at most 10)")
-    sub.add_argument("--none", action="store_true", help="an empty list: only names with a word of the hard deny stay")
+    _register_release_branches(tree, group)
     owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)
     sub = tree.command(
         owners,
@@ -752,3 +729,31 @@ def register(tree: Tree) -> None:
         choices=("on", "off"),
         help="on: no hold for a protected path, the class or the author's role; every other condition stays",
     )
+
+
+def _register_release_branches(tree: Tree, group: Any) -> None:
+    """`repo release-branches show|set` (module docstring)."""
+    releases = tree.group("release-branches", "the branches whose runs a session never re-runs", parent=group)
+    sub = tree.command(
+        releases,
+        "show",
+        lambda account, args, context: release_branches(account, args.org),
+        "the organization's release branches, whose runs a session never re-runs outside its own pull requests",
+        example="agent-platform repo release-branches show --org <org_id>",
+        words="release branch branches main master staging re-run rerun setting regel sitzung wiederholen",
+        then="agent-platform repo release-branches set --org <org_id> --branch <name>...",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        releases,
+        "set",
+        lambda account, args, context: release_branches_set(account, args),
+        "set the whole list of the organization's release branches (org admins); it counts with the next re-run",
+        writes=True,
+        example="agent-platform repo release-branches set --org <org_id> --branch main --branch staging",
+        words="release branch branches setzen ändern hinzufügen entfernen rerun set change add remove",
+        then="agent-platform repo release-branches show --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--branch", action="append", metavar="NAME", help="a branch, in any case (repeatable, at most 10)")
+    sub.add_argument("--none", action="store_true", help="an empty list: only names with a word of the hard deny stay")
