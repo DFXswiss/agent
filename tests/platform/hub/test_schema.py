@@ -290,6 +290,11 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("credential_address",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
+            # the record a limit under an owner's key holds for (ADR-1892 section 6h, migration
+            # 20261229003400_access_limit_by_record)
+            ("access_limit_record",),
+            ("credential_limits",),
+            ("own_limit_key",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
             # 20261223172212_subscription_transfer_item_further)
             ("credential_ends_transfer_items",),

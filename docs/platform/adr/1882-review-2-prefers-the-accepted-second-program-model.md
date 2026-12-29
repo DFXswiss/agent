@@ -979,7 +979,8 @@ Two people with one subscription each could therefore not lend it, while a secon
 
 The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
-*Amended 2026-12-29:* the readings, the refusals, the observed limits and the needs are kept with their record ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6g); of the limits those the hub keeps centrally for an owner's own step are still open.
+*Amended 2026-12-29:* the readings, the refusals, the observed limits and the needs are kept with their record ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6g).
+*Amended 2026-12-29:* the limits the hub keeps centrally name their record as well (ADR-1892 section 6h).
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
 

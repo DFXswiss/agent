@@ -519,6 +519,9 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The wait names the refused model the same way on every subscription, for both agent programs.
   An own subscription used up only by its refusal of the session's model (`Step.why` `refuses_model`, no release besides it) leaves the session with `cause.former.why` `model` and the audit `session.model_switched` with the cause `model_unavailable`, as a subscription of the organization that refuses the model does.
   Before, the own subscription named a used-up subscription (`exhausted`), and the task showed no reason for the model.
+- **Amendment 2026-12-29: a limit under an owner's key names its record.**
+  `access_limit.credential_id` names the record a limit under `own:<owner>` or `own:<family>:<owner>` holds for, kept by the database ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6h).
+  A record is asked about by its ID, whether or not an order without an ID means it; no limit begins, ends or changes by it.
 - **Amendment 2026-12-17: a new login of an own subscription ends its used-up mark.**
   The limits of an own subscription are kept per owner (`own:<owner>`, `own:<family>:<owner>`), not per record version, and a new version ended only its block.
   An `exhausted` mark - of a streak, or of a provider's `retry_after` of up to 8 days - held until its time, and a reading that shows the access free ends a `retry_after` mark, but the usage endpoint refuses a setup token, so no reading ever ended it.

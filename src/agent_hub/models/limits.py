@@ -14,6 +14,13 @@ the first program's, so no observation, refusal or success of such a session tou
 other way round. Its limits follow the rules of an own subscription below; the hub applies them in the session's own
 step (`agent_hub.models.access.own_step`).
 
+**A limit is of a record** (ADR-1892 section 6h). `own:<owner>` is how an order without an ID names the one record of
+its owner and program the runner opens. A limit kept under such a key names that record in `credential_id`, which the
+database keeps (hub migration `20261229003400_access_limit_by_record`), so everything that asks about a record asks by
+its ID, whether or not it is the one such an order means: `active` and its readers, `read` and `sessions_on` take the
+ID and find what is kept under either. The key stays beside it: the order it was observed under, and what the previous
+hub code reads.
+
 `observe(connection, seen, now)` judges one observation and keeps it (`hub.access_observation`, with what the hub made
 of it as `effect`):
 
@@ -197,6 +204,8 @@ import psycopg
 
 from agent_hub.agents.combinations import PROGRAM_FAMILIES
 from agent_hub.crypto.ids import uuid7
+from agent_hub.subscription_kinds import SUBSCRIPTIONS
+from agent_hub.subscriptions.reported import REPORTS
 
 Connection = psycopg.Connection[Any]
 
@@ -292,6 +301,21 @@ def own_key(owner: UUID | str, family: str | None = None) -> str:
     return f"{OWN}{owner}" if family is None else f"{OWN}{family}:{owner}"
 
 
+OWN_FAMILIES = {entry.kind: entry.family if REPORTS[entry.family].names_family else None for entry in SUBSCRIPTIONS}
+"""The family in the key of an owner's own subscription (`own_key`) by the kind of its record."""
+_NAMED_OWN = "SELECT owner_id, kind FROM hub.credential WHERE id = ANY(%s::uuid[]) AND is_primary"
+
+
+def own_keys_of(connection: Connection, keys: Iterable[str]) -> list[str]:
+    """The keys of the orders without an ID that mean one of the records among `keys` (module docstring, "A limit is of
+    a record"): those of the primary ones, by the primary key of the records."""
+    records = [key for key in keys if RECORD_RE.fullmatch(key)]
+    if not records:
+        return []
+    rows = connection.execute(_NAMED_OWN, (records,)).fetchall()
+    return sorted(own_key(owner, OWN_FAMILIES[kind]) for owner, kind in rows if kind in OWN_FAMILIES)
+
+
 def owned(key: str) -> tuple[str | None, str]:
     """The family (None: the first program) and the owner of the key of an own subscription (`own_key`)."""
     family, _sep, owner = key[len(OWN) :].rpartition(":")
@@ -340,19 +364,27 @@ class Limit:
     (`MODEL_NOT_SERVED`); None for every other limit, which holds for every session."""
 
 
-_ACTIVE = (
-    "SELECT l.access_key, l.kind, l.at, l.until, l.model, l.device_id,"
+_SHOWN = (
+    "l.kind, l.at, l.until, l.model, l.device_id,"
     " CASE WHEN l.kind = 'runner_refused' AND l.reason = '" + MODEL_NOT_SERVED + "' THEN l.session_id END"
+)
+_ACTIVE = (
+    "SELECT l.access_key AS key, " + _SHOWN + " AS session, l.id"
     " FROM hub.access_limit l"
     " LEFT JOIN hub.credential c ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
     " WHERE l.access_key = ANY(%(keys)b) AND l.ended_at IS NULL AND l.at <= %(now)s"
     " AND (l.until IS NULL OR l.until > %(now)s)"
-    " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text) ORDER BY l.access_key, l.at, l.id"
+    " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text)"
+    " UNION ALL SELECT l.credential_id::text, " + _SHOWN + ", l.id FROM hub.access_limit l"
+    " WHERE l.credential_id = ANY(%(records)s::uuid[]) AND l.ended_at IS NULL AND l.at <= %(now)s"
+    " AND (l.until IS NULL OR l.until > %(now)s) ORDER BY key, at, id"
 )
-"""The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
-the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `access.PLACED`,
-`access.PLACED_SINCE`, `access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
-(ADR-1191, as `agent_hub.audit.chain` found for its insert)."""
+"""The limits that hold for some keys, and for the records among them those kept under their owner's key
+(`credential_id`, by the index `access_limit_record_open`; such a limit names no version). The keys go in psycopg's
+binary format (`%b`), here and in the other statements the access decision sends every candidate's key with
+(`_RATE_LIMITED`, `_PROBATION`, `access.PLACED`, `access.PLACED_SINCE`, `access.NEEDS_LOGIN`): its text format quotes
+every element with a regular expression in Python (ADR-1191, as `agent_hub.audit.chain` found for its insert); the
+records go as one array literal, which needs no quotes."""
 
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
@@ -365,11 +397,12 @@ def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> C
     wanted = sorted(set(keys))
     if not wanted:
         return dict
-    answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
+    records = "{" + ",".join(key for key in wanted if RECORD_RE.fullmatch(key)) + "}"
+    answer = connection.execute(_ACTIVE, {"keys": wanted, "records": records, "now": now, "record": RECORD_RE.pattern})
 
     def read() -> dict[str, list[Limit]]:
         found: dict[str, list[Limit]] = {}
-        for key, kind, at, until, model, device, session in answer.fetchall():
+        for key, kind, at, until, model, device, session, _id in answer.fetchall():
             found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
         return found
 
@@ -927,8 +960,9 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
     is not confirmed and was made before it of the record's version written before it, the block of the owner's own
     subscription that is not confirmed and was made before it while the primary record's current version was written
     before it (`_OWN_WORKS`), when it shows the access used up (`full`) a streak mark made before it, and when it shows
-    the access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
-    ended = 0
+    the access free a mark from a provider's `retry_after` made before it. A record also ends what is kept of it under
+    its owner's key (`own_keys_of`), by the rules of that key. The number of limits it ended."""
+    ended = sum(read(connection, own, fetched, full=full) for own in own_keys_of(connection, [key]))
     if full:
         ended += connection.execute(
             "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = %s"
@@ -1175,10 +1209,12 @@ def unserved(connection: Connection) -> bool:
 
 def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = False) -> list[UUID]:
     """The live sessions whose order a runner carried out names one of the accesses `keys`, by ID; with `waiting`
-    only those that wait on it."""
+    only those that wait on it. A record is named by an order without an ID as well when it is the one of its owner
+    such an order means (`own_keys_of`)."""
     wanted = sorted(set(keys))
     if not wanted:
         return []
+    wanted = sorted({*wanted, *own_keys_of(connection, wanted)})
     rows = connection.execute(_SESSIONS, sessions_values(wanted, waiting=waiting)).fetchall()
     return [UUID(str(row[0])) for row in rows]
 

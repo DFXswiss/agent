@@ -6,6 +6,7 @@ Amended 2026-12-27 (section 6d): the measuring device stores the address, and a 
 Amended again 2026-12-27 (section 6e): a subscription cannot be stored without its address; it replaces what sections 6c and 6d say of a missing one.
 Amended a third time 2026-12-27 (section 6f): a refused reading is a need with its time, for every reader, and never usable.
 Amended 2026-12-29 (section 6g): readings, refusals and observed limits are kept with their record for every subscription, also a person's primary one.
+Amended 2026-12-29 (section 6h): a limit the hub keeps centrally names its record as well.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an organization's list holds the subscriptions of both providers in one array and one shape, and the KAS login in a field of its own; where this record says `program_records`, that is the form for older clients.
 Sections 6b and 6c amend [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
@@ -504,9 +505,26 @@ Until now the hub kept the reading, the refusal and the observed limit of a pers
   A later release removes the triggers and the three tables.
 - **Clients.** Every answer keeps its form, and no runner or tool has to change.
 
-Not part of this: the limits the hub keeps centrally (`access_limit`) of an owner's own step still stand under `own:<owner>` and `own:<family>:<owner>` ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
-
 Rejected: writing both places for the time after a rollback, because every measurement would cost twice the writes for a state one measurement repairs.
+
+### 6h. Amended 2026-12-29: a central limit names its record
+
+The hub keeps the limits it makes of refusals (`access_limit`, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
+Those of a further subscription stand under the record's ID, those of the subscription an order without an ID means under `own:<owner>` or `own:<family>:<owner>`.
+
+- **The record beside the key.** `access_limit.credential_id` names the record a limit under an owner's key holds for, for both programs, a person and an organization.
+  Whoever asks about a record asks by its ID and finds what is kept under either (`agent_hub.models.limits`).
+- **The database keeps it.** A trigger names the record of a new limit; two on the records move the open limits when another record becomes the one the key means, or a record is it no more.
+  So an open limit is found by the key exactly when it is found by the record, whichever version of the hub wrote either.
+- **No limit begins, ends or changes.** The migration `20261229003400_access_limit_by_record` only fills the column; the keys stay.
+  The previous hub reads and ends the same rows, during a rollout and after a rollback.
+  Of the ended limits those from before the record was created name none, since they may be of the record before it.
+- **Locks.** The migration takes `access_limit` and `credential` at once or neither, for at most 60 s without holding anybody up; from then to the commit both wait.
+  It reads the rows of the owners' keys by index, and builds the indexes of the column afterwards without a lock.
+- **An order keeps its form.** `own` without an ID stays what a runner opens, so the key of an observation and of an order stays what it was; it is a fact of the order, not the state of a record.
+
+Rejected: writing the ID into `access_key`, because the previous hub would no longer find the limit and would place sessions on a used-up or refused subscription.
+Rejected: a second row under the ID, because each end would have to be made twice.
 
 ### 7. Performance
 

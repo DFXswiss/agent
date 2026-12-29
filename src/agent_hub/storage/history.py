@@ -2027,8 +2027,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "access_limit": (
             "kept",
             "never deleted; ended_at is set once by a newer fact (a reading, an answered request, a new login) with the"
-            " fact in ended_by, a new limit adds a row (20261210100510_access_limits,"
-            " 20261214163844_access_limit_ended_by, models/limits.py)",
+            " fact in ended_by, a new limit adds a row; credential_id follows the record the owner's key means"
+            " (20261210100510_access_limits, 20261214163844_access_limit_ended_by,"
+            " 20261229003400_access_limit_by_record, models/limits.py)",
         ),
         "urgency_hold": (
             "kept",
