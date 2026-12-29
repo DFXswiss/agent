@@ -93,17 +93,19 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
     lacking, refusals = int(counted[0]), int(counted[1])
     assert lacking > 10 * granted.PER_STATEMENT  # the job's run takes many statements
     asked = {"granted": now, "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
-    plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + granted._REFUSED, asked).fetchall())
-    print(plan)
-    assert "merge_request_workflows_refused" in plan, plan
-    assert "auto_merge_state_ordered" in plan, plan
-    assert "Seq Scan" not in plan, plan
+    after = {"after_wg": str(scene_.wg), "after_key": ""}
+    for statement, values in ((granted._REFUSED, asked), (granted._REFUSED_AFTER, {**asked, **after})):
+        plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, values).fetchall())
+        print(plan)
+        assert "merge_request_workflows_refused" in plan, plan
+        assert "auto_merge_state_ordered" in plan, plan
+        assert "Seq Scan" not in plan, plan
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
 
         def changed(accounts: list[str]) -> int:
             with connection.transaction(force_rollback=True):
-                return len(connection.execute(granted._REFUSED, {**asked, "accounts": accounts}).fetchall())
+                return granted.step(connection, {**asked, "accounts": accounts}, None).changed
 
         started = time.perf_counter()
         assert changed(["dfxswiss"]) == granted.PER_STATEMENT  # the first, cold call
@@ -111,17 +113,20 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
         measured[f"{granted.PER_STATEMENT} of {lacking:,} refusals changed"] = timed(lambda: changed(["dfxswiss"]))
         assert changed(["nobody"]) == 0
         measured["an account without a refusal"] = timed(lambda: changed(["nobody"]))
-        # the job's real run: every statement of it, committed, until one changes nothing (`granted.decide_again`)
+        # the job's real run: every statement of it, committed, each after the last request the one before found, until
+        # one finds fewer than `PER_STATEMENT` (`granted.decide_again`)
         run: list[float] = []
         total = 0
+        last: dict[str, Any] | None = None
         while True:
             started = time.perf_counter()
             with connection.transaction():
-                found = len(connection.execute(granted._REFUSED, asked).fetchall())
+                done = granted.step(connection, asked, last)
             run.append(time.perf_counter() - started)
-            total += found
-            if not found:
+            total += done.changed
+            if done.found < granted.PER_STATEMENT or done.after is None:
                 break
+            last = done.after
         measured[f"the job's run, {len(run)} statements"] = run
     assert total == lacking
     left = owner.execute(

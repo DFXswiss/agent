@@ -7,16 +7,21 @@ refusal, no attempt handed over, no stopped link, no request of the merge coordi
 
 Red on the state of #3831: the facts key held a known lack, so states keyed before it and attempts handed over before
 the first verification of a start were decided again or stopped as moved; red before it: the link waited `refused`
-until a new head or new facts came."""
+until a new head or new facts came. Red at a657b18d: a statement whose links were all left alone under their lock ended
+the run, so the refusals after them waited (`test_a_link_left_alone_under_its_lock_ends_no_run_early`)."""
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import granted, hubdecide, hubfacts, store
@@ -28,6 +33,7 @@ from tests.platform.hub.automerge.test_decision import facts, ready
 from tests.platform.hub.automerge.test_executor_handover import core_repo
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests, state_of
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 
 ACCOUNT = "dfxswiss"
 """The account of the repository of the seed's pull request (`dfxswiss/agent`)."""
@@ -252,6 +258,81 @@ def test_a_failed_statement_is_repeated_at_the_next_pass(checkpoints: Checkpoint
         verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
     verified(checkpoints, "write", None, at(checkpoints, 4))
     assert verify_jobs._PENDING == {}
+
+
+def second_link(checkpoints: Checkpoints) -> None:
+    """A second link (`OTHER`) refused for the missing permission like the first: its link, its state with an attempt
+    of its own and the hub's refused request of that attempt, copied from the first."""
+    desk, attempt = checkpoints.outbox.desk, str(uuid4())
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, sealed, linked_by, outcome,"
+        " outcome_at, outcome_seen_at, assignee_id, same_epoch, same_tag) SELECT wg_id, epoch, %s, task_id, session_id,"
+        " created_at, sealed, linked_by, outcome, outcome_at, outcome_seen_at, assignee_id, same_epoch, same_tag"
+        " FROM hub.pr_link WHERE tag = %s",
+        OTHER,
+        TAG,
+    )
+    desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
+        " updated_at, restarted, classed, dispatched, method, readied, told_key, ordered, reason_detail, head_sha,"
+        " class_reason, handed, untold) SELECT wg_id, epoch, %s, state, reason, head_key, facts_key, attempt, refusals,"
+        " updated_at, restarted, classed, dispatched, method, readied, told_key, %s::uuid, reason_detail, head_sha,"
+        " class_reason, handed, untold FROM hub.auto_merge_state WHERE tag = %s",
+        OTHER,
+        attempt,
+        TAG,
+    )
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, order_id, policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until,"
+        " merge_sha, created_at, updated_at, ended_at, claim_id, enqueued_at, looked_at, blockers, person_act)"
+        " SELECT gen_random_uuid(), org_id, wg_id, repo, number + 1, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, order_id, policy_version, %s, state, reason, cancel_requested, attempts, lease_until, merge_sha,"
+        " created_at, updated_at, ended_at, claim_id, enqueued_at, looked_at, blockers, person_act"
+        " FROM hub.merge_request WHERE state = 'refused'",
+        f"auto-{attempt}",
+    )
+
+
+def test_a_link_left_alone_under_its_lock_ends_no_run_early(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A statement whose links were all left alone under their lock (their row changed while it waited) changed none,
+    but more refusals follow: the run goes on after the last request it found and decides them, and ends when a
+    statement finds fewer than `PER_STATEMENT`. Red before: the run ended at the first statement that changed none."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    second_link(checkpoints)
+    monkeypatch.setattr(granted, "PER_STATEMENT", 1)  # one link per statement: the first finds only the locked one
+    desk = checkpoints.outbox.desk
+    [(first, other)] = desk.rows(
+        "SELECT (array_agg(s.tag ORDER BY m.wg_id, m.idempotency_key))[1],"
+        " (array_agg(s.tag ORDER BY m.wg_id, m.idempotency_key))[2] FROM hub.merge_request m"
+        " JOIN hub.auto_merge_state s ON s.wg_id = m.wg_id AND textcat('auto-', s.ordered::text) = m.idempotency_key"
+    )
+    done: list[int | Exception] = []
+
+    def run() -> None:
+        try:
+            done.append(granted.decide_again(desk.hub.pool, [ACCOUNT], at(checkpoints, 2)))
+        except Exception as failed:  # reported by the assertion below
+            done.append(failed)
+
+    worker = threading.Thread(target=run, name="decide_again")
+    with owner.transaction():
+        # a report changes the first link meanwhile: the run's first statement finds it and waits for its lock
+        owner.execute("UPDATE hub.auto_merge_state SET reason = 'checks' WHERE tag = %s", (first,))
+        worker.start()
+        # pg_locks is read live; pg_stat_activity would stay as it was first read in this transaction
+        blocking = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND %s = ANY(pg_blocking_pids(pid)))"
+        deadline = time.monotonic() + 10
+        while owner.execute(blocking, (owner.info.backend_pid,)).fetchone() != (True,):
+            assert time.monotonic() < deadline, "the run never waited for the lock of the first link"
+            time.sleep(0.001)
+    worker.join(10)
+    assert done == [1]  # the first link left alone under its lock, the second decided again
+    rows = desk.rows("SELECT tag, reason, facts_key IS NULL FROM hub.auto_merge_state")
+    assert sorted(tuple(row) for row in rows) == sorted([(first, "checks", False), (other, "refused", True)])
 
 
 def test_the_statement_names_the_reason_of_its_partial_index() -> None:

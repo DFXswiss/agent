@@ -28,55 +28,96 @@ one's attempt by the key of the hub's request (`auto_merge_state_ordered`, one p
 plan to it). No index names a column the decisions change on their links except `ordered`, so the writes of a report
 stay updates within their page (HOT). It changes at most `PER_STATEMENT` states per statement and locks them in the
 order of their keys, as a report does (`store._LOCKED_MANY`), so the two never wait for each other in a cycle; a link
-whose row changed meanwhile is checked again under its lock and left alone. It runs in the job, never in a request
-path (ADR-1191).
+whose row changed meanwhile is checked again under its lock and left alone. The next statement goes on after the last
+request the one before found (`_REFUSED_AFTER`), so a link left alone ends no run early and none is found twice. It
+runs in the job, never in a request path (ADR-1191).
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 PER_STATEMENT = 100
-"""The states one statement changes at most (`decide_again` repeats it until one changes none)."""
-_REFUSED = (
+"""The states one statement finds and changes at most (`decide_again` repeats it after the last request it found until
+one finds fewer)."""
+_AFTER = " AND (m.wg_id, m.idempotency_key) > (%(after_wg)s::uuid, %(after_key)s::text)"
+"""Only the requests after the last one the statement before found (`decide_again`), in the order of the index."""
+_STATEMENT = (
     "WITH found AS ("
-    "SELECT a.wg_id, a.epoch, a.tag, a.ordered FROM hub.merge_request m"
+    "SELECT a.wg_id, a.epoch, a.tag, a.ordered, m.idempotency_key AS request_key FROM hub.merge_request m"
     " CROSS JOIN LATERAL (SELECT s.wg_id, s.epoch, s.tag, s.ordered FROM hub.auto_merge_state s"
     " WHERE s.wg_id = m.wg_id AND s.ordered IS NOT NULL AND textcat('auto-', s.ordered::text) = m.idempotency_key"
     " AND s.state = 'waiting' AND s.reason = 'refused' AND s.facts_key IS NOT NULL LIMIT 1) a"
     " WHERE m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = 'workflows_permission_missing'"
     " AND m.origin IN ('auto_merge', 'merge_order') AND m.ended_at < %(granted)s"
-    " AND split_part(m.repo, '/', 1) = ANY(%(accounts)s::text[])"
+    " AND split_part(m.repo, '/', 1) = ANY(%(accounts)s::text[])<after>"
     " ORDER BY m.wg_id, m.idempotency_key LIMIT %(limit)s),"
     " locked AS (SELECT s.wg_id, s.epoch, s.tag FROM hub.auto_merge_state s"
     " JOIN found ON s.wg_id = found.wg_id AND s.epoch = found.epoch AND s.tag = found.tag"
     " WHERE s.ordered = found.ordered AND s.state = 'waiting' AND s.reason = 'refused' AND s.facts_key IS NOT NULL"
-    ' ORDER BY s.wg_id, s.epoch, s.tag COLLATE "C" FOR UPDATE OF s)'
-    " UPDATE hub.auto_merge_state s SET facts_key = NULL, updated_at = %(granted)s FROM locked"
+    ' ORDER BY s.wg_id, s.epoch, s.tag COLLATE "C" FOR UPDATE OF s),'
+    " changed AS (UPDATE hub.auto_merge_state s SET facts_key = NULL, updated_at = %(granted)s FROM locked"
     " WHERE s.wg_id = locked.wg_id AND s.epoch = locked.epoch AND s.tag = locked.tag"
-    " RETURNING s.wg_id"
+    " RETURNING s.wg_id)"
+    " SELECT count(*), (SELECT count(*) FROM changed),"
+    " (array_agg(found.wg_id ORDER BY found.wg_id DESC, found.request_key DESC))[1],"
+    " (array_agg(found.request_key ORDER BY found.wg_id DESC, found.request_key DESC))[1] FROM found"
 )
-"""The waiting refusals for the missing permission `workflows` (`merging.policy.WORKFLOWS_REFUSED`, the literal of the
-partial index) of the accounts' repositories that ended before the grant, at most `PER_STATEMENT`, their facts key
-cleared (module docstring)."""
+"""The statement of `decide_again` (`<after>`: where `_AFTER` goes): the waiting refusals of the accounts' repositories
+that ended before the grant, at most `PER_STATEMENT`, their facts key cleared under their lock; one row with how many it
+found and changed and the key of the last request it found (`Step`)."""
+_REFUSED = _STATEMENT.replace("<after>", "")
+"""The run's first statement: the waiting refusals for the missing permission `workflows`
+(`merging.policy.WORKFLOWS_REFUSED`, the literal of the partial index) of the accounts' repositories that ended before
+the grant, at most `PER_STATEMENT`, their facts key cleared (module docstring)."""
+_REFUSED_AFTER = _STATEMENT.replace("<after>", _AFTER)
+"""Each further statement of the run: as `_REFUSED`, after the last request the statement before found."""
+
+
+@dataclass(frozen=True)
+class Step:
+    """One statement of `decide_again`: the states it found and changed, and the key of the last request it found
+    (`after_wg`, `after_key`; None when it found none)."""
+
+    found: int
+    changed: int
+    after: dict[str, Any] | None
+
+
+def step(connection: Any, values: dict[str, Any], after: dict[str, Any] | None) -> Step:
+    """Run one statement of `decide_again` on `connection` with `values`, after the request `after` names (None: the
+    first statement of the run)."""
+    statement, asked = (_REFUSED, values) if after is None else (_REFUSED_AFTER, {**values, **after})
+    row = connection.execute(statement, asked).fetchone()
+    found, changed, wg, key = row if row is not None else (0, 0, None, None)
+    last = None if wg is None else {"after_wg": wg, "after_key": key}
+    return Step(int(found), int(changed), last)
 
 
 def decide_again(pool: Any, accounts: Sequence[str], granted: datetime) -> int:
     """Clear the facts key of every state refused for the missing permission `workflows` in a repository of `accounts`
     (logins in lower case) before `granted` (module docstring), up to `PER_STATEMENT` states per statement, each in a
-    transaction of its own, until a statement changes none (a link left alone under its lock ends no run early); the
-    number of states changed."""
+    transaction of its own; the number of states changed.
+
+    Each statement goes on after the last request the statement before found, in the order of the partial index, and
+    the run ends when a statement found fewer than `PER_STATEMENT`: nothing more is left. So a link found but left
+    alone under its lock ends no run early, and the run never finds the same request twice, so it ends after at most
+    one statement per `PER_STATEMENT` refusals it finds and one more, however many links stay locked or are left
+    alone."""
     values = {
         "granted": granted,
         "accounts": sorted({account.lower() for account in accounts}),
         "limit": PER_STATEMENT,
     }
     changed = 0
+    after: dict[str, Any] | None = None
     while True:
         with pool.connection() as connection:
-            found = len(connection.execute(_REFUSED, values).fetchall())
-        if not found:
+            done = step(connection, values, after)
+        changed += done.changed
+        if done.found < PER_STATEMENT or done.after is None:
             return changed
-        changed += found
+        after = done.after
