@@ -10,17 +10,17 @@ them (`PULLS` x `RECORDS` / 2 to-dos that name a row instead of a repository) -,
 
 Measured, `ROUNDS` times each, on a new head of the measured pull request pushed by its task (not measured), through
 `POST /v1/device/operations`: a Review 1 record whose `task_todo` finding opens a to-do of the row's task (the listing
-with the responsible task, `review.RESPONSIBLE_LISTED`, which finds none, then the task of the row read by keys without
-a lock, `review.RESPONSIBLE_OUTSIDE`, held with the session's task, the listing of the decision,
-`review_records.REPO_LISTED`, its facts and the row held after them), the same verdict of
-a session of another task (`not_core`, the row's task read and held as well), a verdict of a pull request without a row
-(`not_core`, the task of a row read and found none), `task.todo_list`
-of the measured task with to-dos outside on its first page (the names of their rows, `store.OUTSIDE_NAMES`, one
-statement by primary key), `task.todo_done` of the round's to-do naming the pull request outside at the row's head,
-and a Review 2 record that opens it again; and `GET /v1/tasks/{task}/todos`, its first page (to-dos outside) and the
-page of the round's to-dos. Every request and every statement of those routes must hold the bound, no percentile
-(ADR-1191 section 2); the test prints the figures of the hub call inventory (docs/platform/hub-call-inventory/V33.md
-and P-PR2291.md, the entries of the two routes). Marked `timing`: it runs only in a measuring run."""
+with the responsible task, `review.RESPONSIBLE_LISTED`, which finds none, then the task of the row read by keys
+without a lock, `review.RESPONSIBLE_OUTSIDE`, held with the session's task, the listing of the decision,
+`review_records.REPO_LISTED`, its facts and the row held after them), the same verdict of a session of another task
+(`other_task`, the row's task read and held as well), a verdict of a pull request without a row (`not_core`, the task
+of a row read and found none), `task.todo_list` of the measured task with to-dos outside on its first page (the names
+of their rows, `store.OUTSIDE_NAMES`, one statement by primary key), `task.todo_done` of the round's to-do naming the
+pull request outside at the row's head, and a Review 2 record that opens it again; and `GET /v1/tasks/{task}/todos`,
+its first page (to-dos outside) and the page of the round's to-dos. Every request and every statement of those routes
+must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the hub call inventory
+(docs/platform/hub-call-inventory/V33.md and P-PR2291.md, the entries of the two routes). Marked `timing`: it runs
+only in a measuring run."""
 
 from __future__ import annotations
 
@@ -147,9 +147,10 @@ def _push(ops: Ops, session: str, head: str) -> None:
 def _records(ops: Ops, clock: Clock, sessions: tuple[str, str], head: str) -> None:
     """The three review verdicts of a round (module docstring)."""
     session, stranger = sessions
+    other = stored_none("other_task")
     cases = (
         ("record opens a to-do", verdict(ops, session, repo=REPO, number=1, head_sha=head), ACCEPTED),
-        ("record of another task", verdict(ops, stranger, repo=REPO, number=1, head_sha=head), stored_none("not_core")),
+        ("record of another task", verdict(ops, stranger, repo=REPO, number=1, head_sha=head), other),
         ("record without a row", verdict(ops, session, repo=REPO, number=2, head_sha=head), stored_none("not_core")),
     )
     for case, body, expected in cases:

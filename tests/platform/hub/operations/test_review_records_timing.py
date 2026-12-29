@@ -356,15 +356,16 @@ def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connecti
 def another_head(ops: Ops, body: dict[str, Any], owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
     """`body`, a verdict of an earlier head: it waits for the reader's next read (`503`, ADR-4405), and a read after
     the verdict first came that left the row at its head decides it `stale_head`."""
+    read_at = "UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7"
+    owner.execute(read_at, (ops.hub.clock(), repo))
     start = time.perf_counter()
     waiting = ops.register(body)
     took = {"stale_head waits": (time.perf_counter() - start) * 1000}
     assert waiting.status_code == 503, waiting.text
     read = ops.hub.clock() + timedelta(minutes=1)
-    owner.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7", (read, repo))
+    owner.execute(read_at, (read, repo))
     answer, took["stale_head"] = _timed(ops, body)
     assert answer == refused("stale_head")
-    owner.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7", (ops.hub.clock(), repo))
     return took
 
 
