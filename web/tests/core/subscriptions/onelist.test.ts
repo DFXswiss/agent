@@ -160,6 +160,13 @@ describe('the order of both providers of an older hub', () => {
     expect(ids(found)).toEqual(['d', 'b', 'a']);
   });
 
+  it('puts a row without a time, and then one that is no row, behind every other one', async () => {
+    const subscriptions = ['x', { id: 'a' }, changed('d')];
+    const own = { [`GET ${BY_KIND}`]: { record: record('c') }, [CREDENTIALS]: stored(changed('c').updated_at) };
+    const found = await ownList(hub({ [OWN]: { subscriptions }, ...own }).context);
+    expect(ids(found)).toEqual(['d', 'c', 'a', undefined]);
+  });
+
   it('puts the own login by the time it was signed when the hub names no other, and never loses the list', async () => {
     const subscriptions = [changed('d'), changed('a')];
     const time = changed('d').updated_at;
@@ -460,6 +467,12 @@ describe('a subscription by its ID', () => {
     await expect(readById(context, 'p', false)).rejects.toBe(gone);
     await removeById(context, 'p', false);
     expect(targets()).toEqual([path, path]);
+  });
+
+  it('is removed once it is gone, also while it was compared with another record', async () => {
+    const { context, targets } = hub(stored);
+    await removeById(context, 'p', false, { version: 1, sig: 's', compared: { id: 'o', version: 2, sig: 'z' } });
+    expect(targets()).toEqual([`${path}?version=1&sig=s&compared_id=o&compared_version=2&compared_sig=z`]);
   });
 
   it('is answered by a hub that serves it, and another refusal is passed on', async () => {

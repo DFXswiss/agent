@@ -19,6 +19,7 @@ import {
   loadAct,
   loadActs,
   loadRuns,
+  nameAccount,
   nameAccountId,
   openConditions,
   type Order,
@@ -407,10 +408,16 @@ describe('the account', () => {
     expect(JSON.stringify(t.client.calls)).not.toContain('gho_');
   });
 
-  it('is none of the person where an operator installed it', async () => {
+  it('is none of the person where an operator installed it, so the hub is told none', async () => {
     const t = await taskWorld();
     await connectAccount(t, 'operator');
     expect(await readAccount(t.context)).toBeNull();
+    await nameAccount(t.context);
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(0);
+    // the one the person connected themselves is named
+    await connectAccount(t);
+    await nameAccount(t.context);
+    expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]);
   });
 
   it('is none without a connection, and an unreadable record is an error', async () => {

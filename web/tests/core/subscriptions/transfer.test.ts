@@ -409,6 +409,22 @@ describe('a move to an organization', () => {
     expect([closed.owner(FURTHER), (await closed.opened(FURTHER)).name]).toEqual(['org', 'Renewed']);
   });
 
+  it.each([
+    ['claude', body, false],
+    ['openai', programBody, true],
+  ] as const)('of %s back writes the login renewed meanwhile, and compares no account', async (...one) => {
+    const [provider, login, program] = one;
+    const w = await filled();
+    await w.put(FURTHER, login({ email: 'further@example.com' }), { program });
+    // on the way to the organization this one, which does not open here, would be named as not compared
+    await w.put(ELSEWHERE, login({ email: 'closed@example.com' }), { program, key: Secret.random() });
+    const renewed = login({ email: 'further@example.com', token: 'renewed-not-real' });
+    w.before.item = () => w.put(FURTHER, renewed, { program });
+    expect((await moveBack(w.t.context, w.t.org, provider, FURTHER)).notCompared).toEqual([]);
+    expect([w.owner(FURTHER), await w.opened(FURTHER)]).toEqual(['me', renewed]);
+    expect(writes(w)).toHaveLength(2);
+  });
+
   it('moves no own login of the second provider at an older hub, which it read by its kind', async () => {
     const w = await filled({ older: true });
     await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'signature_hub_outdated' });

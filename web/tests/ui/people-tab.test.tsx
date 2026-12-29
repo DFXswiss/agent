@@ -133,7 +133,9 @@ describe('the list page of the people', () => {
   });
 
   it('refuses an answer of another shape', async () => {
-    const t = await world(() => ({ people: [{ user_id: 1 }] }));
-    await expect(loadTaskPeople(t.context, TASK, 10)).rejects.toMatchObject({ code: 'unavailable' });
+    for (const answer of [{ people: [{ user_id: 1 }] }, { people: 'x' }, null]) {
+      const t = await world(() => answer);
+      await expect(loadTaskPeople(t.context, TASK, 10)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 });

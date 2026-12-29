@@ -129,6 +129,7 @@ describe('org quotas', () => {
       { at: AT, until: null },
       { at: null, until: null, readable: true },
       { at: 'now', until: null, readable: true },
+      { at: 5, until: null, readable: true },
       { at: AT, until: 'soon', readable: true },
     ]) {
       const own = { windows: [], unreadable: 'x', limited };
