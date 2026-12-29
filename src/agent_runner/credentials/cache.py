@@ -705,14 +705,14 @@ def learnt(context: Any, record: Mapping[str, Any]) -> None:
 async def _passed_by(context: Any, conn: AsyncConnection[Any], record: Mapping[str, Any], asked: Asked) -> bool:
     """While the fetch `asked` ran, this device learnt another login of the record (`learnt`), and it knows one at the
     version of the answer or above. Which of the two the hub holds nobody knows: the answer may be the older one, also
-    when it was signed later, by a clock that is ahead of the one that withdrew a release. So it takes the place of
-    none and begins no generation, and the record is read again with the next reconcile, both ways (`unread`,
-    `owed`)."""
+    when it was signed later, by a clock that is ahead of the one that withdrew a release, and also when a cache still
+    holds the login of the answer. So it takes the place of none and begins no generation, and the record is read again
+    with the next reconcile, both ways (`unread`, `owed`)."""
     record_id, header = _generation_id(record), record["header"]
     if record_id is None or not settled_after(context, record_id, str(header["kind"]), asked):
         return False
     known = await _known(conn, record_id, str(header["kind"]))
-    if header in known.held or not known.above(header["version"], but=header):
+    if not known.above(header["version"], but=header):
         return False
     unread(context).add(str(header["owner"]))
     owed(context)[record_id, str(header["kind"])] = str(header["owner"])

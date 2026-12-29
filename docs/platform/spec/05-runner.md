@@ -3785,7 +3785,8 @@ Otherwise the runner provisions the direct form:
   a renewal without an order keeps another owner's record or an unknown one (`KEEP`), an own order opens the own
   record as a start does and is refused when it does not open, and a purge withdraws the session from the owner its
   row names - an unknown holder from a purge of its owner or of its organization.
-  A purge left to a task of its own (one listener inside another session's renewal) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
+  A purge inside a refresh of the pool leaves every session to a task of its own, since a renewal waits for the pool under its session's lock.
+  A purge left to a task of its own (a listener inside another session's renewal or a refresh of the pool) that fails before it decided its session stays as that session's obligation (`model.access.Provisions.purges`), because the cache deleted the record already and calls no listener for it again.
   The next renewal of all sessions decides it under the session's lock before that session's renewal, on the holder installed then, and drops it once decided (`model.gateways.retry_purges`, Review 2 of #2266, finding 9).
   Such a purge is bound to the record the installed stamp named when it was left (`Stamp.record`), so another record of the same owner, family and kind delivered before the decision is kept (Review 2 of #2375, finding 2).
   A purge left while the session's lock is held - a delivery of another record may be in flight, and the cache names no record it deleted - is bound to no record and decided on the holder alone (Review 2 of #2375 at 89988fd5, finding 1).
@@ -4209,7 +4210,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login is no longer the present one (`cache.superseded`) when a generation began after it was signed, when one of the two places holds a higher version of the present generation, whatever clock signed it, or when a login of its version or a higher one, in either place or gone from one, is the later one.
   Such a login serves nobody, neither its owner nor through a release: the record is read anew, and it is unreadable while the hub still answers a former login (`cache.opened_copy`, `subscriptions.present`).
   An opened login is judged once more before it is given to a session or a release, because another read may bring a withdrawal while it is opened (`subscriptions.opened` with `serving`).
-  An answer of the hub counts as overtaken when this device cached another login of the record, at that version or above, after the read began (`cache.learnt`): it takes the place of none and begins no generation, and the record is read again.
+  An answer of the hub counts as overtaken when this device cached another login of the record, at that version or above, after the read began (`cache.learnt`): it takes the place of none and begins no generation, also when a cache still holds the login it brings, and the record is read again.
   A lower version alone does not say so, because the clocks of two authors may differ.
   The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
   A device that missed the removal holds the former login at a higher version.

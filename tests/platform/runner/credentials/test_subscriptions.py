@@ -969,17 +969,20 @@ def test_a_login_withdrawn_while_it_is_opened_serves_nobody(
 
 @EVERY_KIND
 @pytest.mark.parametrize("stalled", ["owner", "id", "id-of-primary"])
+@pytest.mark.parametrize("known", [False, True], ids=["new", "held"])
 def test_an_answer_that_comes_late_replaces_no_login_learnt_meanwhile(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, stalled: str
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, stalled: str, known: bool
 ) -> None:
-    """A read gets version 4 and stalls. The other way of reading brings version 5, which withdrew the release and was
-    signed by a clock that is behind. The late answer looks like a record stored again: it is refused, begins no
-    generation, and version 5 stays the present login."""
+    """A read gets version 4, which this device may hold already, and stalls. The other way of reading brings version 5,
+    which withdrew the release and was signed by a clock that is behind. The late answer looks like a record stored
+    again: it is refused, begins no generation, and version 5 stays the present login."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         record, client = uuid7(), cache._sync(env.context).client
         request, own = client.request, stalled == "owner"
+        if known:
+            await _take_login(env, hub, record, kind, RELEASED, at=(4, 0, own))
         hub.add(RELEASED, owner=ALICE, kind=kind, primary=stalled != "id", version=4, record_id=record, ts=WALL)
 
         async def late(*args: Any, **options: Any) -> Any:
