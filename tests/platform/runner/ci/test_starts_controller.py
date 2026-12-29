@@ -92,25 +92,14 @@ class StartsLink(FakeLink):
         """The reruns a session asked for, which the hub lists apart (`session_reruns`)."""
         self.keys: dict[str, str] = {}
         """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
-        self.lose_check = 0
-        """How many of the next checks the runner starts but whose answer never comes back (`LinkDown`)."""
+        self.lose_check = False
+        """The runner takes each `check`, but its answer never comes back (`LinkDown`)."""
         self.schedule: dict[str, Any] | None = None
         """The hub's retry schedule as the runner hands it on (`retry`)."""
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
-        if op == "retry" and self.schedule is not None:
-            return {"retry": self.schedule}
-        if op == "check" and body["key"] in self.keys and not self.fail.get(op):
-            self.calls.append((op, body))
-            return {"check_id": self.keys[body["key"]], "cpus": self.cores(body["check"])}
         if op not in ("starts", "start_end"):
-            answer = await super().call(op, **body)
-            if op == "check":
-                self.keys[body["key"]] = answer["check_id"]
-                if self.lose_check:
-                    self.lose_check -= 1
-                    raise LinkDown("ConnectionResetError")
-            return answer
+            return await self._other(op, body)
         self.calls.append((op, body))
         failing = self.fail.get(op)
         if failing:
@@ -135,6 +124,19 @@ class StartsLink(FakeLink):
             self.silent -= 1
             return {"state": state, "automatic": None}
         return {"state": state, "automatic": OWN in self.hub.starts[body["start_id"]]}
+
+    async def _other(self, op: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Every operation but those of the starts: a `check` of a known key joins that check."""
+        if op == "check" and body["key"] in self.keys and not self.fail.get(op):
+            self.calls.append((op, body))
+            answer: dict[str, Any] = {"check_id": self.keys[body["key"]], "cpus": self.cores(body["check"])}
+        else:
+            answer = await super().call(op, **body)
+        if op == "check":
+            self.keys[body["key"]] = answer["check_id"]
+            if self.lose_check:
+                raise LinkDown("ConnectionResetError")
+        return {"retry": self.schedule} if op == "retry" and self.schedule is not None else answer
 
 
 def start(ident: str = START, number: int = 7, sha: str = SHA, checks: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -1075,18 +1077,18 @@ def test_a_plain_start_waits_for_a_start_whose_answer_was_lost(tmp_path: Path, e
     """The runner took the first start, its answer was lost, and the check may have failed there already: then the new
     start runs it again under its next key; one that still runs goes on alone."""
     control, link, _github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
-    link.lose_check = 1
+    link.lose_check = True
     link.hub.starts[START] = start(checks=("lint",))
-    while not link.keys:
-        _ticks(control, clock, 1)
-    link.fail["check"] = [LinkDown("x")] * 50
+    _ticks(control, clock, 3)
     (first,) = link.keys.values()
+    (run,) = control.heads[(REPO.lower(), 7)].runs
+    assert (run.state, run.unsure) == ("queued", True)
     if ended:
         link.finish(first, "failed")
     link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
     _ticks(control, clock, 2)
     assert link.hub.ended[THIRD][0] == "taken"
-    del link.fail["check"]
+    link.lose_check = False
     _ticks(control, clock, 5)
     assert len(link.keys) == (2 if ended else 1)
     assert not control.pending

@@ -471,8 +471,8 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 PAUSED = "waiting for the label ci or ready for review"
 """The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
 ALL_HEAVY = "*"
-"""In `Head.orders`: the manual command named no check, so every heavy check of the definition starts. In front of a name
-it orders that check alone, and only while it is heavy (`pending_names`)."""
+"""In `Head.orders`: the manual command named no check, so every heavy check of the definition starts. In front of a
+name it orders that check alone, and only while it is heavy (`pending_names`)."""
 ALL_LIGHT = "+"
 """In `Head.orders`: a start the hub ordered itself (ADR-3419), so every light check of the definition starts and no
 heavy one. No check has this name, and it is resolved only against the definition the head is followed with
@@ -3277,8 +3277,7 @@ class Controller:
             # it may have ended since the last tick; without an answer the order is asked again on the next poll
             # (a start without an answer, `Run.unsure`, may have ended there as well: its repeat says which check it is)
             if named and (
-                (run.state == "queued" and run.unsure)
-                or (run.state == "running" and not await self._follow(head, run))
+                (run.state == "queued" and run.unsure) or (run.state == "running" and not await self._follow(head, run))
             ):
                 head.unanswered |= pending_names(run.check, head.orders)
             shown = STATUS_OF.get(run.state)  # None while the run is open
