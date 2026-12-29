@@ -193,6 +193,7 @@ Until then the files stayed readable while `OPERATOR_SUBSCRIPTION_DIR` was confi
   Like every
   record, a hub can withhold a newer version from a device that never saw it (the device then still acts on the older
   `use`); a device that saw a version never goes back (no rollback).
+  A record removed and stored again under its ID begins at version 1 again: the device takes it at a lower version only when its author signed it later than the one the device holds (05-runner §10.6).
   Bounding this further would be a new protection
   layer (E-25).
 - A shared subscription is usable on the devices that hold its owner's `CK` – in practice the platform device that

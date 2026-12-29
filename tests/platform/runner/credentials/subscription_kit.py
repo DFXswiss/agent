@@ -212,9 +212,12 @@ class SubscriptionHub:
         version: int = 1,
         epoch: int = 1,
         record_id: str | None = None,
+        ts: float = WALL,
     ) -> str:
         found = record_id or uuid7()
-        record = make_record(body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found)
+        record = make_record(
+            body, owner=owner, kind=kind, version=version, epoch=epoch, author=author, record_id=found, ts=ts
+        )
         self.served[found] = Served(owner, primary, record)
         if primary:  # the same record on the endpoint of the primary one
             self.hub.records[(owner, kind)] = record
