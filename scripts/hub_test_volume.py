@@ -323,6 +323,8 @@ SECOND = "%Y-%m-%dT%H:%M:%SZ"
 BATCH = 2_000
 """Events per `append_events` transaction."""
 EXPIRES = timedelta(days=20)
+GROUPED_FILES = 11
+"""File changes that follow the one of the newest chat round (`Seeder.grouped_files`): a group of twelve."""
 BIG = 64 * 1024
 """The contract's largest text of a message, tool input or result, whiteboard entry (64 KiB)."""
 REPOSITORIES = 2_000
@@ -1117,18 +1119,7 @@ class Seeder:
                     "",
                 ),
             ]
-            # a second file right after the first: a file group, every tenth round and the newest one, so the first
-            # window of the chat (about ten rounds) holds one whatever the number of kinds per round
-            if index % 10 == 0 or index == per_kind - 1:
-                kinds.insert(
-                    3,
-                    (
-                        "session.file",
-                        {"path": f"repo/group{index}.txt", "op": "edit", "sha256": "1" * 64, "size": 4},
-                        session,
-                        "",
-                    ),
-                )
+            kinds[3:3] = [("session.file", body, session, "") for body in self.grouped_files(index, per_kind)]
             at = format_time(now())
             workvm: list[tuple[str, object, str, str]] = []
             workvm.append(
@@ -1343,6 +1334,17 @@ class Seeder:
         )
         events.extend(org.seal(device, kind, body, task=task, session=session, ref=operation) for kind, body in bodies)
         return operation
+
+    @staticmethod
+    def grouped_files(index: int, per_kind: int) -> list[Json]:
+        """The file changes right after the one of round `index`, which form a file group with it: one in every tenth
+        round, and `GROUPED_FILES` in the newest one of `per_kind`. So the first window of the chat (about ten rounds)
+        holds a group whatever the number of kinds per round, and its newest group has more files than a group lists
+        (ten): its "Show all" leads to `/o/:org/t/:task/sessions/:session/files`."""
+        newest = index == per_kind - 1
+        paths = [f"repo/group{index}.txt"] if newest or index % 10 == 0 else []
+        paths += [f"repo/group{index}/file{number}.txt" for number in range(1, GROUPED_FILES)] if newest else []
+        return [{"path": path, "op": "edit", "sha256": "1" * 64, "size": 4} for path in paths]
 
     @staticmethod
     def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
