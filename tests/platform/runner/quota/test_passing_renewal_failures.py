@@ -1425,12 +1425,13 @@ def test_the_first_failure_counts_per_login(version: int, sig: str) -> None:
     unopened._failing(context)["r"] = unopened.Failing((2, "sig"), NOW)
 
     async def failed() -> float:
-        await unopened.failed(context, None, owner="o", login=("r", version, sig), now=NOW + 5000)
+        login = ("r", version, sig)
+        await unopened.failed(context, None, owner="o", login=login, primary=True, now=NOW + 5000)
         return unopened._failing(context)["r"].since
 
     assert asyncio.run(failed()) == (NOW if (version, sig) == (2, "sig") else NOW + 5000)
     lower = ("r", 1, "stored-again-later")  # the record was removed and stored again: its versions begin at 1
-    asyncio.run(unopened.failed(context, None, owner="o", login=lower, now=NOW + 6000))
+    asyncio.run(unopened.failed(context, None, owner="o", login=lower, primary=True, now=NOW + 6000))
     assert unopened._failing(context) == {"r": unopened.Failing((1, "stored-again-later"), NOW + 6000)}
     unopened._failing(context)["r"] = unopened.Failing((version, sig), NOW)
     unopened.opened(context, lower)
@@ -1447,11 +1448,11 @@ def test_what_is_cached_says_nothing_about_another_login_the_hub_answered_and_th
     context, cached = type("Context", (), {"identity": None})(), ("r", 2, "former")
     refusal = cache.Refusal(ALICE, "r", version, sig=sig)
     cache.refused(context)["r", KIND] = refusal
-    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, now=NOW - 1))
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, primary=True, now=NOW - 1))
     assert unopened._failing(context) == {}
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
     unopened.opened(context, cached)
-    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, now=NOW + 1))
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, primary=True, now=NOW + 1))
     refusal.counted = False
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW + 900))
     assert unopened._failing(context) == {"r": unopened.Failing((version, sig), NOW)}
