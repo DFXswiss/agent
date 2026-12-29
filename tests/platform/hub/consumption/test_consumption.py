@@ -945,9 +945,19 @@ def _large(watch: Watch) -> Scene:
 
 
 def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1191: a task with more live entities than `ENTITIES` is read in parts, each of one statement with at most
-    that many; its figures are those of one statement and of the tab "Consumption", live, half folded and folded."""
+    """ADR-1191: a task with more live entities than `ENTITIES` or more sessions than `SESSIONS` is read in parts, each
+    of one statement with at most that many; its figures are those of one statement and of the tab "Consumption", live,
+    half folded and folded."""
     scene = _large(watch)
+    for session, quantity in ((scene.main, 3_600_000), (scene.child, 1_234_567), (scene.failed, 7_654_321)):
+        _execute(
+            watch.hub,
+            "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+            " SELECT %s, 'wvm-0000000a', 'work', p.resource, p.id, %s FROM hub.market_price p"
+            " WHERE p.resource IN ('vcpu', 'memory')",
+            session,
+            quantity,
+        )
     named = figures._named
     parts: list[int] = []
 
@@ -961,18 +971,31 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
         " runtime_ms = 0, equivalent_micro_usd = 0"
     )
 
-    def kept(entities: int) -> dict[str, Any]:
+    large = figures._refresh_large
+    in_parts: list[UUID] = []
+
+    def noted(connection: Any, task: UUID, *named: Any) -> int:
+        in_parts.append(task)
+        return large(connection, task, *named)
+
+    monkeypatch.setattr(figures, "_refresh_large", noted)
+
+    def kept(entities: int, sessions: int) -> dict[str, Any]:
         _execute(watch.hub, clear)
         parts.clear()
+        in_parts.clear()
         monkeypatch.setattr(figures, "ENTITIES", entities)
+        monkeypatch.setattr(figures, "SESSIONS", sessions)
         return _kept(watch, scene.task)
 
     def same_in_parts() -> dict[str, Any]:
-        whole = kept(1000)
-        assert len(parts) == 1
-        for entities in (1, 3):
-            assert kept(entities) == whole, entities
-            assert max(parts) <= entities
+        whole = kept(1000, 1000)
+        assert (len(parts), in_parts) == (1, [])
+        # the task has five sessions: too many of them, of the live entities, or of both
+        for entities, sessions in ((1000, 4), (1, 2), (3, 1)):
+            assert kept(entities, sessions) == whole, (entities, sessions)
+            assert in_parts == [UUID(scene.task)]
+            assert max(parts, default=0) <= entities
         total = scene.body()["total"]
         assert whole["equivalent"] == total["equivalent"]["total_micro_usd"]
         assert whole["core_time"] == round(total["cpu"]["core_seconds"] * 1000)
@@ -990,8 +1013,62 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
         assert figures.refresh(connection, [UUID(scene.task)], watch.hub.clock()) == 0
     _execute(watch.hub, "UPDATE hub.metric_rollup SET cpu_ratio_avg = NULL, mem_used_bytes_max = NULL")
     _execute(watch.hub, "DELETE FROM hub.metric_total")
-    unmeasured = kept(1)
+    unmeasured = kept(1, 2)
+    assert in_parts
     assert (unmeasured["core_time"], unmeasured["memory_peak"]) == (None, None)
+
+
+def test_every_read_of_a_large_task_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No statement over the parts of the task reads more than `ENTITIES` live entities, `SESSIONS` session IDs or
+    sessions, or `TOTALS` folded totals, and together they read each once."""
+    scene = _large(watch)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        fold(connection, scene.start + timedelta(seconds=300))  # some entities have both, totals and live rollups
+    expected = _kept(watch, scene.task)
+    _execute(watch.hub, "UPDATE hub.task_figure SET core_ms = 0, tokens = 0")
+    assert f"FETCH {figures.SESSIONS} FROM sessions" == figures._NEXT_SESSIONS
+    assert f"FETCH {figures.TOTALS} FROM totals" == figures._NEXT_TOTALS
+    monkeypatch.setattr(figures, "ENTITIES", 2)
+    monkeypatch.setattr(figures, "SESSIONS", 2)
+    monkeypatch.setattr(figures, "_NEXT_SESSIONS", "FETCH 2 FROM sessions")
+    monkeypatch.setattr(figures, "_NEXT_TOTALS", "FETCH 3 FROM totals")
+    entities: list[str] = []
+    ids: list[int] = []
+    sessions: list[UUID] = []
+    totals: list[int] = []
+
+    class Seen:
+        """The connection of the job, the size of each read noted."""
+
+        def __init__(self, connection: Any) -> None:
+            self.transaction = connection.transaction
+            self._execute = connection.execute
+
+        def execute(self, statement: str, values: Any = None, **named: Any) -> Any:
+            answer = self._execute(statement, values, **named)
+            if statement == figures._PART:
+                assert len(values["ids"]) <= 2
+                entities.extend(values["ids"])
+            elif statement == figures._STORED:
+                assert len(values["sessions"]) <= 2
+                sessions.extend(values["sessions"])
+            elif statement == figures._NEXT_SESSIONS:
+                ids.append(answer.rowcount)
+            elif statement == figures._NEXT_TOTALS:
+                totals.append(answer.rowcount)
+            return answer
+
+    with watch.hub.pool.connection() as connection:
+        live = figures.live_entities(connection)[UUID(scene.task)]
+        assert figures.refresh(cast(Any, Seen(connection)), [UUID(scene.task)], watch.hub.clock()) == 1
+    assert sorted(entities) == sorted(entity for _kind, entity in live)
+    stored = _rows(watch.hub, "SELECT id FROM hub.session WHERE task_id = %s", scene.task)
+    assert sorted(sessions) == sorted(row[0] for row in stored)
+    assert (sum(ids), max(ids)) == (len(stored), 2)
+    [(folded,)] = _rows(watch.hub, "SELECT count(*) FROM hub.metric_total WHERE task_id = %s", scene.task)
+    assert (sum(totals), max(totals)) == (folded, 3)
+    kept = _rows(watch.hub, f"SELECT {figures.picked()} FROM hub.task_figure f WHERE f.task_id = %s", scene.task)
+    assert dict(zip(figures.ORDERS, kept[0], strict=True)) == expected
 
 
 def test_the_parts_of_a_task_are_one_snapshot(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1070,7 +1147,9 @@ def test_the_statements_for_a_task_with_hundreds_of_live_work_vms(watch: Watch, 
             (task,),
         )
     with migrated_db.admin() as admin:
-        for table in ("session", "usage_counter", "metric_total", "reservation_counter", "metric_rollup"):
+        for table in (
+            *("session", "usage_counter", "metric_total", "reservation_counter", "metric_rollup", "metric_latest"),
+        ):
             admin.execute(f"ANALYZE hub.{table}")
     taken: list[float] = []
 
