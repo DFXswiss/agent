@@ -10,20 +10,23 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_runner.credentials import subscriptions
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session
-from agent_runner.quota import refusals
+from agent_runner.quota import addresses, need, refusals
 from agent_runner.quota.own_logins import RETRY_S
 from agent_runner.quota.renewal import RETRY_S as PAUSE_S
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sync.runtime import SyncRuntime
 
-from .test_login_refusals import DENIED, OWN_LOGIN, login_ticks, own_login, own_logins, ticks
+from ..credentials.subscription_kit import KIND
+from .test_addresses import AddressHub, state_of
+from .test_login_refusals import DENIED, EDITED, OWN_LOGIN, login_ticks, own_login, own_logins, ticks
 from .test_need import MAILBOX, settled
-from .test_passing_renewal_failures import EVERY_LOGIN, NOW, Provider, Scene, login_of, run
+from .test_passing_renewal_failures import EVERY_LOGIN, NOW, USAGE_URL, Provider, Scene, login_of, run
 from .test_program_quota import quota_items
 
 WAITING = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
@@ -64,6 +67,41 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
             assert await subscriptions.stands(conn, owner, (scene.id, 2, scene.hub.served[scene.id].record["sig"]))
         await scene.tick(NOW + 1)
         assert provider.reads == ["access-0", "access-new"]
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_the_address_nobody_names_is_never_said_of_the_login_stored_again_before_the_reading(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The address round judges the login of a record nobody names, and before the readings of the same round the device
+    caches another one with an address, under the same ID and version. It waits for the address round of its own."""
+    takes = {"subscriptions": {"api": need.API, "outcomes": True, "addresses": True}}
+
+    def client() -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(403)))
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context, routes = scene.env.context, AddressHub(scene.hub)
+        provider.refused, scene.addresses = set(), True
+        routes.due[scene.id] = []
+        routes.owner_due.add(scene.id)
+        writer = addresses.AddressWriter(context, usage_url=USAGE_URL, client=client)
+        await scene.notice()
+        await writer.tick(takes, [owner], NOW)
+        assert need.unnamed(context) == {owner: {scene.id: state_of(scene.hub, scene.id)}}
+        scene.store_login({**login_of(kind, "new"), "email": EDITED}, 1)
+        await scene.notice()
+        await scene.tick(NOW)
+        assert await scene.causes() == []
+        if scene.record_kind == KIND:  # its readings carry the need; the second program's never do and wait for nothing
+            assert (provider.reads, await scene.items()) == ([], [])
+        await writer.tick(takes, [owner], NOW + 30)
+        assert need.unnamed(context) == {owner: {}}
+        await scene.tick(NOW + 30)
+        assert provider.reads == ["access-new"]
+        assert (await scene.causes(), (True, None) in await scene.items()) == ([], True)
 
     run(store_dsn, kind, owner, body)
 

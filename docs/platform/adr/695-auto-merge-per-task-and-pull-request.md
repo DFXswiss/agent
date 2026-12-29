@@ -866,7 +866,7 @@ It holds while the head changes no file against its base (`agent_hub.automerge.h
 - Outside the core repositories the hub's own read names it for Ready, and the build of the facts for the merge.
 
 The card of the link and the conditions of the merge name the reason, and the planner's status says `no_change_yet` also when a review of the head was recorded before.
-Data: hub migration `20261229023000_auto_merge_no_change_yet` adds the reason to the reason check; no row changes.
+Data: hub migration `20261229034628_auto_merge_no_change_yet` adds the reason to the reason check; no row changes.
 
 ## Consequences
 

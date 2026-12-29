@@ -244,6 +244,21 @@ def test_a_head_without_a_passed_aggregate_does_not_pass(
     assert held(facts) == []
 
 
+@pytest.mark.parametrize(
+    ("repo", "noticing", "marked"),
+    [(JUDGED, NOTICING, True), (JUDGED, (), True), (OTHER, NOTICING, True), (OTHER, (), False)],
+    ids=["both judged", "the aggregate judged", "the notice judged", "neither"],
+)
+def test_a_build_that_judged_the_evidence_marks_its_version(
+    rules: JudgedRules, repo: str, noticing: tuple[str, ...], marked: bool
+) -> None:
+    """Every build that judges the aggregate or the notice keeps the version of that judgement
+    (`hubfacts.EVIDENCE_CHECK`), so a later judgement can refuse facts of an earlier one; any other build keeps its
+    facts as before."""
+    facts = build(finished(repo), repo, noticing=noticing)
+    assert facts.get(hubfacts.EVIDENCE_CHECK) == (hubfacts.EVIDENCE_VERSION if marked else None)
+
+
 def test_the_aggregate_counts_only_on_the_head_itself(rules: JudgedRules) -> None:
     """`agent/ci` passed only on GitHub's merge commit is no aggregate of the head's own light checks."""
     read = with_statuses(finished(), (("agent/format", "success"), ("agent/checks", "success")))
@@ -661,12 +676,61 @@ def test_the_definition_is_read_at_the_base_s_sha_of_the_build_s_answer(rules: J
     assert (read.refs, read.whole) == ([TIP], [True])
 
 
+COMPARED = f"/repos/{JUDGED}/compare/{MOVED}...{HEAD}"
+"""The comparison of the moved base with the head (`hubfacts._files_moved`)."""
+
+
+def compared(read: AtSha, names: list[str] | None = None, status: str = "modified") -> AtSha:
+    """GitHub's comparison of the moved base with the head names the files `names` (default: those of the build)."""
+    found = [item["filename"] for item in read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"]]
+    read.answers[COMPARED] = {"files": [{"filename": name, "status": status} for name in names or found]}
+    return read
+
+
 def test_a_base_that_moved_with_the_same_definition_keeps_the_build(rules: JudgedRules) -> None:
-    """`develop` moves often: a build whose base moved during it to a commit with the same definition stands, so a busy
-    base starves no build; it costs one read of the definition at the new SHA."""
-    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED))
+    """`develop` moves often: a build whose base moved during it to a commit with the same definition and the same
+    files stands, so a busy base starves no build; it costs one read of the definition at the new SHA and the
+    comparison of that SHA with the head, both kept for good."""
+    read = compared(stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED)))
     assert build(read)["checks"] == "success"
     assert read.refs == [TIP, MOVED]
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"),
+    [
+        ({"files": [{"filename": MIGRATION, "status": "modified"}]}, None),
+        ({"files": [{"filename": "src/example/example.service.ts", "status": "added"}]}, None),
+        ({"files": [{"filename": "src/a.ts"}, {"filename": "src/b.ts"}]}, None),
+        ({"files": "cut"}, None),
+        (GitHubAppError("unavailable", 502), None),
+        ({"files": [{"filename": "src/example/example.service.ts", "status": "modified"}]}, 400),
+    ],
+    ids=["a migration in place of a file", "another state", "another number", "out of form", "unread", "too many"],
+)
+def test_a_base_that_moved_to_other_files_moves_the_build(
+    rules: JudgedRules, answer: object, status: int | None
+) -> None:
+    """Merge blocker of Review 2 of #3884: a base that moved during the build can bring another merge base, with an
+    ordinary file swapped for a migration while the number of files, the figures and the definition stay the same.
+    The notice was judged on the old list, so the build is not kept unless the comparison of the new base with the head
+    proves the same files; one that does not read or cannot name them all moves it as well."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED))
+    read.answers[COMPARED] = answer
+    if status is not None:
+        read.change["changed_files"] = status
+        read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["changed_files"] = status
+        files = [{"filename": f"src/f{index}.ts", "status": "modified"} for index in range(status)]
+        read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = files
+    with pytest.raises(hubfacts.Moved):
+        build(read)
+
+
+def test_a_base_the_notice_does_not_concern_reads_no_comparison(rules: JudgedRules) -> None:
+    """The comparison is asked only of a build whose base the notice's rule selects: a rule of another base, or no rule,
+    costs no read beyond the definition (the world has no comparison: a read of it would fail the build)."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED))
+    assert build(read, noticing=("next",))["checks"] == "success"
 
 
 @pytest.mark.parametrize("moved", [MOVED, None], ids=["another definition", "no SHA"])
@@ -778,6 +842,44 @@ def test_a_list_whose_order_is_not_newest_first_holds_the_head(
     facts, faults = built_with_faults(paged(listed))
     assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
     assert faults == [hubfacts.UNREAD]
+
+
+NO_CREATOR = object()
+"""The entry names no `creator` at all (`unidentified`)."""
+
+
+def unidentified(state: str, ident: int, creator: object = NO_CREATOR) -> dict[str, Any]:
+    """An entry of the aggregate's context whose creator does not read: `creator` stands in its place."""
+    item = posted(state, ident=ident)
+    del item["creator"]
+    return item if creator is NO_CREATOR else {**item, "creator": creator}
+
+
+@pytest.mark.parametrize(
+    "creator",
+    [NO_CREATOR, None, {}, {"login": None}, {"login": ""}, {"login": 7}],
+    ids=["no creator", "null", "empty", "no login", "empty login", "no text"],
+)
+def test_a_newer_entry_of_an_unidentified_creator_leaves_the_aggregate_unread(
+    rules: JudgedRules, creator: object
+) -> None:
+    """Merge blocker of Review 2 of #3884: a newer `agent/ci` failure whose creator does not read may be the
+    controller's own; it is unproven, so the head is held as unread and the build notes `UNREAD`. Before, the entry was
+    passed over and the controller's older success counted."""
+    listed = [unidentified("failure", 80, creator), posted("success", ident=70)]
+    facts, faults = built_with_faults(listing(finished(), listed), triage=True)
+    assert (facts["checks"], facts["light_missing"], facts["triage"]["checks"]) == ("pending", True, "pending")
+    assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
+    assert faults == [hubfacts.UNREAD]
+
+
+def test_an_unidentified_entry_below_the_controllers_newest_one_changes_nothing(rules: JudgedRules) -> None:
+    """Only an entry above the controller's newest status is unproven; one below it is older and decides nothing, and
+    an entry readably of another account is passed over as before."""
+    foreign = posted("success", login="someone-else", ident=90)
+    listed = [foreign, posted("success", ident=80), unidentified("failure", 70)]
+    facts, faults = built_with_faults(listing(finished(), listed))
+    assert (facts["checks"], held(facts), faults) == ("success", [], [])
 
 
 def test_a_page_out_of_form_holds_the_head(rules: JudgedRules) -> None:

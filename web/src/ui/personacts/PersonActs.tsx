@@ -429,11 +429,13 @@ const RUN_ID = /^[1-9][0-9]{0,15}$/;
  *  run and right. No page lists such an act, so what came of the last one (`made`) is read here. */
 function OutsideRun({
   org,
+  pull,
   repo,
   made,
   onAsk,
 }: {
   readonly org: string;
+  readonly pull: PullRef;
   readonly repo: string;
   readonly made: PersonAct | null;
   readonly onAsk: (order: Order, target: string) => void;
@@ -507,7 +509,7 @@ function OutsideRun({
       </div>
       {shown !== null && (
         <OverviewList
-          items={[{ ...shown, org }]}
+          items={[{ ...shown, org, pull }]}
           getKey={actKey}
           Row={ActRow}
           label={t('acts.do.rerun')}
@@ -638,6 +640,7 @@ function OrgActs({
         <Disclosure summary={t('acts.runs.outside')} testId="acts.outside.runs">
           <OutsideRun
             org={org}
+            pull={pull}
             repo={repo}
             made={rerun}
             onAsk={(order, about) =>

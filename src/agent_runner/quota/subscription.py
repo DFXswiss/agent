@@ -235,8 +235,8 @@ class SubscriptionPoller:
             state = await self._of_record(owner, state)
             if await self.renew_due(owner, version, now):
                 continue  # read at the next tick, with the new token
-            if need.waits(self.context, desired, (owner, state.record_id or "", version)):
-                continue  # measured once the address round judged this version
+            if need.waits(self.context, desired, owner, self._read(owner, state.record_id or "", version)):
+                continue  # measured once the address round judged this login
             if state.polled_version is None and now < state.limited_until:  # another record within the demanded wait
                 state.polled_version, state.next_at = version, state.limited_until
                 await self._begin(owner)
@@ -268,14 +268,18 @@ class SubscriptionPoller:
         return self.renewer
 
     async def renewable(self, owner: str, version: int) -> tuple[Subscription, need.Facts] | None:
-        """The owner's record at `version` with its facts when this device may renew it (module docstring)."""
+        """The owner's record at `version` with its facts when this device may renew it (module docstring); only the
+        very login this round reads (`OwnerState.sig`), as one that took its place under the same ID and version has
+        facts of its own."""
         if not accepts_renewal(self.desired):
             return None
         known = await self.facts_of(owner, version)
         if known is None or known[0] != version or not known[2].renewable:
             return None
-        current = await self._cached(owner)
+        current, state = await self._cached(owner), self.owners.get(owner)
         if current is None or (current.version, current.id) != known[:2]:
+            return None
+        if state is not None and not self._same(current.login, state, version):
             return None
         return current, known[2]
 
@@ -350,12 +354,15 @@ class SubscriptionPoller:
         except cache.CredentialUnavailable:
             await self.failed(owner, outcome.UNOPENED, now, version)
             if state.record_id is not None:
-                await unopened.failed(
-                    self.context, self.desired, owner=owner, record_id=state.record_id, version=version, now=now
-                )
+                closed = (state.record_id, version, state.sig)
+                await unopened.failed(self.context, self.desired, owner=owner, login=closed, now=now)
             return
-        unopened.opened(self.context, self.facts[owner][1], version)
+        login = self._read(owner, self.facts[owner][1], version)
+        unopened.opened(self.context, login)
         self._begins(state, version)
+        if need.waits(self.context, self.desired, owner, login):
+            state.next_at = now  # stored since the address round of this tick: measured once that round judged it
+            return
         if token is None:
             if await self.signed_out(owner, state, now, version):
                 # the hub holds another login under the same ID and version (`_reads`)
@@ -402,6 +409,12 @@ class SubscriptionPoller:
         """The login of the owner's cached record."""
         async with store_session(self.context.pool) as conn:
             return await cache.login_of(conn, owner, KIND)
+
+    def _read(self, owner: str, record_id: str, version: int) -> Login:
+        """The login of the owner's record this round reads at `version`; without a signature while this poller reads
+        another record, or none."""
+        state = self.owners.get(owner)
+        return record_id, version, None if state is None or state.record_id != record_id else state.sig
 
     @staticmethod
     def _same(login: Login | None, state: OwnerState, version: int) -> bool:
@@ -562,8 +575,8 @@ class SubscriptionPoller:
         if known is None:
             return False
         opened, record_id, found = known
-        record = (owner, record_id, opened)
-        wanted = need.with_address(self.context, self.desired, record, None, found=found)
+        login = self._read(owner, record_id, opened)
+        wanted = need.with_address(self.context, self.desired, owner, login, None, found=found)
         if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
             item = await self._cached(owner)
             if item is None or (item.version, item.id) != (opened, record_id):
@@ -595,8 +608,8 @@ class SubscriptionPoller:
         opened, record_id, found = known
         wanted = need.judge_primary(found, now, refused=refused)
         need.watch_for(self.context, "primary").mark(record_id, wanted or need.UNREADABLE, now, measured=read)
-        record = (owner, record_id, opened)
-        wanted = need.with_address(self.context, self.desired, record, wanted, found=found)
+        login = self._read(owner, record_id, opened)
+        wanted = need.with_address(self.context, self.desired, owner, login, wanted, found=found)
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")

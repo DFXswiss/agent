@@ -45,6 +45,7 @@ from agent_platform import (
     rules,
     session,
     sessions,
+    subscriptions,
     taskci,
     tasks,
     tickets,
@@ -71,7 +72,6 @@ from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_platform.subaddresses import token_address
-from agent_platform.subscriptions import own_login
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
@@ -215,6 +215,26 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return _with_display_name(result, context)
 
 
+def _subscription_row(account: Account, record: subscriptions.OwnRecord) -> dict[str, Any]:
+    """An own subscription of any registered kind in `status`: what it is, its login (`creds.subscription_summary`) and
+    whom it serves; the last two are null for a record that does not open or whose body its kind does not allow
+    (`OwnRecord.login`)."""
+    header, listed, body = record.header or {}, record.row or {}, record.login()
+    row = {
+        "id": record.id,
+        "kind": record.kind,
+        "version": header.get("version", listed.get("version")),
+        "epoch": header.get("epoch", listed.get("epoch")),
+        "updated_at": listed.get("updated_at"),
+        **dict.fromkeys(("token_kind", "expires_at", "email", "use")),
+    }
+    if body is not None:
+        login = subscription_summary(account, header, body)
+        row |= {"token_kind": login.pop("origin"), **login, "use": record.shown(account)}
+    record.clear()
+    return row
+
+
 def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if [args.overview, args.attention, args.steps].count(True) > 1:
         raise PlatformError("invalid_argument")
@@ -227,18 +247,13 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
     if args.steps:
         return attention.steps(account)
     me = account.me()
-    credentials = []
-    for item in account.call("GET", "/v1/me/credentials").get("credentials", []):
-        if not isinstance(item, dict):
-            continue
-        row = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
-        if item.get("kind") in SUBSCRIPTION_KINDS:
-            record, body = own_login(account, str(item["kind"]))
-            row |= {"token_kind": None, "expires_at": None, "email": None}
-            if record is not None and body is not None:
-                shown = subscription_summary(account, record["header"], body)
-                row |= {"token_kind": shown.pop("origin"), **shown}
-        credentials.append(row)
+    credentials = [
+        {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
+        for item in account.call("GET", "/v1/me/credentials").get("credentials", [])
+        if isinstance(item, dict) and item.get("kind") not in SUBSCRIPTION_KINDS
+    ]
+    own = subscriptions.own_records(account, SUBSCRIPTION_KINDS)
+    credentials += [_subscription_row(account, record) for record in own]
     devices = account.call("GET", "/v1/me/devices").get("devices", [])
     return {
         "hub": account.origin,
