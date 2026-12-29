@@ -21,7 +21,7 @@ import {
   TOPIC as WORK_TOPIC,
 } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
-import { readOn } from './reach';
+import { readOn, toEnd } from './reach';
 import {
   defs,
   entry,
@@ -433,6 +433,29 @@ describe('the history tab', () => {
       });
     await waitFor(() => expect(what()).toEqual(['Urgency: not recorded → Low']));
     expect(pages()).toEqual([null, '100', '200']);
+  });
+
+  it('says a failed further page above the entries read, and reads that page again', async () => {
+    const t = await world();
+    const pages = answer(urgencies(t, 130));
+    let fail = true;
+    t.client.on(PATH, (body, target) => {
+      if (fail && target.includes('before=')) throw new HubError('unavailable', 503);
+      return pages(body, target);
+    });
+    showAll(t);
+    await screen.findAllByTestId('task.history.entry');
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('task.history.page.rows'));
+    await waitFor(() => readOn('task.history.page.rows'));
+    expect(await screen.findByTestId('task.history.more-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('task.history.entry').length).toBeGreaterThan(10);
+    fail = false;
+    fireEvent.click(screen.getByTestId('task.history.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.history.more-failed')).toBeNull());
+    // the page that failed, not the range read before
+    const asked = t.client.of(PATH).map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
+    expect(asked).toEqual([null, '100', '100']);
   });
 
   it('drops a reading that answers after the task moved to another workgroup', async () => {

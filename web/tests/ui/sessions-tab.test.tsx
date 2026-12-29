@@ -104,6 +104,21 @@ describe('sessions tab under volume', () => {
     expect(new Set(nodes)).toEqual(new Set(listed.map(id)));
   });
 
+  it('shows a subagent whose place nobody names yet: neither its row nor its parent, which is not read', async () => {
+    const t = await world();
+    const child = sessionRow(t, { session_id: id(20), parent_session_id: id(1), depth: 1, state: 'stopped' });
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({
+      sessions: [{ session: child, usage: null, children: 0 }],
+      next_before: 'c1',
+      total: 2,
+    }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
+    const node = await screen.findByTestId('sessions.node');
+    expect(node).toHaveAttribute('data-session', id(20));
+    expect(node).toHaveAttribute('data-depth', '1');
+    expect(node).toHaveTextContent('Subagent');
+  });
+
   it('updates only the changed row and ignores other tasks', async () => {
     const t = await world();
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);

@@ -236,6 +236,43 @@ describe('task tab CI', () => {
     expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}`);
   });
 
+  it('says beside the runs shown that they could not be read again, and reads them again on request', async () => {
+    const { t } = await logWorld();
+    let fail = false;
+    show(t, '?tab=ci', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return null;
+    });
+    await arrive(t, [entry(t, body({ state: 'passed' }))]);
+    const shown = () => screen.getAllByTestId('ci.run').map((run) => run.dataset.run);
+    // a run begins meanwhile: the pages are read again, which fails
+    fail = true;
+    act(() => putEvents(t.store, t.wg, [entry(t, body({ sha: 'b'.repeat(40), state: 'running' }), NEXT)]));
+    expect(await screen.findByTestId('ci.failed')).toBeInTheDocument();
+    expect(shown()).toEqual([RUN]);
+    fail = false;
+    fireEvent.click(screen.getByTestId('load-error.retry'));
+    await waitFor(() => expect(shown()).toEqual([NEXT, RUN]));
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+  });
+
+  it('says that no check has run also of a hub that names no number of the runs', async () => {
+    const { t } = await logWorld();
+    show(t, '?tab=ci', () => ({ runs: [], next_before: null }));
+    await waitFor(() => expect(screen.getByTestId('ci.empty')).toHaveTextContent('No CI check has run'));
+    expect(screen.queryByTestId('ci.runs.overview.show-all')).toBeNull();
+  });
+
+  it('knows no run at the address of the checks that names none, and reads none', async () => {
+    const { t } = await logWorld();
+    show(t, '/ci/checks');
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
+    );
+    expect(screen.getByTestId('ci.checks.all.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=ci`);
+    expect(t.client.of(RUNS)).toEqual([]);
+  });
+
   it('shows ten checks of a run and leads to the page of all of them', async () => {
     const { t } = await logWorld();
     const { router } = show(t);
@@ -430,6 +467,21 @@ describe('task tab CI', () => {
     expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'loading');
     expect(screen.getByTestId('ci.loading')).toHaveTextContent('Loading the CI checks');
     expect(t.client.calls).toEqual([]);
+  });
+
+  it('waits for the task row also at the address of one run, and reads that run once the row is there', async () => {
+    const { t } = await logWorld();
+    t.client.on(RUNS, (_body, target) => hubRuns(t, target));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    mount(t, PATHS, `/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`);
+    expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'loading');
+    expect(screen.getByTestId('ci.loading')).toBeInTheDocument();
+    expect(t.client.calls).toEqual([]);
+    act(() => putTasks(t.store, [taskRow(t)]));
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
+    );
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)[0]!.target).toContain(`ref=${RUN}`);
   });
 
   it('shows the log of an ended check as text only: no markup and no link from the output', async () => {
