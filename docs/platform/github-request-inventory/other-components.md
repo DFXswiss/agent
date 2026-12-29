@@ -263,7 +263,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-083 | `src/agent_cli/git_act.py` | push_branch | git | `git fetch -- {remote}` | `agent run` | once per push step | device `gh` login (note 2); not counted | refs of the remote before the push | current at the judgment |
 | X-084 | `src/agent_cli/git_act.py` | push_branch | git | `git push -- {remote} HEAD:{ref}` | `agent run` | once per push step | device `gh` login (note 2); not counted | pushes the head | none (write) |
 | X-085 | `src/agent_cli/git_act.py` | measure_mergeable | gh CLI | `gh pr view {selector} --json mergeable,state,url,number,headRefOid` | `agent run` | once or twice per run | device `gh` login (note 2); not counted | mergeability and head of the pull request | current at the judgment |
-| X-086 | `src/agent_cli/git_act.py` | measure_mergeable | gh CLI | `gh pr checks {n} --json name,state,workflow,link`; which entries only show something it reads from the hub (`displays` of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`), never from GitHub | `agent run` | once per run | device `gh` login (note 2); not counted | check states of the pull request | current at the judgment |
+| X-086 | `src/agent_cli/git_act.py` | measure_mergeable | gh CLI | `gh pr checks {n} --json name,state,workflow,link` | `agent run` | once per run | device `gh` login (note 2); not counted | check states of the pull request | current at the judgment |
 | X-087 | `src/agent_cli/github_act.py` | _posted_comment_created_at | gh CLI | `gh api repos/{repo}/issues/comments/{id}` | `agent github pending` (note 7) | per posted comment | device `gh` login (note 2); not counted | creation time of the posted comment | immutable |
 | X-088 | `src/agent_cli/github_act.py` | _run_pr_open | gh CLI | `gh pr view {head} --json number,url,state,isDraft` | `agent github pending` (note 7) | per `pr.open` activity | device `gh` login (note 2); not counted | whether the pull request exists already | current at the judgment |
 | X-089 | `src/agent_cli/github_act.py` | _run_pr_open | gh CLI | `gh pr create --draft` | `agent github pending` (note 7) | per `pr.open` activity | device `gh` login (note 2); not counted | opens the draft pull request | none (write) |
@@ -564,6 +564,7 @@ Legacy command line:
 - X-083, X-113, X-114, X-117, X-121, X-131, X-132, X-160, X-167 to X-169: content read over Git.
 - X-084, X-089, X-090, X-092, X-095, X-097 to X-099, X-108, X-129, X-130, X-133, X-142, X-151, X-153, X-166, X-172: write.
 - X-086: `check_run` and `status`.
+  Which entries only show something it reads from the hub, never from GitHub: `displays` of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`.
 - X-087, X-096, X-105, X-110, X-122, X-123, X-155: `issue_comment`.
 - X-091, X-101, X-103, X-111, X-115, X-135, X-137, X-139, X-145, X-173: `issues` (opened, edited, assigned, closed).
 - X-093, X-118 to X-120, X-134, X-136: no event; the account or owner itself.

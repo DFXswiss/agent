@@ -99,10 +99,10 @@ def test_every_statement_of_the_job_stays_within_100_ms(
     owner.execute(
         "UPDATE hub.core_run_check SET failure = 'no_end', conclusion = 'cancelled' WHERE state = 'completed'"
         " AND run_id <= %s",
-        (runchecks.SCAN * 10,),
+        (runchecks.SCAN * 10 + 1,),
     )
     owner.execute("ANALYZE hub.core_run_check")
-    for label, run in (("first", 0), ("middle", (PULLS + CLOSED) * 5)):
+    for label, run in (("first", 10), ("middle", (PULLS + CLOSED) * 5)):  # the first check run is of the run 11
         window = {"repo": repo, "run": run, "limit": runchecks.SCAN, "now": now}
         assert fetched(runchecks._WINDOW, window) == [(repo, run + (runchecks.SCAN - 1) * 10 + 1)]
         for statement in (runchecks._WINDOW, runchecks._LATE):
@@ -110,7 +110,7 @@ def test_every_statement_of_the_job_stays_within_100_ms(
             assert "core_run_check_pkey" in plan
         _each_call(f"end of the {label} window", lambda window=window: fetched(runchecks._WINDOW, window))  # type: ignore[misc]
         # every check run of the first window waits for its late end, the worst there is
-        assert len(fetched(runchecks._LATE, window)) == (0 if run else runchecks.SCAN)
+        assert len(fetched(runchecks._LATE, window)) == (runchecks.SCAN if label == "first" else 0)
         _each_call(f"late ends of the {label} window", lambda window=window: fetched(runchecks._LATE, window))  # type: ignore[misc]
 
     orphan = {"repository": 70, "owner": "invented-org", "sha": f"{7:040x}", "name": "ci", "repo": repo}

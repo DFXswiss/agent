@@ -18,6 +18,7 @@ def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks the hub of the computer it runs on."""
     monkeypatch.setattr(git_act, "known_displays", lambda *_asked: ({}, ""))
 
+
 CWD = "/tmp/repo"
 SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 ORIGIN = "https://github.com/owner/repo.git"
