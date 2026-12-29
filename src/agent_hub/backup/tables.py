@@ -1277,7 +1277,16 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
+    {
+        "github_delivery",
+        "github_delivery_raw",
+        "prompt_route_start",
+        "hub_start",
+        "gh_pull_event",
+        "gh_redelivery",
+        "core_pull_open_slot",
+        "core_pull_open_point",
+    }
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""

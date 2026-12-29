@@ -20,11 +20,18 @@
   ],
   "primary_key": ["pull_id"],
   "indexes": ["(org_id, created_at DESC, pull_id DESC) WHERE counted"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "what a list of open pull requests shows of each and selects it by, worked out outside the request (ADR-1516",
       "section 13, KONZEPT E-101, migration 20261229140500_pull_figures)"
+    ],
+    "plaintext_allowed": [
+      "the facts a list shows of an open pull request (ADR-1516 section 13, migration 20261229140500_pull_figures):",
+      "the repository's row ID, never a name"
     ]
   }
 }

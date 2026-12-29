@@ -1,7 +1,9 @@
 {
   "kind": "release",
   "repo": "Example-Org/App",
-  "state": "review",
+  "state": "review_defects",
+  "next": "session",
+  "wg": "01900000-0000-7000-8000-000000000003",
   "person": "01900000-0000-7000-8000-000000000001",
   "age": "week",
   "sort": "state",

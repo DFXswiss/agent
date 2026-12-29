@@ -1,5 +1,5 @@
 {
-  "total": 120,
+  "total": null,
   "uncounted": 0,
   "pulls": [
     {
@@ -20,9 +20,11 @@
       "task_hidden": true,
       "person_id": null,
       "next": "release",
+      "age": null,
       "work": null
     }
   ],
   "more": true,
-  "next": "01900000-0000-7000-8000-000000000012"
+  "next": "01900000-0000-7000-8000-000000000012",
+  "counted_at": null
 }

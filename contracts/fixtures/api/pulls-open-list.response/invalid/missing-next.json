@@ -2,5 +2,6 @@
   "repo": "example-org/app",
   "open": 0,
   "pulls": [],
-  "more": false
+  "more": false,
+  "counted_at": null
 }
