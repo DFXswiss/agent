@@ -75,7 +75,7 @@ function Transitions({ place }: { readonly place: PullPlace | null }) {
     ({ event }: HistoryItem) =>
       [
         t(`merge.state.${event.state}`),
-        event.actorKind === 'user' && event.actorId !== null
+        event.actorKind === 'user'
           ? (knownPersonName(t, directory, event.actorId) ?? '')
           : t('merge.history.by.hub'),
         event.reason === null ? '' : t(reasonKey(event.reason), reasonValues(event.reason)),

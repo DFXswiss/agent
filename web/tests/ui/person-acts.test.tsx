@@ -227,6 +227,23 @@ describe('the section', () => {
     );
   });
 
+  it('keeps the acts it shows when the hub does not take the name of the account', async () => {
+    const t = await shown(actsPage(), {
+      before: (world) =>
+        world.client.on('PUT /v1/me/github-account', () => {
+          throw new HubError('unavailable', 503);
+        }),
+    });
+    await waitFor(() => expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.getByTestId('acts.right')).toHaveTextContent('Administrator');
+    expect(screen.getByTestId('acts.offered')).toBeVisible();
+    expect(screen.queryByTestId('acts.failed')).toBeNull();
+    // nothing new to read, and one try per visit
+    expect(reads(t)).toBe(1);
+    expect(t.client.of('PUT /v1/me/github-account')).toHaveLength(1);
+  });
+
   it('leads a person without an account to the connection', async () => {
     const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
     const t = await shown(actsPage({ right: unknown, acts: [] }), { account: null });
@@ -342,6 +359,43 @@ describe('a pull request whose repository the hub does not keep', () => {
     // no start of a workflow, and no list the hub does not have
     expect(screen.queryByTestId('acts.dispatch')).toBeNull();
     expect(t.client.of(runsRoute(t))).toHaveLength(0);
+  });
+
+  it('keeps a run asked for as being written when its read fails, and says what came of it at the next one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await shownOutside(actsPage({ outside: outside() }));
+    await withExecutor(t);
+    const waits = actRow(t.me.id, { act: 'rerun', head_sha: null, passed_over: ['run_unread'] });
+    const route = `GET ${actsRoute(t)}/${ACT_ID}`;
+    let fails = true;
+    t.client.on(`POST ${actsRoute(t)}`, () => ({ act: waits }));
+    t.client.on(route, () => {
+      if (fails) throw new HubError('unavailable', 503);
+      return { act: { ...waits, state: 'done', outcome: 'done' } };
+    });
+    fireEvent.click(await screen.findByTestId('acts.outside.runs.toggle'));
+    fireEvent.change(await screen.findByTestId('acts.run_id'), { target: { value: '99' } });
+    fireEvent.click(screen.getByTestId('acts.outside.again'));
+    fireEvent.click(screen.getByTestId('acts.dialog.confirm'));
+    expect(await screen.findByTestId('acts.outside.made')).toHaveTextContent('Being written');
+    await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+    await waitFor(() => expect(t.client.of(route).length).toBeGreaterThan(0));
+    await act(async () => undefined);
+    expect(screen.getByTestId('acts.outside.made')).toHaveTextContent('Being written');
+    fails = false;
+    await act(async () => vi.advanceTimersByTimeAsync(WAITING_MS + 1));
+    await waitFor(() => expect(screen.getByTestId('acts.outside.made')).toHaveTextContent('Written on GitHub'));
+  });
+
+  it('names no account that writes while neither the hub nor the page knows one', async () => {
+    const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
+    const page = actsPage({ right: unknown, acts: [], outside: outside() });
+    await shown(page, { unopened: true, before: (world) => world.client.on(pullsRoute(world), () => page) });
+    fireEvent.click(await screen.findByTestId('acts.outside.runs.toggle'));
+    fireEvent.change(await screen.findByTestId('acts.run_id'), { target: { value: '99' } });
+    fireEvent.click(screen.getByTestId('acts.outside.again'));
+    expect(screen.getByTestId('acts.dialog.target')).toHaveTextContent('dfxswiss/agent: #99');
+    expect(screen.queryByTestId('acts.account')).toBeNull();
   });
 
   it('closes the confirmation with the act the hub answered, once, also after a refusal', async () => {
@@ -487,6 +541,53 @@ describe('a pull request whose repository the hub does not keep', () => {
       // one try per visit: a page that stays open asks GitHub nothing again and again
       await act(async () => vi.advanceTimersByTimeAsync(2 * EVERY_MS));
       expect(taken).toHaveLength(1);
+    });
+
+    it('leads to the connection also when the check itself fails', async () => {
+      const page = { ...unreadPage(), right: unproven };
+      const before = (world: TaskWorld) => {
+        world.client.on(pullsRoute(world), () => page);
+        world.client.on('GET /v1/me/devices', () => {
+          throw new HubError('unavailable', 503);
+        });
+      };
+      const t = await shown(page, { before });
+      expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+      expect(screen.getByTestId('acts.right')).toHaveTextContent('GitHub did not confirm the connected account');
+      expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+    });
+
+    it('has GitHub asked anew on a page opened again while the check of the page left still runs', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const t = await taskWorld();
+      await connectAccount(t);
+      act(() =>
+        t.store.update('me', (me) => ({
+          ...me,
+          profile: { orgs: [{ org_id: t.org, role: 'admin', private: false, default_wg: t.wg }] },
+        })),
+      );
+      let page = { ...unreadPage(), right: unproven };
+      t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+      t.client.on(`GET ${actsRoute(t)}`, () => page);
+      t.client.on(pullsRoute(t), () => page);
+      const { device } = await withExecutor(t);
+      const taken = withProof(t, device, true);
+      const routes = [
+        { path: '/', element: <PersonActs pull={PULL} /> },
+        { path: '/other', element: <p>Another page</p> },
+      ];
+      const { router } = mount(t, routes, '/');
+      await waitFor(() => expect(taken).toHaveLength(1));
+      await act(() => router.navigate('/other'));
+      expect(screen.queryByTestId('acts')).toBeNull();
+      await act(() => router.navigate('/'));
+      // the page does not wait for the check of the one that was left
+      await waitFor(() => expect(taken).toEqual(['credential.check', 'credential.check']));
+      page = actsPage({ outside: outside() }) as never;
+      await act(async () => vi.advanceTimersByTimeAsync(PROOF_MS + 1));
+      expect(await screen.findByTestId('acts.offered')).toBeVisible();
+      expect(taken).toHaveLength(2);
     });
   });
 });
