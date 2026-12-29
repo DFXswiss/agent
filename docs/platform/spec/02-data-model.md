@@ -3818,7 +3818,7 @@ wipe never changes the identity (legacy rule).
 - Table: `credential_cache`
   - Columns: (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub)
   - Notes: decrypted only in memory; for `github` the owner's primary record.
-    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_generation`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
     `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
     `orchestrator_state`, `central_kept_copy`, `central_kept_params`, `central_ended`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
     The rows below describe the state built today
@@ -3830,6 +3830,13 @@ wipe never changes the identity (legacy rule).
   - Columns: Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version), and the further `openai_subscription` records of an organization and of a person alike (ADR-1882 as amended on 2026-12-24 and 2026-12-27)
   - Notes: the further subscriptions this device logs in, measures and re-seals (ADR-090).
     The kind stands in the record's header, and every reader names the kind it reads; an owner's primary `openai_subscription` record stays in `credential_cache`.
+- Table: `subscription_generation` (runner migration `20261229053100_subscription_generation`)
+  - Columns: `id` uuid PK (the record), `began` text NULL, `gone_version` and `gone_ts` (both NULL or none), `changed_at`
+  - Notes: for a subscription record of either program that was removed and stored again under its ID: the signed time (`ts`) of the login that began its present generation; no version signed before it is taken again (§10.6 of [05-runner.md](05-runner.md)).
+    One row serves `credential_cache` and `subscription_cache`; `gone_version` and `gone_ts` name the latest signed login that left one of them.
+    The row stays when the record is deleted, because the ID may come back; it holds only an ID, a version and times.
+    The task `retention` deletes it 90 days after `changed_at` (the last write, or the last former version the hub served and the device refused), and never while either cache holds the record.
+    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6 of 05-runner.md), so none ever caches a record past the boundary.
 - Table: `central_kept_copy` (ADR-538 §4b point 3, runner migrations `20261216230556_central_kept`, `20261219180336_central_ended`)
   - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL, `version` bigint (from 1)
   - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.
