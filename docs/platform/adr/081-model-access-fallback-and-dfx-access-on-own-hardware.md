@@ -446,7 +446,8 @@ The hub never sees a token, so whoever holds one names its account:
   Until then an own login of the account is stored, and one stored before loses its mark as a duplicate and serves its owner's sessions; both are recognised with that measurement.
   A reading names the very record it read (`quota.read_copy`, [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6d), and the hub names the account only while the stored record is that copy, whatever the device's clock says: neither a late reading of the former token nor a clock that is ahead names a logged-out record or a login stored after a removal.
   The device measures a new version at once, normally within a minute.
-  A reading of an older runner names no copy: it counts from one minute after the write on, normally within 15 minutes.
+  A reading of an older runner names no copy: for a record that can be an organization's subscription - every one but a person's primary one, of either program - it counts from one minute after the write of a later version on, normally within 15 minutes.
+  For the first version, and for a person's primary record, it counts at once.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing.
   The agent tool reads the profile before every
@@ -475,11 +476,16 @@ The hub never sees a token, so whoever holds one names its account:
 - **Skipped and marked**: the device state lists such owners in `subscriptions.duplicates`; `model.access` treats their
   own subscription as missing, so their sessions take the organization's subscription from the pool (§1: the owner
   then belongs to `own` only through an own API key).
+  Amended 2026-12-29, for both agent programs: it is missing only on a device that opens the organization's subscription of the account (`agent_hub.subscriptions.opening`).
+  The device holds the credential key of that record's owner, its runner announced the feature the record needs, and the hub verifies the record.
+  The record also serves the organization of the session: that organization itself or, for an admin's private organization, one it is served for on that device (`model.admin_private`, [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)).
+  On every other device the own login serves as before, since skipped there it would leave its owner's session without any access.
+  The model picker and the reviewer's request, which ask for no single device, treat it as missing only when every device of the organization that opens it opens the other one as well.
   A running session stays on its access until its next start or
   resume (§4 point 5).
   `GET /v1/me/subscriptions` marks the record `duplicate: true`; `agent-platform subscriptions
-  list` shows it with `remove` as its next step.
-  Nothing is deleted by the platform: the owner removes the copy.
+  list` shows the mark (until 2026-12-29 with `remove` as its next step).
+  Nothing is deleted by the platform: the owner removes the copy, and only when the organization's subscription opens on every device their sessions run on.
 - An own subscription of an account that is no organization's subscription is stored and used as before.
 - **Both programs** (amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), section "Amendment of 2026-12-27: both programs alike for a person"): the rule holds for a subscription of the second program alike, compared only with records of its own kind.
   Its `account_ref` is made from the account ID and the address in the login, without a request.

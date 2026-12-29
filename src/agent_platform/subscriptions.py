@@ -780,8 +780,10 @@ def _entry(
     if status not in ("logged_in", "renewing", UNCHECKED) and (second or not meta["primary"]):
         entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
-        # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
-        entry.update(duplicate=True, next=f"agent-platform subscriptions remove --id {meta['id']}")
+        # HOT-39: the account is already a subscription of one of the user's organizations. The selection skips the own
+        # login only on a device that opens that one for the session's organization; elsewhere it still serves. The hub
+        # does not say here whether every device does, so the list names no removal as the next step (`guide.md`)
+        entry.update(duplicate=True)
     if isinstance(need, dict):
         entry.update(need={"cause": need.get("cause"), "blocker": need.get("blocker")}, since=need.get("since"))
     elif unreadable and status == "login_needed":
