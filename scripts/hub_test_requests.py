@@ -10,10 +10,13 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   A step with `"store": {"login", "source"?, "scopes"?}` first writes the `github` credential as this device
   (`PUT /v1/device/credentials/{owner}/github`, CK-encrypted with the user's `CK` the browser wrapped for the device,
   token not real) - what RUN-09 does before answering `done`; `"store": {"kind": "claude_subscription", "email"}`
-  writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10); a login that names a further
+  writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10), `"openai_subscription"` that of
+  the second program's login; a login that names a further
   subscription (`subscription_id` of its request) writes exactly that one (`PUT /v1/device/subscriptions/{id}`) and
   keeps its name, note, use and mailbox, as the runner does; the hub lists it once its measurement has an outcome,
-  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). Answers
+  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). When the answered request is a follow-up
+  (the pasted code), the login is the one of the root request it `follows`: that one names the subscription, and the
+  credential is written while answering it, as the runner does. Answers
   `{"request_id", "kind", "body"}` (the opened request body). With `"request_id"` that open request is answered
   instead of the newest, with `"skip": [request_id, ...]` the newest open one not named there (logins side by side,
   KOR-73). A step `{"picture": {"frame", "image"}}` posts the picture of a check for humans to the hub's relay instead
@@ -27,7 +30,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -47,8 +50,12 @@ Json = dict[str, Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Signed = Callable[[str, str, str, Json | None], httpx.Response]
 """`(device_id, method, path, body)` → the hub's answer to a device-signed request."""
-Measured = Callable[[str, str, str], None]
-"""`(device_id, owner_id, subscription_id)`: the device reports the outcome of the subscription's first measurement."""
+Measured = Callable[[str, str, str, str | None], None]
+"""`(device_id, owner_id, subscription_id, family)`: the device reports the outcome of the subscription's first
+measurement; `family` as in `FAMILIES`."""
+FAMILIES: dict[str, str | None] = {"claude_subscription": None, "openai_subscription": "openai"}
+"""Every kind of subscription with the `family` its measurement names (`agent_hub.outbox.bodies.QuotaBody`: none for the
+first program)."""
 ENC_ALG = "HPKE-X25519-A256GCM"
 KEPT = ("name", "note", "use", "mailbox")
 """What a login keeps of the body of the subscription it names (`agent_runner.credentials.subscriptions.KEPT`)."""
@@ -74,6 +81,19 @@ def _open_request(
     return str(row[0]), str(row[1]), str(row[2])
 
 
+def _opened_request(
+    signed: Signed, identity: Identity, sig_pub: bytes, *, device: str, request_id: str
+) -> tuple[str, Json]:
+    """`(root_id, body)` of a request the device fetches and opens: the root of its chain - the request a follow-up
+    names in `follows`, else the request itself - and its own body."""
+    fetched = signed(device, "GET", f"/v1/device/requests/{request_id}", None)
+    if fetched.status_code != 200:
+        raise RuntimeError(f"request fetch refused: {fetched.text}")
+    envelope = fetched.json()["envelope"]
+    body: Json = json.loads(request_format.open_request(identity.kem, envelope, sig_pub))
+    return str(envelope["header"]["follows"]) or request_id, body
+
+
 def _user_keys(pool: Pool, user_id: str) -> tuple[bytes, bytes]:
     with pool.connection() as connection:
         row = connection.execute(
@@ -91,6 +111,15 @@ def _body(store: Json) -> tuple[str, Json]:
             "token": "setup-token-not-real",
             "email": store.get("email"),
             "kind": "setup_token",
+        }
+    if store.get("kind") == "openai_subscription":
+        return "openai_subscription", {
+            "token": "access-token-not-real",
+            "refresh_token": "refresh-token-not-real",
+            "account_id": f"account-of-{str(store['email']).partition('@')[0]}",
+            "expires_at": format_time(now() + timedelta(days=10)),
+            "kind": "oauth_login",
+            "email": store["email"],
         }
     body: Json = {
         "token": "gho_not_a_real_token",
@@ -152,7 +181,7 @@ def _store_credential(
     epoch = max(keys)
     key = keys[epoch]
     owner: Json = {}
-    if subscription_id is not None and kind == "claude_subscription":
+    if subscription_id is not None and kind in FAMILIES:
         record_id, target = subscription_id, f"/v1/device/subscriptions/{subscription_id}"
         version, kept = _named_subscription(
             pool, signed, identity, keys, device=device, user=user, record_id=subscription_id
@@ -179,7 +208,7 @@ def _store_credential(
         key, header, json.dumps(body, separators=(",", ":")).encode(), identity.sig
     )
     written: Json = {**owner, "record": record, "expected_version": version, "request_id": request_id}
-    if kind == "claude_subscription":  # no subscription is stored without its account's address (ADR-1892 section 6e)
+    if kind in FAMILIES:  # no subscription is stored without its account's address (ADR-1892 section 6e)
         sealed = subaddress.seal_owner_address(
             key, owner_id=user, epoch=epoch, record_id=record_id, email=str(body["email"])
         )
@@ -235,12 +264,8 @@ def answer(
     """Answers the device's newest open request (or `request_id`) with `steps` (module docstring)."""
     identity = identity_of(device)
     request_id, user, kind = _open_request(pool, device, request_id, skip)
-    fetched = signed(device, "GET", f"/v1/device/requests/{request_id}", None)
-    if fetched.status_code != 200:
-        raise RuntimeError(f"request fetch refused: {fetched.text}")
     kem_pub, sig_pub = _user_keys(pool, user)
-    envelope = fetched.json()["envelope"]
-    opened = json.loads(request_format.open_request(identity.kem, envelope, sig_pub))
+    root_id, opened = _opened_request(signed, identity, sig_pub, device=device, request_id=request_id)
     with pool.connection() as connection:
         last = connection.execute(
             "SELECT COALESCE(MAX(seq), 0) FROM hub.device_response WHERE request_id = %s", (request_id,)
@@ -251,18 +276,26 @@ def answer(
             _post_picture(signed, identity, kem_pub, device=device, user=user, kind=kind, request_id=request_id, **step)
             continue
         if "store" in step:
+            # a follow-up (the pasted code) names no subscription: the login is the one of its root request
+            _root, login = (
+                (root_id, opened)
+                if root_id == request_id
+                else _opened_request(signed, identity, sig_pub, device=device, request_id=root_id)
+            )
+            store = dict(step["store"])
+            subscription_id = login.get("subscription_id")
             _store_credential(
                 pool,
                 signed,
                 identity,
                 device=device,
                 user=user,
-                request_id=request_id,
-                store=dict(step["store"]),
-                subscription_id=opened.get("subscription_id"),
+                request_id=root_id,
+                store=store,
+                subscription_id=subscription_id,
             )
-            if step["store"].get("kind") == "claude_subscription" and opened.get("subscription_id") is not None:
-                measured(device, user, str(opened["subscription_id"]))
+            if store.get("kind") in FAMILIES and subscription_id is not None:
+                measured(device, user, str(subscription_id), FAMILIES[store["kind"]])
         seq += 1
         header = {
             "v": 1,

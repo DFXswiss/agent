@@ -1,7 +1,8 @@
 // WEB-10 calls of the device double (scripts/hub_test_requests.py, scripts/hub_test_metrics.py): answers to device
-// requests (a step may first store the credential the device produces – `github` or `claude_subscription` – as the
-// device, CK-encrypted), subscription quota windows reported by the polling device, and the unassignment of a device
-// by the admin (through the API, as the devices screen would send it) that makes the browser rotate its CK.
+// requests (a step may first store the credential the device produces – `github`, `claude_subscription` or
+// `openai_subscription` – as the device, CK-encrypted), subscription quota windows reported by the polling device, and
+// the unassignment of a device by the admin (through the API, as the devices screen would send it) that makes the
+// browser rotate its CK.
 import { formatTime } from '../../src/core/encoding/time';
 import { buildBatch } from '../../src/core/log/rotation';
 import { epochKey } from '../../src/core/log/state';
@@ -23,7 +24,9 @@ export type Answer =
   | {
       readonly body: unknown;
       readonly final?: boolean;
-      readonly store?: { readonly login: string } | { readonly kind: 'claude_subscription'; readonly email: string };
+      readonly store?:
+        | { readonly login: string }
+        | { readonly kind: 'claude_subscription' | 'openai_subscription'; readonly email: string };
     }
   /** The picture of a check for humans into the hub's relay, as the runner sends it before `verify {frame}` (ADR-100
    * amendment of 2026-12-12: the hub stores no pictures). */
