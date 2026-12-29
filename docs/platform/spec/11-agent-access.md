@@ -687,7 +687,7 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
     A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync` and `setup-token` then write into the own record of the same token, else of the same address, by its ID.
-    Its name, note, use and mailbox stay, and a record that is no `login_token` is kept as above (`setup_token_kept`).
+    Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` replaces the login of the record it finds without `--replace`.
     A record of the same token that names no address gets the login's, and the same write brings it sealed (`address`, `addresses`; ADR-1892 §6e); `sync` writes an unchanged token for that by the rule above.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
     A record that names no address is known by the one the hub keeps beside it; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
