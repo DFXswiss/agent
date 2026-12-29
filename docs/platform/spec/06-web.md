@@ -5580,9 +5580,11 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A device that does not keep the records of the provider by their ID is refused with its reason before anybody signs in.
   After a login, once its record is listed, the page checks whether the organization already has that account at the same provider (`refuseSameAccount`).
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
+  An older hub that refuses the way back (`signature_hub_outdated`) leaves the second login stored: the page says that the organization already has the account, and not that it could not check.
   Subscriptions that do not open in this browser, or of which one of the two logins names no address, were not compared: the page names the first ten with their short ID, provider and reason, and the number of all when there are more, after the login, until the admin closes the message.
   A login without an address is never taken for a second one and never refused.
   A move of a subscription of either provider to the organization compares the account before it starts and says the same, also of one that names no address, or of all of them when the moved one names none.
+  When the login was renewed before the write, the move compares the account again before its second write.
 - The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
@@ -5596,6 +5598,11 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
   So at such a hub a person's own login that is written by its kind can be neither changed nor logged out until the hub is updated.
   A first login, where no record is stored, names no signature and is stored there as before.
+  A stored subscription without a signature the hub can compare is never replaced by a pasted login (`signature_invalid`), and nothing is sent.
+- After a concurrent write the page tries once more, and only over a continuation of the login it read first (`core/subscriptions/replaced.ts`), for both programs alike: the unchanged record, or a later version of the same kind with the same login or of the same account.
+  The same account is the same address and no two different accounts, as the opened records name them; the agent tool decides by the same rule (`continues` of `agent_platform/subscriptions.py`).
+  An equal version with another signature, a lower version, a later one with neither the login nor the account, a record with another ID, one that does not open and a login stored where there was none are a replacement.
+  Then nothing is written, and the page says that the subscription was replaced meanwhile and nothing was changed (`subscription_replaced`); a subscription removed meanwhile is not created again (`not_found`).
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"

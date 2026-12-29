@@ -23,17 +23,20 @@
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
 //   the stored version, only over the record that was read first (`ReadFirst`): another one in its place is
-//   `version_conflict`, and nothing is written. A subscription's record is stored only with its account's address in
-//   the same request (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new
-//   token of a subscription of either kind keeps the owner's words and the mailbox of the record it replaces
-//   (`withKept`, PR-3381), as every login on a device does.
+//   `version_conflict`, and nothing is written. A subscription is written again only over a continuation of the one
+//   read first (`repeats`): a login that took its place, or the place of none, is `subscription_replaced`, a removed
+//   one `not_found`. A stored subscription without a signature the hub can compare is never replaced
+//   (`signature_invalid`). A subscription's record is stored only with its account's address in the same request
+//   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new token of a
+//   subscription of either kind keeps the owner's words and the mailbox of the record it replaces (`withKept`,
+//   PR-3381), as every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
 import { meOrgs } from '../account/session';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
-import { formatTime, parseTime } from '../encoding/time';
+import { parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { KINDS, newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
@@ -54,6 +57,15 @@ import type { Store } from '../store/store';
 import { ownStored } from '../subscriptions/addresses';
 import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kinds';
 import { putKnown } from '../subscriptions/newer';
+import {
+  checkContinues,
+  hasSignature,
+  type Held,
+  heldOf,
+  signedAt,
+  SUBSCRIPTION_REPLACED,
+  unchanged,
+} from '../subscriptions/replaced';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 import { hasWords, isContractUse, soleUse, type SubscriptionUse } from './use';
@@ -748,6 +760,22 @@ export interface Opened {
   readonly summary: Summary;
 }
 
+/** Verifies the author and the signature of a record of `kind`: its header and the author's key. */
+async function verified(
+  context: RequestsContext,
+  kind: CredentialKind,
+  record: unknown,
+  authors?: AuthorKeys,
+): Promise<{ readonly header: Fields; readonly sigKey: Uint8Array }> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
+  if (header.owner !== userId || header.kind !== kind) refuse('header_invalid');
+  const resolve: AuthorKeys = authors ?? ((author) => authorKey(context.store, userId, identity, author));
+  const sigKey = resolve(header.author, header) ?? refuse('author_not_writer');
+  return { header: await verifyCredential(record, sigKey), sigKey };
+}
+
 /** Verifies and opens a record of `kind` (module comment); `keys` are the user's own `CK`s by epoch. */
 export async function openRecord(
   context: RequestsContext,
@@ -756,13 +784,7 @@ export async function openRecord(
   keys: readonly OwnKey[],
   authors?: AuthorKeys,
 ): Promise<Opened> {
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) refuse('unauthorized');
-  const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
-  if (header.owner !== userId || header.kind !== kind) refuse('header_invalid');
-  const resolve: AuthorKeys = authors ?? ((author) => authorKey(context.store, userId, identity, author));
-  const sigKey = resolve(header.author, header) ?? refuse('author_not_writer');
-  const checked = await verifyCredential(record, sigKey);
+  const { header: checked, sigKey } = await verified(context, kind, record, authors);
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
   if (!validBody(kind, body)) refuse('params_invalid');
@@ -908,22 +930,82 @@ export const isAnotherRecord = (error: unknown): boolean =>
   error.detail.pointers.length === 1 &&
   error.detail.pointers[0] === '/record/header/id';
 
-async function putOnce(
-  context: RequestsContext,
-  kind: CredentialKind,
-  body: unknown,
-  read: ReadFirst,
-): Promise<number> {
+/** The record a write replaces, as it was read: `stored` null and `version` 0 when there is none. */
+interface ReadRecord {
+  readonly version: number;
+  readonly stored: unknown;
+}
+
+/** The ID of the record that was read: null without one, '' for one that names none. */
+const idOf = ({ stored }: ReadRecord): unknown =>
+  stored === null ? null : ((isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined) ?? '');
+
+/** Reads the stored record of `kind` for a write; a subscription's only with a signature the hub can compare (module
+ *  comment). */
+async function readStored(context: RequestsContext, kind: CredentialKind): Promise<ReadRecord> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const listed = (await listCredentials(context)).find((item) => item.kind === kind);
   const stored = listed === undefined ? null : await fetchRecord(context, kind);
-  const storedId = isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined;
-  read.hold(stored === null ? null : (storedId ?? ''));
-  const expected = stored === null ? 0 : listed!.version;
+  if (stored === null) return { version: 0, stored };
+  if (isSubscriptionKind(kind) && !hasSignature(stored)) refuse('signature_invalid');
+  return { version: listed!.version, stored };
+}
+
+/** Refuses the second try of a write unless `now` continues `before`, the record the first try read (module comment):
+ *  the same record of any other kind (`ReadFirst`), a continuation of the login of a subscription. A later version of
+ *  that is opened with the one before, and either one that does not open shows no continuation. */
+async function repeats(
+  context: RequestsContext,
+  kind: CredentialKind,
+  before: ReadRecord,
+  now: ReadRecord,
+): Promise<void> {
+  if (!isSubscriptionKind(kind)) {
+    const read = new ReadFirst();
+    for (const one of [before, now]) read.hold(idOf(one));
+    return;
+  }
+  if (before.stored === null && now.stored === null) return;
+  if (now.stored === null) refuse('not_found');
+  if (before.stored === null || idOf(before) !== idOf(now)) refuse(SUBSCRIPTION_REPLACED);
+  // `readStored` took both only with their signatures
+  const sigOf = ({ stored }: ReadRecord) => (stored as { sig: string }).sig;
+  if (unchanged({ version: before.version, sig: sigOf(before) }, { version: now.version, sig: sigOf(now) })) return;
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const keys = (await listOwnKeys(context, userId, identity)).opening;
+  const held = async (read: ReadRecord): Promise<Held> => {
+    const { body } = await openRecord(context, kind, read.stored, keys).catch(() => refuse(SUBSCRIPTION_REPLACED));
+    return heldOf({ kind, version: read.version, sig: sigOf(read) }, body as Record<string, unknown>);
+  };
+  checkContinues(await held(before), await held(now));
+}
+
+/** The signed time of the subscription a write replaces (`signedAt`), null without one. A record that does not verify
+ *  counts for nothing: its time would be the hub's word, which this write would sign for good. */
+async function signedTime(context: RequestsContext, kind: CredentialKind, stored: unknown): Promise<unknown> {
+  if (!isSubscriptionKind(kind) || stored === null) return null;
+  return verified(context, kind, stored).then(
+    ({ header }) => header.ts,
+    () => null,
+  );
+}
+
+/** Stores `body` over the record that was read. */
+async function putOver(
+  context: RequestsContext,
+  kind: CredentialKind,
+  body: unknown,
+  read: ReadRecord,
+): Promise<number> {
+  const { version: expected, stored } = read;
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
   const owned = await listOwnKeys(context, userId, identity);
   const key = sealingKey(context.store, owned);
-  const id = typeof storedId === 'string' ? storedId : uuid7(context.now());
+  const storedId = idOf(read);
+  const id = typeof storedId === 'string' && storedId !== '' ? storedId : uuid7(context.now());
   const sealedFor = { id, owner: userId, epoch: key.epoch, key: key.key };
   const state = context.store.getState();
   const address = isSubscriptionKind(kind)
@@ -936,14 +1018,14 @@ async function putOnce(
     version: expected + 1,
     epoch: key.epoch,
     author: userId,
-    ts: formatTime(context.now()),
+    ts: signedAt(kind, context.now(), await signedTime(context, kind, stored)),
     key: key.key,
     body: await withKept(context, kind, userId, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
   // only over the record that was read: one deleted and created again may have its ID and its version; a hub that does
   // not compare the signature stores nothing (`putKnown`), a first login names none and is stored there
-  const signed = isSubscriptionKind(kind) && isRecord(stored) ? { expected_sig: stored.sig } : {};
+  const signed = isSubscriptionKind(kind) && hasSignature(stored) ? { expected_sig: stored.sig } : {};
   const put = { record, expected_version: expected, ...signed, ...address };
   const answer = await putKnown(context, `/v1/me/credentials/${kind}`, put);
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
@@ -954,18 +1036,20 @@ async function putOnce(
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
   if (isSubscriptionKind(kind) && bodyEmail(kind, body) === null) refuse(ADDRESS_REQUIRED);
-  const read = new ReadFirst();
+  const read = await readStored(context, kind);
   try {
     try {
-      return await putOnce(context, kind, body, read);
+      return await putOver(context, kind, body, read);
     } catch (error) {
       if (!(error instanceof HubError) || (error.code !== 'version_conflict' && error.code !== 'epoch_stale'))
         throw error;
-      return await putOnce(context, kind, body, read);
+      const now = await readStored(context, kind);
+      await repeats(context, kind, read, now);
+      return await putOver(context, kind, body, now);
     }
   } catch (error) {
     // another record took the place of the one that was read: nothing is written, and the page reads it again
-    if (isAnotherRecord(error)) refuse('version_conflict');
+    if (isAnotherRecord(error)) refuse(isSubscriptionKind(kind) ? SUBSCRIPTION_REPLACED : 'version_conflict');
     throw error;
   }
 }
