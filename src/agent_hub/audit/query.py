@@ -1,8 +1,8 @@
 """The audit view of an org and the chain verification (03-api.md section 4.11, 06-web.md section 9.2).
 
 **List.** `GET /v1/orgs/{org}/audit` returns the audit rows of the org (`org_id` = the org), newest first (`seq DESC`),
-at most `limit` (default 50, max 200) with the opaque cursor `next_before` (b64u of the canonical `{"seq": n}`; the
-search of a member's many workgroups adds where it goes on, `encode_place`). An
+at most `limit` (default 50, max 200) with the opaque cursor `next_before` (b64u of the canonical `{"seq": n}`, or of
+the packed form of a search of a member's many workgroups, `encode_place`). An
 admin sees every row of the org; a member only the rows of workgroups the member reads (`wg_access`) and the member's
 own actions (`actor_id` = the member); a non-member gets `404 not_found`. No list answers the one spread row of a move
 of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
@@ -96,7 +96,7 @@ import math
 import re
 from calendar import monthrange
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -108,6 +108,7 @@ from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
+from agent_hub.audit.search import MARK, Search, unpacked
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -192,32 +193,30 @@ def decode_before(text: str) -> int:
     return seq
 
 
-def encode_place(reached: int, searched: tuple[UUID, int] | None) -> str:
-    """The cursor of a page that ends below no row of its own (`agent_hub.audit.walk.Page`): the place it reached and,
-    when it ended in the search of many workgroups, where that goes on. Each part names the reader's own workgroups and
-    rows alone."""
+def encode_place(reached: int, searched: Search | None) -> str:
+    """The cursor of a page (`agent_hub.audit.walk.Page`): the place it reached and what a search of many workgroups
+    through several pages found, within `paging.CURSOR_MAX`. Each part names the reader's own workgroups, by their
+    number among these, and places of their rows alone."""
     seq = min(reached, SEQ_MAX)
-    if searched is None:
-        return encode_before(seq)
-    return b64u_encode(canonical({"newest": searched[1], "seq": seq, "wg": str(searched[0])}))
+    return encode_before(seq) if searched is None else b64u_encode(searched.packed(seq))
 
 
-def decode_place(text: str) -> tuple[int, tuple[UUID, int] | None]:
+def decode_place(text: str) -> tuple[int, Search | None]:
     """The parts of a cursor of `encode_place`; anything else is `400 request_invalid` as in `decode_before`. What it
-    says of the search only leaves out rows of whoever sends it."""
+    says of the search only leaves out rows of whoever sends it: every row is read with the conditions of the list. A
+    cursor of the form of #4162 (`newest`, `seq`, `wg`) begins its search again at its place."""
     try:
         if len(text) > paging.CURSOR_MAX:
             raise ValueError("cursor too long")
-        found = json.loads(b64u_decode(text))
-        if not isinstance(found, dict) or "wg" not in found:
-            return decode_before(text), None
-        seq, newest, wg = found["seq"], found["newest"], UUID(found["wg"])
-        whole = type(seq) is int and type(newest) is int and 0 <= newest < seq <= SEQ_MAX
-        if not whole or encode_place(seq, (wg, newest)) != text:
-            raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        packed = b64u_decode(text)
+        if packed[:1] == bytes([MARK]):
+            return unpacked(packed)
+        parts = json.loads(packed)
+        if isinstance(parts, dict) and set(parts) == {"newest", "seq", "wg"}:
+            text = encode_before(parts["seq"])
+        return decode_before(text), None
+    except (CryptoError, ValueError, RecursionError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
-    return seq, (wg, newest)
 
 
 def parse_credential(text: str | None) -> UUID | None:
@@ -360,7 +359,7 @@ def list_audit(
             total = _member_total(connection, asked, until=begun + 2 * walk.PAGE_SECONDS)
     rows = [row(record) for record in found[:limit]]
     if len(found) > limit:
-        next_before: str | None = encode_before(rows[-1]["seq"])
+        next_before: str | None = encode_place(rows[-1]["seq"], searched)
     else:
         next_before = None if full_window_low is None else encode_place(full_window_low, searched)
     return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows), **total}
@@ -436,7 +435,7 @@ def _plain(
     connection: Connection,
     asked: walk.Asked,
     cursor: int | None,
-    searched: tuple[UUID, int] | None,
+    searched: Search | None,
     limit: int,
     *,
     counted_task: bool,
@@ -458,6 +457,8 @@ def _plain(
         searched=searched,
         begun=begun,
     )
+    if counted_task:  # the list ends at `limit`, maybe above the place a later search of the page began at
+        page = replace(page, searched=page.searched if len(page.records) <= limit else None)
     counted = counted_task and page.reached is None
     return page, {"total": min(len(page.records), TASK_MAX + 1)} if counted else {}
 

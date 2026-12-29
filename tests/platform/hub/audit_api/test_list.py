@@ -38,6 +38,7 @@ from agent_hub.audit.query import (
     task_tail_statement,
     task_window_statement,
 )
+from agent_hub.audit.search import Search
 from agent_hub.crypto.encoding import b64u_encode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.events import ahead, paging, tally
@@ -933,24 +934,56 @@ def test_cursors(text: str) -> None:
 
 
 def test_the_cursor_of_a_search_has_one_form() -> None:
-    """The cursor of a search of many workgroups is read by the organization's audit list alone."""
-    searched = (UUID(new_id()), 16)
-    assert decode_place(encode_place(17, searched)) == (17, searched)
+    """The cursor of a search of many workgroups is read by the organization's audit list alone; each part has one
+    writing. One of the form before the kept workgroups (`newest`) begins its search again at its place."""
+    searched = Search(b"digest", 300, 5, ((299, 1000), (0, 16)))
+    text = encode_place(17, searched)
+    assert decode_place(text) == (17, searched)
     assert decode_place(encode_before(17)) == (17, None)
+    assert decode_place(encode_place(SEQ_MAX + 1, searched)) == (SEQ_MAX, searched)
+    assert decode_place(b64u_encode(canonical({"newest": 16, "seq": 17, "wg": new_id()}))) == (17, None)
+    packed = searched.packed(17)
     forged = [
-        {"newest": 17, "seq": 17},
-        {"newest": -1, "seq": 17},
-        {"newest": True, "seq": 17},
-        {"newest": 1, "seq": 0},
+        packed[:1],
+        packed[:7],
+        packed[:-1],  # a workgroup without a place
+        packed + b"\x80",  # a cut number
+        packed[:7] + b"\x91\x00" + packed[8:],  # 17 in two bytes
+        replace(searched, floor=17).packed(17),
+        replace(searched, searched=299).packed(17),
+        replace(searched, best=((299, SEQ_MAX + 1),)).packed(17),
+        searched.packed(SEQ_MAX + 1),
+        canonical({"newest": 16, "seq": 0, "wg": new_id()}),
+        canonical({"newest": 16, "seq": "17", "wg": new_id()}),
+        canonical({"newest": 16, "seq": 17}),
+        canonical([17]),
+        b"no JSON",
     ]
-    parts = [{**part, "wg": str(searched[0])} for part in forged]
-    parts += [{"newest": 1, "seq": 17, "wg": wg} for wg in ("no workgroup", 7, str(searched[0]).upper())]
-    parts += [{"seq": 17, "wg": str(searched[0])}, {"newest": 1, "seq": 17, "wg": str(searched[0]), "more": 1}]
-    for bad in [encode_place(17, searched) + "A", "x" * 300, *(b64u_encode(canonical(part)) for part in parts)]:
-        with pytest.raises(HubError):
+    for bad in [text + "A", "x" * 300, "", *map(b64u_encode, forged)]:
+        with pytest.raises(HubError) as raised:
             decode_place(bad)
+        assert (raised.value.code, raised.value.detail) == ("request_invalid", {"pointers": ["/before"]})
     with pytest.raises(HubError):
-        decode_before(encode_place(17, searched))
+        decode_before(text)
+
+
+def test_a_search_keeps_as_many_workgroups_as_a_cursor_holds() -> None:
+    """The newest places of all parts, at most as many as asked for and never more than the contract's length holds;
+    `floor` is the newest place left out. The largest numbers there can be leave room for some."""
+    random = Random(4162)
+    for highest in (50_000, SEQ_MAX):
+        places = [(number, random.randrange(highest)) for number in range(5000)]
+        ordered, searched = sorted(places, key=lambda entry: -entry[1]), Search(b"digest")
+        for first in range(0, 5000, 100):
+            searched = searched.joined(places[first : first + 100], first + 100, 100)
+            assert len(encode_place(SEQ_MAX, searched)) <= paging.CURSOR_MAX
+        kept = len(searched.best)
+        assert kept >= (15 if highest == SEQ_MAX else 50)
+        assert searched == Search(b"digest", 5000, ordered[kept][1], tuple(ordered[:kept]))
+    few = Search(b"digest").joined([(0, 9), (1, 0), (2, 7), (3, 8)], 4, 2)
+    assert few == Search(b"digest", 4, 7, ((0, 9), (3, 8)))
+    assert few.joined([(4, 7), (5, 3)], 6, 2) == replace(few, searched=6)
+    assert Search(b"digest").joined([(0, 0)], 1, 2) == Search(b"digest", 1)
 
 
 def test_a_cursor_too_long_or_nested_too_deep_is_refused(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

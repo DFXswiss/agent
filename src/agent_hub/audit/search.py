@@ -1,0 +1,105 @@
+"""What a search over a member's many workgroups has found, small enough for a cursor (`agent_hub.audit.walk`, "Many
+workgroups"; ADR-1191).
+
+`Search` names the workgroups by their numbers in the member's own ordered list and keeps those with the newest places,
+as many as the text of a cursor holds (`agent_hub.events.paging.CURSOR_MAX`, the contract's bound), and `floor`: no
+other workgroup searched can have a row above it. So once all are searched the rows above `floor` are those of the kept
+workgroups and the member's own actions, whatever the number of workgroups.
+
+A number says something only within the same list, so `of` is a digest of it: once a right was given or withdrawn, the
+search begins anew where the list stands, and no row of a workgroup that came in is left out."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from hashlib import blake2b
+from uuid import UUID
+
+from agent_hub.events import paging
+
+MARK = 0
+"""The first byte of a packed search: no cursor of JSON begins with it."""
+DIGEST = 6
+"""The bytes of `Search.of`: a chance of 1 in 2^48 that a changed list goes unnoticed."""
+LARGEST = (1 << 53) - 1
+"""The largest place (`agent_hub.audit.query.SEQ_MAX`)."""
+
+
+def _number(value: int) -> bytes:
+    """A number from 0 on in groups of seven bits, the lowest first, the high bit set on all but the last."""
+    found = bytearray()
+    while value > 0x7F:
+        found.append(value & 0x7F | 0x80)
+        value >>= 7
+    return bytes([*found, value])
+
+
+def _numbers(packed: bytes) -> Iterator[int]:
+    """The numbers of `_number` in `packed`; `ValueError` when the last one is cut."""
+    value = shift = 0
+    for byte in packed:
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if byte <= 0x7F:
+            yield value
+            value = shift = 0
+    if shift:
+        raise ValueError("a cut number")
+
+
+ROOM = paging.CURSOR_MAX * 3 // 4 - 1 - DIGEST - 3 * len(_number(LARGEST))
+"""The bytes the kept workgroups may take beside the mark, the digest, the place of the page, `searched` and `floor`."""
+
+
+def digest(wgs: Sequence[UUID]) -> bytes:
+    """What `Search.of` holds of the ordered workgroups `wgs`."""
+    return blake2b(b"".join(wg.bytes for wg in wgs), digest_size=DIGEST).digest()
+
+
+@dataclass(frozen=True)
+class Search:
+    """`searched`: how many workgroups of the list are searched, from the first on. `best`: the number of each one kept
+    and the newest place a row of it can have, the newest first."""
+
+    of: bytes
+    searched: int = 0
+    floor: int = 0
+    best: tuple[tuple[int, int], ...] = ()
+
+    def joined(self, places: Iterable[tuple[int, int]], searched: int, most: int) -> Search:
+        """With the places of further workgroups, which are searched up to the number `searched` now; at most `most` and
+        no more than `ROOM` holds are kept."""
+        every = [*self.best, *((number, place) for number, place in places if place > self.floor)]
+        every.sort(key=lambda entry: -entry[1])
+        below, room, kept = [*(place for _number, place in every[1:]), self.floor], ROOM, 0
+        for (number, place), following in zip(every[:most], below, strict=False):
+            room -= len(_number(number)) + len(_number(place - following))
+            if room < 0:
+                break
+            kept += 1
+        floor = every[kept][1] if kept < len(every) else self.floor
+        return Search(self.of, searched, floor, tuple(every[:kept]))
+
+    def packed(self, seq: int) -> bytes:
+        """The search with the place `seq` its page goes on below. The places are named by their distance to the next
+        lower one, the last one by that to `floor`."""
+        numbers, last = [seq, self.searched, self.floor], self.floor
+        for number, place in reversed(self.best):
+            numbers += number, place - last
+            last = place
+        return bytes([MARK]) + self.of + b"".join(map(_number, numbers))
+
+
+def unpacked(packed: bytes) -> tuple[int, Search]:
+    """The place and the search of `Search.packed`; `ValueError` for anything it does not write."""
+    seq, searched, floor, *kept = _numbers(packed[1 + DIGEST :])
+    best, last = list[tuple[int, int]](), floor
+    for number, distance in zip(kept[::2], kept[1::2], strict=True):
+        last += distance
+        best.append((number, last))
+    found = Search(packed[1 : 1 + DIGEST], searched, floor, tuple(reversed(best)))
+    whole = floor < seq <= LARGEST and last <= LARGEST and all(number < searched for number, _place in best)
+    if not whole or found.packed(seq) != packed:
+        raise ValueError("not a search")
+    return seq, found
