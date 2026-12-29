@@ -954,7 +954,8 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
     package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
     assert package["lint"] == "eslint . --max-warnings 0 && prettier --check ."
-    assert package["typecheck"].startswith("tsc ")
+    # with a memory limit of its own: Node's default on a machine with 8 GiB is too small for the type check
+    assert package["typecheck"] == "node --max-old-space-size=4096 node_modules/typescript/bin/tsc -b --noEmit"
     # every project of the Vitest configuration, no --project filter: the node project holds the listed web
     # consistency tests, the ui project the UI tests of scripts/light_consistency.py
     assert package["test:coverage"].startswith("vitest run --coverage")
