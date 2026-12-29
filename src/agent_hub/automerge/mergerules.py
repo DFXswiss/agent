@@ -19,7 +19,9 @@ of 2026-12-26), never a constant of the code.
   repository once (`noticing`), and a pull request into another base of a repository with such a rule passes that
   check. Without a row it is false, a save that does not name it leaves it as it is, and `main` never has it. The
   migration that added it seeded the one repository whose workflow the judgement implements, so the judgement holds
-  from the first start.
+  from the first start. Every deciding statement reads the flag as it is now (`NOTICE_OWED`): kept facts of such a
+  repository without the current mark of the judged evidence decide nothing (`hubfacts.evidence_owed`, ADR-3826,
+  second amendment of 2026-12-29).
 - For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
   the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
   `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back.

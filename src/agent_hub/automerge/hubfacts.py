@@ -103,7 +103,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy `develop` starves none.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
-  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884).
+  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). An
+  entry out of form on either side proves no file and moves it as well; a build whose own list has one judges the
+  notice as for a cut list and compares nothing (`_formed`, `_judged_files`, Review 2 of #4212).
   The next pass builds again from what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
@@ -175,7 +177,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   written after the build's read makes the facts stale until the next build), and while the reader reads the
   repository (not throttled, no read error, no failed read but GitHub's rate limit), and never while they name no state
   of the rows of the heavy runs (`checks.ROWS`), nor while their judged evidence is of another version or, for a
-  repository whose light checks the platform runs, of none (`EVIDENCE_CHECK`, `evidenced`), nor while GitHub had not
+  repository whose light checks the platform runs or that a rule of the notice selects now, of none
+  (`EVIDENCE_CHECK`, `evidenced`, `mergerules.NOTICE_OWED`), nor while GitHub had not
   computed the merge state (`decidable`, `MERGEABLE_UNREAD`). A Ready alone does not make the facts of its head old:
   they take the new draft and the merge state GitHub answers then (`agent_hub.automerge.readied`, `_carry`, ADR-3487);
   every other change does, also one beside the Ready. Else none - the decision then
