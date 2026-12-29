@@ -154,7 +154,8 @@ Rejected:
   That was measured before decision 10, with the work of the summary inside its requests.
   With decision 10 none of 243 requests of the summary went over with six at once right after such a restart, at most 54.6 ms, and none of 5,345 without a restart with up to ten at once, at most 94.2 ms ([F-PR3134](../hub-call-inventory/F-PR3134.md)).
   On 2026-12-29, on other machines and with an empty page cache, some went over again with six at once: 27 of 1,112 on one core, at most 142.5 ms, and 31 of 757 on four, at most 140.1 ms ([V16.PR4284](../hub-call-inventory/V16.PR4284.md)); in a later run 45 of 796 on four cores, at most 175.3 ms ([V16.PR4315](../hub-call-inventory/V16.PR4315.md)).
-  So this case stays a remaining violation of ADR-1191 with decision 10 too.
+  After a restart of the database alone, with a full page cache, 1 of 707 and 1 of 691 went over on four cores, at most 108.9 ms (V16.PR4315).
+  So both cases stay remaining violations of ADR-1191 with decision 10 too.
 - A push waits at most 4.0 ms for the device's row a step of the backfill holds ([F-PR2958](../hub-call-inventory/F-PR2958.md)).
 - A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
   The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.
