@@ -5,9 +5,10 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { taskBoard } from '../../../src/core/whiteboards/location';
 import { BoardScreen, BoardVersionsScreen } from '../../../src/ui/screens/task/BoardScreen';
 import { taskRow } from '../../core/tasks/world';
-import { boardWorld } from '../../core/whiteboards/world';
+import { boardEvent, boardWorld, entryId } from '../../core/whiteboards/world';
 import { entry, meta, mountPath, TASK } from '../ticketing-kit';
 
 const BOARDS = 'GET /v1/whiteboards';
@@ -79,17 +80,22 @@ describe('the page of the whiteboard of a task', () => {
     const t = await boardWorld();
     putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
     meta(t, 10, TASK, { title: 'Own task' });
-    const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK, ref: 'ref-0', author: t.ada.id };
-    const id = '0190f000-0000-7000-8000-0000000000b0';
-    putEvents(t.store, t.wg, [
-      entry(t, t.wg, 20, { ...at, id, kind: 'whiteboard.entry' }, { level: 'task', text: 'Alpha plan' }),
-      entry(t, t.wg, 21, { ...at, kind: 'whiteboard.edit' }, { text: 'Beta plan', base_event_id: id }),
-      entry(t, t.wg, 22, { ...at, kind: 'whiteboard.entry', ref: 'ref-1' }, { level: 'task', text: 'Other' }),
-    ]);
-    const history = 'GET /v1/whiteboards/ref-0/history';
-    t.client.on(history, () => ({ events: [], next_before: null, total: 2 }));
+    const board = taskBoard(t.org, t.wg, TASK);
+    const [ref, another] = [await entryId('versions'), await entryId('another')];
+    const first = await boardEvent(t, board, 'whiteboard.entry', ref, { level: 'task', text: 'Alpha plan' });
+    const base = (first as { readonly header: { readonly id: string } }).header.id;
+    const edit = await boardEvent(t, board, 'whiteboard.edit', ref, { text: 'Beta plan', base_event_id: base });
+    // the browser holds another entry of the board, and nothing of this one before the hub answers
+    const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK, ref: another, author: t.ada.id };
+    const other = entry(t, t.wg, 22, { ...at, kind: 'whiteboard.entry' }, { level: 'task', text: 'Other' });
+    putEvents(t.store, t.wg, [other]);
+    const history = `GET /v1/whiteboards/${ref}/history`;
+    const time = '2026-11-21T12:00:01.000Z';
+    const stored = (seq: number, event: unknown) => ({ scope_seq: seq, received_at: time, event });
+    // a page of the hub is newest first
+    t.client.on(history, () => ({ events: [stored(21, edit), stored(20, first)], next_before: null, total: 2 }));
     const path = '/o/:org/t/:task/whiteboard/:entry/history';
-    mountPath(t, path, <BoardVersionsScreen />, `/o/${t.org}/t/${TASK}/whiteboard/ref-0/history`);
+    mountPath(t, path, <BoardVersionsScreen />, `/o/${t.org}/t/${TASK}/whiteboard/${ref}/history`);
     await waitFor(() => expect(screen.getAllByTestId('whiteboard.history.version')).toHaveLength(2));
     expect(screen.getByTestId('whiteboard.versions.back')).toHaveAttribute(
       'href',
