@@ -1290,10 +1290,11 @@ It also found that a login was taken back although the record it was compared wi
    The first program's login without an ID stays as it is: its record holds a setup token and no mailbox.
    This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
 5. **An older hub** refuses a field it does not know and changes nothing.
-   The caller then writes again without it, held by the version alone as before.
-   The agent tool no longer leaves out `expected_sig` in a write over a stored record or in a move (amendment of 2026-12-29, from Review 2 of #4201): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
-   Such a hub stores nothing then, and the tool answers `signature_hub_outdated`: the hub must be updated first.
-   This holds for a write by the kind too (from Review 1 of #4243): the hub refuses a record with another ID there, but takes one created again under the same ID and version.
+   The agent tool and the web then write again without `same_login` and `compared` alone, because the signature protects the record without them.
+   They never leave out `expected_sig`, in a write over a stored record by its ID or by its kind and in a move (amendment of 2026-12-29, from Review 2 of #4201 for the tool, #4248 for the web): the version alone cannot tell a record created again under its ID, so the write could replace the login of another account.
+   A hub that does not know `expected_sig` stores nothing then, and both end with `signature_hub_outdated`: the hub must be updated first.
+   A write by the kind needs it too (from Review 1 of #4243): the hub refuses a record with another ID there, but takes one created again under the same ID and version.
+   Only a runner still writes again without `expected_sig` at such a hub, held by the version alone as before (`cache.send_expecting`).
    So at such a hub a person's own logins cannot be changed or logged out until it is updated; a first login, over no stored record, names no signature and is stored as before.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 6. **The agent tool repeats a refused write only over a later version of the record it read** (amendment of 2026-12-29, from Review 2 of #4243).
