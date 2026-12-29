@@ -4334,6 +4334,7 @@ Until the setting names a task no run can start, and the page says so.
   Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
+  That no GitHub account of the person is connected is said once for all organizations that know nothing else of the pull request, in one line with the link to the connection (`acts.connect`), and never once per organization.
   While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819), also when it shows several organizations.
   Afterwards it names the pull request to the hub again.
   When that comes to nothing, it says so and links the connection (`acts.connect`).

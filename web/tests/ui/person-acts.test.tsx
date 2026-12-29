@@ -297,6 +297,29 @@ describe('a pull request whose repository the hub does not keep', () => {
     await waitFor(() => expect(screen.queryByTestId('acts')).toBeNull());
   });
 
+  it('says once that no account is connected, whatever the number of organizations', async () => {
+    // red on the old state: every organization had a card of its own that said the same of the person
+    const unknown = right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' });
+    const bare = { ...unreadPage(), right: unknown };
+    const second = `/v1/orgs/${SECOND}/person-acts`;
+    const before = (world: TaskWorld) => world.client.on(`GET ${second}`, () => bare);
+    for (const orgs of [1, 2]) {
+      const t = await shown(bare, { orgs, account: null, before });
+      expect(await screen.findByTestId('acts.connect')).toHaveAttribute('href', '/settings/connections');
+      await waitFor(() => expect(t.client.of(`GET ${second}`)).toHaveLength(orgs - 1));
+      await act(async () => undefined);
+      expect(screen.getAllByTestId('acts')).toHaveLength(1);
+      expect(screen.getByTestId('acts')).toHaveTextContent('No GitHub account of yours is connected');
+      expect(screen.getByTestId('acts')).not.toHaveAttribute('data-org');
+      expect(screen.queryByTestId('acts.outside')).toBeNull();
+      cleanup();
+    }
+    // the card of an organization that keeps the pull request says it, so no other one does
+    const t = await shown(actsPage({ right: unknown, acts: [] }), { orgs: 2, account: null, before });
+    await waitFor(() => expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org));
+    expect(screen.getAllByTestId('acts.connect')).toHaveLength(1);
+  });
+
   it('names the way that works for every act on a pull request into a release base', async () => {
     const acts = ['merge', 'ready'].map((name) => ({ act: name, refusal: 'release_base', conditions: [] }));
     await shown(actsPage({ base: 'main', acts, outside: outside({ waiting: true }) }));

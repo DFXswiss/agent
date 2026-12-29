@@ -13,7 +13,8 @@
 //   outside the kept repositories the hub reads nothing before GitHub confirmed that account (`useProof`).
 // - Only an account the person connected themselves counts (`useOwnAccount`). Without one the section says so and offers
 //   the connection: it shows no right and offers no act, also when the hub knows the right of an account an operator
-//   installed for the person. A release needs none of this (ADR-1821 section 7).
+//   installed for the person. A release needs none of this (ADR-1821 section 7). For organizations that know nothing
+//   else of the pull request the page says it once, in one line.
 // - An act GitHub would refuse has no button: the wrong state shows nothing, a conflict or missing facts say why, a
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
@@ -165,6 +166,23 @@ function useActs(org: string, pull: PullRef) {
   return { read, reload, connected, own, other, unproven };
 }
 
+/** That no account of the person is connected, with the way to connect one. */
+function Unconnected({ layout }: { readonly layout: string }) {
+  const { t } = useI18n();
+  return (
+    <div className={`flex min-w-0 text-sm ${layout}`} data-testid="acts.right">
+      <span className="text-gray-700">{t('acts.right.unconnected')}</span>
+      <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
+        {t('acts.connect')}
+      </Link>
+    </div>
+  );
+}
+
+/** Where an organization would say that no account is connected: `alone`, it knows nothing else of the pull request, or
+ *  `beside` what it shows. */
+type Notice = 'alone' | 'beside';
+
 /** The person's right on GitHub, or that no account of theirs is connected, with the way to connect one. */
 function RightLine({
   answer,
@@ -184,15 +202,7 @@ function RightLine({
 }) {
   const { t } = useI18n();
   const { role, reason } = other ? { role: null, reason: 'right_unread' } : answer.right;
-  if (!connected)
-    return (
-      <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right">
-        <span className="text-gray-700">{t('acts.right.unconnected')}</span>
-        <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
-          {t('acts.connect')}
-        </Link>
-      </div>
-    );
+  if (!connected) return <Unconnected layout="flex-col gap-1" />;
   if (!own && role !== null) return null;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.right" data-role={role} data-reason={reason}>
@@ -530,12 +540,14 @@ function OrgActs({
   pull,
   named,
   onPlace,
+  onNotice,
 }: {
   readonly org: string;
   readonly pull: PullRef;
   /** The organization is said, because the person has several. */
   readonly named: boolean;
   readonly onPlace: (org: string, wg: string | null) => void;
+  readonly onNotice: (org: string, notice: Notice | null) => void;
 }) {
   const { t } = useI18n();
   const label = useActLabel();
@@ -548,6 +560,10 @@ function OrgActs({
   useEffect(() => {
     if (place !== undefined) onPlace(org, place);
   }, [org, place, onPlace]);
+  // of several organizations only those say something that GitHub shows the pull request
+  const hidden = named && answer?.outside?.outcome === 'unknown' && !answer.outside.waiting;
+  const notice = answer === null || hidden || connected !== false ? null : answer.state === null ? 'alone' : 'beside';
+  useEffect(() => onNotice(org, notice), [org, notice, onNotice]);
   if (read.kind === 'loading' || read.kind === 'absent') return null;
   if (answer === null)
     return (
@@ -559,8 +575,8 @@ function OrgActs({
         </div>
       </section>
     );
-  // of several organizations only those say something that GitHub shows the pull request
-  if (named && answer.outside?.outcome === 'unknown' && !answer.outside.waiting) return null;
+  // the page says it once for all organizations (`PersonActs`)
+  if (hidden || notice === 'alone') return null;
   const right = connected !== null && (
     <RightLine answer={answer} connected={connected} own={own} other={other} unproven={unproven} />
   );
@@ -569,7 +585,7 @@ function OrgActs({
       <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts" data-org={org}>
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
         {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-        {connected === false || unproven ? right : <Unread answer={answer} />}
+        {unproven ? right : <Unread answer={answer} />}
       </section>
     );
   const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
@@ -674,7 +690,8 @@ function OrgActs({
 }
 
 /** The section of every organization of the person that keeps the pull request (module comment); `onPlaces` takes the
- *  workgroups a release is approved in (one function for the life of the page). */
+ *  workgroups a release is approved in (one function for the life of the page). That no account is connected is of the
+ *  person, not of an organization: where no section says it beside something else, one line says it for all of them. */
 export function PersonActs({
   pull,
   onPlaces,
@@ -695,10 +712,25 @@ export function PersonActs({
     },
     [onPlaces],
   );
+  const { t } = useI18n();
+  const [notices, setNotices] = useState<Readonly<Record<string, Notice | null>>>({});
+  const onNotice = useCallback(
+    (org: string, notice: Notice | null) => setNotices((held) => ({ ...held, [org]: notice })),
+    [],
+  );
+  const said = orgs.map((org) => notices[org]);
   return (
     <>
+      {said.includes('alone') && !said.includes('beside') && (
+        <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+            <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
+            <Unconnected layout="flex-wrap items-center gap-x-4" />
+          </div>
+        </section>
+      )}
       {orgs.map((org) => (
-        <OrgActs key={org} org={org} pull={pull} named={orgs.length > 1} onPlace={onPlace} />
+        <OrgActs key={org} org={org} pull={pull} named={orgs.length > 1} onPlace={onPlace} onNotice={onNotice} />
       ))}
     </>
   );
