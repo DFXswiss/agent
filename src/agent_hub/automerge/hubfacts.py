@@ -2389,7 +2389,8 @@ def _formed(item: object) -> bool:
 TYPE_CHANGED: tuple[list[object], ...] = (["added", "removed"], ["removed", "added"])
 """The states of the two entries GitHub lists for one path whose type changed (a regular file to a symbolic link or
 back): git splits the change into a removal and an addition of the same path, GitHub lists both and counts the path once
-in `changed_files`. No text of GitHub says so; observed answers do (ADR-3826, third amendment, point 1)."""
+in `changed_files`. GitHub's documentation does not say so; its public API showed it on 2026-12-29 for
+pingdotgg/t3code#7171 and yotamleo-org/Himmel#3867 (ADR-3826, third amendment, point 1)."""
 
 
 def _file_count(files: list[Any]) -> int:

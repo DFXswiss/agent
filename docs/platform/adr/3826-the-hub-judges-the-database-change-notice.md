@@ -154,9 +154,13 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    An old name on another state, and an unknown state, say what GitHub does not and prove nothing either; the hub keeps a key of a file only where GitHub sent it, so a form GitHub sends is never held.
    A list that names a path twice proves no file, since GitHub lists each path once (`_formed_files`); a new file at the old path of a renamed one is two paths and proves its files.
    The one exception is a type change (a regular file to a symbolic link or back): git splits it into a removal and an addition of the same path, and GitHub lists both entries while `changed_files` counts the path once (`TYPE_CHANGED`).
-   No text of GitHub documents this; the rule rests on observed answers, reported alike by several public projects.
+   GitHub's documentation does not state this; it is observed on 2026-12-29 by GitHub's public API.
+   pingdotgg/t3code#7171 has `changed_files` 1 with two entries, `removed` and `added` of one path, in its file list and in the comparison of its base and head.
+   yotamleo-org/Himmel#3867 has `changed_files` 52 with 55 entries for 52 paths in both.
+   In both, the added and deleted lines of the entries add up to the pull request's figures.
    So exactly one `removed` and one `added` entry of a path are in form; every other repetition (the same state twice, three entries, a pair with another state) stays out of form.
-   Wherever the hub sets a list against `changed_files` it counts such a pair as one file (`_file_count`): the read of `GET /pulls/{n}/files`, the comparison that stands in for it, and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
+   The hub facts count such a pair as one file (`_file_count`) in three places that set a list against `changed_files`: the read of `GET /pulls/{n}/files` (`changed_files`), the comparison that stands in for it (`_file_facts`), and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
+   Not covered: `rules/pull_text.markdown_only` still compares the plain length, since it must give the device's answer for the same input (`test_text_parity`); there a type change makes the list look one entry longer, which holds no pull request.
    The notice judges both entries, so a type change of a migration needs the line.
    A renamed or copied entry whose old name is its own name says what no rename or copy is and is out of form (`_formed`).
    The entries of a list must also agree with each other where git leaves no doubt (`_related`): a path is renamed away at most once, and a path renamed away is not listed as `removed`, `modified`, `changed` or `unchanged` beside it, since the head has nothing there but a new file.
