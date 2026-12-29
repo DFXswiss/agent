@@ -1379,8 +1379,8 @@ class Estate:
                 (org, writer.id, now),
             ),
             (
-                # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695, addendum
-                # of 2026-12-28)
+                # a person whose finished pull requests the hub merged at once until the setting ended (ADR-695,
+                # addendum of 2026-12-28)
                 "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
                 (org, writer.id, writer.id, now, now),
