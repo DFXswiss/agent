@@ -213,7 +213,7 @@ release_update: placement | release_id:uuid@ids device_id:uuid org_id:uuid@ids w
   state:code reason:code exit_status:number runner_sha:code ordered_at:time updated_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
-  confirmed_by:uuid outcome:code kind:code generation:code generation_sig:bytes
+  confirmed_by:uuid outcome:code kind:code generation:code generation_sig:bytes confirmed_generation:code
 minted_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number owner_id:uuid ref:code
   sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid outcome:code
 central_route: operations | id:number operation_id:uuid session_id:uuid device_id:uuid type:code executor_id:uuid

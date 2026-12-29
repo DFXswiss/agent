@@ -565,9 +565,9 @@ describe('credentials list', () => {
       const t = await programWorld();
       let fail = true;
       // a save reads the list first, so only the load after it fails
-      t.client.on('PUT /v1/me/credentials/openai_subscription', (body) => {
+      t.client.on('PUT /v1/me/credentials/anthropic_api_key', (body) => {
         fail = true;
-        return t.hub.put('openai_subscription', body as never);
+        return t.hub.put('anthropic_api_key', body as never);
       });
       t.client.on('GET /v1/me/credentials', () => {
         if (fail) throw new HubError('unavailable', 503);
@@ -586,8 +586,8 @@ describe('credentials list', () => {
       fireEvent.click(screen.getByTestId(`${opened}.close`));
       expect(screen.queryByTestId(flow)).toBeNull();
       // a later load of the section fails (after a save) and is tried again: the closed login stays closed
-      fireEvent.change(screen.getByTestId('openai-subscription.input'), { target: { value: PROGRAM_LOGIN.token } });
-      fireEvent.click(screen.getByTestId('openai-subscription.save'));
+      fireEvent.change(screen.getByTestId('api-key.input'), { target: { value: 'test-key-not-real' } });
+      fireEvent.click(screen.getByTestId('api-key.save'));
       await retry();
       expect(screen.getByTestId(`${opened}.connect`)).toBeVisible();
       expect(screen.queryByTestId(flow)).toBeNull();

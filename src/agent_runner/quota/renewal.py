@@ -34,7 +34,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
    exactly the renewed one, by a device that lost the race - no proof once the record was stored again after the renewed
    login, `cache.generation_ended`), the new tokens are merged into it (its other fields win)
-   and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. The mark alone
+   and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. It goes as well when
+   the provider kept the refresh token and the record was renewed again since (`outdated`). The mark alone
    proves nothing: a login stored in between may be the one that was refused, and its mark is no word about this
    renewal. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
    rotated refresh token, and the hub answers a write `forbidden` and a read by ID `404` both for a record it does not
@@ -466,10 +467,27 @@ def follows(
     return version == base_version + 1 and current.get("relogin") == RELOGIN and "refresh_token" not in current
 
 
+def outdated(base: Mapping[str, Any], new: Mapping[str, Any], current: Mapping[str, Any]) -> bool:
+    """`current`, the present record, holds a later renewal than `new`, the pending one of `base`, for the logins of
+    both programs: the provider kept the refresh token, so `follows` alone would take the older access token for the
+    next one. Every condition is needed, and without its proof the row is kept, which costs one renewal more at most:
+
+    - it holds the refresh token of `new`: one the provider rotated has its only copy in the row;
+    - its access token is not the one `new` replaced: that one ended with the renewal, whatever expiry it names;
+    - it expires later than `new`: an equal expiry, or one that is missing or not readable on either side, proves
+      nothing."""
+    refresh = new.get("refresh_token")
+    if refresh is None or current.get("refresh_token") != refresh or current.get("token") == base.get("token"):
+        return False
+    waiting, present = expires(new), expires(current)
+    return waiting is not None and present is not None and present > waiting
+
+
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
     """After a `version_conflict`: the row merged into the current record (kept), or None (dropped): a newer login won,
-    or the record already holds the renewed login - an earlier write arrived, only its answer was lost. Only both tokens
-    prove that: a provider may rotate the refresh token alone, and the row is the only copy of the new one."""
+    a later renewal of the same login did (`outdated`), or the record already holds the renewed login - an earlier write
+    arrived, only its answer was lost. Only both tokens prove that: a provider may rotate the refresh token alone, and
+    the row is the only copy of the new one."""
     current = await _current(context, item.id, item.owner, primary=item.primary)
     if current is None:
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
@@ -486,7 +504,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
             await _end(context, item, WRITTEN, stands=current.version)
             return None
         reset = await ended(context, item.base_record)
-        if not follows(base, item.base_version, now, current.version, reset=reset):
+        if outdated(base, body, now) or not follows(base, item.base_version, now, current.version, reset=reset):
             await _end(context, item, "newer_login")
             return None
         merged = _merge(now, body)

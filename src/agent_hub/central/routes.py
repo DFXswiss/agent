@@ -50,8 +50,9 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
+from agent_hub.auth.fields import not_null
 from agent_hub.central import build_rules, minted, relay, renewals, runs, secrets, store, transfers
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -98,16 +99,26 @@ class HandoverItem(Closed):
     sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
     generation_sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)] | None = None
 
+    @field_validator("generation_sig", mode="before")
+    @classmethod
+    def _generation_sig_not_null(cls, value: object) -> object:
+        return not_null(value)
+
 
 class HandoverRequest(Closed):
     """Body of `POST /v1/device/renewal-handovers`; `generation` with a `generation_sig` in every item, or neither (a
-    runner of an older release, `agent_hub.central.renewals`)."""
+    runner of an older release, `agent_hub.central.renewals`). Either is left out, never null (`not_null`)."""
 
     subscription_id: Id
     owner_id: Id
     base_version: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
     generation: Annotated[StrictStr, Field(pattern=GENERATION_PATTERN)] | None = None
     items: Annotated[list[HandoverItem], Field(min_length=1, max_length=renewals.MAX_ITEMS)]
+
+    @field_validator("generation", mode="before")
+    @classmethod
+    def _generation_not_null(cls, value: object) -> object:
+        return not_null(value)
 
 
 class ConfirmRequest(Closed):
