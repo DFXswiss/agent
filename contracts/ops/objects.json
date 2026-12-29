@@ -974,6 +974,21 @@
               "type": "null"
             }
           ]
+        },
+        "boundaries": {
+          "description": "the boundary commits of the head: reachable from it over all parents, not in the repository's default branch and not made by the task, reached through the task's own commits alone; null when the runner could not tell (no proof of the head) (ADR-695 addendum of 2026-12-29); absent from runners before it",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/sha"
+              },
+              "maxItems": 4
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

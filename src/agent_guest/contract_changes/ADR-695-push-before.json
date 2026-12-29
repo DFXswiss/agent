@@ -1,5 +1,5 @@
 {
-  "summary": "github.push names the head the branch was at before it (before), the link of the head's proof for the merge owner's exemption (ADR-695 addendum of 2026-12-29).",
+  "summary": "github.push names the head the branch was at before it (before) and the boundary commits of its head (boundaries), the proof of the head's content for the merge owner's exemption (ADR-695 addendum of 2026-12-29).",
   "parts": [
     "contracts/ops/objects.json#/$defs/result_github_push"
   ]

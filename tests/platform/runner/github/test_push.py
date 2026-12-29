@@ -311,6 +311,66 @@ def test_a_repository_answer_without_an_https_url_refuses_the_push(store_dsn: st
     mocked(store_dsn, tmp_path, handle, ("failed", "upstream_error"), html_url="http://plain")
 
 
+class _Answer:
+    def __init__(self, data: Any) -> None:
+        self.data = data
+
+
+class _Graph:
+    """GitHub's repository and compare answers for `push.boundaries`: `ahead` the commits of the compare from the
+    default branch, by SHA with their parents."""
+
+    def __init__(self, ahead: dict[str, list[str]]) -> None:
+        self.ahead = ahead
+        self.asked: list[str] = []
+
+    async def request(self, method: str, path: str) -> _Answer:
+        self.asked.append(path)
+        if "/compare/" not in path:
+            return _Answer({"default_branch": "develop"})
+        commits = [{"sha": sha, "parents": [{"sha": p} for p in parents]} for sha, parents in self.ahead.items()]
+        return _Answer({"total_commits": len(commits), "commits": commits})
+
+
+H, C, M, F, X, B = (letter * 40 for letter in "1234ab")
+"""The owner's head, a member's commit, the owner's merge commit, a foreign commit, an own commit, a base commit."""
+
+
+@pytest.mark.parametrize(
+    ("case", "ahead", "mine", "found"),
+    [
+        ("own commits only", {H: [X], X: [B]}, {H, X}, []),
+        ("forced back onto a member's commit", {H: [C], C: [B]}, {H}, [C]),
+        ("from another person's branch", {H: [X], X: [C], C: [B]}, {H, X}, [C]),
+        ("a merge of the base by the task", {M: [X, B], X: [B]}, {M, X}, []),
+        ("a foreign second parent", {M: [X, F], X: [B], F: [B]}, {M, X}, [F]),
+        ("the head itself is foreign", {F: [B]}, set(), [F]),
+        ("in the default branch", {}, set(), []),
+    ],
+)
+async def test_the_boundaries_of_a_head_are_the_commits_where_the_tasks_own_end(
+    case: str, ahead: dict[str, list[str]], mine: set[str], found: list[str]
+) -> None:
+    """Review 1 of #4172 at 526a4942: the proof of a head is about its content; every parent is walked from the head to
+    the default branch, the task's own commits are passed over, and what remains is named."""
+    head = next(iter(ahead), H)
+    graph = _Graph(ahead)
+    assert await push.boundaries(graph, REPO, head, mine) == found, case  # type: ignore[arg-type]
+    assert graph.asked[-1] == f"/repos/{REPO}/compare/develop...{head}"
+
+
+async def test_too_many_boundaries_or_too_many_commits_name_none() -> None:
+    many = {H: [f"{n}" * 40 for n in "56789"], **{f"{n}" * 40: [B] for n in "56789"}}
+    assert await push.boundaries(_Graph(many), REPO, H, {H}) is None  # type: ignore[arg-type]
+
+    class Long(_Graph):
+        async def request(self, method: str, path: str) -> _Answer:
+            answer = await super().request(method, path)
+            return _Answer({**answer.data, "total_commits": 251}) if "/compare/" in path else answer
+
+    assert await push.boundaries(Long({H: [B]}), REPO, H, {H}) is None  # type: ignore[arg-type]
+
+
 def test_the_area_registers_executors_and_prechecks_of_part_two() -> None:
     for op_type, module in (("github.checkout", checkout), ("github.commit", commit), ("github.push", push)):
         assert EXECUTORS[op_type] is module.execute

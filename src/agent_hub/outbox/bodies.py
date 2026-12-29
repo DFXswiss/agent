@@ -425,6 +425,14 @@ class WrittenHead(Strict):
     branch: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     head_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
     before_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
+    boundaries: (
+        Annotated[
+            list[Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]], Field(max_length=4)
+        ]
+        | None
+    ) = None
+    """A push's boundary commits (`agent_runner.github.push.boundaries`), the proof of the head's content; absent: the
+    device could not name them, so the head has no proof."""
 
 
 class NoHead(Strict):

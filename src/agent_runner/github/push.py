@@ -381,16 +381,72 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)
     commits: list[dict[str, Any]] = []
+    # every commit of the task, also those made on another device before the session moved
+    operation = ctx.operation
+    mine = await results.own_commits(
+        ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
+    )
     if current != sha:
-        # every commit of the task the push brought, also those made on another device before the session moved
-        operation = ctx.operation
-        mine = await results.own_commits(
-            ctx.context, ctx.context.pool, operation.task_id, wg_id=operation.wg_id, storage_key=ctx.env.storage_key
-        )
         commits = await brought(github, repo, sha, current, mine, compared=compared)
+    bounds = None if forked is not None else await boundaries(github, repo, sha, mine)
     _BEFORE.pop(ctx.operation.id, None)
-    result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits, "before": before}
+    result = {
+        "branch": branch,
+        "sha": sha,
+        "url": f"{url}/tree/{_ref(branch)}",
+        "commits": commits,
+        "before": before,
+        "boundaries": bounds,
+    }
     return result if forked is None else {**result, "fork": forked}
+
+
+BOUNDARIES_MAX = 4
+"""The boundary commits a push names at most (`boundaries`); more name none, so the head has no proof."""
+AHEAD_MAX = 250
+"""The commits GitHub's compare lists at most; a head further ahead of the default branch names no boundaries."""
+
+
+async def boundaries(
+    github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]
+) -> list[str] | None:
+    """The boundary commits of the head `sha` (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
+    commits reachable from `sha` over all parents and not contained in the repository's default branch as GitHub has
+    it (its compare from that branch), those not made by the task (`mine`) that the head reaches through commits of the
+    task alone, sorted. The hub proves the head when each of them is itself a proven head of a merge owner's task, so
+    whatever the branch carries besides the default branch is the task's own work or proven work. None - no proof -
+    when GitHub does not answer, the head is more than `AHEAD_MAX` commits ahead, or more than `BOUNDARIES_MAX` remain."""
+    try:
+        default = member(ops.obj((await github.request("GET", f"/repos/{repo}")).data), "default_branch")
+        if not isinstance(default, str) or not default:
+            return None
+        answer = await github.request("GET", f"/repos/{repo}/compare/{quote(default, safe='')}...{sha}")
+    except GitHubError:
+        return None
+    data = ops.obj(answer.data)
+    listed_commits = data.get("commits")
+    total = data.get("total_commits")
+    if not isinstance(listed_commits, list) or not isinstance(total, int) or total > min(len(listed_commits), AHEAD_MAX):
+        return None
+    ahead: dict[str, list[str]] = {}
+    for item in listed_commits:
+        found, parents = member(item, "sha"), member(item, "parents")
+        if not isinstance(found, str) or not isinstance(parents, list):
+            return None
+        ahead[found] = [str(member(parent, "sha")) for parent in parents]
+    found_bounds: set[str] = set()
+    seen: set[str] = set()
+    todo = [sha]
+    while todo:
+        current = todo.pop()
+        if current in seen or current not in ahead:
+            continue  # contained in the default branch, or passed already
+        seen.add(current)
+        if current in mine:
+            todo.extend(ahead[current])
+        else:
+            found_bounds.add(current)
+    return sorted(found_bounds) if len(found_bounds) <= BOUNDARIES_MAX else None
 
 
 _BEFORE: dict[str, str | None] = {}

@@ -2,30 +2,35 @@
 addendum of 2026-12-29; `agent_hub.automerge.owners.HEAD_OWN`, table `hub.core_head_write`, function
 `hub.core_head_chain`).
 
-The exemption holds only for a head the hub can prove to come from the merge owner's own tasks, together with every
-head its branch had since it was created: the hub's own record of each write, never the absence of a record of
-somebody else. A device ties every succeeded write of a branch to its repository, branch, head and the head the branch
-was at before with the operation's `succeeded` transition (`written`, `agent_runner.contexts.involvement.written`),
-and the hub keeps it here in the same transaction as the operation's end (`published`):
+The exemption holds only for a head whose content the hub can prove to be the merge owner's tasks' own work: every
+commit reachable from the head and not contained in the repository's default branch was made by such a task. The
+hub's own record of each push proves it, never the absence of a record of somebody else. A device ties every
+succeeded push to its repository, branch, head and the head's boundary commits with the operation's `succeeded`
+transition (`written`, `agent_runner.contexts.involvement.written`), and the hub keeps it here in the same transaction
+as the operation's end (`published`):
 
-- `{repo, branch, head_sha, before_sha}` for a listed core repository of the operation's organization: a row with the
-  repository's ID, the branch, the head and the head before (`before_sha` null: the write created the branch, kept as
-  `created`; the head itself: the branch was at the head already, so the write names no head before);
-- the same without `before_sha` (a device that cannot name it): a row that names no head before, so the way back from
-  every head on top of it breaks there (`hub.core_head_chain`);
+- `{repo, branch, head_sha, before_sha, boundaries}` of a push for a listed core repository of the operation's
+  organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from the head
+  down to the default branch as GitHub has it, the device passes over the task's own commits, `results.own_commits`,
+  and names every commit where that stops, at most four);
+- the same without `boundaries` (a device that cannot name them, a rebase, a creation of a branch): a row without
+  proof;
 - `{}` (the write named no listed core repository, or a rebase found the branch up to date), or no `written` at all (a
   runner from before this change): no row.
 
-The way back from a head (`hub.core_head_chain`) follows `before_sha` to a row that created the branch. GitHub moves a
-branch only from exactly the head the write read before (`github.push` a fast-forward from it, `github.rebase` with a
-lease on it, `github.create_branch` only a branch that does not exist), so a head on that way is every head the branch
-had since it was created, and a head that came another way breaks it: a push made directly on GitHub, the hub's own
-write path for employees, a write of an older runner, or one that never reported `succeeded` (an offline device until
-its report arrives, a stalled outbox, an operation that ended `failed` or `expired` after its push reached GitHub).
-The head itself and every head on top of it then keep the rules of everybody else on that branch.
+`hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself proven, and answers
+the tasks of all those rows. A commit of anybody else therefore stops the proof wherever it sits: pushed on top of the
+owner's branch and built upon, brought by a branch created from another branch, or the second parent of a merge commit.
+The heads the branch had in between play no part, so forcing a branch back or deleting and recreating it changes
+nothing. A merge of the default branch by the owner's task keeps the proof (the base's commits are not walked).
+A head that never got a row (a lost report, a runner from before this change, a push made directly on GitHub) stops the
+proof only until the owner's task pushes again: its own commits are passed over then. A commit no task made stays a
+boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees.
 A row is decided at once: after the commit the hub has auto-merge decide the pull requests of its repository again
-(`decide_again`, `hubdecide.again`), without a person or a device, so a report that arrives late closes the way back
-and the pull request is decided with it.
+(`decide_again`, `hubdecide.again`), without a person or a device.
+
+A member's modified runner can name any branch or boundaries in `written`: the row stays under that member's task,
+so naming the owner's branch only adds a write of somebody else there, which fails closed.
 
 The hub cannot compare `written` with the operation's own parameters: they reach it only sealed (ADR-003, ADR-014).
 The device takes repository, branch and head from exactly those parameters and the executor's result in one function
@@ -55,7 +60,7 @@ _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND u
 (`tests/platform/hub/pulls/test_coordinated_reads.py`, `READER`)."""
 _HEAD = (
     "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,"
-    " at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING"
+    " boundaries, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING"
 )
 
 
@@ -84,7 +89,8 @@ def published(
     if found is None:
         return None
     head_before, created = before(written)
-    values = (operation, org, task, found[0], written.branch, written.head_sha, head_before, created, at)
+    bounds = getattr(written, "boundaries", None) if kind == "github.push" else None
+    values = (operation, org, task, found[0], written.branch, written.head_sha, head_before, created, bounds, at)
     stored = connection.execute(_HEAD, values)
     return found[0] if stored.rowcount > 0 else None
 

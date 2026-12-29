@@ -101,11 +101,13 @@ pull requests would make a range instead of a probe."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 HEADS = f"""
-INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created, at)
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
+  boundaries, at)
 SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id
   AND ct.number = p.number ORDER BY ct.at LIMIT 1), p.repo_id, COALESCE(p.head, 'feature-' || p.number),
   CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END,
   CASE WHEN a < {PUSHES} THEN md5(p.id::text || '-' || (a + 1)) || repeat('0', 8) END, a = {PUSHES},
+  CASE WHEN a < {PUSHES} THEN ARRAY[md5(p.id::text || '-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
   %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0
 """
@@ -266,18 +268,20 @@ def candidates(
 
 
 LONG = f"""
-INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created, at)
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
+  boundaries, at)
 SELECT {V7}, p.org_id, w.task_id, p.repo_id, w.branch,
   CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-long-' || a) || repeat('0', 8) END,
   CASE WHEN a < %(chain)s THEN md5(p.id::text || '-long-' || (a + 1)) || repeat('0', 8) END, a = %(chain)s,
+  CASE WHEN a < %(chain)s THEN ARRAY[md5(p.id::text || '-long-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
   %(now)s - make_interval(secs => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, %(chain)s) a
 JOIN LATERAL (SELECT task_id, branch FROM hub.core_head_write h WHERE h.repo_id = p.repo_id
   AND h.head_sha = p.head_sha AND h.branch = p.head LIMIT 1) w ON true
 WHERE p.repo_id = %(repo)s AND p.number = %(number)s
 """
-"""A second way back of the measured pull request's present head, the longest that proves it (`owners.CHAIN_MAX` less
-one write), beside its way of `PUSHES` writes: `hub.core_head_chain` follows both."""
+"""A second line of boundaries below the measured pull request's present head, beside its line of `PUSHES` pushes, so
+the proof holds `owners.CHAIN_MAX` heads, the most that proves it: `hub.core_head_chain` follows both."""
 
 
 def sites(
@@ -298,7 +302,7 @@ def sites(
     (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`), a page of the replay of the decisions (`evaluation.replay.DECISIONS`)
     and the first statement of the attention's pull requests of 100 tasks (`attention.pulls.lacks_sent`)."""
     repo, number, _built = one
-    owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX - 1, "now": now})
+    owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX - PUSHES, "now": now})
     owner.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %s", (org,))
     quiet(database, "hub.core_head_write", "hub.core_repo")
     [(name, head)] = owner.execute(

@@ -8,12 +8,13 @@
     ["head_sha", "text"],
     ["before_sha", "text"],
     ["created", "boolean"],
+    ["boundaries", "ARRAY"],
     ["at", "timestamp with time zone"]
   ],
   "primary_key": ["operation_id"],
   "indexes": [
     "(repo_id, branch, at) INCLUDE (task_id)",
-    "(repo_id, head_sha) INCLUDE (branch, task_id, before_sha, created)"
+    "(repo_id, head_sha) INCLUDE (task_id, boundaries)"
   ],
   "plaintext_allowed": [
     "repo_id",
@@ -23,7 +24,8 @@
   "notes": {
     "columns": [
       "the head a succeeded push, rebase or creation of a branch of a session published in a listed core repository and",
-      "the head the branch was at before (ADR-695, addendum of 2026-12-29, migration 20261229120000_owner_head_writes)"
+      "the head the branch was at before, and of a push the head's boundary commits, the proof of its content (ADR-695,",
+      "addendum of 2026-12-29, migration 20261229120000_owner_head_writes)"
     ],
     "primary_key": [
       "one per operation"
@@ -33,8 +35,8 @@
       "names in the clear as for its involvement rows (ADR-1137 section 6)"
     ],
     "indexes": [
-      "the writes to a branch since a time (agent_hub.automerge.owners.HEAD_OWN) and the writes of a head with the head",
-      "before, the way back of hub.core_head_chain"
+      "the writes to a branch since a time (agent_hub.automerge.owners.HEAD_OWN) and the writes of a head with their",
+      "boundaries, the proof of hub.core_head_chain"
     ],
     "writer": [
       "a row is never changed or deleted: the hub's own record of who wrote a head"

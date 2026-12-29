@@ -2,14 +2,13 @@
 since its creation to be the owner's and only while the owner's authority holds (ADR-695, addendum of 2026-12-29; the
 three findings of Review 2 of #3829 and those of Review 1 of #4172).
 
-- **Heads** (`agent_hub.automerge.heads`, `owners.HEAD_OWN`, `hub.core_head_chain`): only writes of the owner's tasks,
-  reported through the platform's own path (the device's registration and its `succeeded` transition with `written`,
-  each with the head before), prove the heads, back to the write that created the branch; a push of a task of anybody
-  else to the head or the branch makes the pull request nobody's at once, before any involvement row names it; a head
-  no recorded write published - a push that never reported its end, one that ended `failed` or `expired`, one of a
-  runner from before, one made directly on GitHub - breaks the way for itself and every head on top of it, and a late
-  report closes it, which the hub decides again by itself. Outside the core repositories the exemption never holds
-  (`test_merge_outside_hub.py`).
+- **Heads** (`agent_hub.automerge.heads`, `owners.HEAD_OWN`, `hub.core_head_chain`): only pushes of the owner's
+  tasks, reported through the platform's own path (the device's registration and its `succeeded` transition with
+  `written` and its `boundaries`), prove the content of a head: each boundary commit has to be a proven head of the
+  owner's tasks itself; a commit of anybody else below the head stops the proof whatever the branch's heads were in
+  between; a push of a task of anybody else to the head or the branch makes the pull request nobody's at once; a lost
+  report heals with the late report or the task's next push, which the hub decides again by itself. Outside the core
+  repositories the exemption never holds (`test_merge_outside_hub.py`).
 - **Without a link** (`unlinked`, `merging.requests.owner_hold`): a link's own conditions that outlived its task hold
   the pull request at the decision and at the executor's last check; a link that is open again takes precedence.
 - **Live authority** (`merging.executor._owner_gone`): an assessment that lifted the exemption is written only while
@@ -101,12 +100,25 @@ def pushed(checkpoints: Checkpoints, ops: Ops, session: str, who: str, kind: str
     return operation
 
 
-def wrote(checkpoints: Checkpoints, ops: Ops, who: str, head: str, before: str | None, **options: Any) -> str:
-    """A push of a new task of `who` through the platform that moved the scene's branch from `before` to `head` (None:
-    it created the branch), named by its `succeeded` transition; the session."""
+def wrote(
+    checkpoints: Checkpoints,
+    ops: Ops,
+    who: str,
+    head: str,
+    bounds: list[str] | None,
+    *,
+    session: str | None = None,
+    **options: Any,
+) -> str:
+    """A push of a task of `who` through the platform (a new one unless `session`) that published `head` on the scene's
+    branch with the boundary commits `bounds` (None: the device named none), named by its `succeeded` transition; the
+    session."""
     branch, _sha = head_of(checkpoints)
-    _task, session = checkpoints.outbox.session()
-    written = {"repo": OTHER, "branch": branch, "head_sha": head, "before_sha": before}
+    if session is None:
+        _task, session = checkpoints.outbox.session()
+    written: dict[str, Any] = {"repo": OTHER, "branch": branch, "head_sha": head, "before_sha": None}
+    if bounds is not None:
+        written["boundaries"] = bounds
     pushed(checkpoints, ops, session, who, written=written, **options)
     return session
 
@@ -161,8 +173,8 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
     branch, sha = head_of(checkpoints)
     _task, session = checkpoints.outbox.session()
     body = {
-        "the head": {"repo": OTHER, "branch": branch, "head_sha": sha, "before_sha": None},
-        "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40, "before_sha": None},
+        "the head": {"repo": OTHER, "branch": branch, "head_sha": sha, "before_sha": None, "boundaries": []},
+        "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40, "before_sha": None, "boundaries": []},
         "elsewhere": {},
     }[written]
     pushed(checkpoints, ops, session, who, written=body)
@@ -174,91 +186,98 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
 
 
 FOREIGN = "f" * 40
-"""A head of the scene's branch that no write through the platform published."""
+"""A commit of anybody else below the owner's head."""
 FIRST = "a" * 40
-"""The head the owner's task created the scene's branch with."""
+"""A head of the owner's task below the present head."""
 
 
-@pytest.mark.parametrize("how", ["never reported", "failed", "expired", "an older runner", "directly on GitHub"])
-def test_a_head_no_recorded_write_published_carries_no_exemption_also_under_the_owners_next_head(
-    checkpoints: Checkpoints, ops: Ops, how: str
-) -> None:
-    """Review 1 of #4172 at 983641ed, finding 2: the owner's next push proved its head although a commit nobody
-    recorded lay below it, so a foreign commit rode on it. The way back from the present head now has to reach the
-    write that created the branch over recorded writes: a head that a push published without a report - an offline
-    device, a stalled outbox, an operation that ended `failed` or `expired`, a runner from before, a push directly on
-    GitHub by anybody with write access - breaks it for itself and every head on top of it (`protected_path`)."""
+@pytest.mark.parametrize(
+    "how",
+    [
+        "forced back",  # a member's commit on the branch, the owner's commit on it, the branch forced back
+        "deleted and recreated",  # the same with the branch deleted and created again
+        "from another person's branch",  # the branch was created from a member's branch
+        "a foreign second parent",  # the owner's task merged a commit nobody of the owner made
+        "never reported",  # a commit no recorded push published, e.g. a push directly on GitHub
+    ],
+)
+def test_a_commit_of_anybody_else_below_the_head_stops_the_proof(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
+    """Review 1 of #4172 at 526a4942: `before` was the head of the branch at the push, not what the work was built on,
+    so a member's commit below the owner's head rode on a clean way back once the branch was forced back to the
+    owner's head. The proof is about content now: the owner's push names the commit where its own commits end
+    (`boundaries`), and that commit has to be a proven head of the owner's tasks itself; a member's push, or no row
+    at all, stops the proof whatever the branch's heads were in between (`protected_path`)."""
     owners_pull(checkpoints, proved=False)
     _branch, sha = head_of(checkpoints)
-    wrote(checkpoints, ops, "owner", FIRST, None)
-    if how != "directly on GitHub":  # a write through the platform that published FOREIGN, without a row
-        _task, session = checkpoints.outbox.session()
-        operation = registered(checkpoints, ops, session, "owner" if how == "an older runner" else "member")
-        if how in ("failed", "expired"):
-            ops.finish(operation, how)
-        elif how == "an older runner":
-            ops.finish(operation)  # no `written`
-        assert head_rows(checkpoints, session) == []
-    wrote(checkpoints, ops, "owner", sha, FOREIGN)  # the owner's task commits on top and pushes the present head
+    if how != "never reported":
+        wrote(checkpoints, ops, "member", FOREIGN, [])  # the member's commit, published through the platform
+    wrote(checkpoints, ops, "owner", sha, [FOREIGN])  # the owner's task built on it
     opened_at_the_write(checkpoints)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
 
 
-def test_the_owners_own_writes_of_a_branch_merge_at_once(checkpoints: Checkpoints, ops: Ops) -> None:
-    """The owner's ordinary pull request: the task created the branch (`github.create_branch`), pushed, merged the
-    base branch in (a merge commit, pushed from the head before) and pushed again; a repeated push that found the
-    branch at its commit names no head before and changes nothing. Every head is the owner's, so it merges at once."""
+@pytest.mark.parametrize("how", ["an older runner", "no boundaries"])
+def test_a_push_that_names_no_boundaries_proves_nothing(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
+    """A runner from before this change names no `written` at all, a device that could not walk the commits names no
+    `boundaries`: the head has no proof."""
     owners_pull(checkpoints, proved=False)
     branch, sha = head_of(checkpoints)
     _task, session = checkpoints.outbox.session()
-    created = {"repo": OTHER, "branch": branch, "head_sha": "b" * 40, "before_sha": None}
-    pushed(checkpoints, ops, session, "owner", "github.create_branch", written=created)
-    wrote(checkpoints, ops, "owner", FIRST, "b" * 40)
-    wrote(checkpoints, ops, "owner", "c" * 40, FIRST)  # the merge commit of the base branch
-    wrote(checkpoints, ops, "owner", sha, "c" * 40)
-    wrote(checkpoints, ops, "owner", sha, sha)  # at the commit already
+    if how == "an older runner":
+        pushed(checkpoints, ops, session, "owner")
+    else:
+        wrote(checkpoints, ops, "owner", sha, None, session=session)
+    opened_at_the_write(checkpoints)
+    assert head_rows(checkpoints, session) == ([] if how == "an older runner" else [(branch, sha)])
+    assert hub_pass(checkpoints) == 0
+
+
+@pytest.mark.parametrize("how", ["one push", "a merge of the base", "created, then pushed", "two tasks"])
+def test_the_owners_own_writes_of_a_branch_merge_at_once(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
+    """The owner's ordinary pull request: every commit besides the default branch is the task's own (no boundaries),
+    also after a merge of the default branch by the task (its commits are not walked) or after the task created the
+    branch; a second task of the owner builds on the first one's proven head. It merges at once."""
+    owners_pull(checkpoints, proved=False)
+    branch, sha = head_of(checkpoints)
+    if how == "created, then pushed":
+        _task, session = checkpoints.outbox.session()
+        created = {"repo": OTHER, "branch": branch, "head_sha": FIRST, "before_sha": None}
+        pushed(checkpoints, ops, session, "owner", "github.create_branch", written=created)
+        wrote(checkpoints, ops, "owner", sha, [], session=session)
+    elif how == "two tasks":
+        wrote(checkpoints, ops, "owner", FIRST, [])
+        wrote(checkpoints, ops, "owner", sha, [FIRST])
+    else:
+        wrote(checkpoints, ops, "owner", sha, [])
     opened_at_the_write(checkpoints)
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
 
 
-def test_a_late_report_closes_the_way_and_is_decided_at_once(checkpoints: Checkpoints, ops: Ops) -> None:
-    """An offline device reports its push only later: until then the head it published breaks the way, so the present
-    head on top of it waits; its report arrives, the hub keeps the row and decides again at once
-    (`heads.decide_again`), with no person and no further push."""
+@pytest.mark.parametrize("how", ["the late report", "the task's next push"])
+def test_a_lost_report_heals_and_is_decided_at_once(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
+    """The owner's task's earlier push never reported (an offline device, a stalled outbox, a lost answer), so the next
+    push names its head as a boundary and waits; the late report proves it, or the task's next push passes over the
+    task's own commits and names no boundary. The hub keeps the row and decides again at once (`heads.decide_again`)."""
     owners_pull(checkpoints, proved=False)
     _branch, sha = head_of(checkpoints)
-    wrote(checkpoints, ops, "owner", FIRST, None)
-    wrote(checkpoints, ops, "owner", sha, "d" * 40)
+    session = wrote(checkpoints, ops, "owner", sha, ["d" * 40])
     opened_at_the_write(checkpoints)
     assert hub_pass(checkpoints) == 0
-    wrote(checkpoints, ops, "owner", "d" * 40, FIRST)  # the late report
+    if how == "the late report":
+        wrote(checkpoints, ops, "owner", "d" * 40, [])
+    else:
+        wrote(checkpoints, ops, "owner", sha, [], session=session)
     assert hub_pass(checkpoints) == 1  # decided again at once, on the same build of its facts
     assert requests(checkpoints) == 1
-
-
-@pytest.mark.parametrize("before", ["absent", "the head itself"])
-def test_a_write_that_names_no_head_before_breaks_the_way(checkpoints: Checkpoints, ops: Ops, before: str) -> None:
-    """A row without a head before (a device that cannot name it), or with the head itself (a repeated push after a
-    restart of the runner found the branch at its commit), links nothing: the present head it alone names waits."""
-    owners_pull(checkpoints, proved=False)
-    branch, sha = head_of(checkpoints)
-    _task, session = checkpoints.outbox.session()
-    written: dict[str, Any] = {"repo": OTHER, "branch": branch, "head_sha": sha}
-    if before == "the head itself":
-        written["before_sha"] = sha
-    pushed(checkpoints, ops, session, "owner", written=written)
-    opened_at_the_write(checkpoints)
-    assert head_rows(checkpoints, session) == [(branch, sha)]
-    assert hub_pass(checkpoints) == 0
 
 
 def test_the_hub_asks_the_way_by_its_own_records_after_a_restart(checkpoints: Checkpoints, ops: Ops) -> None:
     """A restart of the hub forgets the sweep's memory; the rows stay, so the new process decides the same."""
     owners_pull(checkpoints, proved=False)
     _branch, sha = head_of(checkpoints)
-    wrote(checkpoints, ops, "owner", sha, None)
+    wrote(checkpoints, ops, "owner", sha, [])
     opened_at_the_write(checkpoints)
     again()
     assert hub_pass(checkpoints) == 1

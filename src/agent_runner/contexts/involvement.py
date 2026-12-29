@@ -83,6 +83,7 @@ retried the same way; any other refusal (the item's own) -> `refused` (log line)
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -184,6 +185,12 @@ LAST_CORE: list[tuple[Core, float]] = []
 `core_known`: empty until a round or a write read it."""
 CORE_FRESH_S = 300.0
 """How long the pipeline takes the list of this process without reading it again for a write (`core_known`)."""
+CORE_WAIT_S = 2.0
+"""How long a write waits for the hub's list (`core_known`): a hub that hangs delays the answer of a write by no more."""
+CORE_PAUSE_S = 60.0
+"""How long after a failed read of the list no write asks again (`core_known`), so a hung hub delays one write a minute."""
+CORE_FAILED: list[float] = []
+"""The monotonic time of the last failed read of `core_known` in this process (at most one)."""
 WRITTEN = frozenset({"github.push", "github.rebase", "github.create_branch"})
 """The types that move a branch and name its head (`written`, `agent_hub.automerge.heads.WRITES`)."""
 HEADS = "refs/heads/"
@@ -212,16 +219,19 @@ async def core_known(
     list of this process of whatever age, None without any (one log line)."""
     if LAST_CORE and clock() - LAST_CORE[0][1] < CORE_FRESH_S:
         return LAST_CORE[0][0]
+    if CORE_FAILED and clock() - CORE_FAILED[0] < CORE_PAUSE_S:
+        return LAST_CORE[0][0] if LAST_CORE else None
     try:
-        return _kept(_answered(await hub.request("GET", CORE_TARGET)), clock)
-    except (HubTransportError, HubRefusal, KeyError, TypeError) as failed:
+        return _kept(_answered(await asyncio.wait_for(hub.request("GET", CORE_TARGET), CORE_WAIT_S)), clock)
+    except (HubTransportError, HubRefusal, KeyError, TypeError, TimeoutError) as failed:
+        CORE_FAILED[:] = [clock()]
         log(f"pr_involvement_written_list {type(failed).__name__}")
     return LAST_CORE[0][0] if LAST_CORE else None
 
 
 def written(
     kind: str, org_id: str, params: Mapping[str, Any], result: Mapping[str, Any], core: Core | None
-) -> dict[str, str | None] | None:
+) -> dict[str, Any] | None:
     """What the `succeeded` transition of a write of a branch names of the head it published (`written`, ADR-695
     addendum of 2026-12-29, `agent_hub.automerge.heads`), by the hub's list `core` (`core_known`):
     `{repo, branch, head_sha, before_sha}` for a listed core repository of the core organization (`_core_repo`, as the
@@ -229,7 +239,8 @@ def written(
     branch up to date, None - the field is left out - for another type, without a list, or for a result that names no
     head. `before_sha` is the head the branch was at before: null for a branch the write created, the head itself when
     the branch was at it already (`github.push`'s `before`, `github.rebase`'s `old_sha`); it is left out when the
-    result does not name it, so the hub's way back breaks there. The branch without `refs/heads/`, as GitHub names a
+    result does not name it. A push also names `boundaries` (`boundaries`), the only thing the hub's proof of the
+    head's content rests on; without it the head has no proof. The branch without `refs/heads/`, as GitHub names a
     pull request's head."""
     if kind not in WRITTEN or core is None:
         return None
@@ -251,8 +262,26 @@ def written(
         return None  # nothing the hub could tie: the head gets no proof
     if org_id != core[0] or repo.lower() not in core[1] or repo.lower() in core[3]:
         return {}
-    found: dict[str, str | None] = {"repo": repo, "branch": branch.removeprefix(HEADS), "head_sha": head}
-    return {**found, "before_sha": before} if named else found
+    found: dict[str, Any] = {"repo": repo, "branch": branch.removeprefix(HEADS), "head_sha": head}
+    if named:
+        found["before_sha"] = before
+    bounds = boundaries(result.get("boundaries")) if kind == "github.push" else None
+    return found if bounds is None else {**found, "boundaries": bounds}
+
+
+BOUNDARIES_MAX = 4
+"""The boundary commits a push names at most (`agent_runner.github.push.boundaries`); more name none (no proof)."""
+
+
+def boundaries(value: object) -> list[str] | None:
+    """The boundary commits of a push's result (`agent_runner.github.push.boundaries`): the commits reachable from the
+    head, not in the repository's default branch and not made by the task, that no other such commit leads to through
+    the task's own commits; None - the field is left out, so the head has no proof - when the result names none or not
+    a list of at most `BOUNDARIES_MAX` full SHAs."""
+    if not isinstance(value, list) or len(value) > BOUNDARIES_MAX:
+        return None
+    found = [_sha(item) for item in value]
+    return sorted({item for item in found if item is not None}) if None not in found else None
 
 
 async def core_repos(env: ContextEnv) -> Core | str:

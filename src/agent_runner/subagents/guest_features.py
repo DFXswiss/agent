@@ -230,12 +230,16 @@ def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
 
 def without_push_before(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `PUSH_BEFORE` accepts: the result of a `github.push` (the one
-    result with `branch`, `sha` and `url`) without `before`."""
+    result with `branch`, `sha` and `url`) without `before` and `boundaries`."""
     out = dict(answer)
     result = out.get("result")
-    if isinstance(result, dict) and {"branch", "sha", "url", "before"} <= result.keys():
-        out["result"] = {key: value for key, value in result.items() if key != "before"}
+    if isinstance(result, dict) and {"branch", "sha", "url"} <= result.keys() and result.keys() & PUSH_FIELDS:
+        out["result"] = {key: value for key, value in result.items() if key not in PUSH_FIELDS}
     return out
+
+
+PUSH_FIELDS = frozenset({"before", "boundaries"})
+"""The fields of the result of `github.push` a guest before `PUSH_BEFORE` does not know."""
 
 
 def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
@@ -336,8 +340,8 @@ VERIFICATION = Change("FIX-03")
 (`written`), and `github.list_commits` (FIX-03)."""
 
 PUSH_BEFORE = Change("ADR-695-push-before")
-"""The guest change that knows `before` in the result of `github.push`, the head the branch was at before (ADR-695
-addendum of 2026-12-29)."""
+"""The guest change that knows `before` and `boundaries` in the result of `github.push`, the head the branch was at
+before and the boundary commits of the head (ADR-695 addendum of 2026-12-29)."""
 
 RUN_FILES = Change("ADR-2488")
 """The guest change that knows the result files of a `test.run`: `files` and `files_from` in its parameters and its

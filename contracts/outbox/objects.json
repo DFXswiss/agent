@@ -348,6 +348,15 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "boundaries": {
+                      "description": "a push's boundary commits: the commits reachable from the head, not in the default branch and not made by the task, reached through the task's own commits alone; absent when the device cannot name them (no proof of the head)",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                      },
+                      "maxItems": 4
                     }
                   },
                   "required": [
