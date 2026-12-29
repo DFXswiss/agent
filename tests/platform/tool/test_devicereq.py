@@ -179,9 +179,10 @@ def test_flows_that_fail_or_wait(tool: Tool, hub: HubFake, account: User) -> Non
 
 def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, hub: HubFake, account: User) -> None:
     """Production 2026-12-07: the login went to a device without Claude Code and failed at once with
-    `login_cli_failed`. The tool sends it only to a device that can run it (`subscription_login`, as the web): a
-    device whose login program is missing is refused with the cause - also the one the tool assigns first to a user
-    without any device - and once the program is there the login goes to it."""
+    `login_cli_failed`. The tool sends it only to a device that can run it (`subscription_parallel`): a device whose
+    login program is missing is refused with the cause - also the one the tool assigns first to a user without any
+    device -, so is one that would store the login without the record's mailbox, and once the program is there and
+    takes the options the login goes to it."""
     state_of(hub).announce = True
     wg = default_wg(hub, account)
     device, seq = hub.certify_device()
@@ -195,6 +196,11 @@ def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, h
     named = tool.run("claude", "login", *LOGIN_EMAIL, "--device", device, "--wait", "5")[1]
     assert (named["error"], named["reason"]) == ("no_device", "login_cli_missing")
     state_of(hub).cli_missing.clear()
+    for argv in ((), ("--device", device)):
+        outdated = tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5", *argv)[1]
+        assert (outdated["error"], outdated["reason"]) == ("no_device", "device_outdated"), argv
+    assert not relay(hub).requests
+    state_of(hub).parallel.add(device)
     assert tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")[1]["step"] == "done"
 
 
@@ -215,6 +221,7 @@ def test_a_manual_claude_login_names_its_address_before_anything_is_sent(
 def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     state_of(hub).announce = True
     _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).parallel.add(device)
     authorize = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
     relay(hub).script["claude.login"] = [[(authorize, False)], [({"step": "done", "email": "ada@example.com"}, True)]]
     seen = len(tool.opened())
@@ -235,7 +242,7 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     relay(hub).script["claude.login"] = [[(progress, False)], [({**authorize, "automation": "failed"}, False)]]
     automatic = tool.run("claude", "login", "--mode", "automatic", "--wait", "0")[1]
     assert (automatic["step"], automatic["stage"]) == ("progress", "browser_started")
-    assert opened(hub, automatic["request_id"]) == {"mode": "automatic"}
+    assert opened(hub, automatic["request_id"]) == {"mode": "automatic", "extended": True}
     fallback = tool.run("claude", "login", *LOGIN_EMAIL, "--device", device, "--wait", "5")[1]
     assert fallback["automation"] == "failed"
     relay(hub).script["claude.login"] = [[({"step": "done"}, True)], [({"step": "done", "email": "bad"}, True)]]

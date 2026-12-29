@@ -27,7 +27,7 @@ from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import assign_device
 from .test_admit import team
-from .test_subscriptions import completes, login_of, sealed, stored
+from .test_subscriptions import completes, held, login_of, own_login, sealed, stored
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
 JPEG = base64.b64encode(b"\xff\xd8\xff\xe0 picture").decode()
@@ -617,6 +617,30 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(
     ):
         found = tool.run("subscriptions", "mailbox", "--id", record_id, *options, stdin=stdin)[1]
         assert found["error"] == "invalid_argument", options
+
+
+@BOTH
+def test_the_primary_record_of_either_provider_takes_an_own_mailbox(
+    tool: Tool, hub: HubFake, account: User, program: Program
+) -> None:
+    """The user's primary record is written by its kind, without a use, and its login stays the stored one."""
+    device = parallel_device(tool, hub, account)
+    record_id = own_login(hub, account, program.kind, name="Seat", note="n")
+    before = held(hub, account, program.kind)
+    argv = ("subscriptions", "mailbox", "--id", record_id)
+    code, done = tool.run(*argv, *MAILBOX, *MAILBOX_EMAIL, "--mailbox-password-stdin", stdin=PASSWORD)
+    assert code == 0, done
+    assert (done["version"], done["mailbox"]) == (2, "sub@example.com")
+    assert held(hub, account, program.kind) == {**before, "mailbox": BOX}
+    relay(hub).script["mailbox.check"] = [[({"step": "done", "valid": True}, True)]]
+    checked = tool.run(*argv, "--check", "--wait", "5")[1]
+    assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", True, device)
+    assert opened(hub, checked["request_id"]) == {"subscription_id": record_id}
+    assert tool.run(*argv, "--clear")[1]["mailbox"] is None
+    assert held(hub, account, program.kind) == before
+    puts = state_of(hub).kind_puts
+    assert [(put["same_login"], "use" in put, "address" in put) for put in puts] == [(True, False, False)] * 2
+    assert state_of(hub).puts == []
 
 
 @BOTH

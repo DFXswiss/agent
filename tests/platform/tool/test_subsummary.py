@@ -471,7 +471,7 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
 ) -> None:
     """The list's rule decides alone: a held record whose entry of `subscriptions list` asks for a login
     (`login_needed`, `check_needed`) gets the same command in `summary`, in both variants; one the platform renews
-    (`renewing`) and the primary one get none.
+    (`renewing`) gets none. The primary one follows the same rule.
 
     As the hub can send it: a record the provider refuses always has a need (`need_of`: its device's stored one, else
     `provider_refused`), so it is `login_needed`, `check_needed` or `renewing`, and held as `blocked` in both variants.
@@ -487,7 +487,6 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     needs[records["login_needed"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[records["check_needed"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
     needs[records["renewing"]] = {"cause": "token_refused", "blocker": None, "since": since}
-    # the primary one needs a login as well, but `subscriptions list` gives it no login command: none here either
     needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     answer = json.loads(json.dumps(ANSWER))
     hold(answer, PRIMARY, category="workspace")
@@ -513,7 +512,7 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
     assert statuses[PRIMARY] == "login_needed"
     login = {"login_needed", "check_needed"}
     expected = {
-        PRIMARY: None,
+        PRIMARY: subsummary.login_command(PRIMARY),
         **{key: subsummary.login_command(key) if status in login else None for status, key in records.items()},
     }
     for argv in ((), ("--fable",)):
@@ -572,15 +571,7 @@ def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login
     assert answer["owner_requests"] == {"count": len(asking), "subscriptions": asking}
     # every subscription by its address (owner order of 2026-12-23)
     names = {records["L"]: ADDRESS, records["C"]: ADDRESS, PRIMARY: ADDRESS}
-    shown = [
-        _row(
-            key,
-            names[key],
-            # the primary one logs in in its credentials: `subscriptions list` gives it no login command
-            **({} if key == PRIMARY else {"next": subsummary.login_command(key)}),
-        )
-        for key in asking
-    ]
+    shown = [_row(key, names[key], next=subsummary.login_command(key)) for key in asking]
     line = f"Action needed: 3 ({', '.join(names[key] for key in asking)})"
     for argv in ((), ("--fable",)):
         code, found = tool.run("subscriptions", "summary", *argv)

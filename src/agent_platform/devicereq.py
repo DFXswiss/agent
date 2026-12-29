@@ -83,9 +83,10 @@ REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
 GITHUB_SIGN_IN = "github_sign_in"
 GITHUB_OAUTH_APP = "github_oauth_app"
-SUBSCRIPTION_LOGIN = "subscription_login"
-"""The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
-`LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
+SUBSCRIPTION_PARALLEL = "subscription_parallel"
+"""The purpose of `GET /v1/me/devices` for a Claude login with its options (automatic, a mailbox, a registration): a
+device that announced `subscriptions` and `subscriptions.parallel` and not `LOGIN_CLI_MISSING`
+(`agent_hub.requests.purposes`)."""
 PROGRAM_LOGIN_PURPOSE = "program_login"
 """The purpose of `GET /v1/me/devices` for the second agent program's login (`program.login`): a device that announced
 `login.program` - its runner handles the kind and the program's login command is there
