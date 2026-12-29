@@ -549,10 +549,11 @@ def create(
     now: datetime,
     session: bool = False,
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write`, module docstring): the person's request, also when the
-    person's local agent or hosted orchestrator sends it; an agent acting as a session asks through `github.merge`
-    instead (`for_task`) and is refused here (`mode_needs_instruction`)."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    """`POST /v1/workgroups/{wg}/merge-requests` (`wg:write` or an active admin of the organization, `grants.may_ask`;
+    module docstring): the person's request, also when the person's local agent or hosted orchestrator sends it; an
+    agent acting as a session asks through `github.merge` instead (`for_task`) and is refused here
+    (`mode_needs_instruction`)."""
+    grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
     return _request(connection, user, wg, repo=repo, number=number, base=base, head_sha=head_sha, key=key, now=now)
@@ -1029,8 +1030,8 @@ def _settled(row: tuple[Any, ...]) -> bool:
 def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
-    organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
+    """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write` or an active admin of the
+    organization, `grants.may_ask`): the requesting person or an admin of the organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
     merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
     it out of the merge queue first; an ended one stays as it is.
 
@@ -1038,7 +1039,7 @@ def cancel(
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that
     changed nothing (ADR-1191 section 4). Only a request to change is locked and read again, so a request that ended or
     was marked between the two reads stays as it is."""
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
+    grants.require_ask(connection, wg, user)
     if session:
         raise HubError("mode_needs_instruction")
     row = connection.execute(_ONE, (request, wg)).fetchone()

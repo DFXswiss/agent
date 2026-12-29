@@ -13,9 +13,10 @@ median are printed only as an aid for reports. The writes are measured on a fres
 owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member under a grant
 (the measured pull request's live request cancelled before), its
 repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
-in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), a new grant (the timed grant revoked
-before), the same open grant again, the revoke of a fresh grant and the revoke of a revoked one (unchanged), a freeze
-(thawed before) and the same freeze again (unchanged)."""
+in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), the same open grant again, a new
+grant (the timed grant revoked before), the revoke of a revoked grant (unchanged) and of a fresh one, a freeze
+(thawed before) and the same freeze again (unchanged), and a new request and a cancel of an admin who has no write
+access of their own."""
 
 from __future__ import annotations
 
@@ -169,6 +170,17 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         )
         fresh.append(ident)
 
+    def without_access(prepare_one: Callable[[], None]) -> Callable[[], None]:
+        """The state of a call by an admin who has no write access of their own, the longest check of `may_ask`."""
+
+        def reset() -> None:
+            owner.execute(
+                "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %s AND user_id = %s", (wg, scene_.admin.id)
+            )
+            prepare_one()
+
+        return reset
+
     def thaw(frozen: bool = False) -> None:
         owner.execute(
             "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
@@ -233,13 +245,15 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             lambda: ok(admin.post(f"{requests_path}/{ended}/cancel", json={}))
         ),
         "GET /v1/workgroups/{wg}/merge-grants": ticked(lambda: ok(reader.get(grants_path))),
-        "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
+        # the call that writes comes last for each route, so the route's row (`scripts/measure_response_time.py`) is
+        # never the unchanged path
         "POST /v1/workgroups/{wg}/merge-grants (unchanged)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
-        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": ticked(
-            lambda: ok(admin.post(f"{grants_path}/{fresh[-1]}/revoke", json={}))
-        ),
+        "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke (repeated)": ticked(
             lambda: ok(admin.post(f"{grants_path}/{revoked}/revoke", json={}))
+        ),
+        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": ticked(
+            lambda: ok(admin.post(f"{grants_path}/{fresh[-1]}/revoke", json={}))
         ),
         "GET /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(reader.get(freeze_path))),
         "PUT /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": True}))),
@@ -249,12 +263,28 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         # the thaw through the route, each call on a frozen organization, measured last: the newest successful answer
         # of the route changes the state, so its row (`scripts/measure_response_time.py`) is never the unchanged path
         "PUT /v1/orgs/{org}/merge-freeze (thaw)": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": False}))),
+        # an admin without write access of their own, last because the reset takes the access away
+        "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": ticked(
+            lambda: ok(
+                admin.post(requests_path, json={**repeated, "number": MEASURED, "idempotency_key": next(keys)}),
+            )
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (an admin without write access)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
+        ),
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
+        "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": without_access(
+            lambda: end_live(MEASURED)
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (an admin without write access)": without_access(
+            queue_one
+        ),
+        "POST /v1/workgroups/{wg}/merge-grants (unchanged)": grant_one,
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
         "PUT /v1/orgs/{org}/merge-freeze": thaw,
