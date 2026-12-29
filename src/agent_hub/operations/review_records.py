@@ -84,9 +84,9 @@ is taken only while it and `pull_records` are on (`visual_taken`), and it decide
 switch are on (`visual_decides`; both `agent_hub.records.kinds`); otherwise the field is ignored as while `pull_records`
 is off. `decide_visual` checks it as a review record, in this order: `not_core`, `visual_facts` (`store.check_visual`:
 the reviewed head is another full SHA, an approval names no defect and a rejection at least one, the limits of
-`agent_hub.records.lists`), `not_kept`, `stale_head`, `not_reviewer`. There is no `review_recorded`: any number of
-visual records stand at a head, and the newest of a reviewed head decides (ADR-1525, a later rejection withdraws an
-earlier approval); the operation's dedupe keeps one per session and head. An accepted one is stored by
+`agent_hub.records.lists`), `not_kept`, `stale_head`, `not_reviewer`, `no_change_yet`. There is no `review_recorded`:
+any number of visual records stand at a head, and the newest of a reviewed head decides (ADR-1525, a later rejection
+withdraws an earlier approval); the operation's dedupe keeps one per session and head. An accepted one is stored by
 `store.insert_record` (the one insert path of every kind, without a duplicate rule for this kind) and answers
 `{accepted: true}`; while it decides (`visual_decides`) it answers `{accepted: true, decides: true}` (`DECIDES`): the
 record alone counts, and the session posts no visual review comment.
@@ -571,6 +571,8 @@ def _decide_visual(
         return Decision(reason="stale_head")
     if not pull[1]:
         return Decision(reason="not_reviewer")
+    if pull[-1]:
+        return Decision(reason=NO_CHANGE_YET)
     return Decision(record=new, accepted_as=DECIDES if decides else ACCEPTED)
 
 

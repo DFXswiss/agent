@@ -129,8 +129,9 @@ request runs waits longer; a job of another pull request does not hold it (ADR-3
 **A finished pull request** (ADR-3371, while the hub leads): the step `done` waits for the hub's own Ready and merge,
 and reads what keeps the hub from them (`Facts.hold`, `agent_hub.coordinator.finish`). What a session can remove
 (`SESSION_HOLDS`) is ordered at once as a job `ask` with that reason (`_finished`). What only a person ends
-(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, and
-the quiet time of a link (`QUIET_TIME`) stays `merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own
+(`PERSON_HOLDS`) is the wait `person_merge`, an earlier pull request that is still open the wait `earlier_open`, a
+head that adds nothing to its base the wait `no_change_yet`, and the quiet time of a link (`QUIET_TIME`) stays
+`merge_pending`. When nothing holds it, the hub has `HUB_WAIT` for its own
 step from the finish and from the end of the head's newest check run, at most `CHECKS_WAIT` while one never ends; then
 the session gets the job `ask` with the reason `not_merged`. The same holds while the hub cannot read what holds it
 (ADR-3398). Only the reviewer takes back a request for changes, so that job comes once per request (`Facts.requests`,
@@ -413,7 +414,8 @@ checks the hub never starts (module docstring, "A branch in a fork"); `auto_fix`
 the conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
 the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
 decides nothing (point 3) and the reason of the wait before it may no longer hold; `no_change_yet` - the head adds
-nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change;
+nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change,
+and `done` names it as what keeps the hub from the merge;
 `merge_unknown` - GitHub's merge state of the head is not current (`Facts.mergeable` `unknown`) and the hub holds no
 answer to order the review on, for at most `MERGE_WAIT` (module docstring, point 4a);
 `review_running` - a subagent of the task started after the step began still runs, so the first job of a review run

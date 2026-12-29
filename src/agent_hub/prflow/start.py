@@ -183,10 +183,7 @@ def _belongs(pull: Pull, chain: routes.Chain, found: Assessment | None) -> bool:
     if view.tied or view.state != "open" or view.conflict or pull.light_seen or light.platform_runs(view.repo):
         return False
     if found is not None and (
-        found.unchanged
-        or found.review1 != "clean"
-        or found.light not in ("missing", "unreadable")
-        or bool(found.holds)
+        found.unchanged or found.review1 != "clean" or found.light not in ("missing", "unreadable") or bool(found.holds)
     ):
         return False
     step = routes.classify(chain, head_ref=view.head_ref, base=view.base, fork=False)

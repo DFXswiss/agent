@@ -178,6 +178,18 @@ def test_both_reviews_stay_valid_for_ready_the_merge_a_device_and_the_page(ops: 
     assert app.asked.count(f"pulls/{NUMBER}") == 1  # each head once
 
 
+def test_a_head_without_a_change_inherits_no_review(ops: Ops) -> None:
+    _task, session = kept(ops)
+    moved(ops, session)
+    read(ops, {**CLEAN, "head_sha": NEWER, "no_change_yet": True})
+    app, pace = Outside(), Pace()
+    assert judge(ops, app, pace) == 0
+    assert comparisons(ops) == [(1, HEAD, None, "own_change", True, True), (2, HEAD, None, "own_change", True, True)]
+    assert (carried(ops), words(ops)) == ([], (None, None))
+    assert judge(ops, app, pace, later=PASS_SECONDS) == 0
+    assert app.asked.count(f"pulls/{NUMBER}") == 1  # kept, so not read again
+
+
 def test_a_review_of_the_head_itself_counts_instead(ops: Ops) -> None:
     _task, session = kept(ops)
     moved(ops, session)

@@ -419,6 +419,7 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
     [
         ({"hold": "not_admin"}, "person_merge"),
         ({"hold": "earlier_open"}, "earlier_open"),
+        ({"hold": "no_change_yet"}, "no_change_yet"),
         ({"hold": None, "held": True}, "person_wait"),
     ],
 )

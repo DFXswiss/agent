@@ -123,7 +123,8 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     # only a finished head rests for a person, whose next order comes all the same (ADR-3398); a row of another step is
     # from before that, when a pull request that waited for a person got no new job
     machine.PERSON_WAIT: (EVERY, {machine.DONE: FREE}),
-    machine.NO_CHANGE_YET: (EVERY, {}),  # `_head`: before the conflict, the reviews and the checks
+    # `_head`: before the conflict, the reviews and the checks; of a finished head it only names what holds the merge
+    machine.NO_CHANGE_YET: (EVERY, {machine.DONE: FREE}),
     machine.CHANGE_UNREAD: (EVERY, {}),
     machine.OTHER_JOB: (EVERY, {}),  # one job of the task at a time, until ADR-3486 for every kind
     machine.AUTO_FIX: (EVERY, {}),  # `_conflict`: the conflict comes before every other step, and its wait stands

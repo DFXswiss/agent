@@ -1014,6 +1014,24 @@ def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.C
     assert kept_bases(writer) == [LATER, None]
 
 
+@pytest.mark.parametrize(("files", "counted", "carried"), [(0, HEAD, False), (0, OTHER, True), (2, HEAD, True)])
+def test_a_head_without_a_change_inherits_no_review(
+    writer: psycopg.Connection[Any], scene: Scene, files: int, counted: str, carried: bool
+) -> None:
+    """#4190 and #4195: what was reviewed is gone, so nothing passes; the comparison is kept and not read again. Only a
+    count of exactly this head says so."""
+    record = reviewed(writer, scene)
+    writer.execute(
+        "UPDATE hub.core_pull SET changed_files = %s, changed_files_head = %s WHERE repo_id = %s",
+        (files, counted, scene.repo),
+    )
+    assert keep(writer, item(scene, record=record), replace(PROVEN, kept_base=LATER)) is carried
+    assert bool(store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)) is carried
+    rows = writer.execute("SELECT proof, reason, kept_base FROM hub.pull_record_comparison").fetchall()
+    assert rows == ([("lists", None, LATER)] if carried else [(None, "own_change", None)])
+    assert due(writer, scene) == []
+
+
 @pytest.mark.parametrize(
     ("base", "counted", "wanted"),
     [

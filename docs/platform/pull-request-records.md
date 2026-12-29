@@ -347,6 +347,7 @@ It also stays valid when the merge conflicted in nothing but Markdown and CSV fi
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
   So is an answer that names another commit than the asked one, or two that contradict each other.
 - A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
+  A head that changes no file against its base inherits no review: its comparison is kept as `own_change`, whatever it proved.
   Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.
   A review of the head itself goes before it.
 - The answer of the pull request names the origin of a carried review (`review.carried`) and the newest comparison of each run (`review_carry`); the page words both.
@@ -485,7 +486,7 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 - The duplicate rule: no uniqueness per head.
   A later rejection must withdraw an earlier approval, as the newest visual review comment of a reviewed head decides today, so any number of visual records stand at a head and the newest of a head and reviewed head decides (by time, then ID).
   The same verdict of the same session and head under a new operation ID is the dedupe slot's `duplicate`, as for every verdict.
-- The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
+- The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), a head that is not known to change no file (`no_change_yet`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
   An accepted record moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
 - While `records_decide` and `pull_records_visual_review` are on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment.
   Then a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
@@ -1016,7 +1017,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A claim a stopped hub left without an outcome is settled fifteen minutes after the row's last change: a claimed Ready becomes `unconfirmed` and is compared with the next read, a way back to draft `revert_failed`, and a claimed start of the light checks `unsettled`.
 - The light checks (#2549): a Review 1 record without a merge blocker at the row's head marks the row in the record's transaction, once per head (`agent_hub.records.outside_light`, migration `20261224111500_pull_record_pull_light`).
   The job `records.outside_light` then dispatches each workflow of `lifecycle.light_workflows` of the trusted `.github/pr-guard.json` on the head branch with the inputs `head` and `pr`, through the role `coordinator` and its operation `actions.dispatch`, at most once per head.
-  It waits for the first read of the row, for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.
+  It waits for the first read of the row, for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_change_yet`, `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.
   The read keeps for it the head branch of the repository itself and the paths of `lifecycle.light_workflows`, at most ten.
   A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
 - What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
@@ -1029,6 +1030,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head whose merge request waits, runs or merged is not built again for its age; once that request ended without the merge it is, until its build passes and is held for good as `held:asked`, since the hub asks once per head and a person merges it then (#3178).
   Held for good are such a head, a release base, a merge only a person gives and a pair of branches off the profile's path (`held:release_base`, `held:person`, `held:stage`), since none of them changes while the head and the read stay (#2687), and so is a wait for a person (`held:waits_for`), until a person ends it on agent.dfx.swiss.
   A row held for an earlier pull request (`held:earlier_open`) is built again for its age only once that pull request is no longer open.
+  A row held because its head changes no file (`held:no_change_yet`) is built again once the hub's read counts a changed file.
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
   A pull request whose creating tasks all belong to a merge owner of the organization (addendum of 2026-12-28) is held neither `held:not_admin` nor for a protected path; a fork still is, and a `held:person` row of such a pull request is built again for its age once, when its person was named after that build (`owners.NAMED_SINCE`).
   A task of anybody else that pushed to it, rebased it or fixed its conflicts through a named link makes it nobody's again.

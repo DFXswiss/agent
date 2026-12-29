@@ -185,7 +185,7 @@ BUILD_DUE: LiteralString = (
     + "))"
     " OR (COALESCE(p.merge_failure, '') = 'held:waits_for' AND " + personwaits.WAITS + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
-    " OR (COALESCE(p.merge_failure, '') = 'held:no_change_yet' AND (p.facts ->> 'no_change_yet') = 'true')"
+    " OR (COALESCE(p.merge_failure, '') = 'held:no_change_yet' AND COALESCE(p.facts ->> 'no_change_yet', '') = 'true')"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
     " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
