@@ -892,6 +892,12 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         return moved
 
 
+def _older_runners_differ(kind: str) -> bool:
+    """Whether a runner from before the one treatment of both programs takes a record of `kind` differently: it refuses
+    an organization's one that names no use, and takes a person's one with words of its owner for a further one."""
+    return kind == subscriptions.KIND
+
+
 def _seal_use(account: Account, body: dict[str, Any], org: str, kind: str, *, back: bool) -> bool:
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
     `transfer.ts`). To the organization a record of the first program without a use names the
@@ -907,7 +913,7 @@ def _seal_use(account: Account, body: dict[str, Any], org: str, kind: str, *, ba
     if not back:
         if body.get("use") == own:
             body["use"] = theirs
-        elif kind == subscriptions.KIND:
+        elif _older_runners_differ(kind):
             body.setdefault("use", theirs)
     elif body.get("use", theirs) == theirs:
         body.pop("use", None)
@@ -924,7 +930,7 @@ def _stays_further(account: Account, kind: str) -> bool:
     device of the person would misread it as a further one (`devicereq.OWN_WORDS`)."""
     if sublist.holds_primary(account, kind):
         return True
-    return kind == subscriptions.KIND and bool(devicereq.without_feature(account, devicereq.OWN_WORDS))
+    return _older_runners_differ(kind) and bool(devicereq.without_feature(account, devicereq.OWN_WORDS))
 
 
 OWN_FIELDS = ("name", "note", "use")

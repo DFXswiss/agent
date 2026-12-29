@@ -200,6 +200,10 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
+/** Whether a runner from before the one treatment of both providers takes a record of `provider` differently: it refuses
+ *  an organization's one that names no use, and takes a user's one with words of its owner for a further one. */
+const olderRunnersDiffer = (provider: Program): boolean => provider === 'claude';
+
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
  *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
  *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
@@ -216,7 +220,7 @@ async function servedBy(
   body: OpenedLogin['body'],
 ): Promise<{ readonly body: OpenedLogin['body']; readonly further: boolean }> {
   if (move.direction === 'to_org') {
-    const unnamed = move.provider === 'claude' && body.use === undefined;
+    const unnamed = olderRunnersDiffer(move.provider) && body.use === undefined;
     const named = unnamed || isUseOf(body.use, move.userId);
     return { body: named ? { ...body, use: soleUse(move.org) } : body, further: false };
   }
@@ -232,7 +236,7 @@ async function servedBy(
  *  a device of the user would misread it as a further one. */
 async function staysFurther(context: RequestsContext, provider: Program): Promise<boolean> {
   if ((await fetchRecord(context, kindOfProvider(provider))) !== null) return true;
-  return provider === 'claude' && lacksOwnWords(context);
+  return olderRunnersDiffer(provider) && lacksOwnWords(context);
 }
 
 /** The fields with which a runner without `subscriptions.own_words` takes a primary record of the first provider for a
