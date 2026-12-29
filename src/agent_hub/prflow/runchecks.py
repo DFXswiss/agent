@@ -511,9 +511,9 @@ class Stray:
         return {**found, "details_url": self.url, "completed_at": stamp(now), "output": output}
 
 
-def _strays(pool: Any, now: datetime) -> tuple[list[Stray], tuple[datetime, int]]:
-    """The strays among the next check runs (`_SCANNED`), and the position after them: the start again behind the last
-    one."""
+def _strays(pool: Any, now: datetime) -> tuple[list[tuple[Stray, tuple[datetime, int]]], tuple[datetime, int]]:
+    """The strays among the next check runs (`_SCANNED`), each with its own position, and the position after all of
+    these check runs: the start again behind the last one."""
     for ident in [ident for ident, again in _TRIED.items() if again <= now]:
         del _TRIED[ident]
     at, after = _SCANNED[0]
@@ -522,7 +522,8 @@ def _strays(pool: Any, now: datetime) -> tuple[list[Stray], tuple[datetime, int]
     with transaction(pool) as connection:
         rows = connection.execute(_STRAY, params).fetchall()
     more = bool(rows) and int(rows[0][2]) == SCAN
-    return [Stray.of(row[4:]) for row in rows if row[4] is not None], (rows[0][0], int(rows[0][1])) if more else _START
+    found = [(Stray.of(row[4:]), (row[3], int(row[4]))) for row in rows if row[4] is not None]
+    return found, (rows[0][0], int(rows[0][1])) if more else _START
 
 
 def _place(one: Shown) -> tuple[bool, bool]:
@@ -533,21 +534,22 @@ def _place(one: Shown) -> tuple[bool, bool]:
 def _close(
     pool: Any, now: datetime, writer: Any, budget: live.Pace, permitted: Callable[[str, str], bool]
 ) -> dict[str, int]:
-    """End the strays with what is left of the budget. Only a pass that got through all it found goes on after them."""
+    """End the strays with what is left of the budget. A pass that stops early goes on after the last one it dealt with:
+    else the first ones of many that stay would take the whole budget again each time `TRIED_FOR` is over."""
     counted: dict[str, int] = {}
     found, position = _strays(pool, now)
-    for one in found:
-        if not permitted(one.org, one.repo):
-            continue
-        if not budget.room(now, live.ENTRY_KEEP):
-            break  # a later pass finds the rest again
-        outcome, _ = writer.send(one.org, one.repo, one.ident, one.body(now))
-        budget.spend(1)
-        counted[outcome] = counted.get(outcome, 0) + 1
-        if outcome == RATE_LIMITED:
-            budget.hold(now + live.HOLD)
-            break
-        _TRIED[one.ident] = now + TRIED_FOR
+    for one, place in found:
+        if permitted(one.org, one.repo):
+            if not budget.room(now, live.ENTRY_KEEP):
+                break  # the next pass begins with this one
+            outcome, _ = writer.send(one.org, one.repo, one.ident, one.body(now))
+            budget.spend(1)
+            counted[outcome] = counted.get(outcome, 0) + 1
+            if outcome == RATE_LIMITED:
+                budget.hold(now + live.HOLD)
+                break  # and with this one, which GitHub did not take
+            _TRIED[one.ident] = now + TRIED_FOR
+        _SCANNED[0] = place
     else:
         _SCANNED[0] = position
     return counted

@@ -9,6 +9,7 @@ a failed status decides first. These tests run the first step of the workflow fi
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import re
@@ -185,11 +186,22 @@ def test_a_repeat_of_the_failed_jobs_alone_takes_the_result_off(tmp_path: Path) 
 
 
 def holds(condition: str, values: dict[str, Any]) -> bool:
-    """What GitHub makes of the condition of a step of an aggregator; a value `values` does not name is empty."""
-    text = condition.replace("always()", "True").replace("&&", "and").replace("||", "or")
+    """What GitHub makes of the condition of a step of an aggregator."""
+    return bool(worth(condition, values))
+
+
+def worth(expression: str, values: dict[str, Any]) -> Any:
+    """The value of an expression of a workflow file; a value `values` does not name is empty."""
+    text = expression.replace("always()", "True").replace("&&", "and").replace("||", "or")
     text = text.replace("${{", "").replace("}}", "").replace("!cancelled()", "True").replace("cancelled()", "True")
     text = re.sub(r"\b(?:github|inputs|needs|steps)\.[\w.-]+", lambda found: repr(values.get(found[0], "")), text)
-    return bool(eval(text, {"__builtins__": {}}))  # a pinned condition of this repository's own workflow files
+    return eval(text.strip(), {"__builtins__": {}})  # a pinned text of this repository's own workflow files
+
+
+CALLED = "called"
+"""The step for the branch in a run `heavy-results.yml` calls: skipped, and the run names its commit."""
+CUT = ("", "skipped")
+"""The outcomes of the step in a job that ended before it asked: in the setup of its runner, or by a cancel."""
 
 
 def after_the_first_jobs(name: str, *asked: tuple[str, ...], **values: Any) -> dict[str, Any]:
@@ -197,12 +209,14 @@ def after_the_first_jobs(name: str, *asked: tuple[str, ...], **values: Any) -> d
     job with a matrix one a shard. GitHub keeps the output of the last shard that says something."""
     found: dict[str, Any] = {"github.event_name": "workflow_dispatch", "github.run_attempt": 1, **values}
     for first, outcomes in zip(ds.BRANCH_JOBS[name], asked, strict=True):
-        for output, text in ds.branch_outputs(name, first).items():
+        outputs = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"][first]["outputs"]
+        for output in outputs.keys() & {"branch", "accepted"}:
             for outcome in outcomes:
-                said = outcome if output == "branch" else "yes" * (outcome in ds.ACCEPTED)
+                step = {"steps.branch.outcome": outcome}
+                if outcome == CALLED:
+                    step = {"steps.branch.outcome": "skipped", "inputs.commit": HEAD}
                 key = f"needs.{first}.outputs.{output}"
-                found[key] = said or found.get(key, "")
-            assert text in (WORKFLOWS / name).read_text(encoding="utf-8")
+                found[key] = worth(outputs[output], step) or found.get(key, "")
     return found
 
 
@@ -223,20 +237,25 @@ def test_a_refused_repeat_leaves_the_earlier_result(name: str, job: str) -> None
     count = len(ds.BRANCH_JOBS[name])
     assert posts(1, *[("failure",)] * count) == (False, False, False)
     assert posts(2, *[("failure",)] * count) == (False, False, False)
-    # `skipped`: a run heavy-results.yml calls; empty: a first job cut off before it asked
-    for outcome in ("success", "skipped", ""):
+    # a run whose first jobs all ended before they asked was not refused, so it posts its red as well
+    for outcome in ("success", CALLED, *CUT):
         assert posts(1, *[(outcome,)] * count) == (False, True, True), outcome
         assert posts(2, *[(outcome,)] * count) == (True, True, True), outcome
-        # one first job that was not refused ran, so the run has a result
+        # one first job accepted the branch and ran, so the run has a result; one that never asked is no acceptance
         if count > 1:
-            assert posts(2, ("failure",), *[(outcome,)] * (count - 1)) == (True, True, True), outcome
+            told = (outcome not in CUT,) * 3
+            assert posts(2, ("failure",), *[(outcome,)] * (count - 1)) == told, outcome
+            assert posts(2, *[(outcome,)] * (count - 1), ("failure",)) == told, outcome
     # one shard ran and took the earlier result off, and a later one was refused: the run posts its result
-    if any(file == name for file, _first in ds.SHARDED):
+    if ds.says_accepted(name):
         refused = [("failure",)] * (count - 1)
         assert posts(1, *refused, ("success", "failure")) == (False, True, True)
         assert posts(2, *refused, ("failure", "success", "failure")) == (True, True, True)
         # a shard cut off before it asked ran nothing either, so the refusal of the others stands
-        assert posts(2, *refused, ("", "failure")) == posts(2, *refused, ("failure", "")) == (False, False, False)
+        for cut in CUT:
+            for others in (refused, [(cut,)] * (count - 1)):
+                assert posts(2, *others, (cut, "failure")) == (False, False, False), (cut, others)
+                assert posts(2, *others, ("failure", cut)) == (False, False, False), (cut, others)
 
 
 def test_a_refused_repeat_of_one_shard_alone_ends_red() -> None:
@@ -266,9 +285,9 @@ def test_nothing_of_a_refused_branch_is_checked_out_or_run() -> None:
     assert not holds(guests["if"], refused)
     assert holds(guests["if"], {"needs.plan.outputs.branch": "success"})
     assert not holds(guests["if"], {"needs.plan.outputs.guest_linux": "false"})
-    for name, job in ds.AGGREGATORS.items():
+    for (name, job), outcome in itertools.product(ds.AGGREGATORS.items(), ("failure", *CUT)):
         steps = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"][job]["steps"]
-        values = after_the_first_jobs(name, *[("failure",)] * len(ds.BRANCH_JOBS[name]))
+        values = after_the_first_jobs(name, *[(outcome,)] * len(ds.BRANCH_JOBS[name]))
         values |= {f"needs.{first}.result": "failure" for first in ds.BRANCH_JOBS[name]}
         out = next(index for index, step in enumerate(steps) if str(step.get("uses")).startswith("actions/checkout@"))
         stops = [step for step in steps[:out] if step["run"].rstrip().endswith("exit 1") and holds(step["if"], values)]
@@ -277,9 +296,15 @@ def test_nothing_of_a_refused_branch_is_checked_out_or_run() -> None:
         own = [step for step in steps[out:] if "always()" in str(step.get("if"))]
         assert all("uses" not in step and "npm" not in step["run"] for step in own), name
     merge = yaml.safe_load((WORKFLOWS / "platform-web-e2e.yml").read_text(encoding="utf-8"))["jobs"]["merge"]["steps"]
-    stop = next(step for step in merge if step.get("name") == "The branch was not refused")
-    for asked in ((("success",), ("failure",)), (("failure",), ("success", "failure")), (("",), ("",))):
-        assert not holds(stop["if"], after_the_first_jobs("platform-web-e2e.yml", *asked)), asked
+    stop = next(step for step in merge if step.get("name") == "A job before this one accepted the branch")
+    assert stop["if"] == ds.none_accepted("platform-web-e2e.yml")
+    # red before: a job without an output, here one that failed in the setup of its runner, counted as accepted
+    silent = ("failure", *CUT)
+    for vitest, shard in itertools.product(silent, silent):
+        assert holds(stop["if"], after_the_first_jobs("platform-web-e2e.yml", (vitest,), (shard,))), (vitest, shard)
+    for yes, no in itertools.product(("success", CALLED), silent):
+        for asked in (((yes,), (no,)), ((no,), (yes,)), ((no,), (yes, no)), ((no,), (no, yes))):
+            assert not holds(stop["if"], after_the_first_jobs("platform-web-e2e.yml", *asked)), asked
 
 
 def test_a_cancelled_first_job_posts_nothing_for_a_refused_branch() -> None:

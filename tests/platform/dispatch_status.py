@@ -266,35 +266,46 @@ def branch_step(name: str, job: dict[str, Any]) -> dict[str, Any]:
 def not_refused(name: str) -> str:
     """The condition besides of a step that posts the result of a suite, and of the aggregator's step that takes an
     earlier one off: a refused start ran nothing, and its commit may be the head of a pull request on another branch, so
-    it posts no red there and leaves the result that stands (ADR-3794)."""
+    it posts no red there and leaves the result that stands (ADR-3794). A run is refused when one of its first jobs was
+    and none accepted the branch; one whose first jobs all ended before they asked is not, so it posts its red."""
     if name not in AGGREGATORS:
         return OWN_NOT_REFUSED
-    asked = []
-    for job in BRANCH_JOBS[name]:
-        asked.append(f"needs.{job}.outputs.branch != 'failure'")
-        if (name, job) in SHARDED:
-            asked.append(f"needs.{job}.outputs.accepted == 'yes'")
-    return f"({' || '.join(asked)})" if len(asked) > 1 else asked[0]
+    jobs = BRANCH_JOBS[name]
+    none = " && ".join(f"needs.{job}.outputs.branch != 'failure'" for job in jobs)
+    if not says_accepted(name):
+        return none
+    accepted = [f"needs.{job}.outputs.accepted == 'yes'" for job in jobs]
+    return f"({' || '.join([f'({none})' if len(jobs) > 1 else none, *accepted])})"
 
 
 OWN_NOT_REFUSED = "steps.branch.outcome != 'failure'"
 SHARDED = frozenset({("test.yml", "shard"), ("platform-web-e2e.yml", "shard")})
 """The first jobs with a matrix. Each shard asks for the branch itself, and the job's output is that of the last shard
 that says something: so `branch` alone would call a run refused whose first shard ran and whose last one was refused."""
-ACCEPTED = ("success", "skipped")
-"""The outcomes of the step for the branch with which a shard runs: it found the pull request, or a run
-`heavy-results.yml` calls did not ask."""
+
+
+def says_accepted(name: str) -> bool:
+    """Whether the first jobs of the suite file `name` say apart that they accepted the branch: several ask there."""
+    return any(file == name for file, _job in SHARDED)
+
+
+def none_accepted(name: str) -> str:
+    """The condition of the step that ends an aggregator before its checkout: a missing output is no acceptance."""
+    return " && ".join(f"needs.{job}.outputs.accepted != 'yes'" for job in BRANCH_JOBS[name])
 
 
 def branch_outputs(name: str, job_name: str) -> dict[str, str]:
     """The outputs of a first job by which the jobs after it know whether the branch was refused. An empty output
-    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job"). A shard cut off
-    before it asked says nothing, so it hides no refusal of another one."""
-    found = {"branch": "${{ steps.branch.outcome }}"}
-    if (name, job_name) in SHARDED:
-        ran = " || ".join(f"steps.branch.outcome == '{outcome}'" for outcome in ACCEPTED)
-        found["accepted"] = f"${{{{ ({ran}) && 'yes' || '' }}}}"
-    return found
+    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job"). A job or shard that
+    ended before it asked says neither, so it hides no refusal of another one and accepts nothing; a run that
+    `heavy-results.yml` calls names its commit and does not ask."""
+    assert job_name in BRANCH_JOBS[name]
+    if not says_accepted(name):
+        return {"branch": "${{ steps.branch.outcome }}"}
+    return {
+        "branch": "${{ steps.branch.outcome == 'failure' && 'failure' || '' }}",
+        "accepted": "${{ (steps.branch.outcome == 'success' || inputs.commit != '') && 'yes' || '' }}",
+    }
 
 
 STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"

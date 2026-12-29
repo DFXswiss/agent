@@ -117,6 +117,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    So a refused repeat also leaves the earlier result as it is.
    The jobs after the first ones run nothing of a refused branch either.
    A run counts as refused when every first job that asked was refused; one whose first shard ran posts its result.
+   A first job that ended before it asked, for example in the setup of its runner, neither refused nor accepted: `merge` of `platform-web-e2e.yml` checks a branch out only when a first job accepted it, and a run in which none asked still posts its red.
    One case does not leave the earlier result: a person repeats only some of the first jobs of a run, for example one shard, and the branch is refused then.
    GitHub keeps what the other first jobs said in the earlier attempt, so the run counts as accepted: its last job posts `pending` and then `failure` over the earlier result.
    That is never a false green, a repeat runs the same commit the branch was accepted with, and a new run on the branch of an open pull request replaces the red.

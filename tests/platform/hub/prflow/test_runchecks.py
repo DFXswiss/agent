@@ -824,15 +824,42 @@ def test_the_look_for_strays_goes_on_in_the_next_pass_and_begins_again_behind_th
         _delivered(owner, ident, TESTS)
     now += runchecks.SETTLED
     assert [_pass(hub_pool, now, writer) for _ in range(2)] == [{}, {}]
-    # a pass without room for all it found stays where it is
+    # a pass without room for all it found goes on after the one it closed
+    assert _pass(hub_pool, now, writer, _room_for_one(now)) == {"done": 1}
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert [ident for ident, _ in writer.sent[1:]] == [45, 46]
+    assert runchecks._SCANNED == [runchecks._START]  # behind the last one
+    assert _pass(hub_pool, now, writer) == {}
+
+
+def _room_for_one(now: datetime) -> live.Pace:
+    """A budget that is used up after one more write."""
     pace = live.Pace()
     assert pace.room(now)
     pace.spend(live.PACE_BURST - live.ENTRY_KEEP - 1)
-    assert _pass(hub_pool, now, writer, pace) == {"done": 1}
-    assert _pass(hub_pool, now, writer) == {"done": 1}
-    assert [ident for ident, _ in writer.sent[1:]] == [45, 46]
-    assert _pass(hub_pool, now, writer) == {}  # behind the last one
-    assert runchecks._SCANNED == [runchecks._START]
+    return pace
+
+
+def test_strays_that_stay_never_keep_a_later_one_from_its_turn(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: a pass that ran out of budget began again at the same place, and once `TRIED_FOR` was over the first
+    strays, whose writes fail, took the budget again, so the later ones were never tried."""
+    now, writer = clock(), Writing()
+    _run(owner, 901, "completed", now, conclusion="success")
+    _pass(hub_pool, now, writer)
+    for ident in (41, 42, 43, 44):
+        _delivered(owner, ident, TESTS)
+    now += runchecks.SETTLED
+    failed = "held:unreachable"
+    writer.outcomes = [failed, failed, RATE_LIMITED, *[failed] * 4]
+    outcomes = []
+    for _ in range(7):
+        outcomes.append(_pass(hub_pool, now, writer, _room_for_one(now)))
+        now += runchecks.TRIED_FOR * 0.6  # the one before the last may be tried again
+    # the one GitHub's rate limit refused is the next one's turn again, and behind the last one the first one's
+    assert [ident for ident, _ in writer.sent[1:]] == [41, 42, 43, 43, 44, 41, 42]
+    assert outcomes == [{failed: 1}, {failed: 1}, {RATE_LIMITED: 1}, *[{failed: 1}] * 4]
 
 
 def test_a_run_of_another_branch_on_the_same_commit_is_not_shown(

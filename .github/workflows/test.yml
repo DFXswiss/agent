@@ -89,9 +89,10 @@ jobs:
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     outputs:
-      branch: ${{ steps.branch.outcome }}
-      # the last shard that says something wins, and an empty text says nothing: `yes` stays once a shard ran
-      accepted: ${{ (steps.branch.outcome == 'success' || steps.branch.outcome == 'skipped') && 'yes' || '' }}
+      # the last shard that says something wins, and an empty text says nothing: each stays once a shard said it, and
+      # a shard that ended before it asked says neither
+      branch: ${{ steps.branch.outcome == 'failure' && 'failure' || '' }}
+      accepted: ${{ (steps.branch.outcome == 'success' || inputs.commit != '') && 'yes' || '' }}
     steps:
       - name: Refuse a branch that is not the head of an open pull request
         id: branch
