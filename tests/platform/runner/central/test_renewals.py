@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -15,6 +16,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.central import renewals as handed
+from agent_runner.central import role
 from agent_runner.credentials import program_records, subscriptions
 from agent_runner.crypto import central as crypto
 from agent_runner.crypto.log import vectors as v
@@ -332,6 +334,50 @@ def test_a_hand_over_that_fails_keeps_the_row_and_is_never_written_here(store_ds
         broken = renewal.Pending("not-an-id", ALICE, 1, {}, {})
         assert await handed.hand(rig.env.context, desired, broken) is True
         assert rig.lines()[-1] == "runner.central handover_failed id=not-an-id code=header_invalid"
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_a_renewal_reaches_an_executor_that_sorts_after_the_first_request(
+    store_dsn: str, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The finding: of nine executors the only one the hub hands the renewal to sorted last, and every request named
+    the first eight alone."""
+    refusal = (400, {"error": "params_invalid"})
+    waits: Json = {"handed": True, "confirmed": False, "outcome": None}
+    refused: Json = {"handed": True, "confirmed": True, "outcome": "refused"}
+
+    async def body(rig: Rig) -> None:
+        record = await rig.pending()
+        desired = central(rig.env, OTHER)
+        [found] = role.executors(rig.env.context, desired).values()
+        every = {device: replace(found, device=device) for device in sorted(pid(f"executor-{n}") for n in range(9))}
+        monkeypatch.setattr(role, "executors", lambda _context, _desired: every)
+        polls = rig.poller()
+
+        async def tick(step: int, *answers: Json | tuple[int, Json]) -> list[list[str]]:
+            """The executors each request of one tick named."""
+            rig.hub.posts.clear()
+            rig.hub.answers = list(answers)
+            await polls.tick(desired, DUE + step * renewal.RETRY_S)
+            assert rig.hub.answers == []
+            return [[item["device"] for item in post["items"]] for post in rig.hub.posts]
+
+        both = [list(every)[:8], list(every)[8:]]
+        assert await tick(1, refusal, waits) == both
+        assert rig.lines() == [f"runner.central handed_over id={record} base=1 executors=9"]
+        # nobody takes it, and a refusal of the first ones while the last one still has its copy: the row stays
+        assert await tick(2, refusal, refusal) == both
+        assert rig.lines()[-1] == f"runner.central handover_failed id={record} error=HubRefusal code=params_invalid"
+        assert await tick(3, refused, waits) == both
+        # any other refusal says nothing of the executors
+        assert await tick(4, refused, (403, {"error": "forbidden"})) == both
+        assert await tick(5, (403, {"error": "forbidden"})) == both[:1]
+        assert (await rig.rows(), rig.records.puts) == ([(record, 1)], [])
+        # an end needs no further request
+        assert await tick(6, {**refused, "outcome": "superseded"}) == both[:1]
+        assert await rig.rows() == []
 
     run(store_dsn, body, kind)
 

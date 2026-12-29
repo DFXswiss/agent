@@ -432,8 +432,9 @@ def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None
 
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """Why the request's authority is gone, None while it holds: for a person `wg:write` (which needs an active
-    membership of the organization) and the pinned grant, or for a request without one that the person is still an admin
-    who needs none for this base (`grants.admin_merges`, else `rights_lost`); for the hub's own paths the workgroup's
+    membership of the organization) or the role of an admin (`grants.may_ask`; a release asks `wg:write` alone, as its
+    approval does) and the pinned grant, or for a request without one that the person is still an admin who needs none
+    for this base (`grants.admin_merges`, else `rights_lost`); for the hub's own paths the workgroup's
     auto-merge switch, for a merge order that the order is still open, and for auto-merge's paths that no link of the
     pull request is set `off` (`requests.PULL_OFF`, checked again right before the write: an opt-out holds for the pull
     request); for a merge the orchestration handed over also what its assessor does not read (`_handoff_held`)."""
@@ -446,7 +447,10 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
         if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
             return "opt_out"
         return _handoff_held(connection, row)
-    allowed = rights.can(connection, actor, rights.WG_WRITE, wg_id=wg)
+    if row[ORIGIN] == release_text.ORIGIN:
+        allowed = rights.can(connection, actor, rights.WG_WRITE, wg_id=wg)
+    else:
+        allowed = grants.may_ask(connection, wg, actor)
     if grant is None:
         allowed = allowed and grants.admin_merges(connection, row[ORG], actor, str(row[BASE]))
     if grant is None or not allowed:

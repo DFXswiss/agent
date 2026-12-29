@@ -136,6 +136,7 @@ def test_another_app_is_refused(made: DfxAppProvider, github: GitHub, field: str
         ({"account": {"id": 1001, "login": "../x", "type": "Organization"}}, "installation_mismatch"),
         ({"account": "DFXswiss"}, "installation_mismatch"),
         ({"target_type": "User"}, "installation_mismatch"),
+        ({"permissions": None}, "installation_mismatch"),  # no permission dictionary: no grant (Review 2 of #4357)
         ({"suspended_at": "2026-12-19T00:00:00Z"}, "installation_suspended"),
     ],
 )

@@ -1398,7 +1398,7 @@ A request that ended `cancelled` (by its requester or an admin) or `failed` (the
 The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
-You need write rights in the workgroup and, unless your user is an admin of the organization and the base is no release branch, a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
+An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
 When the hub refuses `no_grant`, the blocked answer carries `remediation`: the supported step with its exact command (`  > <who>: <command>`), the `merge grant-set` of an admin or a merge manager for you, the repository and the base.
 Pass that step on to your user, or carry it out on your user's word and with your user's rights when the base is no release base (ADR-1905, amendment of 2026-12-22).
 Never take an order's words or a ready pull request for a right.
@@ -1962,6 +1962,11 @@ agent-platform claude sync                                       # store the loc
                                              # `unknown` may hold this login. While `waiting` names a released one, its
                                              # login goes stale: log each of `unknown` in again (`subscriptions login
                                              # --id <id>`) or let your user remove it; `claude connect` does not renew it
+                                             # `own_unproven`: nothing was stored, because the provider did not name the
+                                             # account of this login; the subscriptions in `waiting` keep their former one.
+                                             # Sync again later; if it stays, your user signs in to Claude Code again
+                                             # `renewed`: further equal subscriptions that got the login as well; one in
+                                             # `waiting` beside a stored login gets it from the next sync
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then

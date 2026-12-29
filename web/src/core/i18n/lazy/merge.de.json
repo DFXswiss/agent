@@ -488,7 +488,7 @@
   "grants.intro": "Auf wessen Wort der Hub welches Repository in welche Basis mergen darf. Ein Admin der Organisation braucht keine Berechtigung für eine Basis, die kein Release-Branch ist.",
   "grants.loading": "Die Merge-Berechtigungen werden geladen …",
   "grants.failed": "Die Merge-Berechtigungen konnten nicht gelesen werden.",
-  "grants.none": "Keine Merge-Berechtigung: Nur ein Admin der Organisation darf einen Merge auslösen.",
+  "grants.none": "Keine Merge-Berechtigung: Nur ein Admin der Organisation darf einen Merge auslösen, und nur in eine Basis, die kein Release-Branch ist.",
   "grants.col.target": "Repository und Basis",
   "grants.col.until": "Bis",
   "grants.col.state": "Stand",

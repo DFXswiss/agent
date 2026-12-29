@@ -55,6 +55,7 @@ LISTED = {
         "tests/platform/contracts/test_index.py",
         "tests/platform/contracts/test_kor74.py",
         "tests/platform/contracts/test_outbox_audit_rows.py",
+        "tests/platform/contracts/test_quota_windows.py",
         "tests/platform/contracts/test_session_transitions.py",
         "tests/platform/contracts/test_ticket_sizes.py",
         "tests/platform/contracts/test_vm_packages.py",
@@ -789,8 +790,9 @@ def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> Non
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
     """The results reach the script only through env, the job starts after every part in every run of the light
-    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the light result of
-    a head of develop (tests/platform/test_dispatch_status.py), the comparison of the whole event with the CI budget
+    checks (`always()`, so it never stands skipped), and its steps are the head check, the two that take an earlier
+    result off a repeated run (tests/platform/test_repeated_run.py), the verdict, the light result of a head of develop
+    (tests/platform/test_dispatch_status.py), the comparison of the whole event with the CI budget
     (tests/platform/test_ci_budget.py) and the status."""
     job = pr_job("check")
     assert job["needs"] == list(PARTS)
@@ -798,20 +800,23 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     steps = job["steps"]
     assert [step.get("name") for step in steps] == [
         "The event, branch and head are the ones this job may run for",
+        "An earlier result counts no longer while this run goes",
+        "An earlier light result of this head of develop counts no longer while this run goes",
         VERDICT,
         "Report the light result of this head of develop",
         "The running time of this event against the CI budget",
         "Report the result of the dispatched run as a commit status",
     ]
-    assert steps[1]["env"] == {
+    verdict = steps[3]
+    assert verdict["env"] == {
         "PLATFORM": "${{ needs.platform.result }}",
         "WEB": "${{ needs.web.result }}",
     }
-    assert set(steps[1]) == {"name", "env", "run"}
-    assert "${{" not in steps[1]["run"]
+    assert set(verdict) == {"name", "env", "run"}
+    assert "${{" not in verdict["run"]
     for name, title in PARTS.items():
         assert pr_job(name)["name"] == title
-        assert f'verdict "{title}" "${name.upper()}"\n' in steps[1]["run"]
+        assert f'verdict "{title}" "${name.upper()}"\n' in verdict["run"]
 
 
 # What the web part of the job reads outside `web/` and `e2e/platform` (ADR-2546). The part leaves the web checks out

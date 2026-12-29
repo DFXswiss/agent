@@ -16,7 +16,12 @@ as the operation's end (`published`):
 - the same without `boundaries` (a device that cannot name them, a rebase, a creation of a branch): a row without
   proof;
 - `{}` (the write named no listed core repository, or a rebase found the branch up to date), or no `written` at all (a
-  runner from before this change): no row.
+  runner from before this change): no row. A write into a fork names the fork, never the repository it belongs to (a
+  rebase always rewrites a fork), so a branch of a fork that bears a branch's name of a core repository is no write
+  there.
+
+The branch counts characters in the model and in the table alike (`bodies.WrittenHead`), so every name the model takes
+is kept and the row never fails the operation's end; the device cuts a longer name to 255 characters.
 
 `hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself proven, and answers
 the tasks of all those rows. A commit of anybody else therefore stops the proof wherever it sits: pushed on top of the

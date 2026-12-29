@@ -6,10 +6,10 @@ item with `subscription_id` adds its delta (requests and the four token counts; 
 to `hub.subscription_usage` under the subscription, the five-minute slot of its request time (`at`, never after the
 receive time; the receive time without one), the person and the session. The person is the item's `triggered_by` when
 that person wrote a prompt of the session's task (`agent_hub.billing.outbox.attributed`, as for the charges), else
-the session's owner. The row is kept only when the record is a subscription that may serve the session: the
-primary record of either program of the session's owner (own sessions) or a
-record whose use mirror names the session's
-organization or the pool (ADR-090 section 3) - or, for a session of an admin's private organization while the switch
+the session's owner. The row is kept only when the record is a subscription that may serve the session: one
+of either program the session's owner uses for the own sessions (`shared.OWN_RECORD`), or a record whose use mirror
+names the session's organization or the pool (ADR-090 section 3) - or, for a session of an admin's
+private organization while the switch
 `admin_private_accesses` is on, an organization its owner is an active admin of by the rule alone (`shared.admin_orgs`
 with `devices` false, without the device conditions of the placement, ADR-1907 section 5: the row
 keeps the record, so its limits and figures count the use as one of that organization's subscription, and the session's

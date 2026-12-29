@@ -1100,6 +1100,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `platform` also judges the two lists of the release gate with `scripts/list_checks.py` after its tests, on a feature branch and on `develop`, and posts the statuses `heavy results check` and `response times check` ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
     On `develop` every row that would hold the release fails it; on a feature branch only what the change itself brings does.
     On a dispatch `platform` posts the commit status `platform-static / static (workflow_dispatch)` of the static checks, their result, in its last step; a failure of them fails `platform` and so `check`.
+    When a run repeats an earlier one on the same head, it first replaces the earlier result by `pending` ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md) point 6).
     `check` warns when the whole event passes 540 s of the 600 s of the budget: the jobs of its run, the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event ([ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
     The parts `platform` and `web` keep the installed Python environment in a cache, which `platform` saves and `web` only reads, and `platform` also keeps mypy's cache, under the scope rule of [ADR-2775](../adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
 - Workflow: `platform-static.yml`
