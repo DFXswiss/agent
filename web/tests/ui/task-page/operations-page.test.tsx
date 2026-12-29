@@ -89,6 +89,28 @@ describe('the full list of the operations of a task', () => {
     ]);
   });
 
+  it('keeps the rows beside a failed read after a reconnect and reads the list again from its start', async () => {
+    const t = await world();
+    let fail = false;
+    t.client.on(OPERATIONS, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { operations: [operation(t, 2), operation(t, 1)], next_before: 'c1', total: 12 };
+    });
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fail = true;
+    // every (re)connect of the live channel counts the round up
+    act(() => t.store.update('operations', (operations) => ({ ...operations, round: operations.round + 1 })));
+    const failed = await screen.findByTestId('task.operations.page.more-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(items()).toHaveLength(2);
+    fail = false;
+    const asked = t.client.of(OPERATIONS).length;
+    fireEvent.click(within(failed).getByTestId('task.operations.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.operations.page.more-failed')).toBeNull());
+    expect(t.client.of(OPERATIONS)[asked]!.target.split('?')[1]).toBe('limit=100');
+  });
+
   it('opens an operation on its own address and closes it', async () => {
     const t = await world();
     t.client.on(OPERATIONS, () => ({ operations: [operation(t, 1)], next_before: null, total: 1 }));

@@ -2325,6 +2325,53 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // as above: longer than the default bound in jsdom
   }, 30_000);
 
+  it("says a failed further page above the rows of the task's list page and reads the list again", async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!target.includes('cursor=')) return { items: items.slice(0, 6), next_cursor: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: items.slice(6), next_cursor: null };
+    });
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+      `/o/${t.org}/t/${TASK}/pulls/linked`,
+    );
+    await waitFor(() => expect(shown()).toHaveLength(6));
+    await waitFor(() => readOn('task.pulls.page.rows'));
+    const failed = await screen.findByTestId('pulls.error.list');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(shown()).toHaveLength(6);
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('pulls.reload'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
+    // the end counts once the list is read again
+    await waitFor(() => {
+      if (shown().length < 12) readOn('task.pulls.page.rows');
+      expect(shown()).toHaveLength(12);
+    });
+  });
+
+  it("finds a link on the task's list page by its address, never one without details", async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const own = await sealedRow(t, { task: TASK, ref: A });
+    // a link of an older runner: the hub holds no body of it
+    const bare = { ...(await sealedRow(t, { task: TASK, ref: B })), tag: 'legacy-tag', sealed: null };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own, bare], next_cursor: null, total: 2 }));
+    mount(
+      t,
+      [{ path: '/o/:org/t/:task/pulls/linked', element: <TaskPullsScreen /> }],
+      `/o/${t.org}/t/${TASK}/pulls/linked`,
+    );
+    await waitFor(() => expect(shown()).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
+    await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
+  });
+
   it('reads every page for "Oldest first"', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);

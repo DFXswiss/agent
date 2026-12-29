@@ -463,6 +463,30 @@ describe('support area', () => {
     await waitFor(() => expect(targets.some((target) => target.includes('before=older'))).toBe(true));
   });
 
+  it('loads a further page of the releases when the end of the list is reached', async () => {
+    const s = await supportWorld({ access: 'read' });
+    const release = (wg: string) => ({
+      org_id: s.w.org,
+      wg_id: wg,
+      access: 'read',
+      granted_seq: 5,
+      granted_at: '2026-11-21T12:00:00.000Z',
+    });
+    const older = await idOf('older released wg');
+    s.client.on('GET /v1/support/releases', (_body, target) =>
+      target.includes('before=')
+        ? { releases: [release(older)], next_before: null }
+        : { releases: [release(s.one)], next_before: 'c1' },
+    );
+    mount(samWorld(s), supportRoutes as never, '/support');
+    const shown = () => screen.getAllByTestId('support.release').map((row) => row.dataset.wg);
+    await waitFor(() => expect(shown()).toEqual([s.one]));
+    await waitFor(() => readOn('support.releases'));
+    await waitFor(() => expect(shown()).toEqual([s.one, older]));
+    expect(s.client.of('GET /v1/support/releases').at(-1)!.target).toContain('before=c1');
+    expect(screen.queryByTestId('support.releases.older')).toBeNull();
+  });
+
   it('shows the release list as loading, unknown, failed and empty, and reloads', async () => {
     const s = await supportWorld();
     expect(supportHidden(s.store.getState())).toBe(false);

@@ -25,19 +25,18 @@ export interface Paging {
   readonly loadMore: () => void;
 }
 
-const WHOLE: Paging = { hasMore: false, loading: false, failed: false, loadMore: () => undefined };
-
 /** The orders of `items` (`getKey` is module-level); `paging` absent: the page holds the whole list. */
 export function useListSorts<T>(
   items: readonly T[],
   getKey: (item: T) => string,
   { given, back, name, nameLabel }: ListOrders<T>,
-  paging: Paging = WHOLE,
+  paging?: Paging,
 ): readonly SortDef<T>[] {
   const { t, locale } = useI18n();
   // two entries may have the same time: the place in the hub's order decides, never a time compared here
   const places = useMemo(() => new Map(items.map((item, index) => [getKey(item), index])), [items, getKey]);
-  const place = (item: T): number => places.get(getKey(item)) ?? 0;
+  // the page orders `items` itself, so each of them has its place
+  const place = (item: T): number => places.get(getKey(item))!;
   const sorts: SortDef<T>[] = [
     given === 'newest'
       ? { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven }
