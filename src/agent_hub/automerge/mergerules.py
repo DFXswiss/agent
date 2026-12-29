@@ -132,12 +132,15 @@ facts key (`hubfacts.UNKEYED`)."""
 
 
 def owes_notice(repo_id: LiteralString) -> LiteralString:
-    """Whether a rule of the repository with the ID `repo_id` (a column of the statement) has the hub judge the database
-    change notice (`NOTICE_OWED`): the repository and the rules by their primary keys, a range of the latter's
-    organization and repository, at most `STORED_MAX` rows of one organization."""
+    """Whether a rule of the repository with the ID `repo_id` (a column of the statement, null without kept facts) has
+    the hub judge the database change notice (`NOTICE_OWED`). The subquery does not depend on the row: PostgreSQL reads
+    the few rules of the notice and their repositories once per statement and probes the set for each row (a hashed
+    subplan), as `NOTICED` and `NAMED` do. A subquery per row made the reader of the links of the largest report
+    (`hubfacts.kept_many`, whose lateral join computes the facts of every link of a pull request before it keeps the
+    newest) exceed the 100 ms of a statement (ADR-1191)."""
     return (
-        "EXISTS (SELECT 1 FROM hub.core_repo nr JOIN hub.core_merge_rule nm ON nm.org_id = nr.org_id"
-        f" AND nm.repo = lower(nr.full_name) WHERE nr.id = {repo_id} AND nm.database_notice)"
+        f"COALESCE({repo_id} IN (SELECT nr.id FROM hub.core_merge_rule nm JOIN hub.core_repo nr"
+        " ON nr.org_id = nm.org_id AND lower(nr.full_name) = nm.repo WHERE nm.database_notice), false)"
     )
 
 
