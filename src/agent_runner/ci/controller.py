@@ -87,9 +87,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    applies once that head is listed; a check that already has a run on the head is not started twice - except one
    whose status is `error` (a fault of the platform, or a run that ended `cancelled` while its head is followed, such
    as by used-up credit) and a heavy one whose run ended `failure`: a new command that names it replaces that run by
-   a new one (`_order_again`, the restart path of a person, or of a session on a person's order). Within one run of the controller that is never a check that ended `success` nor a light one that
-   ended `failure`; after a restart a new command runs a heavy check again whatever its end (`_new_run`, the escape
-   hatch of #889). A light check
+   a new one (`_order_again`, the restart path of a person, or of a session on a person's order). Within one run of
+   the controller that is never a check that ended `success` nor a light one that ended `failure`; after a restart a
+   new command runs a heavy check again whatever its end (`_new_run`, the escape hatch of #889). A light check
    a command names runs also on a draft without the label `ci` (`Run.ordered`), also one that already waits there,
    queued or stopped by `_pause`. A heavy check that ran always gets its own status `agent/<name>`, also when the
    repository's `statuses` is `aggregate` (`posts_check`). **A replay never starts a check again; only a new comment
@@ -2010,9 +2010,9 @@ class Controller:
         """The ended runs whose key and end a restart must know (`ended_runs`): of every followed head each run that
         ended under a later key than the first (`Run.attempt`), has the status `error`, or is of a heavy or ordered
         check (a person starts those: a new command after a restart takes the next key, so it never joins the old
-        end), and the entries of an earlier start no run took up yet (`_new_run`; `_prune_ended` drops those of a closed pull request or an
-        older head). Bounded like the heads: at most one entry per check of the definition of each open pull request's
-        current head."""
+        end), and the entries of an earlier start no run took up yet (`_new_run`; `_prune_ended` drops those of a closed
+        pull request or an older head). Bounded like the heads: at most one entry per check of the definition of each
+        open pull request's current head."""
         found: dict[EndedKey, Ended] = dict(self.ended_runs)
         for head in self.heads.values():
             for run in head.runs:
@@ -2214,15 +2214,15 @@ class Controller:
         """A run of `check` for the head. A restarted controller knows the key of a run of the same head and definition
         that ended under an earlier start (`ended_runs`, Review 1 round 3 of #1061): an unordered run (a light check
         queued again after the restart) whose earlier run ended for good - `passed`, `failed`, `timed_out`, `cancelled`
-        or a final `error` - is restored as ended with its status (the description the end owes) and starts nothing until a new
-        command names it, also when the runner no longer keeps its key; it takes the schedule's count and judgement of
-        the ended one (`Run.tries`, `Run.final`, Review 1 round 4), so a restart never gives a check a fresh budget of
-        runs. An `error` end whose retry decision still waited for the hub's schedule (`pending`, Review 1 round 11) is
-        restored with that decision waiting (`Run.awaiting`, the rest of `UNJUDGED_KEEP_S` from its end), so it is
-        judged - never started afresh under its first key, never audited twice. A run a person's new command orders
-        takes the next key, so it runs anew and never joins the old end: a heavy check whatever its end (the escape
-        hatch of #889 after a restart; within one run of the controller after an `error` or a `failure`), a light
-        check only when its status is `error` (`error` or `cancelled`) - as within one run of the controller
+        or a final `error` - is restored as ended with its status (the description the end owes) and starts nothing
+        until a new command names it, also when the runner no longer keeps its key; it takes the schedule's count and
+        judgement of the ended one (`Run.tries`, `Run.final`, Review 1 round 4), so a restart never gives a check a
+        fresh budget of runs. An `error` end whose retry decision still waited for the hub's schedule (`pending`,
+        Review 1 round 11) is restored with that decision waiting (`Run.awaiting`, the rest of `UNJUDGED_KEEP_S` from
+        its end), so it is judged - never started afresh under its first key, never audited twice. A run a person's new
+        command orders takes the next key, so it runs anew and never joins the old end: a heavy check whatever its end
+        (the escape hatch of #889 after a restart; within one run of the controller after an `error` or a `failure`),
+        a light check only when its status is `error` (`error` or `cancelled`) - as within one run of the controller
         (`_order_again`), or whatever its end when a member's rerun names it (`runs_again`), which never
         starts under the first key."""
         ordered = orders_check(check, head.orders)
@@ -3230,10 +3230,11 @@ class Controller:
         `ci` - queued, or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
         except one whose status is `error` (a fault of the platform, or `cancelled`) and a heavy one that ended
         `failure`: a new command that orders it runs it again (`_order_again`), also one whose retry decision still
-        waits for the hub's schedule (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
-        applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
-        was (`runs_again`), and never joins an end the runner kept of the first key. Whether a running check it
-        names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick did not see."""
+        waits for the hub's schedule (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a
+        handled command is never applied again (`_orders`), so a replay does not. A member's rerun runs a check it names
+        again whatever its end was (`runs_again`), and never joins an end the runner kept of the first key. Whether a
+        running check it names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick
+        did not see."""
         head.unanswered.clear()
         for run in head.runs:
             asked = run.state == "running" and runs_again(run.check, head.orders)
