@@ -550,9 +550,11 @@ def test_a_record_that_leaves_its_owner_brings_back_no_ended_window(
     present: Json = {"five_hour": 5, "seven_day": 21}
 
     def older_hub() -> None:
-        studio.execute("UPDATE hub.quota_snapshot SET whole_at = NULL WHERE owner_id = %s", admin.id)
+        studio.execute("UPDATE hub.quota_snapshot SET whole_at = NULL, mark = NULL WHERE owner_id = %s", admin.id)
         studio.execute(
-            "UPDATE hub.subscription_quota SET whole_at = NULL, windows_at = NULL WHERE credential_id = %s", record_id
+            "UPDATE hub.subscription_quota SET whole_at = NULL, windows_at = NULL, mark = NULL"
+            " WHERE credential_id = %s",
+            record_id,
         )
 
     def shown() -> Json:

@@ -7517,7 +7517,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     The removal needs a report more than 120 s later than the last write, so the device repeats it every 900 s.
   - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows from before it; at the same time a reading that worked counts; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (the same rule; a gone or primary record drops it, with `family` only a gone one or one of another owner)
     Each window keeps its newest observation.
-    A complete reading ends the windows it does not name, a partial one, the windows an answer named to the central model relay, none (02-data-model.md, `quota_unreadable`).
+    A complete reading ends the windows it does not name, a partial one, the windows an answer named to the central model relay or a report of 16 windows, none (02-data-model.md, `quota_unreadable`).
     A reading, an `unavailable` report or a failure about the record before the stored one changes nothing (ADR-1892 §6d).
     Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
     Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.

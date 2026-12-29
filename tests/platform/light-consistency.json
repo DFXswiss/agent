@@ -8,6 +8,7 @@
     "tests/platform/contracts/test_index.py",
     "tests/platform/contracts/test_kor74.py",
     "tests/platform/contracts/test_outbox_audit_rows.py",
+    "tests/platform/contracts/test_quota_windows.py",
     "tests/platform/contracts/test_session_transitions.py",
     "tests/platform/contracts/test_ticket_sizes.py",
     "tests/platform/contracts/test_vm_packages.py",
