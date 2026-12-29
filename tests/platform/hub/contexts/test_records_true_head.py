@@ -741,7 +741,7 @@ def test_a_review_of_a_core_head_without_a_change_never_counts(ops: Ops, monkeyp
     repo, session, queue = unseen_core(ops, monkeypatch, findings=[])
     ops.hub.clock.advance(1)
     read_pull(ops, repo, records_decide=True, head=NEWER, changed=0)
-    clean = {"head_sha": NEWER, "findings": []}
+    clean: dict[str, Any] = {"head_sha": NEWER, "findings": []}
     assert told(ops.register(verdict(ops, session, **clean)).json()) == refused("no_change_yet")
     assert counting(ops) == (0, (0, None, None, 0, None, None), [], (False, False))
     ops.hub.clock.advance(1)
@@ -762,7 +762,7 @@ def test_a_record_of_a_task_the_pull_request_left_counts_nothing_and_holds_no_ru
     assert outside_reviews(ops) == (0, 0, None, [(1, 0)])
 
 
-def test_the_time_a_start_is_owed_from_is_that_of_the_confirmation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_start_is_owed_from_the_time_of_the_confirmation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """`agent_hub.prflow.start.overdue` counts its two minutes from the Review 1 record. Red on the old state: from the
     time it was given, so the head was overdue at the moment the record began to count."""
     repo, _session, _queue = unseen_core(ops, monkeypatch, findings=[])
@@ -778,8 +778,8 @@ def test_the_time_a_start_is_owed_from_is_that_of_the_confirmation(ops: Ops, mon
 def test_a_start_on_an_unseen_record_waits_until_the_record_counts(
     checkpoints: Checkpoints, ops: Ops, changed: int | None
 ) -> None:
-    """The start of a member is stored on the clean Review 1 the hub cannot count yet, and is released with it alone: the
-    hub keeping the head is not enough."""
+    """The start of a member is stored on the clean Review 1 the hub cannot count yet, and is released with it alone:
+    the hub keeping the head is not enough."""
     unseen_outside(ops)
     status, made = ask(checkpoints, ops.scene.writer, 544, repo=REPO, head_sha=NEWER, checks=["ci"])
     assert (status, made["awaits_head"]) == (200, True), made

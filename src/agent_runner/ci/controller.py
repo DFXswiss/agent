@@ -210,9 +210,9 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   reason under `runner`), or `another heavy check of this pull request runs` (`heavy`: a pull request has at most one
   heavy check running at a time, so several ordered ones run one after the other; light checks do not count, and it
   holds no room), `it was started for another workgroup than the one that bears the run now` (`owner`) or `the CI
-  controller cannot write its ledger` (`ledger`, only a check an admin's start released). Another reason replaces the shown one only after `poll_seconds`, and an
-  unchanged text is not posted again, so a waiting check costs GitHub one status per change. The check starts on the
-  first tick on which `capacity` answers `fits`.
+  controller cannot write its ledger` (`ledger`, only a check an admin's start released). Another reason replaces the
+  shown one only after `poll_seconds`, and an unchanged text is not posted again, so a waiting check costs GitHub one
+  status per change. The check starts on the first tick on which `capacity` answers `fits`.
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
   controller joins a check that still runs, and with the head it checks -
   repository, pull request number, head SHA and base branch - which the runner gives the check's command as the
@@ -1357,9 +1357,9 @@ def exemption_of(value: object) -> tuple[tuple[str, int], Exemption] | None:
     wg, version = value.get("wg"), value.get("version")
     if given is None or not isinstance(runs, dict) or not isinstance(sent, dict):
         return None
-    if not isinstance(wg, str) or START_ID.fullmatch(wg) is None:
+    if not isinstance(wg, str) or not isinstance(version, str):
         return None
-    if not isinstance(version, str) or VERSION.fullmatch(version) is None:
+    if START_ID.fullmatch(wg) is None or VERSION.fullmatch(version) is None:
         return None
     if not all(NAME.fullmatch(name) for name in {*given[3], *runs, *sent} - {ALL_HEAVY}):
         return None
@@ -3137,16 +3137,8 @@ class Controller:
                 intent.version = head.version
             self._save_ledger()
         outcome, reason = ("taken", None) if intent.end == "taken" else ("refused", intent.end)
-        try:
-            answer = await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
-        except LinkRefused as refused:
-            self.log(f"ci.start_refused number={intent.number} outcome={outcome} code={refused.code}")
-            if refused.code == "request_invalid" and intent.end == OTHER_WORKGROUP:
-                intent.end = UNKNOWN_CHECK  # a runner from before this reason: the one it knows ends the start as well
-            elif refused.code in ("ended", "not_found", "request_invalid"):
-                del self.start_intents[ident]  # the hub's last word, or a request no hub ever took
-            return
-        except LinkDown:
+        answer = await self._start_told(ident, intent, outcome, reason)
+        if answer is None:
             return
         current = next((pull.head_sha for pull in pulls if pull.number == intent.number), None)
         ordered = answer.get("automatic")
@@ -3174,6 +3166,23 @@ class Controller:
         named = "light" if ALL_LIGHT in intent.names else len(intent.names) or "heavy"
         what = "rerun" if any(name.startswith(AGAIN) for name in intent.names) else "start"
         self.log(f"ci.{what} number={intent.number} checks={named}")
+
+    async def _start_told(
+        self, ident: str, intent: StartIntent, outcome: str, reason: str | None
+    ) -> Mapping[str, Any] | None:
+        """The hub's answer to the end of the start (`_start_end`), None without one: the end is asked again on the next
+        poll, unless the hub's refusal is its last word."""
+        try:
+            return await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
+        except LinkRefused as refused:
+            self.log(f"ci.start_refused number={intent.number} outcome={outcome} code={refused.code}")
+            if refused.code == "request_invalid" and intent.end == OTHER_WORKGROUP:
+                intent.end = UNKNOWN_CHECK  # a runner from before this reason: the one it knows ends the start as well
+            elif refused.code in ("ended", "not_found", "request_invalid"):
+                del self.start_intents[ident]  # the hub's last word, or a request no hub ever took
+        except LinkDown:
+            pass
+        return None
 
     def _bearer_changed(self, head: Head) -> bool:
         """The newest start of the head that named its workgroup named another one than the one that bears the run now
@@ -3237,8 +3246,8 @@ class Controller:
     def _spend(self, head: Head, run: Run) -> bool:
         """Whether the check may go to the runner now (`_start`), after its key is final: the head has its Review 1, or
         an admin's start releases exactly this key. A release is spent here, before the start it allows
-        (`Exemption`): the ledger names the key as sent and the run as `unsure`, so a restart asks for the same key again
-        and gives it to nothing else. While the ledger cannot be written nothing starts and the release waits."""
+        (`Exemption`): the ledger names the key as sent and the run as `unsure`, so a restart asks for the same key
+        again and gives it to nothing else. While the ledger cannot be written nothing starts and the release waits."""
         found, name = self._exempt(head), run.check.name
         if found is None or not found.releases(run):
             return head.reviewed
@@ -4143,17 +4152,9 @@ class Controller:
             self.metrics.deferred += 1
             self._wait(run, *kept)
             return kept
-        if head.archive is None or head.attribution is None:
+        if self._not_ready(head, run) or head.archive is None or head.attribution is None:
             self.metrics.deferred += 1
-            if head.attribution is None:
-                self._wait(run, WAIT_OWNER, "owner of the pull request not known yet")
-            else:
-                self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
             return None  # nothing this head could start: it holds no room the heads after it need
-        if run.ordered and self._bearer_changed(head):
-            self.metrics.deferred += 1
-            self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
-            return None
         fresh = not run.unsure
         if fresh:  # else this call may join a run that began before the order came
             self._fulfilled(head, run)
@@ -4196,8 +4197,25 @@ class Controller:
             self._unfulfilled(head, run)  # no run began: its orders still wait for one
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return None
+        self._began(head, run, answer)
+        return None
+
+    def _not_ready(self, head: Head, run: Run) -> bool:
+        """Whether the head lacks what a check needs besides room, which the wait of the run then names."""
+        if head.attribution is None:
+            self._wait(run, WAIT_OWNER, "owner of the pull request not known yet")
+        elif head.archive is None:
+            self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
+        elif run.ordered and self._bearer_changed(head):
+            self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
+        else:
+            return False
+        return True
+
+    def _began(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
+        """The runner took the check: its release, if it had one, ends with the answer (`Exemption`)."""
         run.unsure = False
-        self._drop_release(head, check.name)
+        self._drop_release(head, run.check.name)
         self._unwait(run)
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
         run.cpus = _reported_cpus(answer)
@@ -4205,8 +4223,7 @@ class Controller:
         run.again = None
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
-        self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
-        return None
+        self.log(f"ci.check_started number={head.number} check={run.check.name} check_id={run.check_id}")
 
     async def _follow(self, head: Head, run: Run) -> bool:
         """Take the state of a started check from the runner; False when it did not answer."""

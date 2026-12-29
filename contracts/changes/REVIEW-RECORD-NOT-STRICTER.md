@@ -31,7 +31,8 @@ After the three minutes the record is accepted and stored at the head it names, 
 
 ## Hub
 
-- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `noted_at`, `noted_by` and `created_wg_id` to `hub.pull_record_pull`: when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when a registration last named it, that registration's operation, and the workgroup whose session created the pull request.
+- Migration `20261229161742_pull_record_pull_head_read` adds `head_read_at`, `head_seen_at`, `noted_at`, `noted_by` and `created_wg_id` to `hub.pull_record_pull`.
+  They say when the hub's own newest read that named the head began, when the hub accepted the session's read that moved the row, when a registration last named it, that registration's operation, and the workgroup whose session created the pull request.
 - Migration `20261229201500_unseen_review` adds the kind `unseen_review` of `hub.pull_record`, which nothing that decides reads, and the table `hub.pull_record_wait`, when a waiting verdict first came.
 - The transaction that moves the kept head to that of an unseen record writes the `review` beside it, with the time of that moment, when a verdict of that moment would be accepted (`agent_hub.records.unseen`, `agent_hub.records.guard`).
 - The hub's own read (`agent_hub.records.outside_read`) moves the head of the row, with its counts, as a registration does.

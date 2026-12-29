@@ -31,8 +31,8 @@ calls GitHub and decides nothing (KONZEPT E-58).
   takes it once the hub keeps that head, and it reads `not_the_head` when the hub then keeps another one.
 - **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it),
   or, for a pull request in a repository no organization of the user lists, the one its checks are charged to as the
-  hub knows it: that of the session that created it, else that of the row its task keeps (`_outside`); a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task
-  `ci_start_no_task`.
+  hub knows it: that of the session that created it, else that of the row its task keeps (`_outside`); a pull request
+  the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task `ci_start_no_task`.
 - **Refusals.** The hub's refusal comes as it is, with its `reason`: `forbidden` (no write rights and no admin),
   `mode_needs_instruction` (an agent acting as a session, shown as `ci_start_session`), `not_found` (the pull request
   is linked to no task of the workgroup) and `conflict` with `not_open`, `other_workgroup`, `review1_missing` or

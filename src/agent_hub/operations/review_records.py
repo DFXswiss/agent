@@ -759,7 +759,7 @@ def _decide_visual(
     params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
     pull = connection.execute(PULL_HELD, params).fetchone()
     asked = _Asked(operation, org, task, now, switches)
-    refused, head = _pull_refused(connection, pull, repo[0], facts, None, asked)
+    refused, head = _pull_refused(connection, pull, repo[0], facts, run=None, asked=asked)
     if refused is not None:
         return Decision(reason=refused, kept_head=_kept_head(refused, pull), again=head.again)
     return Decision(record=new, accepted_as=DECIDES if decides else ACCEPTED, unseen=_unseen(pull, facts.head_sha))
@@ -785,6 +785,7 @@ def _pull_refused(
     pull: tuple[Any, ...] | None,
     repo: UUID,
     facts: RecordFacts | VisualFacts,
+    *,
     run: int | None,
     asked: _Asked,
 ) -> tuple[str | None, _Head]:
@@ -798,7 +799,7 @@ def _pull_refused(
     head = _KNOWN if pull[0] == facts.head_sha else _core_head(connection, repo, asked)
     if head.stale or head.again is not None:
         return "stale_head", head
-    return guard.core(connection, pull, repo, facts.number, facts.head_sha, run), head
+    return guard.core(connection, pull, repo, facts.number, head=facts.head_sha, run=run), head
 
 
 def _unseen(pull: tuple[Any, ...] | None, given: str) -> str | None:
@@ -838,7 +839,7 @@ def _decide(
         # one, so nothing is written on stale facts and the runner sends the registration again (`errors.busy`)
         raise busy()
     asked = _Asked(operation, org, task, now, switches)
-    refused, head = _pull_refused(connection, pull, repo, facts, facts.run, asked)
+    refused, head = _pull_refused(connection, pull, repo, facts, run=facts.run, asked=asked)
     unseen = _unseen(pull, facts.head_sha)
     if refused is None and unseen is not None:
         # at a head the hub does not keep yet the first record that counts for nothing yet stands

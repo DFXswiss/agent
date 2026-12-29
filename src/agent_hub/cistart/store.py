@@ -153,8 +153,8 @@ of the controller. So ten starts no controller takes hide an eleventh for one tu
 number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
 orders it again."""
 HUB_REASONS = ("not_open", "other_workgroup", "review1_missing", "duplicate")
-"""The reasons the hub judges from its own records (`409 conflict`), in their order; a session's rerun has `not_ended` as
-well."""
+"""The reasons the hub judges from its own records (`409 conflict`), in their order; a session's rerun has `not_ended`
+as well."""
 CONTROLLER_REASONS = ("unknown_check", "other_workgroup")
 """The reasons the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
 DERIVED = ("not_open", "not_the_head", "expired")
@@ -232,8 +232,8 @@ PULL_OUTSIDE = {
 }
 """The kept facts of a pull request in a repository the organization does not list (`hub.pull_record_pull`, one row by
 its key): state, head, whether the workgroup is the row's or the one that created the pull request, while the switch
-`records_decide` is on whether the Review 1 record that decides for its head counts no merge blocker, and whether another
-workgroup is known to have created it (null while none is). While the switch is off the comments decide, which
+`records_decide` is on whether the Review 1 record that decides for its head counts no merge blocker, and whether
+another workgroup is known to have created it (null while none is). While the switch is off the comments decide, which
 the hub does not read there: the CI controller holds the head for its own Review 1 (`agent_runner.ci.controller`)."""
 _CLEAN_REVIEW = (
     "(EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.pull_record x ON x.repo_id = r.id"
@@ -314,8 +314,8 @@ OPEN_OF_WGS = (
 """The open starts of current heads the device reads, the members' first: the hub's own ones fill the places they leave,
 so however many of them wait, none keeps a member's start from the list. The members' go around among the workgroups,
 the oldest of each first, so a workgroup with many open starts keeps none of another one from the list. A session's
-rerun carries the ID of its operation (`create`), which tells it from a member's (the second column after `COLUMNS`); the
-last column says whether the pull request is one outside the core repositories."""
+rerun carries the ID of its operation (`create`), which tells it from a member's (the second column after `COLUMNS`);
+the last column says whether the pull request is one outside the core repositories."""
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     f" WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s AND {RELEASED}"

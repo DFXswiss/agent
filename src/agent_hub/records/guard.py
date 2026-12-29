@@ -48,7 +48,7 @@ def refused(*, giver: str | None, unchanged: bool, recorded: Callable[[], bool])
     return "review_recorded" if recorded() else None
 
 
-def core(connection: Any, pull: Sequence[Any], repo: UUID, number: int, head: str, run: int | None) -> str | None:
+def core(connection: Any, pull: Sequence[Any], repo: UUID, number: int, *, head: str, run: int | None) -> str | None:
     """`refused` for a core pull request, whose row `pull` is as `PULL` reads it (the head first, then the link, the
     change last). What the row knows of its own head says nothing about another `head`. A record of a kind without runs
     (`run` None) is never recorded already."""

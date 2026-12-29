@@ -152,7 +152,8 @@ in another workgroup, or after a change of the key - counts on the word of the d
 does, and only for a task that may give the record (`agent_hub.operations.review_records._decide_outside`)."""
 _HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true', false), head_read_at,"
-    " facts ->> 'head_sha', state, read_at, created_at, head_at, noted_at, head_seen_at FROM hub.pull_record_pull WHERE "
+    " facts ->> 'head_sha', state, read_at, created_at, head_at, noted_at, head_seen_at"
+    " FROM hub.pull_record_pull WHERE "
 )
 HELD: LiteralString = _HELD + "org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 """The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`, as

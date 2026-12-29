@@ -7,8 +7,8 @@ column, no carry-over, no release of a start, no Ready and no merge, and no read
 E-93).
 
 It counts from the moment the hub keeps its head, and only when a verdict of that moment would be accepted there: the
-rule is `agent_hub.records.guard`, the same for both, asked of the pull request's row as the observation left it. Whoever
-moves the kept head calls this module in the same transaction after the row was written, and the module writes the
+rule is `agent_hub.records.guard`, the same for both, asked of the pull request's row as the observation left it.
+Whoever moves the kept head calls this module in the same transaction after the row was written, and the module writes the
 `review` with the facts, the giver and the findings of the unseen record beside it, at the time of the confirmation, as
 a carried review has the time of its carry (`hub.pull_record` is append-only, so no row changes):
 
@@ -108,7 +108,7 @@ def confirm(connection: Any, repo: UUID, number: int, head: str, *, decides: boo
     for record, run, task, org in waiting:
         asked = {"repo": repo, "number": number, "org": org, "task": task}
         pull = connection.execute(guard.PULL, asked).fetchone()
-        if pull is None or guard.core(connection, pull, repo, number, head, run) is not None:
+        if pull is None or guard.core(connection, pull, repo, number, head=head, run=run) is not None:
             continue
         confirmed += _write(connection, record, now)  # the rule found no review of the run, so it writes one
         given.append(record)
