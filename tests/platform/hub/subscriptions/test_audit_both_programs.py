@@ -6,10 +6,8 @@ action, result, actor, organization, device, target and detail. Only `seq`, `at`
 IDs of the scene, the kind and its login request are replaced by names (`Stage.rows`), so a row that differs for one
 kind fails. No row holds anything of the sealed content.
 
-`OPEN` holds the paths one program does not take like the other yet, each with the pull request or the part of the
-order that closes it. Until then each is a strict expected failure that names the exact step, answer and rows of the
-hub, so it turns red once anything of them changes: the change that closes it removes its entry from `OPEN` and is held
-to the same rows. The next attempt of a task after a stored login exists for both programs;
+Every path is taken alike by both programs since #4253, so none is left out. The next attempt of a task after a stored
+login exists for both programs;
 `tests/platform/hub/scheduler/test_model_retry.py` holds its rows for every kind.
 """
 
@@ -17,17 +15,14 @@ from __future__ import annotations
 
 import secrets
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any, NamedTuple
-from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import renewals
-from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.requests import jobs
@@ -596,77 +591,25 @@ SHARED: tuple[Path, ...] = (
 )
 
 
-class Gap(NamedTuple):
-    """A path one program does not take like the other yet: what closes it, and exactly what the hub does at the step it
-    stops at."""
-
-    closes: str
-    found: Found
-
-
 HAND_OVER = f"POST {HANDOVERS}"
-OPEN: dict[tuple[Path, str], Gap] = {
-    (renewal_hand_over, SECOND): Gap(
-        "the hand-over of a renewal",
-        Found(2, 200, {"handed": False, "confirmed": False, "outcome": None}, [_guard("<device>", HAND_OVER)]),
-    ),
-}
-"""The paths one program does not take like the other yet, each with the step it stops at and the hub's exact answer
-and audit rows there: a runner device writes a pending renewal of the second program itself
-(`agent_runner.quota.program_renewal`), so the hub takes no hand-over of it (an unchanged request, `handed` false)."""
 
 
-def _paths() -> Iterator[Any]:
-    for path in SHARED:
-        for kind in LOGIN:
-            if (path, kind) not in OPEN:
-                yield pytest.param(path, kind, id=f"{path.__name__}-{kind}")
-
-
-@pytest.mark.parametrize(("path", "kind"), list(_paths()))
+@pytest.mark.parametrize("kind", list(LOGIN))
+@pytest.mark.parametrize("path", SHARED, ids=lambda path: str(path.__name__))
 def test_a_write_path_leaves_the_same_audit_rows_for_both_programs(desk: Desk, path: Path, kind: str) -> None:
     path(Stage.of(desk, kind))
 
 
-def _alike(path: Path, stage: Stage, closes: str) -> None:
-    """Fails with what to do once both programs take `path` alike."""
-    path(stage)
-    pytest.fail(f"{closes}: both programs take this path alike now, remove the entry of {path.__name__}")
-
-
-@pytest.mark.parametrize(("path", "kind"), [pytest.param(*key, id=f"{key[0].__name__}-{key[1]}") for key in OPEN])
-def test_an_open_path_stops_exactly_where_its_pull_request_closes_it(desk: Desk, path: Path, kind: str) -> None:
-    """The strict expected failure of a path of `OPEN`: the step, the status, the whole answer and every audit row. It
-    is no `xfail`: pytest reports one as skipped, and `scripts/last_test_results.py` enters no result of a run with a
-    skipped test."""
-    gap, stage = OPEN[path, kind], Stage.of(desk, kind)
-    with pytest.raises(Unlike) as stopped:
-        _alike(path, stage, gap.closes)
-    assert stopped.value.found == gap.found
-
-
-@pytest.mark.parametrize("event", [True, False], ids=["with_its_event", "without_its_event"])
-def test_a_hand_over_without_its_event_is_not_taken_for_the_open_path(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch, event: bool
-) -> None:
-    """The proof of the strict failure of `renewal_hand_over`: a hub that hands a renewal of the second program over
-    passes the path with the event, and without it is neither the path nor its entry in `OPEN`."""
-
-    def further(connection: Any, record_id: UUID, _kind: str) -> records.Identity | None:
-        return records.load_identity(connection, record_id, SECOND)
-
-    stage = Stage.of(desk, SECOND)
-    monkeypatch.setattr(renewals, "records", SimpleNamespace(load_identity=further, device_key=records.device_key))
-    if event:
-        renewal_hand_over(stage)
-        return
+@pytest.mark.parametrize("kind", list(LOGIN))
+def test_a_hand_over_without_its_event_is_found(desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """The paths tell a write without its event from one with it: a hub that hands a renewal over and writes no
+    `renewal_handover.put` stops `renewal_hand_over` at that step."""
+    stage = Stage.of(desk, kind)
     monkeypatch.setattr(renewals, "_audit", lambda *_args, **_detail: None)
     before = Counter(UNAUDITED)
     with pytest.raises(Unlike) as stopped:
         renewal_hand_over(stage)
-    # the answer alone tells it from the entry in `OPEN`: the pipeline's row is the same for an unchanged request
     assert stopped.value.found == Found(2, 200, HANDED, [_guard("<device>", HAND_OVER)])
-    assert stopped.value.found != OPEN[renewal_hand_over, SECOND].found
     lost = unaudited_since(before)
     UNAUDITED.subtract(lost)  # made on purpose here: the suite fails every other test that leaves such a write
     assert lost == {HAND_OVER: 1}

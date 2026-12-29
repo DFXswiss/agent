@@ -1427,6 +1427,17 @@ item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
   that does not verify under the key its copy holds, is refused only once that copy reached the hub's platform-log
   head (`central.platform_head`); before, the executor waits, because the sender may be certified again with new keys
   in the entries it does not have yet (ADR-471).
+- **Generation (since `central.api` 4).**
+  A subscription ID and a version do not name one login: a record deleted and stored again under the same ID reaches the same versions.
+  `generation = hex(SHA-256(P‖"central-renewal-generation\0"‖base_record.sig))` with the 64 raw bytes of the signature of the record the renewal replaces does: it is stable for this renewal and differs between two logins.
+  It tells the hub nothing it does not hold, because the hub stores the signed record itself.
+- **Signature of the generation.**
+  `generation_sig = Ed25519_sender(P‖"central-renewal-generation-sig\0"‖canonical(fields + {"generation","sealed"}))`, beside the unchanged signature above, so an executor of a release before opens every copy.
+  The hub stores the two together or neither, and checks this signature like the other one.
+  The executor checks it too and refuses a hand-over whose opened `base_record` does not yield the generation; a signature that fails waits for the platform log as above.
+- **Test vector.**
+  A signature of the 64 bytes `00 01 … 3f` yields the generation
+  `93a6e4f15dc234822d12e7cfbfd5f6360c51a658eea961bbecbfcb19c0c2b8a5`.
 - **Recipients.**
   The sender seals only for devices whose central certificate (§4.15a) it verified itself: the root's
   signature, and its own verified platform log certifying the device at the certificate's `seq`.

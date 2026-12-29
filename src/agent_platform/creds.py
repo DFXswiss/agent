@@ -91,7 +91,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_platform import githubapp, identities, orgkas
+from agent_platform import githubapp, identities, orgkas, subaddresses
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -727,9 +727,8 @@ def _login_step(account: Account, prepared: dict[str, Any], found: dict[str, Any
     result = ended(account, prepared, subscriptions.step_shown(found), org)
     if found["step"] == "verify":
         result["next"] = subscriptions.next_step(prepared, found)
-    kind = subscriptions.REQUESTED_KINDS[prepared["kind"]]
-    if found["step"] == "done" and org is None and _use_leaves_own(account, kind):
-        result.update(own_sessions=False, next=CHOOSE_USE)
+    if found["step"] == "done" and org is None:
+        result.update(left_out(account, subscriptions.REQUESTED_KINDS[prepared["kind"]]))
     return result
 
 
@@ -738,6 +737,20 @@ CHOOSE_USE = (
     'do not run on it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
 )
 """What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
+
+
+def left_out(account: Account, kind: str) -> dict[str, Any]:
+    """What the answer to a stored login without an ID adds, of either program: nothing, or that the use kept in the
+    user's primary record of `kind` leaves the own sessions out (`_use_leaves_own`) and what the user does then."""
+    return {"own_sessions": False, "next": CHOOSE_USE} if _use_leaves_own(account, kind) else {}
+
+
+def add_incomplete(account: Account, error: PlatformError, kind: str, **fields: Any) -> None:
+    """`subaddresses.add_stored` of such a login: its answer says as well that the own sessions are left out; its
+    `next` stays the command that stores the addresses still due."""
+    if subaddresses.add_stored(error, **fields) and _use_leaves_own(account, kind):
+        error.fields["own_sessions"] = False
+        error.fields.pop("use", None)  # `fields` may name the own sessions
 
 
 def _use_leaves_own(account: Account, kind: str) -> bool:

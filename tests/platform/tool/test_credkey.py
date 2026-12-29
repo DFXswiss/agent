@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import credentials, credkey, subscriptions
+from agent_platform import credentials, credkey, subaddresses, subscriptions
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -306,6 +306,54 @@ def test_a_token_entered_by_hand_keeps_whom_a_named_login_serves(
     assert (body["token"], "use" in body) == (STORED_TOKEN, sealed)
     assert operator.serves_owner(account.id, subscription_kind, body) is before
     assert before or not sealed
+    assert ("own_sessions" in answer) is not before
+
+
+KEPT_USES: dict[str, tuple[dict[str, Any], bool | None]] = {
+    # what the stored login keeps beside its token, whether it leaves the own sessions out (None: the first program's)
+    "nothing": ({}, False),
+    "own": ({"use": {"pool": False, "orgs": ["own"]}}, False),
+    "others": ({"use": {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}}, True),
+    "nobody": ({"use": {"pool": False, "orgs": []}}, True),
+    "name": ({"name": "Seat"}, None),
+}
+
+
+@each_kind()
+@pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
+@pytest.mark.parametrize("case", KEPT_USES)
+def test_the_answer_judges_whom_the_stored_login_serves(  # noqa: PLR0917 - the cases
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    due: bool,
+    subscription_kind: str,
+) -> None:
+    """A token entered by hand keeps the use of the login it replaces. The answer of either program never says that the
+    own sessions run on it when that use, or a name without one, leaves them out, but what the user does then; also
+    when only the address is still due for an organization, whose `next` stays the command that stores it."""
+    kept, left = KEPT_USES[case]
+    left_out = BY_KIND[subscription_kind].family == "claude" if left is None else left
+    words = json.loads(json.dumps(kept).replace('"own"', json.dumps(account.id)))
+    acme = team(tool, "Acme")
+    login = {name: value for name, value in body_of(subscription_kind).items() if name not in credentials.KEPT}
+    seal(hub, account, subscription_kind, {**login, **words})
+    key = subaddresses.Opener.key
+    if due:
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+    family = BY_KIND[subscription_kind].family
+    argv = ("credentials", "set-subscription", "--family", family, "--email", "seat@example.com")
+    code, answer = tool.run(*argv, stdin=STORED_TOKEN)
+    assert (code, answer["stored"], answer["version"], answer["kind"]) == (int(due), True, 2, subscription_kind)
+    assert answer.get("own_sessions") is (False if left_out else None)
+    assert answer.get("use") == ("own_sessions" if family == "claude" and not left_out else None)
+    assert ("chooses its use again" in answer.get("next", "")) is (left_out and not due)
+    if due:
+        assert "subscriptions addresses" in answer["next"]
 
 
 def test_a_token_that_names_no_expiry_takes_none(tool: Tool, hub: HubFake, account: User) -> None:

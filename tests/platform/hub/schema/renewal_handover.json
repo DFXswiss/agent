@@ -12,13 +12,17 @@
     ["created_at", "timestamp with time zone"],
     ["confirmed_at", "timestamp with time zone"],
     ["confirmed_by", "uuid"],
-    ["outcome", "text"]
+    ["outcome", "text"],
+    ["kind", "text"],
+    ["generation", "text"],
+    ["generation_sig", "bytea"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the pending renewals handed to a central executor (ADR-538 section 6, migration 20261211140635_renewal_handover)"
+      "the pending renewals handed to a central executor (ADR-538 section 6, migration 20261211140635_renewal_handover)",
+      "the kind and the generation of a renewal (migration 20261229075000_renewal_generation)"
     ],
     "primary_key": [
       "ADR-538 section 6, step P2 (20261211140635_renewal_handover)"
