@@ -239,6 +239,25 @@ def test_a_refused_repeat_leaves_the_earlier_result(name: str, job: str) -> None
         assert posts(2, *refused, ("", "failure")) == posts(2, *refused, ("failure", "")) == (False, False, False)
 
 
+def test_a_refused_repeat_of_one_shard_alone_ends_red() -> None:
+    """The one case ADR-3794 point 9 names in which a refused repeat replaces the earlier result: GitHub keeps the
+    output of the first jobs that are not repeated, here `vitest` of the first attempt, so the run counts as accepted.
+    It ends red, never green: `merge` asks for the success of every shard."""
+    name, job = "platform-web-e2e.yml", "merge"
+    jobs = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"]
+    values = after_the_first_jobs(name, ("success",), ("failure",)) | {"github.run_attempt": 2}
+    (step,) = replacing(name, job)
+    assert holds(step["if"], values)
+    assert holds(jobs[job]["steps"][-1]["if"], values)
+    (passed,) = [one for one in jobs[job]["steps"] if one.get("name") == "Every shard and the Vitest coverage passed"]
+    assert "always()" in passed["if"]
+    for shard, code in (("failure", 1), ("success", 0)):
+        script = passed["run"].replace("${{ needs.vitest.result }}", "success")
+        script = script.replace("${{ needs.shard.result }}", shard)
+        assert "${{" not in script
+        assert subprocess.run(["bash", "-e", "-c", script], check=False, timeout=60).returncode == code, shard
+
+
 def test_nothing_of_a_refused_branch_is_checked_out_or_run() -> None:
     """Red before: `merge` of platform-web-e2e.yml checked the branch out and ran its `npm ci`, and the guest tests of
     platform-runner.yml, which ask again, could take the earlier result off although `combine` posts none."""

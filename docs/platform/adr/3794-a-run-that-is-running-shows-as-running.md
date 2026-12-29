@@ -117,6 +117,10 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    So a refused repeat also leaves the earlier result as it is.
    The jobs after the first ones run nothing of a refused branch either.
    A run counts as refused when every first job that asked was refused; one whose first shard ran posts its result.
+   One case does not leave the earlier result: a person repeats only some of the first jobs of a run, for example one shard, and the branch is refused then.
+   GitHub keeps what the other first jobs said in the earlier attempt, so the run counts as accepted: its last job posts `pending` and then `failure` over the earlier result.
+   That is never a false green, a repeat runs the same commit the branch was accepted with, and a new run on the branch of an open pull request replaces the red.
+   It stays so because judging each attempt apart needs an order of the attempts in every condition, and how GitHub merges the outputs of a matrix of which one shard is repeated cannot be tested here.
    The exceptions, each with its reason:
    - `develop`, `staging` and `main` pass everywhere but in `due-tests.yml`: a release needs results of these branches, also at a moment without an open release pull request.
      `due-tests.yml` runs what a branch changes against `develop`, so it needs a pull request; `develop` and `staging` pass there while their release pull request is open, because they are its head.
