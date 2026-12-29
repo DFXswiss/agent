@@ -1740,12 +1740,15 @@ def test_a_claimed_renewal_holds_the_move_up_in_both_directions(desk: Any, kind:
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", KIND])
-def test_a_renewal_opened_again_holds_the_move_up_for_a_limited_time(desk: Any, kind: str) -> None:
+@pytest.mark.parametrize("opens", [True, False], ids=["valid-certification", "older-certification"])
+def test_a_renewal_opened_again_holds_the_move_up_for_a_limited_time(desk: Any, kind: str, *, opens: bool) -> None:
     """A renewal the hub opened again (`hub.renewal_handover.reopened`) may be the only copy of the new refresh token,
     and its executor drops it once the record is another owner's: the item waits as for a claim, at most as long
-    (`claims.reopened_waits`)."""
+    (`claims.reopened_waits`). A copy its executor cannot open any more, of a sender that may hand no renewal over
+    (here a device of the organization), holds nothing up."""
     studio = Studio(desk)
     admin, device = studio.promote(studio.scene.writer), studio.scene.device
+    executor, seq = desk.fleet.platform_device()
     _first_key(studio, admin)
     own = desk.record(admin, kind, body=PROGRAM_LOGIN)
     record_id, now = str(own["header"]["id"]), studio.hub.clock()
@@ -1755,14 +1758,15 @@ def test_a_renewal_opened_again_holds_the_move_up_for_a_limited_time(desk: Any, 
         "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
         " base_version, sealed, sig, created_at, kind, generation, generation_sig, confirmed_at, confirmed_by, outcome,"
         " confirmed_generation, reopened, reopened_at)"
-        " VALUES (%s, %s, %s, 1, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, 'gone', %s, true, %s)",
-        *(uuid7(), device.id, device.id, record_id, admin.id, b"\x00" * 64, b"\x00" * 64, now, kind),
-        *("0" * 64, b"\x00" * 64, now, device.id, "0" * 64, now),
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s, 'gone', %s, true, %s)",
+        *(uuid7(), device.id, executor.id, seq if opens else seq - 1, record_id, admin.id),
+        *(b"\x00" * 64, b"\x00" * 64, now, kind, "0" * 64, b"\x00" * 64, now, executor.id, "0" * 64, now),
     )
     job, moved = _job(studio, admin, "to_org", record_id), _sealed(studio, admin, kind, record_id, 2)
-    held = _item(studio, admin, job, moved, 1)
-    assert (held.status_code, held.json()) == IN_USE
-    studio.execute("UPDATE hub.renewal_handover SET reopened_at = %s", now - claims.FINISH)
+    if opens:
+        held = _item(studio, admin, job, moved, 1)
+        assert (held.status_code, held.json()) == IN_USE
+        studio.execute("UPDATE hub.renewal_handover SET reopened_at = %s", now - claims.FINISH)
     assert _item(studio, admin, job, moved, 1).json() == {"state": "done", "version": 2}
 
 

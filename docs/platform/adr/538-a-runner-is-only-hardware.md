@@ -1514,15 +1514,25 @@ path is removed only after every running session moved over by itself.
    Since pull request #4375 the end of a marked row does not erase where it came from: `reopened_at` (hub migration `20261229133000_renewal_reopened_at`) stays on every copy, and `reopened` alone says whether it is open.
    Before, an executor that was certified or joined after the end or a refusal got an unmarked copy when the sender asked again, also one without the check.
    A renewal that ended gets no further copy at all, marked or not: the trigger stores none, whichever hub code asks, and the sender is told the end.
+   Since pull request #4419 a copy and an end at the same time do not miss each other either (hub migration `20261229170000_renewal_settled`): the trigger of a new copy and one after the confirmation take the same lock of the transaction on sender, record and replaced version, and the later one sees the earlier.
+   Before, two first copies at the same time had no row to lock, the one-statement confirmation of the hub code of before did not see the copy it waited for, and a copy without a generation was not compared with the end; such a copy stayed open, and an executor could write a renewal that was settled.
+   The lock is the database's, because the hub code of before runs beside the new one during a deployment.
+   A copy without a generation is still stored once a record of its ID was removed, because nobody can tell which login it means.
    While a marked row waits, no device gets a claim on its record and the record moves to no other owner, for at most 7 days from `reopened_at` (ADR-092 §2): an executor without the check, elected after an owner's edit, would be refused with the replaced refresh token and mark the record, and the waiting renewal would end as `superseded`.
+   Since pull request #4419 only a copy somebody can still open holds them: one sealed to the valid certification of its executor, or one whose sender may still hand the renewal over for the new certification (ADR-092 §2).
+   Since that pull request the sender is told `refused` only once every executor has refused a copy sealed to its valid certification: before, the refusal of a copy for the former certification counted for the new one, and the sender deleted its row although the executor could open another copy.
    Who gets a marked row follows the asking runner: the request names its abilities (`Agent-Renewal-Features`), because after a rollback the older runner asks before its live channel announces what it takes.
    Both kinds wait alike while the owner's executors lack an ability, and a runner device with more than eight executors asks for all of them, so the one that can take the renewal gets it wherever it sorts.
    What is still not recovered:
 
    - a renewal whose record is gone or whose ID was removed since; where its login no longer works, the person signs in again;
    - a renewal whose mark `relogin` was written over once more before an executor with the check took it, or whose record a device marked while the hub before this rule, or one running beside the new one, still gave the claim;
-   - a marked copy sealed to an older certification of its executor, when the sender deleted its own row on the word of the hub code of before: nobody can open it any more, and no new copy comes;
-   - a marked row that waits longer than 7 days: it stays listed for an executor with the check, but the claims on its record are free again, so another device may mark the record first.
+   - a marked copy sealed to an older certification of its executor, when the sender deleted its own row on the word of the hub code of before: nobody can open it any more, and no new copy comes, so it holds the claims back for 24 hours after the executor's new certification and no longer;
+   - a marked row whose sender kept its own row and hands it over again later than those 24 hours: the claims on its record are free meanwhile, so another device may mark the record first;
+   - a marked row that waits longer than 7 days: it stays listed for an executor with the check, but the claims on its record are free again, so another device may mark the record first;
+   - a renewal beside which a hub of before the rule still gave a claim after hub migration `20261229133000_renewal_reopened_at` was applied, because it ran beside the new one until the deployment ended.
+     Such a claim on the stored version counts as proof of a later login, and nothing in the data tells it from one the new hub gave; a claim given before the migration was applied counts as none.
+     The bound is that time, some minutes of one deployment, or as long as a hub set back to the release before runs.
 
    A runner of a release before this one names no abilities: as an executor it is listed no marked row until it is updated, and as a runner device with more than eight executors it asks only for the first eight, so a renewal only a later one can take waits until that device is updated.
    An executor of a release before that took such a row already, also one that was set back to such a release after it took the row, writes it without the check; because the refresh token is the same, the next renewal repairs it.

@@ -3112,7 +3112,9 @@ The backup exports none of them: a restored hub projects its audit again.
     While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer); the claim of a device that may not write for the owner any more holds no move.
     A write that says `renewed` leaves the older claims of the other devices behind as well.
     While a renewal of the record that was opened again waits (`renewal_handover.reopened`, at most 7 days from `reopened_at`), no device gets a claim and the record moves to no other owner.
-    That does not hold once the claims prove that the record holds a later login: the device that claimed the replaced version wrote the stored one, or a claim on the stored version was given since `reopened_at`, or a device stored a login it made as the stored version.
+    Only a copy sealed to the valid certification of its executor counts, or one whose sender may still hand the renewal over: a copy stored since `reopened_at`, or any other for 24 hours from the latest of `reopened_at`, the executor's newest entry in `platform_entry` after `executor_seq` and its newest `central_certificate`, unless a newer copy for the same executor is there.
+    That does not hold once the claims prove that the record holds a later login: the device that claimed the replaced version wrote the stored one, or a claim on the stored version was given since, or a device stored a login it made as the stored version since.
+    Since means after `reopened_at`, after the copy's `created_at` and after the `applied_at` of migration `20261229133000_renewal_reopened_at` in `schema_version`.
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
     The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A device that stored a login it made in a further record has a row of that version in the same form, which holds nobody back.
@@ -3281,9 +3283,15 @@ The backup exports none of them: a restored hub projects its audit again.
     Hub code from before the column reads `confirmed_at` alone, so it takes such a row for confirmed and lists it to nobody, also after a rollback.
   - Column since hub migration `20261229133000_renewal_reopened_at`: `reopened_at` timestamptz NULL, when the renewal was opened again, on every copy of it (CHECK: `reopened` only with it).
     Nothing clears it: `reopened` says whether the row is open, `reopened_at` that the renewal was ever opened again, so also after its end or a refusal only an executor that announced `central.renewal_freshness` is listed it or gets a copy.
-    The trigger `renewal_handover_reopened` (BEFORE INSERT, per row, for a copy with a `generation`) stores no copy of a renewal that ended (`written`, `gone`, `superseded`), gives a copy of a renewal opened again `reopened`, `reopened_at` and the former confirmation of its sibling, and stores every other one as it is, whichever hub code asks.
-    It first locks the copy with the lowest `id`, as the confirmation does, so no copy is stored open beside the end of its renewal.
-    The migration set `reopened_at` on the copies `20261229123000_renewal_reopened` marked and on their siblings, gave an open copy of a renewal that had ended the end of its sibling, and marked an open one of a renewal opened again.
+    The trigger `renewal_handover_reopened` (BEFORE INSERT, per row) stores no copy of a renewal that ended (`written`, `gone`, `superseded`), gives a copy of a renewal opened again `reopened`, `reopened_at` and the former confirmation of its sibling, and stores every other one as it is, whichever hub code asks.
+    Since hub migration `20261229170000_renewal_settled` this holds for a copy without a `generation` as well, unless a record of its ID was removed: then nobody can tell which login it means, and it is stored.
+    Before it looks for the end it takes an advisory lock of the transaction on `device_id`, `subscription_id` and `base_version`, and it locks no row.
+    The trigger `renewal_handover_settled` (AFTER UPDATE, per row, for a confirmation that ends the renewal) takes the same lock and gives the same end to every open copy of the renewal that the confirmation did not see, with the same exception.
+    So no copy is left open beside the end of its renewal, also when the first copies are stored at the same time or the hub code of before confirms with one statement.
+    One order of the locks holds: the rows of a renewal, then this lock; a hand-over waits for no row once it stored a copy.
+    That migration gave the open copies left before the end of their sibling (`hub.row_history` keeps what they held).
+    During a restore (`agent_hub.restoring`) the trigger `renewal_handover_reopened` stores every row as exported.
+    Hub migration `20261229133000_renewal_reopened_at` set `reopened_at` on the copies `20261229123000_renewal_reopened` marked and on their siblings, gave an open copy of a renewal that had ended the end of its sibling, and marked an open one of a renewal opened again.
     It ended every marked copy whose record is gone or whose ID was removed since, with the confirmation it held, or as `gone` where that was a refusal; `hub.row_history` keeps what they held.
     The migration marked what `20261229090300_renewal_proof` opened and was still open, and what `20261229104700_renewal_reopened_ended` had ended, unless the record is gone, its ID was removed since or a copy of the same renewal was properly confirmed; `hub.row_history` keeps what the rows held.
     The trigger `renewal_handover_reopened` (BEFORE INSERT, per row) gives a new copy of a marked renewal the mark and the former confirmation of its sibling, whichever hub code stores it.

@@ -38,16 +38,25 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
   renewal that was not written as well, and no record is blocked for ever. A shorter one, as `UNANSWERED`, ends while
   such a renewal still waits for an executor that compares. A refused claim is a passing failure for the runner: it asks
   the provider for nothing and marks nothing, so a refresh token that is valid stays so, and it is renewed as soon as
-  the wait ends. **A record that proves its login since is not held back**: its stored version was written by a device
-  after a claim of its own, or a claim on it was given since, or a device stored a login it made there (`logged_in`). A
+  the wait ends. **Only a copy somebody can still open holds**: one sealed to the valid certification of its executor,
+  or one whose sender may still hand the renewal over for the new certification, because it kept its own row. The hub
+  sees that row only by what comes of it. A copy stored after the renewal was opened again shows that the sender had
+  it then; any other one counts for `UNANSWERED`, the time a renewal only a device holds is waited for, from the last
+  moment that gave the sender a reason to send a new copy: the reopening, an entry of the platform log on the executor
+  after the copy's certification, or a central certificate of it. A newer copy for the same executor takes the place of
+  the older one, and a sender that may not hand the owner's renewals over any more holds nothing.
+  **A record that proves its login since is not held back**: its stored version was written by a device
+  after a claim of its own, or a claim on it was given since, or a device stored a login it made there (`logged_in`).
+  Such a claim on the stored version was given after the reopening, after the copy was stored and after this rule began
+  (`RULE`): the hub of before gave one whatever waited, which tells nothing of the refresh token its device sent. A
   renewal handed over before the record was created is one of a login that was removed, and holds nothing back either.
 
 A claim holds back devices, and of a person only the move of the record to another owner: a renewal its device could
 still write would be lost with the move, and with it the one refresh token the provider still takes (`outstanding`,
 `agent_hub.subscriptions.orgowned.put_item`). The claim of a device that may not write for the owner any more -
 removed, or without the owner's credential key - holds nothing up: the hub would refuse its renewal in any case. A
-renewal opened again that waits holds the move up in the same way and for the same time (`reopened_waits`). A login, a
-logout and every edit are stored at once, also the use that takes the mark of a primary record
+renewal opened again that waits holds the move up by the condition that holds the claims back (`reopened_waits`). A
+login, a logout and every edit are stored at once, also the use that takes the mark of a primary record
 (`agent_hub.subscriptions.routes._released`). A renewal that waited on the device follows that record by its ID
 (`agent_runner.quota.renewal`, step 8).
 
@@ -98,28 +107,58 @@ _FINISH = (
     "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND version = %s AND claimed_at > %s"
 )
 _OUTSTANDING = "SELECT device_id FROM hub.renewal_claim WHERE credential_id = %s AND version = %s AND claimed_at > %s"
+RULE = 20261229133000
+"""The migration `renewal_reopened_at`: with its hub code the hold on claims began (`hub.schema_version` tells when)."""
 _REOPENED = (
-    "SELECT 1 FROM hub.renewal_handover h JOIN hub.credential c ON c.id = h.subscription_id"
-    " WHERE h.subscription_id = %s AND h.reopened AND h.reopened_at > %s AND h.created_at >= c.created_at"
+    "SELECT DISTINCT h.device_id, COALESCE(e.state = 'active' AND e.certified_seq = h.executor_seq, false)"
+    " FROM hub.renewal_handover h JOIN hub.credential c ON c.id = h.subscription_id"
+    " LEFT JOIN hub.device e ON e.id = h.executor_id"
+    " WHERE h.subscription_id = %(record)s AND h.reopened AND h.reopened_at > %(finish)s"
+    " AND h.created_at >= c.created_at"
     " AND NOT EXISTS (SELECT 1 FROM hub.renewal_claim r WHERE r.credential_id = c.id"
     " AND ((r.version = c.version - 1 AND r.version >= h.base_version AND r.claimed_at > 'epoch'"
     " AND r.device_id::text = c.header_text::jsonb ->> 'author')"
     " OR (r.version = c.version AND ('x' || left(replace(r.claim_id::text, '-', ''), 12))::bit(48)::bigint"
-    " > extract(epoch FROM h.reopened_at) * 1000))) LIMIT 1"
+    " > extract(epoch FROM greatest(h.reopened_at, h.created_at,"
+    " (SELECT v.applied_at FROM hub.schema_version v WHERE v.version = %(rule)s))) * 1000)))"
+    " AND ((e.state = 'active' AND e.certified_seq = h.executor_seq) OR (NOT EXISTS (SELECT 1"
+    " FROM hub.renewal_handover n WHERE n.device_id = h.device_id AND n.subscription_id = h.subscription_id"
+    " AND n.base_version = h.base_version AND n.generation IS NOT DISTINCT FROM h.generation"
+    " AND n.executor_id = h.executor_id AND n.executor_seq > h.executor_seq)"
+    " AND (h.created_at >= h.reopened_at OR %(unanswered)s < greatest(h.reopened_at,"
+    " (SELECT max(p.received_at) FROM hub.platform_entry p"
+    " WHERE p.subject_id = h.executor_id AND p.seq > h.executor_seq),"
+    " (SELECT max(k.created_at) FROM hub.central_certificate k WHERE k.device_id = h.executor_id)))))"
 )
-"""A renewal opened again that waits for the record as it is stored now. Its two exceptions prove the login: the device
-that claimed the replaced version wrote the stored one, or a claim on the stored version was granted since (the
-milliseconds of a `claim_id`, which also a return leaves in the row)."""
+"""The senders of the copies opened again that wait for the record as it is stored now, and whether their executor can
+open them (module docstring). Two exceptions prove the login: the device that claimed the replaced version wrote the
+stored one, or a claim on the stored version was granted since (the milliseconds of a `claim_id`, which also a return
+leaves in the row)."""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _BELOW_THE_TIME = 80
 """The bits of a UUIDv7 below its 48 bits of milliseconds."""
 
 
-def take(connection: Any, *, record: UUID, device: UUID, version: int, now: datetime) -> UUID | None:
+def _always(_sender: UUID) -> bool:
+    return True
+
+
+def take(
+    connection: Any,
+    *,
+    record: UUID,
+    device: UUID,
+    version: int,
+    now: datetime,
+    may_hand_over: Callable[[UUID], bool] = _always,
+) -> UUID | None:
     """The device claims the renewal of the record at `version`, the stored one: the identifier of this claim, None
-    while another device holds a claim on it or a renewal of it that was opened again waits (module docstring)."""
+    while another device holds a claim on it or a renewal of it that was opened again waits (module docstring).
+    `may_hand_over`: `reopened_waits`."""
     held = (record, device, now - timedelta(seconds=CLAIM_S), version, now - UNANSWERED)
-    if connection.execute(_OTHER, held).fetchone() is not None or reopened_waits(connection, record, now=now):
+    if connection.execute(_OTHER, held).fetchone() is not None:
+        return None
+    if reopened_waits(connection, record, now=now, may_hand_over=may_hand_over):
         return None
     claim = _identifier(now)
     connection.execute(_CLAIM, (record, device, version, now, claim))
@@ -168,10 +207,16 @@ def may_finish(connection: Any, record: UUID, device: UUID, *, version: int, now
     return connection.execute(_FINISH, (record, device, version, now - FINISH)).fetchone() is not None
 
 
-def reopened_waits(connection: Any, record: UUID, *, now: datetime) -> bool:
-    """A renewal of the record that was opened again waits for its central executor, since less than `FINISH`, and
-    nothing proves that the record holds a later login (module docstring)."""
-    return connection.execute(_REOPENED, (record, now - FINISH)).fetchone() is not None
+def reopened_waits(
+    connection: Any, record: UUID, *, now: datetime, may_hand_over: Callable[[UUID], bool] = _always
+) -> bool:
+    """A renewal of the record that was opened again waits for its central executor, since less than `FINISH`, a copy of
+    it can be opened or may still come, and nothing proves that the record holds a later login (module docstring): the
+    one condition of the claims and of the move of the record. `may_hand_over`: the sender may hand a renewal of the
+    owner over now (`agent_hub.central.renewals.may_hand_over`); without it every sender counts as one that may."""
+    values = {"record": record, "finish": now - FINISH, "unanswered": now - UNANSWERED, "rule": RULE}
+    waiting = connection.execute(_REOPENED, values).fetchall()
+    return any(opens or may_hand_over(UUID(str(sender))) for sender, opens in waiting)
 
 
 def outstanding(

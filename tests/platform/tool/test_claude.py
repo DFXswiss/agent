@@ -741,10 +741,16 @@ def test_a_refused_profile_does_not_refill_and_keeps_the_account(
     assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
     assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
     assert hub.account_refs[(account.id, claude.KIND)] == REF
-    # once the profile names the account again, the address is filled with it
+    # the account alone does not prove the address of the local file, for no command
     profile.answer = _profile_of(ACCOUNT, email=None)
+    for command in ("sync", "connect"):
+        document = tool.run("claude", command)[1]
+        assert (document["stored"], document.get("reason"), document["email"]) == (False, "unchanged", None)
+    assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
+    # once the profile names the address as well, it is filled
+    profile.answer = _profile_of(ACCOUNT)
     document = tool.run("claude", "sync")[1]
-    assert (document["stored"], document["email"]) == (True, LOCAL_ADDRESS)
+    assert (document["stored"], document["email"]) == (True, ADDRESS)
     assert hub.account_refs[(account.id, claude.KIND)] == REF
 
 
@@ -1809,6 +1815,43 @@ def test_the_same_token_gets_no_address_of_the_local_file(
     assert document | _told(held, CHOSEN["use"]) == document
     assert (state_of(hub).records[held]["record"], state_of(hub).address_puts) == (before, [])
     assert (account.id, claude.KIND) not in hub.credentials
+
+
+@pytest.mark.parametrize("command", [("sync",), ("sync", "--replace"), ("connect",), ("watch", "--iterations", "1")])
+@pytest.mark.parametrize("use", [CHOSEN["use"], POOL, NOBODY], ids=["organization", "pool", "nobody"])
+@pytest.mark.parametrize("sibling", [False, True], ids=["alone", "beside-the-other-account"])
+def test_an_address_nobody_proved_never_leads_another_accounts_login_into_a_record(  # noqa: PLR0917 - the cases
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    profile: Profile,
+    command: tuple[str, ...],
+    use: dict[str, Any],
+    sibling: bool,
+) -> None:
+    """Review 2 of #4375, the whole sequence: the record holds the token of one account and names no address, the
+    provider names the account alone and the local file the address of another one. That address was stored on the
+    record, and the next verified login of the other account took the place of the first one's, there and in every
+    record like it."""
+    held = _own(hub, account, use=use)
+    body = {**stored(hub, account, held), "email": None}
+    before = state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    if sibling:
+        _own(hub, account, use=use, token="other-" + "o" * 30)
+    profile.answer = _profile_of(ACCOUNT, email=None)
+    tool.claude_keychain(login())
+    for _round in range(2):
+        document = tool.run("claude", *command)[1]
+        assert int(document["stored"]) == 0, document
+        if command[0] != "watch":
+            assert document | {"reason": "unchanged", "email": None, **_told(held, use)} == document
+    assert (state_of(hub).records[held]["record"], state_of(hub).address_puts) == (before, [])
+    # the other account, by the provider's word
+    profile.answer = _profile_of(OTHER_ACCOUNT, LOCAL_ADDRESS)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    tool.run("claude", *command)
+    assert state_of(hub).records[held]["record"] == before
+    assert stored(hub, account, held)["token"] == TOKEN
 
 
 def test_watch_says_once_that_nothing_proves_whose_login_it_is_and_goes_on_when_the_provider_does(  # noqa: PLR0917
