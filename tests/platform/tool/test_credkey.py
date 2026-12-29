@@ -338,7 +338,8 @@ def test_the_answer_judges_whom_the_stored_login_serves(  # noqa: PLR0917 - the 
     left_out = BY_KIND[subscription_kind].family == "claude" if left is None else left
     words = json.loads(json.dumps(kept).replace('"own"', json.dumps(account.id)))
     acme = team(tool, "Acme")
-    seal(hub, account, subscription_kind, {**body_of(subscription_kind), **words})
+    login = {name: value for name, value in body_of(subscription_kind).items() if name not in credentials.KEPT}
+    seal(hub, account, subscription_kind, {**login, **words})
     key = subaddresses.Opener.key
     if due:
         monkeypatch.setattr(
