@@ -22,7 +22,7 @@ def known(pull: LiteralString) -> LiteralString:
     """`unchanged`, or while the reader has no count of the head the kept facts of auto-merge name it for exactly the
     head and base of the row `pull` (one probe of the primary key of `hub.core_pull_facts`): their build reads GitHub by
     itself, so it may know it before the reader's count (`agent_hub.automerge.hubfacts`). A count of the head decides
-    alone: a base that moved on can give the same head a change again, and the kept facts may still be the older ones."""
+    alone: a base that moved on can give the same head a change again, and the kept facts may still be older ones."""
     return (
         "(" + unchanged(pull) + " OR " + pull + ".changed_files_head IS DISTINCT FROM " + pull + ".head_sha"
         " AND EXISTS (SELECT 1 FROM hub.core_pull_facts k WHERE k.repo_id = " + pull + ".repo_id"
