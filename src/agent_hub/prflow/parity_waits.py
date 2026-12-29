@@ -606,13 +606,12 @@ class _Whose:
         return True if len(owners) == 1 else None
 
     def _reopen(self, at: datetime) -> None:
-        """The close a row told of one that was reopened for the last time since the row before and before `at` is over:
-        a pass saw it open, and its next close is told as well. Where it was closed again within a pass both stay
-        possible: maybe none saw it open, or the row before told that close already."""
+        """The close a row told of one that was reopened for the last time since the row before and before `at` may be
+        over: where a pass saw it open, its next close is told as well. No row says that one did, and with many tasks
+        the coordinator looks at each only now and then, so the told close stays possible beside it."""
         start, stop = (bisect_left(self.again, (time, -1)) for time in (self.seen, at))
-        for reopened, index in self.again[start:stop]:
-            states = {state._replace(closed=state.closed - {index}) for state in self.states}
-            self.states = states | self.states if _by(self.places[index].ended, reopened + PASS) else states
+        for _, index in self.again[start:stop]:
+            self.states = self.states | {state._replace(closed=state.closed - {index}) for state in self.states}
             if len(self.states) > STATES:
                 self.states = set()
 
@@ -762,8 +761,8 @@ class _Whose:
     def _ended(self, row: Row, near: list[int]) -> Iterator[_Told]:
         """What the `row` of a close leaves of the states that names no number: the newest one was closed. That ends a
         hand-back as well, so it can be one of those handed back. It is one that was closed by then as far as the hub
-        keeps it, and none of whose close a row told before, unless it was reopened after that: then a second close is
-        told (`_reopen`), and while its last reopening is still to come there may have been one before it. Where no
+        keeps it, and none of whose close a row told before, unless it was reopened after that: then a second close can
+        be told (`_reopen`), and while its last reopening is still to come there may have been one before it. Where no
         state has such a one, what was told says nothing, and where none was closed by then, neither does that."""
         for new, shown in ((True, True), (False, True), (True, False), (False, False)):
             found = False

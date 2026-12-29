@@ -243,16 +243,13 @@ def told(states: Iterable[After], row: Asked, pulls: Sequence[Pull], at: float, 
 def _since(states: Iterable[After], pulls: Sequence[Pull], since: float, at: float) -> frozenset[After]:
     """What the `states` became from the row before to the one `at`. The task was linked to one more: that is its newest
     one, or the row before is no word on it. One was reopened: a close told before that is over once a pass saw it open
-    (`store._closed`), and a pass surely began while it was open only where it stayed so for longer than one. The row
-    before can have told of a close after the reopening (rule 7) only where it did not. `pulls` are those of the states
-    (`_known`)."""
+    (`store._closed`). A pass takes only so many tasks (`jobs.SWEEP_LIMIT`), so nobody knows whether one did, however
+    long it was open. `pulls` are those of the states (`_known`)."""
     fresh = any(since < pull.linked <= at for pull in pulls)
     found = {state._replace(beyond=False) if fresh else state for state in states}
     for pull in pulls:
         if pull.reopened is not None and since <= pull.reopened < at:
-            stayed = pull.ended is None or pull.ended - pull.reopened > LONG
-            dropped = {state._replace(closed=state.closed - {pull}) for state in found}
-            found = dropped if stayed else dropped | found
+            found |= {state._replace(closed=state.closed - {pull}) for state in found}
     return frozenset(found)
 
 
@@ -553,6 +550,12 @@ FOUND: dict[str, tuple[tuple[Pull, ...], list[tuple[float, Asked]], dict[int, bo
         [(0.5, Asked(BACK, 8)), (1, Asked(CLOSED)), (20, Asked(JOB, None, SHARED))],
         {7: None, 8: None},
     ),
+    # Review 2 at 70f9aa1b: with many tasks a pass comes to each only now and then
+    "one was reopened for longer than a pass and closed again": (
+        _but(TWO, 7, reopened=10, ended=12.5),
+        [(0.5, Asked(BACK, 8)), (1, Asked(CLOSED)), (20, Asked())],
+        {7: None, 8: None},
+    ),
     "one is closed for good, and a higher one is handed back": (
         _but(TWO, 7, ended=2),
         [(1, Asked(BACK, 8)), (3, Asked(CLOSED)), (5, Asked(JOB, None, SHARED))],
@@ -596,8 +599,8 @@ def test_beyond_the_bound_only_a_number_or_a_head_of_one_alone_says_whose_a_row_
 
 @pytest.mark.parametrize(("count", "kept"), [(6, parity_waits.STATES), (7, 0), (200, 0)])
 def test_reopenings_that_leave_too_many_states_end_them(count: int, kept: int) -> None:
-    """Each one that was open again for less than a pass doubles the states."""
-    pulls = tuple(Pull(str(n), n, (f"{n:040x}",), reopened=2, ended=3) for n in range(1, count + 1))
+    """Each one that was reopened doubles the states."""
+    pulls = tuple(Pull(str(n), n, (f"{n:040x}",), reopened=2) for n in range(1, count + 1))
     whose = _whose(pulls[0], pulls)
     whose.states, whose.seen = {parity_waits._State(closed=frozenset(range(count)))}, NOW + MINUTE
     whose._reopen(NOW + 5 * MINUTE)
