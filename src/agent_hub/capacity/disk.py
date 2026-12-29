@@ -76,9 +76,11 @@ __all__ = [
     "judge",
     "judge_measured",
     "need_mib",
+    "never",
     "reservations",
     "start_mib",
     "volume_rooms",
+    "weighed_mib",
 ]
 
 Fit = Literal["fits", "yield", "later", "never"]
@@ -135,13 +137,20 @@ def clone_mib(capacity: Capacity, need: int) -> int:
 
 def weighed_mib(capacity: Capacity, need: int) -> int:
     """The disk in MiB `judge` weighs a work VM of the class disk `need` with on a device with `capacity`: what its
-    clone (`clone_mib`) is charged at the start (`start_mib`), or the whole clone on a device judged by the room of a
-    runner before DISK-MEASURED.md. The messages of a wait and of its refusal name it (`held.held_back`,
-    `starts.waited`)."""
+    clone (`clone_mib`) is charged at the start (`start_mib`), or the whole clone where that decides: the device can
+    never hold it (`never`), or is judged by the room of a runner before DISK-MEASURED.md. The messages of a wait and
+    of its refusal name it (`held.held_back`, `starts.waited`)."""
     clone = clone_mib(capacity, need)
     figures = capacity.optional
     legacy = ROOM in figures and not any(key in figures for key in MEASURED)
-    return clone if legacy else start_mib(clone)
+    return clone if legacy or never(capacity, need) else start_mib(clone)
+
+
+def never(capacity: Capacity, need: int) -> bool:
+    """Whether the clone (`clone_mib`) of a work VM of the class disk `need` is larger than the most the device gives
+    one VM (`MAX`): `judge` answers `NEVER`, whatever is free."""
+    most = capacity.optional.get(MAX)
+    return most is not None and clone_mib(capacity, need) > most
 
 
 def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE, whole: bool = False) -> Fit:
@@ -156,9 +165,9 @@ def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE, whole: bo
     figures = capacity.optional
     if not reserved.measured(figures):
         return LATER
-    need = clone_mib(capacity, need)
-    if MAX in figures and need > figures[MAX]:
+    if never(capacity, need):
         return NEVER
+    need = clone_mib(capacity, need)
     measured = judge_measured(
         figures,
         need,

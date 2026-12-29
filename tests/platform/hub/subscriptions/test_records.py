@@ -496,6 +496,102 @@ def test_a_removal_and_a_write_of_one_state_alone_leave_every_other_state(desk: 
     assert removal(3, third["sig"]).status_code == 404
 
 
+@both_programs
+def test_a_signature_without_a_stored_record_is_a_conflict(desk: Desk, kind: str) -> None:
+    """The record the caller opened is gone: `expected_sig` at version 0 creates nothing in its place, at the endpoint
+    of every record and at the one of the primary record."""
+    writer = desk.scene.writer
+    gone = _record(desk, writer, kind=kind)
+    record = _record(desk, writer, kind=kind)
+    for path in (f"/v1/subscriptions/{record['header']['id']}", f"/v1/me/credentials/{kind}"):
+        sent = {"record": record, "expected_version": 0, "expected_sig": gone["sig"]}
+        late = writer.browser.put(path, json=sent)
+        assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 0}})
+        assert writer.browser.get(path).status_code == 404
+
+
+@both_programs
+def test_a_write_of_the_primary_record_replaces_only_the_one_it_read(desk: Desk, kind: str) -> None:
+    """`PUT /v1/me/credentials/{kind}`: the record deleted and created again under its ID and version stays."""
+    writer = desk.scene.writer
+    former, stored = desk.record(writer, kind), desk.record(writer, kind)
+    path = f"/v1/me/credentials/{kind}"
+    assert writer.browser.put(path, json={"record": stored, "expected_version": 0}).status_code == 200
+    newer = _record(desk, writer, kind=kind, record_id=stored["header"]["id"], version=2)
+
+    def written(sig: str) -> Any:
+        return writer.browser.put(path, json={"record": newer, "expected_version": 1, "expected_sig": sig})
+
+    late = written(former["sig"])
+    assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    assert writer.browser.get(path).json() == {"record": stored}
+    assert written(stored["sig"]).json() == {"version": 2}
+
+
+@both_programs
+@pytest.mark.parametrize("primary", [False, True])
+def test_a_login_of_a_device_replaces_only_the_record_it_began_with(desk: Desk, kind: str, primary: bool) -> None:
+    writer, device = desk.scene.writer, desk.scene.device
+    former = _record(desk, writer, kind=kind)
+    if primary:
+        stored = desk.record(writer, kind)
+        assert desk.put(writer, stored, 0).status_code == 200
+    else:
+        stored = _created(desk, writer, kind)
+    record_id = str(stored["header"]["id"])
+    request = _login(desk, writer, device, kind, record_id)
+    newer = _record(desk, writer, kind=kind, record_id=record_id, version=2, author=device)
+
+    def written(sig: str) -> Any:
+        body: Json = {"record": newer, "expected_version": 1, "expected_sig": sig, "request_id": request}
+        if primary:
+            return desk.client(device).put(f"/v1/device/credentials/{writer.id}/{kind}", json=body)
+        return desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json={**body, "owner_id": writer.id})
+
+    late = written(former["sig"])
+    assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    assert writer.browser.get(f"/v1/subscriptions/{record_id}").json()["record"] == stored
+    assert written(stored["sig"]).json() == {"version": 2}
+
+
+@both_programs
+def test_a_write_and_a_removal_hold_only_while_the_compared_record_is_the_same(desk: Desk, kind: str) -> None:
+    """One account, one record: the record this one was compared with changed, went or is another owner's, so neither
+    the write nor the removal happens."""
+    writer = desk.scene.writer
+    ours, other = _created(desk, writer, kind), _created(desk, writer, kind)
+    foreign = _created(desk, desk.scene.admin, kind)
+    path = f"/v1/subscriptions/{ours['header']['id']}"
+    newer = _record(desk, writer, kind=kind, record_id=ours["header"]["id"], version=2)
+
+    def state(record: Json) -> Json:
+        return {"id": record["header"]["id"], "version": record["header"]["version"], "sig": record["sig"]}
+
+    def written(compared: Json) -> Any:
+        sent = {"record": newer, "expected_version": 1, "expected_sig": ours["sig"], "compared": compared}
+        return writer.browser.put(path, json=sent)
+
+    def removal(record: Json, compared: Json) -> Any:
+        own = {name: str(value) for name, value in state(record).items() if name != "id"}
+        named = {f"compared_{name}": str(value) for name, value in compared.items()}
+        return writer.browser.delete(path, params={**own, **named})
+
+    wrong = [{**state(other), "version": 2}, {**state(other), "sig": ours["sig"]}]
+    for compared in (*wrong, {**state(other), "id": str(uuid7())}, state(foreign)):
+        conflict = {"error": "version_conflict", "detail": {"compared": compared["id"]}}
+        for refusal in (written(compared), removal(ours, compared)):
+            assert (refusal.status_code, refusal.json()) == (409, conflict)
+    assert writer.browser.get(path).json()["record"] == ours
+    # a part of the state, and one without the state of the record itself
+    whole = {f"compared_{name}": str(value) for name, value in state(other).items()}
+    own = {"version": "1", "sig": ours["sig"]}
+    for params in (whole, {**own, "compared_id": whole["compared_id"]}):
+        refusal = writer.browser.delete(path, params=params)
+        assert (refusal.status_code, refusal.json()["detail"]["pointers"]) == (400, ["/compared_id"])
+    assert written(state(other)).json() == {"version": 2}
+    assert removal(newer, state(other)).json() == {"kind": kind}
+
+
 def test_the_own_subscriptions_are_read_by_pages(desk: Desk) -> None:
     writer, path = desk.scene.writer, "/v1/me/subscriptions"
     assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200

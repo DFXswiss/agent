@@ -12,9 +12,31 @@
       "$ref": "../common.json#/$defs/count"
     },
     "expected_sig": {
-      "description": "the signature of the stored record the caller opened: another record of the same version (deleted and created again under its ID) is 409 version_conflict too",
+      "description": "the signature of the stored record the caller opened: another record of the same version (deleted and created again under its ID), and none at all, is 409 version_conflict too",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+    },
+    "compared": {
+      "type": "object",
+      "description": "the other record of the same owner the caller compared this one with (one account, one record) in the state it read: 409 version_conflict with detail.compared, its ID, once that record is another one, gone or another owner's",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "sig": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sig"
+      ],
+      "additionalProperties": false
     },
     "use": {
       "type": "object",

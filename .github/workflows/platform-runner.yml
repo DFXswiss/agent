@@ -1,11 +1,11 @@
 # Platform test suite (docs/platform/spec/07-testing.md section 8; ADR-552: the required checks of this public
 # repository run on GitHub-hosted runners, and a session runs its own tests in a test VM of `test.run`, #2265).
-# The tests of tests/platform run in shards on ubuntu, each with two xdist
-# workers, except the tests marked `timing`, which run one at a time in the job `timing`, and the tests of
-# tests/platform/tool/realhub, which run in the job `realhub` with two workers per part; the Linux-only guest tests run
-# in the reusable workflow platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of
-# .coveragerc-platform. Lint and types: platform-static.yml; the web client: platform-web.yml. Every job stays under ten
-# minutes (shards, realhub, timing and guest at most 9, plan 4, combine 2).
+# The tests of tests/platform run in shards on ubuntu, each with two xdist workers, except the tests marked `timing`,
+# which only a measuring run of the response times runs (ADR-3753), and the tests of tests/platform/tool/realhub, which
+# run in the job `realhub` with two workers per part; the Linux-only guest tests run in the reusable workflow
+# platform-guest-linux.yml; `combine` merges their coverage and holds the 100 % gate of .coveragerc-platform. Lint and
+# types: platform-static.yml; the web client: platform-web.yml. Every job stays under ten minutes (shards, realhub and
+# guest at most 9, plan 4, combine 2).
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
@@ -20,12 +20,11 @@
 #
 # The input `storage_comparison` turns a manual run into a measurement: the test files it names run twice on the same
 # commit, once with the test database on the runner's disk `/mnt` as always and once in memory (the runner's tmpfs
-# `/dev/shm`), and nothing else runs. Of a file with a test marked `timing` only the tests with that mark run, in the job
-# `timing`; its other tests run in no part. Every other file runs in the job `realhub`, whose command and two workers are
-# those of a shard. An input of blanks alone fails in `plan`. Every limit holds in both. Such a run is no result
-# of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and no run of
-# heavy-results.yml enters its reports. Its red check runs stay on the commit it ran on, so that commit is never a pull
-# request's head.
+# `/dev/shm`), and nothing else runs. They run in the job `realhub`, whose command and two workers are those of a shard,
+# so a test marked `timing` runs in no part. An input of blanks alone fails in `plan`. Every limit holds in both. Such a
+# run is no result of the suite: `combine` fails in it, because the shards did not run, it posts no commit status, and
+# no run of heavy-results.yml enters its reports. Its red check runs stay on the commit it ran on, so that commit is
+# never a pull request's head.
 name: platform-runner
 # a storage comparison has a title of its own, so nobody takes it for a run of the suite
 run-name: ${{ inputs.storage_comparison && 'platform-runner storage comparison' || 'platform-runner' }}
@@ -74,8 +73,6 @@ jobs:
       shard_list: ${{ steps.plan.outputs.shard_list }}
       cover: ${{ steps.plan.outputs.cover }}
       guest_linux: ${{ steps.plan.outputs.guest_linux }}
-      timing_count: ${{ steps.plan.outputs.timing_count }}
-      timing_parts: ${{ steps.plan.outputs.timing_parts }}
       realhub_count: ${{ steps.plan.outputs.realhub_count }}
       realhub_parts: ${{ steps.plan.outputs.realhub_parts }}
     steps:
@@ -205,8 +202,8 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports:
           - 127.0.0.1:55432:5432
-        # As in the job `timing` (#1643): its data directory, with the WAL in it, lies on the runner's local resource
-        # disk `/mnt` instead of the OS disk. On the OS disk platform tests 15/63 (staging run 50334678209) and 15/64
+        # Its data directory, with the WAL in it, lies on the runner's local resource disk `/mnt` instead of the OS
+        # disk (#1643). On the OS disk platform tests 15/63 (staging run 50334678209) and 15/64
         # (develop run 50459683229) ran out of their 9 minutes; the same shard took 110 s on a 4-core work VM and 330 s
         # with about 20 ms per synced write, its worker-seconds 291 -> 1,267, and five of its tests failed on hub
         # COMMITs over the 100 ms budget. Every durability setting stays as it is; the step "The disks of the test
@@ -278,7 +275,7 @@ jobs:
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       # Headless Chromium for the mailbox-automation suites of the runner (RUN-13, Playwright for Python).
       - run: python -m playwright install --with-deps chromium
-      # Observability only, as in the job `timing`: the disk of the service's data directory and the sync latency of the
+      # Observability only: the disk of the service's data directory and the sync latency of the
       # OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a commit's WAL flush waits for.
       - name: The disks of the test database
         run: |
@@ -292,7 +289,7 @@ jobs:
             sudo rm -f "$dir/sync-probe"
             awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
           done
-      # the tests marked `timing` run in the job `timing`, never next to the other workers of a shard; the tests of
+      # the tests marked `timing` run only in a measuring run of the response times (ADR-3753); the tests of
       # tests/platform/tool/realhub run in the job `realhub` (REALHUB), never in a shard; two workers (SHARD_WORKERS)
       - run: >-
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
@@ -447,9 +444,8 @@ jobs:
       - name: Drop the image's packages.microsoft.com apt sources
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: python -m playwright install --with-deps chromium
-      # Observability only, as in the shards and the job `timing`: the disk of the service's data directory and the sync
-      # latency of the OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a commit's WAL flush waits
-      # for.
+      # Observability only, as in the shards: the disk of the service's data directory and the sync latency of the
+      # OS disk and of `/mnt` (200 synchronous 8 kB writes each), the latency a commit's WAL flush waits for.
       - name: The disks of the test database
         run: |
           echo "OS disk: $(findmnt --target "$RUNNER_TEMP" -no SOURCE,FSTYPE)"
@@ -534,206 +530,6 @@ jobs:
           echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
           exit 1
 
-  timing:
-    # The tests marked `timing` assert wall-clock bounds (CONTRIBUTING, "Tests marked `timing`"). In the shards they ran
-    # next to three other xdist workers and the PostgreSQL service on the four CPUs of a runner, so the load of the
-    # other workers decided their outcome: in run 49555973701 (staging f50bea0) reads that took 40 to 60 ms alone on a
-    # 4-CPU machine measured 120 to 710 ms, and a seed of a volume test ran past its 180 s. Here they run one at a time
-    # (`-n 0`), on a runner of their own, in the parts `plan` computes (`timing_parts`, scripts/affected_tests.py
-    # timing_parts): only the test files that hold a test marked `timing`, dealt out by their measured seconds in
-    # the table directory tests/platform/timing_seconds/ within TIMING_SECONDS (180 s; the count of parts follows from the table on every run, 21 parts of 165 to 174 s at
-    # develop f25cb661), so a part
-    # collects only its own files and stays below 6 minutes with its setup, 3 short of its limit of 9 (unchanged). Every
-    # file with a test marked `timing` runs in exactly one part. In run 49664884862 three fixed parts dealt by the shard table each collected a third of the suite
-    # (16,022 and 53,792 tests for 26 and 52 timing tests) and two ran out of their 9 minutes. Their calls run without
-    # the coverage tracer (tests/platform/conftest.py); the rest of each test is measured as in a shard, and its data
-    # goes to `combine` like a shard's. The seconds per test file go to the job summary, from which the table is renewed.
-    # A part whose files hold no test marked `timing` collects none (pytest exit code 5) and passes.
-    needs: [plan]
-    if: ${{ needs.plan.outputs.timing_count != '0' }}
-    name: platform timing ${{ matrix.part }}/${{ needs.plan.outputs.timing_count }}
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: heavy-runner-${{ github.ref_name }}
-      queue: max
-    permissions:
-      contents: read
-      statuses: write
-    timeout-minutes: 9
-    strategy:
-      fail-fast: false
-      # one job at a time, and so at most one of the matrix waits in the group
-      max-parallel: 1
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.timing_parts) }}
-    services:
-      # as the shards: the hub tests need a PostgreSQL server; throwaway, the password is a constant of this container
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 127.0.0.1:55432:5432
-        # Its data directory, with the WAL in it, lies on the runner's local resource disk `/mnt` instead of the OS disk
-        # that holds Docker's data root: on the OS disk single commits of the timing tests waited 116 to 366 ms and the
-        # WAL syncs of a part took 27.95 ms on average (develop 84daa999, run 50316507640). The image mounts the Azure
-        # resource disk at `/mnt` and keeps its 4 GB swap file there (actions/runner-images,
-        # images/ubuntu/scripts/build/configure-environment.sh); a VM without one leaves `/mnt` on the OS disk, as
-        # before. Every durability setting stays as it is (fsync, synchronous_commit, full_page_writes, wal_level): the
-        # step "The disks of the test database" prints which disk holds the data and the sync latency of both.
-        # Only the parts of a storage comparison name a `pgdata` of their own (scripts/ci_plan.py COMPARED).
-        volumes:
-          - ${{ matrix.pgdata || '/mnt/pgdata' }}:/var/lib/postgresql/data
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
-      # the report of the shard plugin without a shard (no PYTEST_SHARD): the seconds of this part's test files
-      PYTEST_SHARD_REPORT: shard-times.json
-      TIMING_TARGETS: ${{ matrix.targets }}
-      PYTHONPATH: scripts
-      COVERAGE_FILE: .coverage.timing${{ matrix.part }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: contracts/package-lock.json
-      - run: npm ci --prefix contracts
-      - name: PostgreSQL binaries for the ephemeral test clusters
-        run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
-      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes. No script of the checkout, which
-      # may be an older revision without it (tests/platform/test_ci_small_writeback.py).
-      - name: Write out file changes in small amounts
-        run: sudo sysctl -w vm.dirty_background_bytes=4194304
-      # Observability only, as in the shards: a failing timing test prints the WAL and I/O figures of its measurement
-      # (tests/platform/hub/io_figures.py), which these options make carry their flush times.
-      - name: Observe the test database's I/O
-        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
-      - run: pip install -e ".[platform,platform-test,login]"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .opaque-wheel
-          key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
-      - name: OPAQUE binding
-        run: |
-          if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
-            python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
-          fi
-          pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
-      - name: Drop the image's packages.microsoft.com apt sources
-        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
-      - run: python -m playwright install --with-deps chromium
-      # Observability only, after the installing steps, so it sees the disks as the tests do: the disk of the service's
-      # data directory, the swap, and 200 synchronous 8 kB writes on the OS disk (`$RUNNER_TEMP`) and on `/mnt`, the
-      # latency a commit's WAL flush waits for.
-      - name: The disks of the test database
-        run: |
-          echo "OS disk: $(findmnt --target "$RUNNER_TEMP" -no SOURCE,FSTYPE)"
-          echo "/mnt: $(findmnt --target /mnt -no SOURCE,FSTYPE,TARGET)"
-          docker inspect --format '{{ range .Mounts }}{{ .Source }} -> {{ .Destination }} {{ end }}' \
-            "${{ job.services.postgres.id }}"
-          swapon --show
-          grep -E '^(pswpin|pswpout) ' /proc/vmstat
-          for dir in "$RUNNER_TEMP" /mnt; do
-            seconds=$(sudo dd if=/dev/zero of="$dir/sync-probe" bs=8k count=200 oflag=dsync 2>&1 \
-              | awk -F', ' '/copied/ { print $(NF-1) + 0 }')
-            sudo rm -f "$dir/sync-probe"
-            awk -v dir="$dir" -v s="$seconds" 'BEGIN { printf "%s: 200 synchronous 8 kB writes in %.3f s, %.2f ms each\n", dir, s, s * 5 }'
-          done
-      - name: The tests marked timing, one at a time
-        run: |
-          set +e
-          coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini \
-            --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 0 --durations=0 \
-            -m "timing and not linux and not live" --junitxml=results.xml $TIMING_TARGETS
-          code=$?
-          if [ "$code" -eq 5 ]; then exit 0; fi
-          exit "$code"
-      # observability of a storage comparison only: the file system that held the data, and beside every `hub.statement`
-      # line of the tests the server's own time for the same statement (scripts/slow_statements.py)
-      - name: The storage and the server's time of the hub's slow statements
-        if: ${{ always() && matrix.pgdata }}
-        env:
-          POSTGRES: ${{ job.services.postgres.id }}
-        run: |
-          docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
-          docker logs "$POSTGRES" > postgres.log 2>&1
-          python scripts/slow_statements.py results.xml postgres.log
-      # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
-      # the counters against those of the step "The disks of the test database"
-      - name: Swap during the tests
-        if: always()
-        run: |
-          swapon --show
-          grep -E '^(pswpin|pswpout) ' /proc/vmstat
-      # the measured seconds per test file, also of a part that ran out of time: the table directory tests/platform/timing_seconds/
-      - name: Seconds per test file
-        if: always()
-        run: |
-          if [ -f shard-times.json ]; then
-            { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
-      # the report for heavy-results.yml, also of failed tests
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: results-timing-${{ matrix.part }}
-          path: results.xml
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-timing-${{ matrix.part }}
-          path: .coverage.*
-          include-hidden-files: true
-          if-no-files-found: warn
-      # a cancelled run leaves no pending status where this job ran (ADR-2111)
-      - name: Report the cancelled run as a commit status
-        if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-runner (workflow_dispatch)
-          RESULT: cancelled
-          COMMIT: ${{ inputs.commit || github.sha }}
-        run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
-          sha="$COMMIT"
-          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
-          done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
-
   guest-linux:
     # runs unless `plan` answered `false` (a failed `plan` answers nothing, and then it runs)
     needs: [plan]
@@ -747,9 +543,9 @@ jobs:
       commit: ${{ inputs.commit }}
 
   combine:
-    # The required result of a manual run: every shard, the timing tests and the guest tests with the whole gate. It runs
+    # The required result of a manual run: every shard, realhub and the guest tests with the whole gate. It runs
     # also when a job before it did not pass, and then fails: a failed run never leaves it skipped.
-    needs: [plan, runner, realhub, timing, guest-linux]
+    needs: [plan, runner, realhub, guest-linux]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     concurrency:
@@ -762,16 +558,14 @@ jobs:
     env:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
-      - name: The plan, every shard, realhub, timing and the guest tests passed (a skip only where plan left them out)
+      - name: The plan, every shard, realhub and the guest tests passed (a skip only where plan left them out)
         if: >-
           needs.plan.result != 'success' || needs.runner.result != 'success'
           || (needs.realhub.result != 'success' && (needs.realhub.result != 'skipped' || needs.plan.outputs.realhub_count != '0'))
-          || (needs.timing.result != 'success' && (needs.timing.result != 'skipped' || needs.plan.outputs.timing_count != '0'))
           || (needs.guest-linux.result != 'success'
           && (needs.guest-linux.result != 'skipped' || needs.plan.outputs.guest_linux != 'false'))
         run: |
           echo "plan: ${{ needs.plan.result }}, runner: ${{ needs.runner.result }}, realhub: ${{ needs.realhub.result }}"
-          echo "timing: ${{ needs.timing.result }}"
           echo "guest-linux: ${{ needs.guest-linux.result }} (selected: ${{ needs.plan.outputs.guest_linux }})"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -787,10 +581,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-runner-*
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: coverage-timing-*
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

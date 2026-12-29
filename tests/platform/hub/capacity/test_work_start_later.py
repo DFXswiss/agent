@@ -734,6 +734,23 @@ def test_a_wait_ends_although_every_poll_meets_the_held_lock(scene: Moves, kind:
     assert found.row("closed_at IS NOT NULL") == (True,)
 
 
+def test_a_wait_judged_for_the_disk_and_ended_unjudged_names_the_figures_reported_last(scene: Moves) -> None:
+    """Review 2 of #4129: a judgement found the disk short, then every poll met the held lock. The refusal without a
+    judgement of its own names what the device weighs by the figures it reported last."""
+    found = start(scene, "work")
+    figures = {**ROOMY, disk.ROOM: 0, disk.BASE: 50 * GIB}
+    scene.desk.online(scene.short, figures)
+    judged = found.post().json()
+    assert judged["held_back"]["disk"] == {"need_mib": 50 * GIB, "free_mib": 0}
+    assert found.row("reason") == ("disk",)
+    scene.desk.online(scene.short, {**figures, disk.BASE: 40 * GIB})
+    with held(scene):
+        scene.desk.hub.clock.advance(int((starts.BACKSTOP + later.GRACE).total_seconds()))
+        answer = found.post().json()
+    assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+    assert " s for 40 GiB of disk" in answer["message"]
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_wait_during_a_rollout_is_not_ended_although_every_poll_meets_the_held_lock(scene: Moves, kind: str) -> None:
     """PR 3021 holds without a judgement as well: the answer names the rollout, so the runner keeps waiting, and the

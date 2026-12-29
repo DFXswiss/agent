@@ -30,11 +30,15 @@ slow call writes the hub's line `hub.slow`, here from 100 ms on, with its databa
 the test prints the slowest statements of the starts, `COMMIT` among them. Every statement of `slots`, `store`,
 `target`, `outside` and `jobs` on these tables and the mirror's position (`ci.POSITION`) is timed one by one on a
 connection of the hub's role. The plans of the reads are asserted to go by index, never by a
-sequential scan of a seeded table."""
+sequential scan of a seeded table.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls and reads the same plans
+over the smaller volume `PLANNED` and judges no time."""
 
 from __future__ import annotations
 
 import re
+import sys
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -60,6 +64,37 @@ RUNS_OUTSIDE, REACHED, GAPS = 100_000, 2_000, 100_000
 PULL = 7
 """The pull request a start names, on the branch `feature`."""
 CALLS = 100
+PLANNED = {
+    "RUNS": 20_000,
+    "STALE": 500,
+    "FORKS": 500,
+    "OTHERS": 5_000,
+    "REQUESTS": 8_000,
+    "RECENT": 50,
+    "REASONS": 4_000,
+    "REPOSITORIES": 500,
+    "PULLS": 2_000,
+    "LINKS": 10,
+    "TAKEN": 8_000,
+    "LATE": 1_100,
+    "RUNS_OUTSIDE": 20_000,
+    "REACHED": 1_000,
+    "GAPS": 8_000,
+    "CALLS": 2,
+}
+"""The volume and the calls of the test of every run; `WAITING` stays, it lies just under a bound of the hub."""
+REPOSITORY = ("(repository_id = ", "(owner = ")
+BRANCH = (*REPOSITORY, "(head_repository_id = ", "(head_branch = ")
+KEYS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "RUNS": ("gh_workflow_run_open", (*REPOSITORY, "(as_of > ")),  # never the whole primary key
+    "STARTED": ("gh_workflow_run_branch", (*BRANCH, "(created_at >= ", "(created_at < ")),
+    "NEWEST_OF_BRANCH": ("gh_workflow_run_branch", (*BRANCH, "(created_at IS NOT NULL)")),
+    "NEWEST": ("gh_workflow_run_newest", (*REPOSITORY, "(created_at IS NOT NULL)")),
+    "REQUESTS": ("workflow_run_request_branch", ("(org_id = ", "(repo = ", "(branch = ", "(created_at > ")),
+}
+"""The index each of these statements enters and the condition on every leading column of it the statement filters on. A
+condition missing there is only a filter: the statement then reads rows of other organizations, repositories, owners,
+branches or times, or runs without a creation time, and drops them."""
 RUN = (
     "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status, conclusion,"
     " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
@@ -359,17 +394,31 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     }
 
 
-@pytest.mark.timing
-def test_every_route_and_statement_stays_below_100_ms(
+def _entered(plan: str) -> dict[str, str]:
+    """The indexes `plan` scans, each with the conditions it enters them by. The line below every scan is its
+    `Index Cond`: a walk of a whole index, which is no sequential scan either, fails."""
+    lines = plan.splitlines()
+    found = {}
+    for number, line in enumerate(lines):
+        scan = re.search(r"Index (?:Only )?Scan (?:Backward )?(?:using|on) (\w+)", line)
+        if scan is not None:
+            assert lines[number + 1 : number + 2] != [], plan
+            assert lines[number + 1].strip().startswith("Index Cond: "), plan
+            found[scan[1]] = lines[number + 1].strip()
+    return found
+
+
+def _measured(
     estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+) -> dict[str, list[float]]:
+    """The seconds of every call of each route and each statement, judged by their answers and their plans."""
     bench = prepare(estate, owner, migrated_db, monkeypatch)
     quiet(migrated_db, *SEEDED)
-    over: dict[str, list[float]] = {}
+    took: dict[str, list[float]] = {}
     for name in bench.routes:
         durations = bench.measure(name, calls=CALLS)
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-        over[name] = [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
+        took[name] = durations
     print("slowest statements of the starts", slowest("/workflow-run-requests"))
     with estate.hub.pool.connection() as connection:
         for name, (sql, params) in statements(estate, owner, estate.hub.clock()).items():
@@ -377,7 +426,9 @@ def test_every_route_and_statement_stays_below_100_ms(
             print(f"plan {name}\n{plan}")
             scanned = {f"hub.{table}" for table in re.findall(r"Seq Scan on (\w+)", plan)}
             assert not scanned & set(SEEDED), (name, plan)
-            assert name != "RUNS" or "gh_workflow_run_open" in plan, plan  # never the whole primary key
+            entered = _entered(plan)
+            index, conditions = KEYS.get(name, ("", ()))
+            assert [part for part in conditions if part not in entered.get(index, "")] == [], (name, plan)
             taken = []
             for _ in range(CALLS):
                 with connection.transaction(force_rollback=True):
@@ -385,5 +436,31 @@ def test_every_route_and_statement_stays_below_100_ms(
                     connection.execute(sql, params)
                     taken.append(time.perf_counter() - begun)
             print("ms max", name, round(max(taken) * 1000, 1))
-            over[name] = [round(value * 1000, 1) for value in taken if value >= BOUND_SECONDS]
-    assert not any(over.values()), {name: found for name, found in over.items() if found}
+            took[name] = taken
+    return took
+
+
+def _vacuumed(database: HubDatabase, *tables: str) -> None:
+    """The statistics `quiet` gives the seeded tables, without its wait for the autovacuum and its checkpoint: the test
+    of every run judges no time, so nothing of the server has to be idle."""
+    with database.admin() as admin:
+        for table in tables:
+            admin.execute(f"VACUUM (ANALYZE, PARALLEL 0) {table}")
+
+
+def test_every_route_answers_and_no_statement_reads_a_seeded_table_whole(
+    estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, few in PLANNED.items():
+        monkeypatch.setattr(sys.modules[__name__], name, few)
+    monkeypatch.setattr(sys.modules[__name__], "quiet", _vacuumed)
+    _measured(estate, owner, migrated_db, monkeypatch)
+
+
+@pytest.mark.timing
+def test_every_route_and_statement_stays_below_100_ms(
+    estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    took = _measured(estate, owner, migrated_db, monkeypatch)
+    slow = {name: [round(value * 1000, 1) for value in all_ if value >= BOUND_SECONDS] for name, all_ in took.items()}
+    assert not any(slow.values()), {name: found for name, found in slow.items() if found}

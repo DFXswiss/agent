@@ -372,6 +372,11 @@ def test_a_wake_that_waits_for_room_leaves_the_session_suspended(rig: Rig) -> No
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
+        # all of them before the first failure: the kit asks for the VM of a session it adds as well
+        broken = await pk.session(await pk.add_session(2, state="suspended"))
+        left = await pk.session(await pk.add_session(3, state="resuming"))
+        monitored = await pk.add_session(4, state="suspended")
+        prompted = await pk.add_session(5, state="suspended")
         before = await pk.kit.transitions(sid)
         pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
         resumer = pk.deliverer.resumer
@@ -387,14 +392,10 @@ def test_a_wake_that_waits_for_room_leaves_the_session_suspended(rig: Rig) -> No
         assert (await pk.session(sid)).state == "resuming"
         # another failure of the VM's choice still ends the session, and so does no room for one left `resuming`
         pk.kit.vms.error = RunnerError("lima_failed", "x")
-        broken = await pk.session(await pk.add_session(2, state="suspended"))
         assert await resumer.wake(broken, waits_for_room=True) == "vm_start_failed"
         pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
-        left = await pk.session(await pk.add_session(3, state="resuming"))
         assert await resumer.wake(left, waits_for_room=True) == "capacity_exhausted"
-        monitored = await pk.add_session(4, state="suspended")
         assert await wake.wake_vm(pk.deliverer, monitored) is None
-        prompted = await pk.add_session(5, state="suspended")
         assert await resumer.resume(await pk.session(prompted)) == "capacity_exhausted"
         assert [(await pk.session(item)).state for item in (monitored, prompted)] == ["failed", "failed"]
 

@@ -199,6 +199,11 @@ class Pending:
         return _record_id(self.record)
 
     @property
+    def replaces(self) -> subscriptions.State:
+        """The record the renewal began with, the only one it replaces."""
+        return subscriptions.state_of(self.base_version, self.base_record)
+
+    @property
     def writes(self) -> int:
         """The version the renewal is to write."""
         return self.base_version + 1
@@ -370,6 +375,7 @@ class ProgramRenewer(OwnLogins):
     """Record ID -> the record as last read: the platform's own login of it starts from here."""
     mailboxes: dict[str, tuple[int, bool, float]] = field(default_factory=dict)
     logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
+    broken: dict[str, Ended] = field(default_factory=dict)
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     relogged: dict[str, int] = field(default_factory=dict)
     restored: dict[str, bool] = field(default_factory=dict)
@@ -472,6 +478,7 @@ class ProgramRenewer(OwnLogins):
             self.items,
             self.mailboxes,
             self.logins,
+            self.broken,
             self.failed,
             self.relogged,
             self.restored,
@@ -706,11 +713,14 @@ class ProgramRenewer(OwnLogins):
             raise cache.CredentialUnavailable("refused", "primary")  # never written by its ID: the row is kept
         return found.record
 
-    async def _write(self, slot: Slot, sealed: Mapping[str, Any], version: int) -> int | None:
-        """Write `sealed` as the renewal of the record at `version`; None after a `version_conflict`."""
+    async def _write(self, slot: Slot, sealed: Mapping[str, Any], replaced: subscriptions.State) -> int | None:
+        """Write `sealed` as the renewal of exactly the record `replaced`; None after a `version_conflict`."""
+        version, sig = replaced
         if slot.record is None:
-            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version)
-        return await subscriptions.put_sealed(self.context, slot.owner, slot.record, version, sealed, kind=KIND)
+            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version, sig=sig)
+        return await subscriptions.put_sealed(
+            self.context, slot.owner, slot.record, version, sealed, sig=sig, kind=KIND
+        )
 
     async def _renew(self, slot: Slot, now: float, *, force: bool = False, refused: Version | None = None) -> bool:
         """`refused`: the login a `401` was for; only that one is renewed before its time, no login that replaced it."""
@@ -824,7 +834,7 @@ class ProgramRenewer(OwnLogins):
             try:
                 sealed = await self._resealed(item)
                 try:
-                    stored = await self._write(slot, sealed, item.base_version)
+                    stored = await self._write(slot, sealed, item.replaces)
                 except cache.CredentialUnavailable as refused:
                     if refused.code != "epoch_stale":
                         raise
@@ -936,7 +946,7 @@ class ProgramRenewer(OwnLogins):
                     self.context, slot.owner, KIND, _record_id(current), version=version, body=marked
                 )
                 marked.clear()
-                stored = await self._write(slot, sealed, version)
+                stored = await self._write(slot, sealed, subscriptions.state_of(version, current))
             except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
                 _line(self.context, f"program_relogin_failed {slot} error={type(exc).__name__}")
                 self._hold(slot, now)
