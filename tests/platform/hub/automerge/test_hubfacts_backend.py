@@ -912,32 +912,62 @@ def test_a_removal_with_a_rename_onto_its_path_counts_as_one_or_two_files() -> N
     assert files_moved(Compared(pair), pair, count=0) is True
 
 
-def page(entries: int, *, remade: bool) -> list[dict[str, Any]]:
-    """A comparison of `entries` entries, the last two a removal and a rename onto one path where `remade`."""
-    pair = [LINK_REMOVED, moved("src/link.ts", "src/a.ts")] if remade else []
-    return [placed(f"src/f{index}.ts", "modified") for index in range(entries - len(pair))] + pair
+def page(entries: int, tail: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A comparison of `entries` entries, plain modified files followed by `tail`."""
+    return [placed(f"src/f{index}.ts", "modified") for index in range(entries - len(tail))] + tail
+
+
+REMADE_PAIR = [LINK_REMOVED, moved("src/link.ts", "src/a.ts")]
+"""A removal and a rename onto one path, which GitHub may count as one file (`_remade_count`)."""
 
 
 @pytest.mark.parametrize(
-    ("entries", "remade", "proves"),
+    ("entries", "tail", "proves"),
     [
-        (hubfacts.COMPARE_FILES, True, False),
-        (hubfacts.COMPARE_FILES, False, True),
-        (hubfacts.COMPARE_FILES - 1, True, True),
+        (hubfacts.COMPARE_FILES, REMADE_PAIR, False),
+        (hubfacts.COMPARE_FILES, [], False),
+        (hubfacts.COMPARE_FILES, [LINK_REMOVED], False),
+        (hubfacts.COMPARE_FILES - 1, REMADE_PAIR, True),
+        (hubfacts.COMPARE_FILES - 1, [], True),
     ],
-    ids=["a full page with a removal and a rename onto one path", "a full page without", "one entry less, with"],
+    ids=[
+        "a full page with a removal and a rename onto one path",
+        "a full page without",
+        "a full page cut between the two entries of a pair",
+        "one entry less, with",
+        "one entry less, without",
+    ],
 )
-def test_a_full_comparison_page_with_a_removal_and_a_rename_onto_one_path_proves_no_completeness(
-    entries: int, *, remade: bool, proves: bool
+def test_a_full_comparison_page_proves_no_completeness(
+    entries: int, tail: list[dict[str, Any]], *, proves: bool
 ) -> None:
-    """Review 2 of #4277: GitHub's comparison names at most `COMPARE_FILES` entries, so a full page with such a pair may
-    lack an entry and still agree with a count of one for the pair (not observed). It does not stand in for the
-    paginated list of the pull request, and it moves a build whose base moved; every other comparison stays as it
-    was."""
-    files = page(entries, remade=remade)
+    """Review 1 of #4289: GitHub's comparison names at most `COMPARE_FILES` entries, so a page of that many may be cut,
+    even between the removal of a path at its last entry and the entry that makes the path anew, and still agree with
+    GitHub's count. Such a page never stands in for the paginated list of the pull request, whatever it holds, and it
+    moves a build whose base moved; a page of fewer entries stays as it was."""
+    files = page(entries, tail)
     figures = {"changed_files": entries, "additions": 0, "deletions": 0}
     assert (hubfacts._file_facts(files, figures) is not None) is proves
     assert files_moved(Compared(files), files, count=entries) is not proves
+    if not proves:  # asked, as GitHub may count a pair once, a full page still moves the build
+        assert files_moved(Compared(files), files, count=entries - 1) is True
+
+
+def test_a_count_of_a_full_page_asks_no_comparison() -> None:
+    """Review 1 of #4289: a moved base with `COMPARE_FILES` changed files or more moves the build without a request,
+    as the comparison's page could not be used; one with fewer asks it once; a base that did not move asks nothing and
+    keeps the build, so a pull request of that many files never rebuilds again and again."""
+    files = page(hubfacts.COMPARE_FILES, [])
+    for count in (hubfacts.COMPARE_FILES, hubfacts.COMPARE_FILES + 1):
+        read = Compared(files)
+        assert files_moved(read, files, count=count) is True
+        assert read.asked == []
+    read = Compared(files[:-1])
+    assert files_moved(read, files[:-1], count=hubfacts.COMPARE_FILES - 1) is False
+    assert len(read.asked) == 1
+    read = Compared(files)
+    assert files_moved(read, files, base=TIP, count=hubfacts.COMPARE_FILES) is False
+    assert read.asked == []
 
 
 def test_github_counts_the_two_entries_of_a_type_change_as_one_file() -> None:

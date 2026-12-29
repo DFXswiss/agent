@@ -446,8 +446,9 @@ def _bare(path: str, value: Any) -> Any:
 
 _PULL_FILES_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0-9]+)/files")
 COMPARE_FILES = 300
-"""The files GitHub names in a comparison at most, all on its first page; a pull request with more is listed page by
-page (`AppRead._pull_files`)."""
+"""The files GitHub names in a comparison at most, all on its first page. A page of this many entries or more may be
+cut and never stands in for a list (`_file_facts`, `_files_moved`), whatever it holds: a pull request with this many
+files or more is listed page by page (`AppRead._pull_files`), as elsewhere in the repository (Review 1 of #4289)."""
 _CONTENTS_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/contents/(.+)")
 LISTING_MAX = 1000
 """GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
@@ -472,9 +473,9 @@ def _bare_files(files: object) -> Any:
 
 def _file_facts(files: object, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     """The files of a comparison without any code (`_bare_files`); None unless they are the files of `pull` by GitHub's
-    own figures of the same head: as many files, added and deleted lines; None for a full page that may lack an entry
-    (`_full_remade_page`), so the paginated list is read."""
-    if not isinstance(files, list) or not all(isinstance(item, dict) for item in files) or _full_remade_page(files):
+    own figures of the same head: as many files, added and deleted lines; None for a page of `COMPARE_FILES` or more
+    entries, which may be cut, so the paginated list is read."""
+    if not isinstance(files, list) or len(files) >= COMPARE_FILES or not all(isinstance(item, dict) for item in files):
         return None
     counted = [sum(item[name] for item in files if type(item.get(name)) is int) for name in ("additions", "deletions")]
     if [_file_count(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
@@ -837,7 +838,8 @@ class AppRead:
     def _pair(self, path: str, max_pages: int) -> tuple[str, dict[str, Any]] | None:
         """The comparison of the base's and the head's SHA of the pull request whose file list `path` names, with the
         build's newest answer of that pull request; None for another path, a fork, more files than a comparison or the
-        asked pages hold and a pull request not read yet."""
+        asked pages hold and a pull request not read yet. A pull request of `COMPARE_FILES` files or more asks no
+        comparison: its page would have that many entries or more and could not be used (`_file_facts`)."""
         match = _PULL_FILES_RE.fullmatch(path)
         if match is None:
             return None
@@ -847,7 +849,7 @@ class AppRead:
         compare = f"{match.group(1)}/compare/{base.get('sha')}...{head.get('sha')}"
         if own is None or own != _obj(head.get("repo")).get("full_name") or _SETTLED_RE.fullmatch(compare) is None:
             return None
-        return (compare, pull) if type(count) is int and count <= min(COMPARE_FILES, max_pages * PAGE) else None
+        return (compare, pull) if type(count) is int and count < COMPARE_FILES and count <= max_pages * PAGE else None
 
     async def _pull_files(self, path: str, max_pages: int, ask: Callable[[], Any]) -> Any:
         """The files of a pull request (`GET /pulls/{n}/files`) as the comparison of its base's and its head's SHA names
@@ -2162,9 +2164,9 @@ of a login and of a file entry of Review 2 of #4212 took `login-form-formed-file
 `unidentified-creator-moved-files`, the states of a file of Review 2 of #4245 took `login-form-file-states`, and the
 type change of Review 1 of #4264 (`TYPE_CHANGED`, `_file_count`: a list one file short behind the second entry of a type
 change is now cut) took `login-form-type-changes`, together with the old name that is the file's own name of Review 2
-of #4264 (`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`); the full
-comparison page with such a pair of Review 2 of #4277, which proves no completeness (`_full_remade_page`), took this
-one."""
+of #4264 (`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`); the
+comparison page of `COMPARE_FILES` or more entries, which proves no completeness whatever it holds, since such a page
+may be cut, even between the two entries of a pair (Reviews 2 of #4277 and 1 of #4289), took this one."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
@@ -2429,13 +2431,6 @@ def _remade_count(files: list[Any]) -> int:
     return sum(1 for found in _path_states(files) if _remade(found))
 
 
-def _full_remade_page(files: list[Any]) -> bool:
-    """Whether a comparison proves no completeness (Review 2 of #4277): a page of `COMPARE_FILES` or more entries with a
-    removal and a rename or copy onto one path (`_remade_count`) may lack an entry and still agree with GitHub's count,
-    where GitHub counts that pair as one file (not observed)."""
-    return len(files) >= COMPARE_FILES and _remade_count(files) > 0
-
-
 def _formed_files(files: list[Any]) -> bool:
     """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
     path once, but twice exactly for a removal and an entry that makes the path anew, `added` (a type change,
@@ -2473,9 +2468,9 @@ async def _files_moved(
     (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
     exactly the judged files, entry by entry; one that does not read, names another number of files than GitHub counts
     (`_file_count`: a type change is one file; a removal with a rename or copy onto the same path one or two,
-    `_remade_count`) or more than one page holds (`COMPARE_FILES`) moves the build, and the next build judges the new
-    list; so does a full page with a removal and a rename or copy onto one path (`_full_remade_page`). A list out of
-    form (`_formed_files`) on either side moves it as well, also where both sides name the same one: it proves no file
+    `_remade_count`) or as many entries as one page holds or more (`COMPARE_FILES`: such a page may be cut, whatever it
+    holds, Review 1 of #4289) moves the build, and the next build judges the new list; a count of that many files moves
+    it without a request, as its page could not be used. A list out of form (`_formed_files`) on either side moves it as well, also where both sides name the same one: it proves no file
     (Review 2 of #4212). The build hands only a list in form (`_judged_files`), so its own answer never moves it again
     and again.
     Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
@@ -2485,7 +2480,7 @@ async def _files_moved(
     head, count = _obj(again.get("head")).get("sha"), again.get("changed_files")
     if not isinstance(moved, str) or SHA_RE.fullmatch(moved) is None or not isinstance(head, str):
         return True
-    if type(count) is not int or count > COMPARE_FILES:
+    if type(count) is not int or count >= COMPARE_FILES:
         return True
     try:
         answer = _obj(await read.get(f"/repos/{repo}/compare/{moved}...{head}"))
@@ -2498,7 +2493,7 @@ async def _files_moved(
     # with a rename or copy onto the same path as one or two, not observed (`_remade_count`, Review 1 of #4277)
     if (
         not isinstance(found, list)
-        or _full_remade_page(found)
+        or len(found) >= COMPARE_FILES
         or not _formed_files(found)
         or not _formed_files(files)
         or not _file_count(found) - _remade_count(found) <= count <= _file_count(found)

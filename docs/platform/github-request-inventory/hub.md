@@ -317,7 +317,7 @@ Notes:
    The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51, H-54) - are kept across passes without any patch (`hubfacts.SETTLED`).
    They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
    Amended on 2026-12-26 (#3054): the files of a pull (H-16, H-33, H-46) come from the comparison of its base's and its head's SHA, read once per pair and then kept as paths, states, SHAs and counts, without any code (`hubfacts.AppRead._pull_files`).
-   GitHub's own list is read as before, one counted read per page and rebuild, for a fork, for more than `COMPARE_FILES` 300 files, and where the comparison does not give as many files, added and deleted lines as GitHub names for the pull.
+   GitHub's own list is read as before, one counted read per page and rebuild, for a fork, for `COMPARE_FILES` 300 files or more (since #4289 a pull of exactly 300 files as well: a comparison page of 300 entries may be cut, so it is no longer asked), and where the comparison does not give as many files, added and deleted lines as GitHub names for the pull.
    Amended on 2026-12-26 (#3054): the check runs, statuses and workflow runs of the head (H-20 to H-24, H-26, H-29, H-30) of a draft come from the mirror's rows while these are current (`agent_hub.automerge.heldchecks`): the mirror's own rules, a reconciliation of the reader at most `RECONCILED_S` 120 s old and the same state and counts as the reader stored.
    A pull that is no draft, a draft with two clean reviews or a live merge request, and GitHub's merge commit are read from GitHub as before, so no merge is decided on them.
    Amended on 2026-12-26 (#3054): a file a repository does not have (H-18, H-19, H-36, H-45, H-50) answers `404`, which has no ETag and was one counted read per rebuild.
@@ -430,7 +430,7 @@ Notes:
 | `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 24 (5 before #2576) | Facts builds H-14 to H-56 |
 | `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
-| `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | Most files of a pull taken from the comparison, H-16, H-33, H-46 (note 7) |
+| `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | Entries of a comparison page that may be cut; only a pull of fewer files is taken from the comparison, H-16, H-33, H-46 (note 7) |
 | `STANDS_S`, `SETTLES_S`, `RECONCILED_S` | `automerge/standing.py` | 300 s, 10 s, 120 s | How long shared answers of a repository stand, and what proves a branch's tip (note 7) |
 | `PROJECTED_S`, `DRAFTS_MAX`, `PAGES_MAX` | `automerge/hubfacts.py`, `automerge/mirrored.py` | 2 s, 50, 20 | Wait for the projector, and the draft events and pages of a list taken from the mirror (note 7) |
 | `WHOLE_S`, `SEEN_MAX` | `automerge/unchanged.py` | 3600 s, 4096 | Longest time without a whole build, and the builds remembered (note 7) |
