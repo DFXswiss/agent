@@ -880,21 +880,25 @@ def _seal_use(body: dict[str, Any], org: str, person: str, kind: str, *, back: b
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
     `transfer.ts`). To the organization a record of the first program without a use names the
     organization, because a runner from before that change refuses one that names none; every runner opens an
-    organization's record of the second program without one. The use that names the `person` alone, the permission for
-    the own sessions, names the organization there. `back` at the person a use that names this organization alone ends,
-    for both programs: it is the organization's own, and a person's record serves others only by the person's choice.
-    One with a name or a note then holds the permission for the own sessions in its place, without which a runner may
-    refuse it as the person's login (`operator.serves_owner` of the runner)."""
-    theirs, own = subscriptions.org_use(org), subscriptions.own_use(person)
+    organization's record of the second program without one. The use for the own sessions of the `person`, who moves the
+    record, ends there: no session of the organization is one. A use that named nothing else names the organization,
+    else the record would serve nobody there. `back` at the person a use that names this organization alone ends, for
+    both programs: it is the organization's own, and a person's record serves others only by the person's choice. Beside
+    the own sessions, which a tool from before left in the use on the way to the organization, it ends as well, and
+    they stay. One with a name or a note then holds the permission for the own sessions in its place, without which a
+    runner may refuse it as the person's login (`operator.serves_owner` of the runner)."""
+    theirs, use = subscriptions.org_use(org), body.get("use")
+    named = use is not None and person in use["orgs"]
+    others = {**use, "orgs": [item for item in use["orgs"] if item != person]} if named else use
     if not back:
-        if body.get("use") == own:
-            body["use"] = theirs
+        if named:
+            body["use"] = others if others["pool"] or others["orgs"] else theirs
         elif kind == subscriptions.KIND:
             body.setdefault("use", theirs)
-    elif body.get("use", theirs) == theirs:
+    elif others is None or others == theirs:
         body.pop("use", None)
-        if subscriptions.WORDS & set(body):
-            body["use"] = own
+        if named or subscriptions.WORDS & set(body):
+            body["use"] = subscriptions.own_use(person)
 
 
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
