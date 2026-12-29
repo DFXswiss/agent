@@ -48,7 +48,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Placement
-from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice, recovery
+from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
@@ -2355,13 +2355,12 @@ def _created(keys: Keys, task: str) -> None:
 @LOGIN
 @pytest.mark.parametrize("hosted", [False, True])
 def test_no_session_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str, hosted: bool
+    keys: Keys, kind: str, crossing: bool, login: str, hosted: bool
 ) -> None:
-    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, and
-    a login of either program continues the task on it. Red before: a hosted orchestrator ran on the key of the first
-    program beside a logged-out subscription of that one, and with the crossing beside one of the second as well."""
-    # the platform's own attempts, which an own API key gives the task, are used up
-    monkeypatch.setattr(recovery, "planned", lambda *_args, **_values: None)
+    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, the
+    platform makes no attempt of its own, and a login of either program continues the task on it. Red before: a hosted
+    orchestrator ran on the key of the first program beside a logged-out subscription of that one, and with the crossing
+    beside one of the second as well; the platform took the keys for an access it could not use."""
     task, first = _orchestrator(keys) if hosted else ("", "")
     _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
@@ -2382,6 +2381,64 @@ def test_no_session_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
     [_failed, second] = _mains(keys, task)
     assert _pin(keys, task) == (PROGRAM[login], "subscription", True)
     assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@pytest.mark.parametrize("key", KINDS)
+@pytest.mark.parametrize("hosted", [False, True])
+def test_a_stored_api_key_continues_no_task_that_waits_for_a_login(
+    keys: Keys, kind: str, key: str, hosted: bool
+) -> None:
+    """Red before: the write started an attempt, which stayed on a subscription and found no access either."""
+    task, first = _orchestrator(keys) if hosted else ("", "")
+    ended = _own(keys, kind, 10)
+    _logged_out(keys, ended)
+    if hosted:
+        _created(keys, task)
+        _decided_again(keys, first)
+    else:
+        task, first = _new(keys)
+    _fails(keys, first)
+    assert _connected(keys, key, "api_key") == 0
+    assert _mains(keys, task) == [first]
+    _logs_in_again(keys, ended, kind, kind)
+    [_failed, second] = _mains(keys, task)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@pytest.mark.parametrize("preference", ["auto", "api_key"])
+@pytest.mark.parametrize("hosted", [False, True])
+def test_a_task_that_may_take_an_own_api_key_keeps_the_platforms_own_attempt(
+    keys: Keys, kind: str, preference: str, hosted: bool
+) -> None:
+    """The key is older than the failure, so no write continues the task: without a logged-out subscription, and beside
+    one for an owner who prefers API keys."""
+    _settings(keys, preference)
+    if preference == "api_key":
+        _logged_out(keys, _own(keys, kind, 10))
+    task, first = _waits(keys, hosted)
+    _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+    _finds_nothing(keys, first)
+    causes = "SELECT recovery_cause IS NOT NULL FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
+    assert keys.rows(causes, task) == [(False,), (True,)]
+    pinned = kind == SECOND or not hosted
+    assert _combinations(keys, task) == ([(PROGRAM[kind], "api_key", True)] if pinned else [])
+
+
+def test_a_logged_out_subscription_no_device_runs_the_program_of_keeps_no_task_from_an_api_key(keys: Keys) -> None:
+    """The choice takes the key then, so its write continues the task. Every device runs the first program."""
+    for device in (keys.device, keys.issuer):
+        _features(keys, device, *(name for name in RUNS if name != CODEX_RUNTIME))
+    _logged_out(keys, _own(keys, SECOND, 10))
+    task, first = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    _fails(keys, first)
+    assert _connected(keys, FIRST, "api_key") == 0
+    [_failed, second] = _mains(keys, task)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "api_key", True)
+    assert _order(keys, second)[:2] == ("api_key", "own")
 
 
 @both

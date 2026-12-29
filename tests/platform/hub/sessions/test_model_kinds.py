@@ -85,6 +85,23 @@ def test_a_task_whose_program_the_hub_chooses_again_takes_the_kinds_of_both_prog
     assert _serving(PINNED, pin, preference=preference, detail="device_runtime", chosen_again=True) == set()
 
 
+@pytest.mark.parametrize("preference", [None, "auto", "subscription", "api_key"])
+@pytest.mark.parametrize(
+    "pin", [None, *(item for item in combinations.ALLOWED if (item.family, item.kind) in KIND_OF)], ids=str
+)
+def test_beside_a_logged_out_own_subscription_only_a_task_that_may_take_an_api_key_counts_one(
+    monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination | None, preference: str | None
+) -> None:
+    """A task pinned to a subscription of either program, or a hosted orchestrator without a pin, waits for a login; a
+    pin to an API key and an owner who prefers those keep them."""
+    _bound(monkeypatch, on=True)
+    pinned = None if pin is None else [pin.program, pin.family, pin.kind]
+    facts = {"reason": PINNED, "detail": "credential", "pinned": pinned, "preference": preference, "open": True}
+    without = model_kinds.serving({**facts, "ended": None})
+    takes = preference == "api_key" or (pin is not None and pin.kind == combinations.API_KEY)
+    assert model_kinds.serving({**facts, "ended": True}) == (without if takes else set(KINDS))
+
+
 @pytest.mark.parametrize("pin", combinations.ALLOWED, ids=str)
 def test_while_the_switch_is_off_the_first_program_runs_unpinned_and_no_other_runs(
     monkeypatch: pytest.MonkeyPatch, pin: combinations.Combination
