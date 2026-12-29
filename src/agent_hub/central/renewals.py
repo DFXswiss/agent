@@ -147,6 +147,38 @@ def _recipients(connection: Connection, device: UUID, owner: UUID, kind: str | N
     return found if kind == records.SUBSCRIPTION else store.taking(connection, found, features.PROGRAM_RENEWAL)
 
 
+def _verify(sender_key: bytes, item: Mapping[str, Any], generation: str | None, **names: Any) -> None:
+    """The sender's signatures of one item for the renewal `names` tells (`crypto.renewal_fields`): of the sealed
+    renewal and of the generation, where it names one."""
+    try:
+        fields = crypto.renewal_fields(**names)
+        crypto.verify_renewal(sender_key, fields, sealed=item["sealed"], sig=item["sig"])
+        if generation is not None:
+            crypto.verify_generation(sender_key, fields, generation, sealed=item["sealed"], sig=item["generation_sig"])
+    except CryptoError as error:
+        raise HubError(error.code) from None
+
+
+def _name_kind(
+    connection: Connection,
+    renewal: tuple[UUID, UUID, int, str | None],
+    there: Sequence[tuple[UUID, int]],
+    kind: str | None,
+) -> int:
+    """Give `kind` to the copies of `renewal` (sender, record, replaced version, generation) that were stored before
+    without one, of the executors and certifications `there`; how many got it."""
+    if not there or kind is None:
+        return 0
+    own = _LOCKED.format(
+        rows="generation IS NOT DISTINCT FROM %s AND kind IS NULL"
+        " AND (executor_id, executor_seq) IN (SELECT * FROM unnest(%s::uuid[], %s::bigint[]))"
+    )
+    return connection.execute(
+        own + "UPDATE hub.renewal_handover h SET kind = %s FROM own WHERE h.id = own.id",
+        (*renewal, [recipient for recipient, _seq in there], [seq for _recipient, seq in there], kind),
+    ).rowcount
+
+
 def hand_over(
     connection: Connection,
     *,
@@ -181,22 +213,16 @@ def hand_over(
         seq = certified_seq(connection, recipient, root_key) if recipient in recipients else None
         if seq is None or item["seq"] != seq:
             continue  # another device, or sealed to another certification of this executor than its valid one
-
-        try:
-            fields = crypto.renewal_fields(
-                sender=str(device),
-                recipient=str(recipient),
-                subscription=str(subscription),
-                owner=str(owner),
-                base_version=base_version,
-            )
-            crypto.verify_renewal(sender_key, fields, sealed=item["sealed"], sig=item["sig"])
-            if generation is not None:
-                crypto.verify_generation(
-                    sender_key, fields, generation, sealed=item["sealed"], sig=item["generation_sig"]
-                )
-        except CryptoError as error:
-            raise HubError(error.code) from None
+        _verify(
+            sender_key,
+            item,
+            generation,
+            sender=str(device),
+            recipient=str(recipient),
+            subscription=str(subscription),
+            owner=str(owner),
+            base_version=base_version,
+        )
         inserted = connection.execute(
             "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
             " base_version, sealed, sig, created_at, kind, generation, generation_sig)"
@@ -226,23 +252,7 @@ def hand_over(
             added += 1
     if not taken:
         raise HubError("params_invalid")
-    if there and kind is not None:
-        added += connection.execute(
-            _LOCKED.format(
-                rows="generation IS NOT DISTINCT FROM %s AND kind IS NULL"
-                " AND (executor_id, executor_seq) IN (SELECT * FROM unnest(%s::uuid[], %s::bigint[]))"
-            )
-            + "UPDATE hub.renewal_handover h SET kind = %s FROM own WHERE h.id = own.id",
-            (
-                device,
-                subscription,
-                base_version,
-                generation,
-                [recipient for recipient, _seq in there],
-                [seq for _recipient, seq in there],
-                kind,
-            ),
-        ).rowcount
+    added += _name_kind(connection, (device, subscription, base_version, generation), there, kind)
     if added:
         _audit(
             connection,
