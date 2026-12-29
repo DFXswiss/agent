@@ -397,10 +397,8 @@ async def _fetched(
         cache.answered(context, record_id, record_id, kind, asked)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
         async with session(context.pool) as conn, conn.transaction():
-            taken = not await cache.former(conn, found.record) and await _take(context, conn, found, kind)
-            if not taken:
-                await cache.note_served(conn, found.record)
-        if not taken:  # raised once the transaction is stored, which wrote the record into no cache
+            stored = await cache.taken(conn, found.record, functools.partial(_take, context, conn, found, kind))
+        if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict", primary_of=owner if primary else None)
     except RecordRefused as refused:
         _line(context, f"record_refused id={record_id} code={refused.code}")

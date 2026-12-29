@@ -897,6 +897,54 @@ def test_a_login_over_a_former_version_releases_nothing_unless_both_uses_are_in_
 
 
 @EVERY_KIND
+@pytest.mark.parametrize("word", ["name", "note"])
+def test_the_first_words_over_a_former_version_keep_the_owners_permission(store_dsn: str, kind: str, word: str) -> None:
+    """The primary record never had a use, a name or a note, so it serves its owner. The hub is set back by a version,
+    and the login that brings the first name or note seals the owner's permission: it does not lose it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("present"), owner=ALICE, kind=kind, primary=True, version=5)
+        await cache.fetch(env.context, ALICE, kind)
+        former = login("former")
+        hub.add(former, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
+        fresh = login("fresh", **{word: "Seat"})
+        assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
+        assert hub.opened(record) == {**fresh, **OWN}
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize(
+    ("body", "newest", "primary", "kept"),
+    [
+        (OWN, NO_USE, True, OWN),
+        (RELEASED, NO_USE, True, OWN),
+        (NO_USE, RELEASED, True, OWN),
+        (NO_USE, NOTHING, True, NOTHING),
+        (OWN, NULL_USE, True, NOTHING),
+        (OWN, NO_USE, False, NOTHING),
+        (NO_USE, OWN, False, NOTHING),
+        (NO_USE, NO_USE, True, NO_USE),
+        (RELEASED, None, False, OWN),
+    ],
+)
+def test_a_missing_use_allows_the_own_sessions_of_a_primary_record_alone(
+    kind: str, body: dict[str, Any], newest: dict[str, Any] | None, primary: bool, kept: dict[str, Any]
+) -> None:
+    """A primary record without a use serves its owner and nobody else, a further one is measured only."""
+    assert cache.narrowed(ALICE, kind, newest, body, primary=primary) == {**body, **kept}
+
+
+@EVERY_KIND
+def test_a_named_record_without_a_use_allows_what_its_program_says(kind: str) -> None:
+    """One of the first program is measured only (`model.operator.serves_owner`), so nothing of it is signed anew."""
+    kept = NOTHING if kind == KIND else OWN
+    assert cache.narrowed(ALICE, kind, {"name": "Seat"}, OWN, primary=True) == kept
+
+
+@EVERY_KIND
 def test_a_login_stored_right_after_a_refused_version_keeps_its_words(store_dsn: str, kind: str) -> None:
     """The hub answers with a former version, and another device stores a login before this one writes: at the version
     of the refused one, so only the signature tells them apart. The hub refuses the write over the refused version, and

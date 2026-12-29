@@ -394,6 +394,28 @@ def test_an_earlier_login_of_the_same_version_is_refused_without_a_known_reset(
     run(store_dsn, body)
 
 
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_refused_login_begins_no_generation(store_dsn: str, kind: str, primary: bool) -> None:
+    """The other cache is behind at version 5, and version 1 was signed after that one but before version 6, which this
+    cache holds. It is refused there and leaves no start behind: the next version, signed by a slower clock, passes."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        for version, at, read in ((5, 0.0, not primary), (6, 20.0, primary)):
+            _offer(hub, record, kind, version, at=at, primary=read)
+            assert await _read(env, record, kind, primary=read) == version
+        _offer(hub, record, kind, 1, at=10, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 6
+        assert "code=version_conflict" in env.log()
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+        _offer(hub, record, kind, 7, at=5, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 7
+
+    run(store_dsn, body)
+
+
 def test_an_earlier_login_answered_uncached_is_refused_as_well(store_dsn: str) -> None:
     """The primary record of the second program, asked for by its ID: the owner's copy is the later one."""
 

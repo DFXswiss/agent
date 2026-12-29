@@ -4195,6 +4195,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Limit: it begins no generation, so the device takes a former version with a higher number when the hub serves that one again.
   While one of the two places still holds the former login, the device cannot tell such a login from a rollback, and it counts only from its next version on.
   A refusal and the time it was served are stored in one transaction under the record's lock, before the refusal is raised, so the retention never ends the start in between (`cache.note_served`).
+  A refused login moves no start: what was written while it was judged is undone in that transaction (`cache.taken`).
   The start is kept by the record ID for both caches, through a restart, a purge and this device's own writes, and only the next reset moves it on.
   It ends when the record is really gone: neither cache has held it, and the hub has served no former version of it, for 90 days (`cache.prune_generations`, task `retention`).
   A record that was never stored again has none, so different clocks refuse nothing there.
@@ -4203,7 +4204,9 @@ An entry under `models` opens no access: Codex's models are listed there with th
   It raises no other version above the logins it knows: written over a former version the hub serves, such a version would make a newer login look like the former one, for example the one that withdrew a release.
   No version this device signs releases more than the newest login it knows at that version or above, in either place or gone from one (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
   Without a copy of that login only the permission for the owner's own sessions stays.
-  Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it.
+  Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.
+  Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it at a version above the write.
+  Where the hub was back by exactly one version, the newer login has the version of the write and was signed no later, so once the write's time is later it stays refused until its next version.
   Other devices that hold the newer login take the write when it was signed later than that one, else once its version is higher.
   A login a person asks for over a former version of a primary record keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
   A version is a former one when this device refused it as a rollback, or took it although the other place or a login gone from one knows a newer login (`cache.replaceable`, `cache.superseded`).

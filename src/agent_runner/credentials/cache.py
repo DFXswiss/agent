@@ -386,6 +386,8 @@ class Known:
     """Those in the two caches."""
     records: Sequence[Mapping[str, Any]] = ()
     """The sealed records of `held`, in the same order."""
+    primary: Sequence[bool] = ()
+    """Whether each of them is held as its owner's primary record, in the same order."""
 
     def ended(self, header: Mapping[str, Any]) -> bool:
         """The login is of a generation before the present one."""
@@ -425,13 +427,14 @@ async def _known(conn: AsyncConnection[Any], record_id: str, kind: str) -> Known
     )
     began, version, signed = await cur.fetchone() or (None, None, None)
     cur = await conn.execute(
-        "SELECT record FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s"
-        " UNION ALL SELECT record FROM runner.subscription_cache WHERE id = %s",
+        "SELECT record, true FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s"
+        " UNION ALL SELECT record, is_primary FROM runner.subscription_cache WHERE id = %s",
         (kind, record_id, record_id),
     )
-    records = [cast(dict[str, Any], row[0]) for row in await cur.fetchall()]
+    rows = await cur.fetchall()
+    records = [cast(dict[str, Any], row[0]) for row in rows]
     gone = None if signed is None else {"version": version, "ts": signed}
-    return Known(began, gone, [record["header"] for record in records], records)
+    return Known(began, gone, [record["header"] for record in records], records, [bool(row[1]) for row in rows])
 
 
 async def generation_ended(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
@@ -459,7 +462,8 @@ async def _stands_in(
     A new record (version 1) is judged like a fetched one and begins a generation over what this device knew of the ID.
     Any other write begins none, whatever time it is signed at: a login this device knows at its version or a higher
     one shows that the hub had served a former version, and that login - a withdrawn release, for example - is taken
-    again once the hub returns to it. Until then the write is what the hub holds, so the logins above it leave both
+    again once the hub returns to it at a version above this write. One at the very version of this write, signed
+    before it, stays refused until its next version (`former`). Until then the write is what the hub holds, so the logins above it leave both
     caches, and none of them supersedes it (`superseded`). The owner is read again with the next reconcile, which
     brings a login another device stored right after this write."""
     record_id, header = _generation_id(record), record["header"]
@@ -532,6 +536,26 @@ async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
             (header["version"], header["ts"], record_id),
         )
     return False
+
+
+class _NotTaken(Exception):
+    """Ends the savepoint of `taken` for a refused record."""
+
+
+async def taken(conn: AsyncConnection[Any], record: Mapping[str, Any], take: Callable[[], Awaitable[bool]]) -> bool:
+    """Judge the verified `record` (`former`) and cache it with `take`, which answers False when the cache keeps a newer
+    login, all in the caller's transaction and under the record's lock. A refused record leaves nothing behind but the
+    time it was served (`note_served`): a start of a generation `former` wrote for it is undone, because that start only
+    moves on and would refuse a later valid login signed before it."""
+    await lock_generation(conn, record)
+    try:
+        async with conn.transaction():  # a savepoint: the exception undoes what was written since
+            if await former(conn, record) or not await take():
+                raise _NotTaken
+    except _NotTaken:
+        await note_served(conn, record)
+        return False
+    return True
 
 
 async def note_gone(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> None:
@@ -791,30 +815,9 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
     is refused."""
     try:
         header, _key = await verify_record(context, owner, kind, record)
-        version = cast(int, header["version"])
         async with session(context.pool) as conn, conn.transaction():
-            rollback = await former(conn, record)
-            cur = await conn.execute(
-                "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s FOR UPDATE",
-                (owner, kind),
-            )
-            current = await cur.fetchone()
-            held = None if current is None else current[1].get("header", {}).get("id")
-            if rollback:
-                pass
-            elif current is not None and held != header["id"] and gives_way(kind):
-                await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
-                _line(context, f"record_changed owner={owner} kind={kind} version={version}")
-            elif current is not None and stored_again(current[1], record):
-                await _take(conn, owner, kind, record)
-                _line(context, f"record_stored_again owner={owner} kind={kind} version={version}")
-            elif current is not None and int(current[0]) > version:
-                rollback = True
-            else:
-                await _store(conn, owner, kind, version, record)
-            if rollback:
-                await note_served(conn, record)
-        if rollback:  # raised once the transaction is stored, which wrote the record into no cache
+            stored = await taken(conn, record, functools.partial(_take_fetched, context, conn, owner, kind, record))
+        if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict")
         answered(context, owner, str(header["id"]), kind, asked)
     except RecordRefused as failure:
@@ -832,6 +835,32 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
                 target_id=f"{owner}:{kind}",
             )
         raise
+
+
+async def _take_fetched(
+    context: Any, conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]
+) -> bool:
+    """Cache the verified record of a fetch that is no former login (`former`) in the caller's transaction; False when
+    the cached one is a newer version of it (`fetch`)."""
+    header = record["header"]
+    version = int(header["version"])
+    cur = await conn.execute(
+        "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s FOR UPDATE",
+        (owner, kind),
+    )
+    current = await cur.fetchone()
+    held = None if current is None else current[1].get("header", {}).get("id")
+    if current is not None and held != header["id"] and gives_way(kind):
+        await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
+        _line(context, f"record_changed owner={owner} kind={kind} version={version}")
+    elif current is not None and stored_again(current[1], record):
+        await _take(conn, owner, kind, record)
+        _line(context, f"record_stored_again owner={owner} kind={kind} version={version}")
+    elif current is not None and int(current[0]) > version:
+        return False
+    else:
+        await _store(conn, owner, kind, version, record)
+    return True
 
 
 ORG_KINDS = ("openai_subscription",)
@@ -1176,8 +1205,10 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
         signed = known.signed_at(signed, version + 1)
         above = known.above(version + 1) if version > 0 else []
         if above:
-            newest = next((record for record in known.records if record["header"] == above[0]), None)
-            narrow = functools.partial(narrowed, owner, await _use_of(context, owner, kind, newest))
+            copies = zip(known.records, known.primary, strict=True)
+            newest, primary = next((copy for copy in copies if copy[0]["header"] == above[0]), (None, False))
+            words = await _words_of(context, owner, kind, newest)
+            narrow = functools.partial(narrowed, owner, kind, words, primary=primary)
     header = credential_format.new_header(
         id=record_id,
         owner=owner,
@@ -1200,9 +1231,9 @@ def _as_it_is(body: Mapping[str, object]) -> dict[str, object]:
     return dict(body)
 
 
-async def _use_of(context: Any, owner: str, kind: str, record: Mapping[str, Any] | None) -> dict[str, object] | None:
-    """The `use` a held record names, as a body with that field alone, empty without the field; None when no copy is
-    held or it does not open."""
+async def _words_of(context: Any, owner: str, kind: str, record: Mapping[str, Any] | None) -> dict[str, object] | None:
+    """What decides for whom a held record serves (`narrowed`): its body's `use`, name and note, each only when it is
+    there; None when no copy is held or it does not open."""
     if record is None:
         return None
     try:
@@ -1210,20 +1241,34 @@ async def _use_of(context: Any, owner: str, kind: str, record: Mapping[str, Any]
     except CredentialUnavailable:
         return None
     try:
-        return {"use": body["use"]} if "use" in body else {}
+        return {word: body[word] for word in ("use", "name", "note") if word in body}
     finally:
         body.clear()
 
 
-def narrowed(owner: str, newest: Mapping[str, object] | None, body: Mapping[str, object]) -> dict[str, object]:
+def narrowed(
+    owner: str, kind: str, newest: Mapping[str, object] | None, body: Mapping[str, object], *, primary: bool
+) -> dict[str, object]:
     """`body` with no more release than the `newest` login of the record names too (`common_use`); without a copy of
     that login it releases nothing to anybody else (`own_use`). A `use` neither names stays absent: absent and null are
-    not the same (`model.operator.serves_owner`)."""
+    not the same. Where only one of the two names none, that one says what it allows without it (`_allowed`):
+    `primary` tells whether the record is held as its owner's primary one."""
     if newest is None:
         return {**body, "use": own_use(owner, body["use"])} if "use" in body else dict(body)
     if "use" not in body and "use" not in newest:
         return dict(body)
-    return {**body, "use": common_use(body.get("use"), newest.get("use"))}
+    one, other = (_allowed(owner, kind, words, primary=primary) for words in (body, newest))
+    return {**body, "use": common_use(one, other)}
+
+
+def _allowed(owner: str, kind: str, body: Mapping[str, object], *, primary: bool) -> object:
+    """The use `body` names. Without one a primary record serves the own sessions of its owner where
+    `model.operator.serves_owner` says so, and that permission is all it allows; a further one is measured only."""
+    from agent_runner.model import operator  # noqa: PLC0415 - it imports the credentials
+
+    if "use" in body or not primary or not operator.serves_owner(owner, kind, body):
+        return body.get("use")
+    return {"pool": False, "orgs": [owner]}
 
 
 def common_use(first: object, second: object) -> dict[str, object]:
