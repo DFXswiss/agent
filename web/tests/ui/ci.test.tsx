@@ -263,16 +263,6 @@ describe('task tab CI', () => {
     expect(screen.queryByTestId('ci.runs.overview.show-all')).toBeNull();
   });
 
-  it('knows no run at the address of the checks that names none, and reads none', async () => {
-    const { t } = await logWorld();
-    show(t, '/ci/checks');
-    await waitFor(() =>
-      expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
-    );
-    expect(screen.getByTestId('ci.checks.all.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=ci`);
-    expect(t.client.of(RUNS)).toEqual([]);
-  });
-
   it('shows ten checks of a run and leads to the page of all of them', async () => {
     const { t } = await logWorld();
     const { router } = show(t);

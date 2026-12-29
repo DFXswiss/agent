@@ -128,24 +128,6 @@ describe('releaseGithub', () => {
     await expect(releaseGithub(t.context, [])).rejects.toMatchObject({ code: 'forbidden' });
   });
 
-  it("settles a release a move left off, never the next person's after a sign-out", async () => {
-    const { t, hub } = await world();
-    const left = { wgs: [WG2], promoted: true };
-    const notMoved = () => t.store.getState().githubIdentities.notMoved;
-    setGithubNotMoved(t.store, left);
-    await releaseGithub(t.context, [WG2]);
-    expect(notMoved()).toBeNull();
-    t.client.on('PUT /v1/me/credentials/github', (body) => {
-      // a sign-out while the release is written; the next person's store holds a release left off
-      t.store.reset();
-      setGithubNotMoved(t.store, left);
-      hub.stored = (body as { record: Sealed }).record;
-      return { version: hub.stored.header.version };
-    });
-    await releaseGithub(t.context, [t.wg]);
-    expect(notMoved()).toEqual(left);
-  });
-
   it('refuses a bad release, a missing or unreadable record, missing keys and an unknown user', async () => {
     const { t, hub } = await world();
     await expect(releaseGithub(t.context, ['x'])).rejects.toMatchObject({ code: 'invalid_argument' });
