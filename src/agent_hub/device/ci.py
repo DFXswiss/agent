@@ -1,5 +1,5 @@
-"""The CI checks of a task for a device (`GET /v1/device/tasks/{task}/ci?before&limit`, ADR-691; ADR-080 clarification
-of 2026-12-16).
+"""The CI checks of a task for a device (`GET /v1/device/tasks/{task}/ci?before&ref&limit`, ADR-691; ADR-080
+clarification of 2026-12-16).
 
 The platform tool `get_task` with `ci` (03-api.md section 8.1) lets a session read the platform's CI checks of its
 task's pull requests - state, exit code and, for a red check, the masked failure tail of its `ci.check` event - like a
@@ -16,6 +16,8 @@ the hub never decrypts.
   beyond the statement that passes `agent_hub.events.read.PAGE_SECONDS` (ADR-1191), in the form of the device pull
   (`{scope_id, scope_seq, received_at, event}`, `more`) with `next_before`, the `before` of the next older page. So a
   page may hold fewer than `limit` events while `more` is true; the reader goes on at `next_before`.
+- With `ref` only the events of that run (ADR-889, addendum of 2026-12-29): `event_kind_ref (kind, ref)` yields its few
+  events, so a run is found however many newer events the task has.
 """
 
 from __future__ import annotations
@@ -39,15 +41,24 @@ so a page of `PAGE_MAX` events stays below it in practice."""
 
 
 def task_checks(
-    connection: Connection, view: DeviceView, task: UUID, *, before: int | None, limit: int
+    connection: Connection, view: DeviceView, task: UUID, *, before: int | None, limit: int, run: UUID | None = None
 ) -> dict[str, Any]:
-    """The task's newest `ci.check` events below `before` (module docstring)."""
+    """The task's newest `ci.check` events below `before`, with `run` that run's alone (module docstring)."""
     row = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
     if row is None or not view.reads_wg(row[0]):
         raise HubError("not_found")
     wg = row[0]
     below = head(connection, wg) + 1 if before is None else before
-    page = read_events(connection, wg, kinds=[KIND], task=task, before=below, limit=limit, max_bytes=PAGE_BYTES)
+    page = read_events(
+        connection,
+        wg,
+        kinds=[KIND],
+        task=task,
+        ref=None if run is None else str(run),
+        before=below,
+        limit=limit,
+        max_bytes=PAGE_BYTES,
+    )
     return {
         "events": [{"scope_id": str(wg), **event} for event in page.events],
         "more": page.next_before is not None,

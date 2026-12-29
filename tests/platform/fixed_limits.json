@@ -5487,6 +5487,7 @@
    "/properties/timeout_seconds/maximum": "time"
   },
   "contracts/ops/objects.json": {
+   "/$defs/ci_rerun_checks/maxItems": "answer",
    "/$defs/review_record/properties/findings/maxItems": "answer",
    "/$defs/review_record/properties/models/maxItems": "answer",
    "/$defs/review_record/properties/passes/maximum": "integer",
@@ -5667,7 +5668,8 @@
    "/$defs/task_todo/properties/finding_position/anyOf/0/maximum": "integer",
    "/$defs/task_todo/properties/position/maximum": "integer",
    "/$defs/visual_review/properties/defects/maximum": "answer",
-   "/$defs/visual_review/properties/files/maxItems": "answer"
+   "/$defs/visual_review/properties/files/maxItems": "answer",
+   "/$defs/result_ci_rerun/properties/checks/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -6879,6 +6881,8 @@
    "/properties/automatic/maxItems": "page",
    "/properties/reruns/maxItems": "page",
    "/properties/reruns/items/properties/checks/maxItems": "answer",
+   "/properties/session_reruns/maxItems": "page",
+   "/properties/session_reruns/items/properties/checks/maxItems": "answer",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },
