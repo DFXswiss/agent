@@ -607,12 +607,14 @@ class _Whose:
 
     def _reopen(self, at: datetime) -> None:
         """The close a row told of one that was reopened for the last time since the row before and before `at` is over:
-        it is open again, and its next close is told as well. In the pass of the row before nobody knows which came
-        first, the reopening or the close that row told, so both stay possible."""
+        a pass saw it open, and its next close is told as well. Both stay possible where nobody knows that: the
+        reopening came in the pass of the row before, which may have read the close after it, or it was closed again
+        within a pass, so that maybe none saw it open."""
         start, stop = (bisect_left(self.again, (time, -1)) for time in (self.seen, at))
         for reopened, index in self.again[start:stop]:
             states = {state._replace(closed=state.closed - {index}) for state in self.states}
-            self.states = states | self.states if reopened <= self.seen + PASS else states
+            unseen = reopened <= self.seen + PASS or _by(self.places[index].ended, reopened + PASS)
+            self.states = states | self.states if unseen else states
             if len(self.states) > STATES:
                 self.states = set()
 
