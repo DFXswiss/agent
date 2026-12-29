@@ -1662,6 +1662,37 @@ def test_an_added_field_costs_the_list_no_stored_address_and_admits_no_address_w
 
 
 @each_kind()
+def test_a_field_added_inside_the_use_or_the_mailbox_is_passed_over(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """The login stays readable and is shown with whom it serves, never with the added field; a value the contract does
+    not allow there is refused all the same, and the address writers do not take the grown one."""
+    added = {"added_later": "a-later-value"}
+    body = {**body_of(subscription_kind), **body_of(subscription_kind, "own-mailbox"), "use": SERVING}
+    grown = {**body, "use": {**SERVING, **added}, "mailbox": {**body["mailbox"], **added}}
+    held = _held(hub, account, grown, subscription_kind)
+    [row] = tool.run("status")[1]["credentials"]
+    assert (row["token_kind"], row["use"]) == (body.get("kind", "pasted_token"), SERVING)
+    assert _login_reasons(tool, hub, account) == []
+    closed = {
+        _held(hub, account, {**body, **changed}, subscription_kind)
+        for changed in ({"use": {"pool": False, **added}}, {"mailbox": {**body["mailbox"], **added, "imap_port": 0}})
+    }
+    listing = tool.run("subscriptions", "list")[1]
+    rows = {entry["id"]: entry for entry in listing["subscriptions"]}
+    assert (rows[held]["use"], rows[held]["mailbox"]) == (SERVING, body["mailbox"]["email"])
+    assert {entry for entry, found in rows.items() if found.get("code") == "params_invalid"} == closed
+    assert "a-later-value" not in json.dumps([row, listing])
+    opened = Account.open(Home.from_env(tool.env))
+    versions: dict[str, tuple[int, str]] = {}
+    try:
+        subscriptions.overview(opened, named=False, versions=versions)
+    finally:
+        opened.close()
+    assert versions == {}
+
+
+@each_kind()
 @pytest.mark.parametrize(
     ("expiry", "refresh", "usable"),
     [

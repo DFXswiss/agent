@@ -449,7 +449,7 @@ def test_a_login_with_an_added_field_is_rotated_unchanged(
         seal(hub, account, subscription_kind, body)
         blocked = tool.run("credentials", "rotate", "--force")[1]
         assert (blocked["error"], blocked["kinds"]) == ("credentials_blocked", [subscription_kind])
-    grown = {**login, "added_later": {"any": ["value"]}}
+    grown = {**login, "mailbox": {**login["mailbox"], "added_later": 1}, "added_later": {"any": ["value"]}}
     seal(hub, account, subscription_kind, grown)
     code, rotated = tool.run("credentials", "rotate", "--force")
     assert (code, rotated["status"], rotated["records"]) == (0, "rotated", 1)

@@ -502,12 +502,18 @@ def contract_body(body: object) -> bool:
 
 NAMED_FIELDS = frozenset(CONTRACT) | PROGRAM_SUBSCRIPTION_FIELDS
 """Every field the contract of any kind names."""
+NAMED_INSIDE = {"use": frozenset({"pool", "orgs"}), "mailbox": MAILBOX_KEYS}
+"""The fields inside the parts of a body, which the contracts of all kinds name alike."""
 
 
 def named_part(body: dict[str, Any]) -> dict[str, Any]:
-    """The body without the fields no contract names, those a later version added. One that only the contract of another
-    kind names stays, so the check of the own kind refuses it."""
-    return {name: value for name, value in body.items() if name in NAMED_FIELDS}
+    """The body without the fields no contract names, those a later version added, also inside `use` and `mailbox`. One
+    that only the contract of another kind names stays, so the check of the own kind refuses it."""
+    found = {name: value for name, value in body.items() if name in NAMED_FIELDS}
+    for part, names in NAMED_INSIDE.items():
+        if isinstance(value := found.get(part), dict):
+            found[part] = {name: item for name, item in value.items() if name in names}
+    return found
 
 
 def readable(kind: str, body: dict[str, Any]) -> bool:
@@ -730,7 +736,7 @@ class OwnRecord:
 
     def use(self) -> dict[str, Any]:
         """Whom the record serves by its use: the sealed one, else the hub's mirror of it, else nobody."""
-        for use in (None if self.body is None else self.body.get("use"), self.mirror):
+        for use in (None if self.body is None else named_part(self.body).get("use"), self.mirror):
             if use is not None and valid_use(use):
                 return dict(use)
         return {"pool": False, "orgs": []}
@@ -917,7 +923,7 @@ def _entry(
     status = _status(meta, body, unreadable)
     if status == UNCHECKED:
         entry["code"] = meta[sublist.UNREAD]
-    use = body.get("use")
+    use = named_part(body).get("use")
     if use is None and not primary:  # the mirror counts only for the record that was opened
         use = _mirrored_use(account, meta, sublist.seen(answer.get("record")))
     entry.update(

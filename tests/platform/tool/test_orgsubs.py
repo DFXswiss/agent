@@ -1143,6 +1143,7 @@ def test_the_organizations_list_reads_a_login_by_the_same_rule(account: Account,
     cases: dict[str, Json] = {
         "exact": {},
         "grown": {"added_later": "a-later-value"},
+        "grown inside": {"use": {"pool": False, "orgs": [], "added_later": "a-later-value"}},
         "foreign": foreign,
         "forbidden": {"token": 5},
     }
@@ -1159,8 +1160,9 @@ def test_the_organizations_list_reads_a_login_by_the_same_rule(account: Account,
         return dict(row)
 
     found = {case: shown(changed) for case, changed in cases.items()}
-    assert [found[case].get("unverifiable") for case in cases] == [None, None, "params_invalid", "params_invalid"]
-    assert found["exact"]["status"] == found["grown"]["status"]
+    refused = {case for case in cases if found[case].get("unverifiable") == "params_invalid"}
+    assert refused == {"foreign", "forbidden"}
+    assert found["exact"]["status"] == found["grown"]["status"] == found["grown inside"]["status"]
     assert "a-later-value" not in json.dumps(found)
 
 
