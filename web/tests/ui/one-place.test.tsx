@@ -102,7 +102,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'release action (ADR-1821), below that action on the overview: "Show all"; with `?list=reviews` every organization ' +
     'that keeps the release, below its reviews on the overview: "Show all"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
-    'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+    'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all {n}"',
   '/github/:owner/:repo/pull/:number/notes/:org':
     'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
   '/github/:owner/:repo/pull/:number/merge-history/:org/:wg':

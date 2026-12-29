@@ -181,11 +181,13 @@ def test_every_page_says_the_number_of_a_review_and_the_time_of_the_first(
     shown = [item for place in page["places"] for item in reviews(place["answer"])]
     assert (listed(page), page["first_review_at"]) == ([task], started)
     assert set(shown) == {(third, 3), (first, 1)}
-    # behind the reviews the hub reads there is no number, and never a wrong one
-    monkeypatch.setattr(took_part, "REVIEWS_READ", 2)
-    page = across(ops, *asked, limit="20")
-    shown = [item for place in page["places"] for item in reviews(place["answer"])]
-    assert (set(shown), page["first_review_at"]) == ({(third, 3), (first, 1), (foreign, None)}, started)
+    # behind the reviews the hub reads there is no number, and never a wrong one: the review read beyond the bound, which
+    # says that there are more, is behind it too (the third session is the third review under its epoch)
+    for bound, number in ((2, None), (3, 3)):
+        monkeypatch.setattr(took_part, "REVIEWS_READ", bound)
+        page = across(ops, *asked, limit="20")
+        shown = [item for place in page["places"] for item in reviews(place["answer"])]
+        assert (set(shown), page["first_review_at"]) == ({(third, number), (first, 1), (foreign, None)}, started)
 
 
 def test_the_sessions_of_a_task_are_bounded_and_hold_the_acting_one(ops: Ops) -> None:  # noqa: F811

@@ -107,13 +107,17 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
   };
   const refresh = () => changed(open);
   const act = async (flow: Open, action: () => Promise<void>) => {
+    const { generation } = app.store;
+    // an answer after a sign-out writes nothing into the next person's store and reads nothing for them
+    const left = () => app.store.generation !== generation;
     setBusy(true);
     setFailed(null);
     setNotMoved(null);
     try {
       await action();
-      changed(flow);
+      if (!left()) changed(flow);
     } catch (caught) {
+      if (left()) return;
       if (caught instanceof ReleaseNotMoved) {
         setNotMoved({ wgs: caught.wgs, promoted: caught.promoted });
         changed(flow);

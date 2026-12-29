@@ -202,8 +202,14 @@ def _reviews(connection: Connection, named: list[Place]) -> tuple[dict[tuple[UUI
         _REVIEWS, (*involvement.columns(named), REVIEWS_READ + 1)
     ).fetchall():
         read.setdefault((wg, epoch, tag), []).append((review[0], review[1], review[2], review[3]))
-    # behind the last review read of a place that has further ones an older review may be missing: no number from there
-    known = min((max(reviews)[:2] for reviews in read.values() if len(reviews) > REVIEWS_READ), default=None)
+    # one review more than the bound says that a place has further ones; it is none of those read. Behind the last review
+    # read of such a place an older one of it may be missing: no number from there
+    known: tuple[datetime, UUID] | None = None
+    for reviews in read.values():
+        if len(reviews) > REVIEWS_READ:
+            reviews.remove(max(reviews))
+            last = max(reviews)[:2]
+            known = last if known is None else min(known, last)
     numbers: dict[tuple[UUID, UUID], int] = {}
     counted: dict[UUID, int] = {}
     ordered = sorted(review for reviews in read.values() for review in reviews)

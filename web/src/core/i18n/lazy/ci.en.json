@@ -76,7 +76,6 @@
   "start.none": "No start of checks through the platform for this pull request yet.",
   "start.read": "Read again",
   "start.reason": "Reason code",
-  "start.all": "Show all starts",
   "start.state.open": "Waiting for the CI controller",
   "start.state.taken": "Started",
   "start.state.refused": "Refused",

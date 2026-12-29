@@ -273,6 +273,45 @@ describe('own accounts in the settings', () => {
     expect(screen.getByTestId(`github.accounts.release-not-moved.${t.wg}`).textContent).not.toBe('');
   });
 
+  it.each(['a release that did not follow', 'a refusal', 'a change'])(
+    'keeps nothing of "make primary" that ends after a sign-out: %s',
+    async (end) => {
+      const { t, hub } = await setup();
+      const primary = await sealed(t, { body: { ...BODY, use: { wgs: [t.wg] } } });
+      own(hub, OWN, primary, { primary: true });
+      own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+      let stored: unknown = primary;
+      let puts = 0;
+      let settle!: () => void;
+      const held = new Promise<void>((resolve) => (settle = resolve));
+      t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+      t.client.on('PUT /v1/me/credentials/github', async (body) => {
+        puts += 1;
+        stored = (body as { record: unknown }).record;
+        if (puts === 1) return { version: 2 };
+        // the release given to the new primary record, or given back
+        await held;
+        if (end === 'a release that did not follow') throw new HubError('forbidden', 403);
+        return { version: 3 };
+      });
+      t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => {
+        if (end === 'a refusal') throw new HubError('forbidden', 403);
+        return {};
+      });
+      settings(t);
+      const items = await screen.findAllByTestId('github.accounts.item');
+      fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+      await waitFor(() => expect(puts).toBe(2));
+      act(() => t.store.reset());
+      await act(async () => {
+        settle();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(t.store.getState().githubIdentities).toMatchObject({ notMoved: null, changes: 0 });
+      expect(screen.queryByTestId('github.accounts.failed')).toBeNull();
+    },
+  );
+
   it("lists only the user's own accounts, never a company account of the organization", async () => {
     const { t, hub } = await setup();
     own(hub, OWN, await sealed(t), { primary: true });
