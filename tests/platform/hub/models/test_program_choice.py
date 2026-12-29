@@ -12,8 +12,8 @@ import dataclasses
 import json
 import threading
 from collections import Counter
-from collections.abc import Iterator
-from datetime import timedelta
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -22,6 +22,7 @@ import pytest
 
 from agent_hub.agents import choice, combinations, defaults, pinning, review2_fallback
 from agent_hub.agents.programs import FAMILY_DEFAULTS
+from agent_hub.contexts import watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
     ADMIN_PRIVATE,
@@ -39,11 +40,16 @@ from agent_hub.features import OFF
 from agent_hub.models import access as decision
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED, facts_of
+from agent_hub.monitorops import orchestrator as notice_placement
+from agent_hub.monitorops import placement as monitor_placement
+from agent_hub.openpulls import store as openpulls
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import child_retry, model_kinds, model_retry
+from agent_hub.scheduler.core import Placement
+from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
 from agent_hub.usage import binding
 from agent_runner.github import a38_models
@@ -82,6 +88,7 @@ from tests.platform.hub.models.test_review_child import (
 from tests.platform.hub.models.test_review_child_org import _again as _decided_again
 from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record, _refuse
 from tests.platform.hub.models.test_session_types import _window
+from tests.platform.hub.monitor.test_monitor import _checked
 from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
@@ -1481,37 +1488,57 @@ def test_a_program_a_person_named_waits_for_its_own_login(keys: Keys, kind: str,
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", False)
 
 
-def test_a_model_a_person_chose_since_keeps_the_program_the_hub_gave(keys: Keys) -> None:
+def _hub_gave(keys: Keys, task: str, kind: str) -> None:
+    """The program the hub chose for the task is the one of `kind`. A new task gets the first one while nobody has an
+    access, and the second one while its owner has a login of it that is gone when the session starts."""
+    if kind == SECOND:
+        access_cases.unpinned(_desk(keys), task)
+        with keys.hub.pool.connection() as connection:
+            pinning.store(connection, UUID(task), dataclasses.replace(pinning.SECOND, by_hub=True), keys.hub.clock())
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+@both
+def test_a_model_a_person_chose_since_keeps_the_program_the_hub_gave(keys: Keys, kind: str) -> None:
     """The model runs only in that program, so the choice is no longer the hub's."""
     task, first = _without_access(keys)
+    _hub_gave(keys, task, kind)
     writer = keys.bill.scene.writer.browser
-    response = writer.put(f"/v1/tasks/{task}/model", json={"model_id": MODEL[FIRST]})
+    response = writer.put(f"/v1/tasks/{task}/model", json={"model_id": MODEL[kind]})
     assert response.status_code == 200, response.text
-    _connected(keys, SECOND)
+    _connected(keys, OTHER[kind])
     assert _mains(keys, task) == [first]
-    _connected(keys, FIRST)
+    _connected(keys, kind)
     assert len(_mains(keys, task)) == 2
-    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
-    assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[FIRST],)]
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[kind],)]
 
 
-def test_a_task_that_worked_keeps_its_program(keys: Keys) -> None:
+@both
+def test_a_task_that_worked_keeps_its_program(keys: Keys, kind: str) -> None:
     """It has a conversation of that program: a later failure for want of an access is answered by its login alone."""
     task, session = _new(keys)
+    _hub_gave(keys, task, kind)
     _working(keys, session)
     _desk(keys).transition(session, "failed", combinations.UNAVAILABLE)
     with keys.hub.pool.connection() as connection:
         facts = model_kinds.facts_of(connection, UUID(session), combinations.UNAVAILABLE)
-    assert (facts["open"], model_kinds.serving(facts)) == (False, frozenset({FIRST}))
-    _connected(keys, SECOND)
+    assert (facts["open"], model_kinds.serving(facts)) == (False, frozenset({kind}))
+    _connected(keys, OTHER[kind])
     assert _mains(keys, task) == [session]
-    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
 
 
 @both
-def test_the_next_prompt_of_a_task_without_an_access_chooses_its_program_again(keys: Keys, kind: str) -> None:
-    """A person's follow-up creates the next attempt itself."""
+@pytest.mark.parametrize("closed", [False, True])
+def test_the_next_prompt_of_a_task_without_an_access_chooses_its_program_again(
+    keys: Keys, kind: str, closed: bool
+) -> None:
+    """A person's follow-up creates the next attempt itself, also when it opens a task closed since. Red before for a
+    closed one: its own reason no longer names the missing access."""
     task, first = _without_access(keys)
+    if closed:
+        keys.execute("UPDATE hub.task SET state = 'closed', state_reason = NULL, closed_at = now() WHERE id = %s", task)
     keys.hub.clock.advance(1)
     _own(keys, kind, 10)
     response = _desk(keys).prompt(keys.bill.scene.writer, task)
@@ -1556,6 +1583,104 @@ def test_an_access_only_the_device_refused_keeps_the_program_of_the_platforms_ow
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
 
 
+Start = Callable[[Any, TaskRow, datetime, Effects], object]
+"""A start of the hub's own, with the locked task, the time and the effects of its transaction."""
+
+
+def _started(keys: Keys, task: str, start: Start) -> str:
+    """The main session `start` gives the task, once the scheduler's worker did its work after it."""
+    now, effects = keys.hub.clock.advance(1), Effects()
+    before = _mains(keys, task)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        start(connection, row, now, effects)
+    scheduler_signals.bind(_desk(keys).hub.app.state.hub)
+    effects.flush()
+    scheduler_signals.wait()
+    [*earlier, session] = _mains(keys, task)
+    assert earlier == before
+    return session
+
+
+def _reports(connection: Any, task: TaskRow, now: datetime, effects: Effects) -> None:
+    """A device's report on a pull request of the task (`contexts.watch._wake`)."""
+    assert watch._start(connection, task, now=now, online_seconds=60, effects=effects, later=True) == "started"
+
+
+def _fixes(connection: Any, task: TaskRow, now: datetime, effects: Effects) -> None:
+    """The sweep of auto-fix (`autofix.wake`): its placement is decided before the choice."""
+    decided = watch.placement(connection, task, now, 60)
+    assert isinstance(decided, Placement)
+    locked: list[bool] = []
+    watch._start(
+        connection,
+        task,
+        now=now,
+        online_seconds=60,
+        effects=effects,
+        reason=prompts.CONFLICT_FIX_REASON,
+        placed=lambda: locked.append(True),
+        decided=decided,
+    )
+    assert locked == [True]
+
+
+def _guards(connection: Any, task: TaskRow, now: datetime, effects: Effects) -> None:
+    """The guard of open pull requests, and the coordinator's wake."""
+    openpulls.start_main(connection, task, now, 60, effects)
+
+
+def _monitors(connection: Any, task: TaskRow, now: datetime, effects: Effects) -> None:
+    """The due run of a monitor."""
+    assert monitor_placement.place(connection, task.id, now, online_seconds=60, effects=effects)
+
+
+STARTS = pytest.mark.parametrize(
+    "start", [_reports, _fixes, _guards, _monitors], ids=["report", "auto-fix", "guard", "monitor"]
+)
+
+
+def _other_program_failed(keys: Keys, kind: str, start: Start) -> str:
+    """A task `start` may start again, which the hub gave the program of the other kind and which failed without an
+    access; its owner has a login of `kind` since, whose write continued nothing."""
+    task, first = _new(keys)
+    _hub_gave(keys, task, OTHER[kind])
+    if start is _monitors:
+        ops = keys.bill.meter.ops
+        assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+        _checked(ops, task)
+    _fails(keys, first)
+    _own(keys, kind, 10)
+    return task
+
+
+@both
+@STARTS
+def test_every_start_of_the_hub_chooses_the_program_of_a_task_without_an_access_again(
+    keys: Keys, kind: str, start: Start
+) -> None:
+    """The start is none that follows a login or the failure. Red before: the session started on the program the hub had
+    chosen without any access, which has none, and failed again."""
+    task = _other_program_failed(keys, kind, start)
+    second = _started(keys, task, start)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _runs(keys, second)[2] == keys.device.id
+    assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@STARTS
+def test_a_start_after_a_refusal_of_the_device_alone_keeps_the_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, start: Start
+) -> None:
+    """As the platform's own attempt: another device is tried for the same program first."""
+    task = _other_program_failed(keys, kind, start)
+    monkeypatch.setattr(health, "device_access", lambda _connection, _session: True)
+    _started(keys, task, start)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+
+
 # --- a hosted orchestrator created while nobody had an access ---
 
 
@@ -1592,20 +1717,36 @@ def _finds_nothing(keys: Keys, session: str) -> None:
     _desk(keys).transition(session, "failed", combinations.UNAVAILABLE if pinned else decision.UNAVAILABLE)
 
 
+def _platform(keys: Keys, device: Any) -> None:
+    """The device is a platform device, on which the operator's pool serves the organization with the writer's
+    subscriptions."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    keys.bill.platform(device)
+    _grant_operator_subscriptions(keys, keys.bill.scene.writer.id)
+
+
 def _given(keys: Keys, kind: str, path: str) -> str:
-    """A subscription of `kind` starts to serve the organization on `path`, and the worker did its work after it: a
-    login of the organization's primary or further record, the release of a person's record to it, or one through the
-    operator's pool. Its record."""
-    writer = keys.bill.scene.writer.id
+    """A subscription of `kind` starts to serve the organization on `path` (`_stored`), and the worker did its work
+    after it. Its record."""
+    if path == "pool":
+        _platform(keys, keys.device)
+    record = _stored(keys, kind, path)
+    _told(keys, kind, path, record)
+    return record
+
+
+def _stored(keys: Keys, kind: str, path: str, holder: Any = None) -> str:
+    """The subscription of `_given`: the organization's primary or further record, whose key the scene's device holds or
+    `holder`, a person's record released to it, or one of the operator's pool."""
     if path in {"primary", "further"}:
-        record = org_further(keys, keys.bill.scene.admin, 10, kind, primary=path == "primary")
-    else:
-        pool = path == "pool"
-        if pool:
-            keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
-            keys.bill.platform(keys.device)
-            _grant_operator_subscriptions(keys, writer)
-        record = _further(keys, writer, 10, fetched=keys.hub.clock(), orgs=[] if pool else None, pool=pool, kind=kind)
+        return org_further(keys, keys.bill.scene.admin, 10, kind, primary=path == "primary", holder=holder)
+    pool, writer = path == "pool", keys.bill.scene.writer.id
+    return _further(keys, writer, 10, fetched=keys.hub.clock(), orgs=[] if pool else None, pool=pool, kind=kind)
+
+
+def _told(keys: Keys, kind: str, path: str, record: str) -> None:
+    """The login or the release of `record` was stored now, and the worker did its work after it."""
+    writer = keys.bill.scene.writer.id
     now, effects = keys.hub.clock.advance(1), Effects()
     keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", now, record)
     with keys.hub.pool.connection() as connection, connection.transaction():
@@ -1616,7 +1757,6 @@ def _given(keys: Keys, kind: str, path: str) -> str:
     scheduler_signals.bind(_desk(keys).hub.app.state.hub)
     effects.flush()
     scheduler_signals.wait()
-    return record
 
 
 def _combinations(keys: Keys, task: str) -> list[tuple[Any, ...]]:
@@ -1709,6 +1849,131 @@ def test_the_platforms_own_attempt_chooses_the_program_of_a_hosted_orchestrator_
     causes = "SELECT recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
     assert keys.rows(causes, task) == [(None,), (decision.UNAVAILABLE,)]
     assert _combinations(keys, task) == ([(CODEX, "subscription", True)] if kind == SECOND else [])
+
+
+def _beside(keys: Keys, task: str) -> None:
+    """The other device acts in the private organization as well, runs orchestrators of both programs and has room; the
+    device the orchestrator starts on opens no record of the organization."""
+    keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.device.id)
+    keys.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " SELECT org_id, %s, 'device', 'device', 0 FROM hub.task WHERE id = %s",
+        keys.issuer.id,
+        task,
+    )
+    _features(keys, keys.issuer, *RUNS, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    _desk(keys).online(keys.issuer, ROOM)
+
+
+PATHS = pytest.mark.parametrize("path", ["further", "released", "pool"])
+
+
+def _only_there(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, path: str) -> str:
+    """A subscription that serves the organization on the other device alone: only that one holds the key of the
+    organization's record, only there the hub's verdict verifies the released one, and only that one is a platform
+    device, which the operator's pool reaches. Its record."""
+    if path != "further":
+        _platform(keys, keys.issuer)
+    record = _stored(keys, kind, path, keys.issuer)
+    if path == "released":
+        verified_only(monkeypatch, record, there=True)
+    return record
+
+
+@both
+@PATHS
+def test_a_login_continues_a_hosted_orchestrator_on_another_device_than_the_one_it_failed_on(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, path: str
+) -> None:
+    """Red before: what counts was judged on the failed session's device alone, so the login was used up and the
+    orchestrator stayed failed."""
+    task, first = _orchestrator(keys)
+    _beside(keys, task)
+    _finds_nothing(keys, first)
+    record = _only_there(keys, monkeypatch, kind, path)
+    _told(keys, kind, path, record)
+    [failed, second] = _mains(keys, task)
+    assert failed == first
+    assert _combinations(keys, task) == ([(CODEX, "subscription", True)] if kind == SECOND else [])
+    assert _runs(keys, second)[2] == keys.issuer.id
+    assert _order(keys, second)[:3] == ("subscription", SHARED, record)
+
+
+@both
+@PATHS
+def test_the_platforms_own_attempt_counts_a_subscription_another_device_opens(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, path: str
+) -> None:
+    """The subscription is older than the session, which its device could not give it (HOT-51)."""
+    task, first = _orchestrator(keys)
+    _beside(keys, task)
+    before = keys.hub.clock() - timedelta(hours=1)
+    record = _only_there(keys, monkeypatch, kind, path)
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, record)
+    _finds_nothing(keys, first)
+    causes = "SELECT recovery_cause FROM hub.session WHERE task_id = %s ORDER BY created_at, id"
+    assert keys.rows(causes, task) == [(None,), (decision.UNAVAILABLE,)]
+    assert _combinations(keys, task) == ([(CODEX, "subscription", True)] if kind == SECOND else [])
+
+
+@both
+@pytest.mark.parametrize("older", [False, True], ids=["login", "own-attempt"])
+@pytest.mark.parametrize("there", [False, True])
+def test_a_hosted_orchestrator_tied_to_one_device_continues_only_by_what_that_one_opens(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, older: bool, there: bool
+) -> None:
+    """An operator tied the task to a device (`load.task_pin`): what another device opens starts nothing."""
+    task, first = _orchestrator(keys)
+    _beside(keys, task)
+    tied = keys.issuer if there else keys.device
+    keys.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", tied.id, task)
+    monkeypatch.setattr(load, "pinned_tasks", lambda _connection, asked: {UUID(task)} & set(asked))
+    if older:
+        before = keys.hub.clock() - timedelta(hours=1)
+        record = _only_there(keys, monkeypatch, kind, "further")
+        keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", before, record)
+        _finds_nothing(keys, first)
+    else:
+        _finds_nothing(keys, first)
+        _told(keys, kind, "further", _only_there(keys, monkeypatch, kind, "further"))
+    assert len(_mains(keys, task)) == 1 + there
+
+
+@both
+def test_a_device_counts_only_with_its_own_key_and_program(keys: Keys, kind: str) -> None:
+    """Each device alone, never what several have together: the one that holds the organization's key does not run the
+    second program, and the one that runs it does not hold the key. The first program needs no feature, so there the
+    device with the key serves."""
+    task, first = _orchestrator(keys, chosen=kind)
+    _beside(keys, task)
+    _features(keys, keys.issuer, *(name for name in RUNS if name != CODEX_RUNTIME))
+    _finds_nothing(keys, first)
+    org_further(keys, keys.bill.scene.admin, 10, kind, holder=keys.issuer)
+    [(reason,)] = keys.rows("SELECT state_reason FROM hub.session WHERE id = %s", first)
+    with keys.hub.pool.connection() as connection:
+        facts = model_kinds.facts_of(connection, UUID(first), reason)
+        assert model_kinds.pooled(connection, {UUID(first): facts}) == ({UUID(first): True} if kind == FIRST else {})
+
+
+@both
+def test_the_notices_of_a_hosted_orchestrator_start_it_with_the_program_chosen_again(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The monitor sweep places it for a waiting notice (`monitorops.orchestrator.place`). Red before: on the program it
+    had, and without asking which device runs it."""
+    task, first = _orchestrator(keys, chosen=OTHER[kind])
+    _finds_nothing(keys, first)
+    record = org_further(keys, keys.bill.scene.admin, 10, kind)
+    monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
+
+    def notices(connection: Any, row: TaskRow, now: datetime, effects: Effects) -> None:
+        owner = row.owner_id
+        assert notice_placement.place(connection, owner, row.id, now, online_seconds=60, effects=effects) is not None
+
+    second = _started(keys, task, notices)
+    assert _combinations(keys, task) == [(PROGRAM[kind], "subscription", True)]
+    assert _runs(keys, second)[2] == keys.device.id
+    assert _order(keys, second)[:3] == ("subscription", SHARED, record)
 
 
 @pytest.mark.parametrize("state", ["open", "named", "alive", "worked"])

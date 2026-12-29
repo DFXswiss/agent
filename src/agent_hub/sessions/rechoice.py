@@ -5,8 +5,11 @@ A task that names no combination gets the program the hub chooses among the acce
 (`agent_hub.agents.choice`). While nobody has an access nothing is there to choose from, and the task gets the first
 program. A login of either program continues it all the same (`agent_hub.sessions.model_kinds.CHOSEN_AGAIN`), and
 `choose_again` makes the choice anew before the next main session of the task is created: by the hub after a login
-(`agent_hub.sessions.retry.start`), by the platform's own attempt (`agent_hub.sessions.recovery.start`) and by a
-person's follow-up (`agent_hub.tasks.service.add_prompt`).
+(`agent_hub.sessions.retry.start`), by the platform's own attempt (`agent_hub.sessions.recovery.start`), and by every
+other start after such a failure through `after_failure`: a person's follow-up (`agent_hub.tasks.service.add_prompt`),
+the watch and auto-fix (`agent_hub.contexts.watch._start`), the guard of open pull requests and the coordinator's wake
+(`agent_hub.openpulls.store.start_main`), a monitor's run (`agent_hub.monitorops.placement.place`) and the notices of a
+hosted orchestrator (`agent_hub.monitorops.orchestrator.place`).
 
 - It is the choice of a new task of the owner at that moment: the same rules, among the accesses there are now.
 - It holds only for a task whose program the hub chose (`by_hub`), that never worked and that has a main session which
@@ -41,7 +44,7 @@ from agent_hub.agents.combinations import Combination
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, TASK_HANDLING
 from agent_hub.handling import settings as handling_settings
 from agent_hub.profiles.model import ORCHESTRATOR
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import health, settings
 from agent_hub.sessions import model_kinds
 from agent_hub.sessions.taskstate import TaskRow
 
@@ -59,24 +62,44 @@ OPEN_SQL = (
 """The task when the hub chooses its program again (module docstring), else no row: its handling and model, whether it
 is an analysis and whether a hosted orchestrator (both get no role model), its owner's access preference and its
 combination, null for a hosted orchestrator without one."""
+NEWEST_SQL = (
+    "SELECT id, state, state_reason FROM hub.session WHERE task_id = %s AND depth = 0"
+    " ORDER BY created_at DESC, id DESC LIMIT 1"
+)
+"""The newest main session of the task with its state and the reason of it (`after_failure`)."""
 STORE_SQL = (
     "UPDATE hub.task_combination SET agent_program = %s, provider_family = %s, access_kind = %s, access_key = %s"
     " WHERE task_id = %s"
 )
 
 
-def choose_again(connection: Connection, task: TaskRow, now: datetime) -> None:
+def after_failure(connection: Connection, task: TaskRow, now: datetime, *, any_device: bool = False) -> bool:
+    """`choose_again` for a start that did not follow a login or the failure itself: only while the newest main session
+    of the locked task failed for want of an access. When only its device kept it from its access
+    (`health.device_access`) the program stays, as for the platform's own attempt: another device is tried for it first;
+    `any_device` (a person's follow-up) chooses then as well. Whether the program changed: a placement decided before is
+    void then."""
+    row = connection.execute(NEWEST_SQL, (task.id,)).fetchone()
+    if row is None or row[1] != "failed" or row[2] not in model_kinds.REASONS:
+        return False
+    if not any_device and health.device_access(connection, row[0]):
+        return False
+    return choose_again(connection, task, now)
+
+
+def choose_again(connection: Connection, task: TaskRow, now: datetime) -> bool:
     """Choose the combination and the role model of the locked task again when they are open (module docstring), before
-    the next main session is created and placed; a task for which the hub chooses the same writes nothing."""
+    the next main session is created and placed; a task for which the hub chooses the same writes nothing. Whether the
+    combination changed."""
     known = settings.access()
     if known is None or not known.features.enabled(MULTI_AGENT):
-        return
+        return False
     row = connection.execute(OPEN_SQL, (ORCHESTRATOR, task.id, list(model_kinds.REASONS))).fetchone()
     if row is None:
-        return
+        return False
     handling, model, analysis, hosted, preference, *held = row
     if not hosted and not model_kinds.of_both(preference):
-        return
+        return False
     special = analysis or hosted
     asked = choice.Asked(
         task.owner_id,
@@ -91,20 +114,24 @@ def choose_again(connection: Connection, task: TaskRow, now: datetime) -> None:
     if hosted:
         found = hosted_choice.combination(connection, asked)
         if found.kind == combinations.PLATFORM:
-            return  # DFX access, which only the first program runs: it stays as it is, as for an owner who prefers it
+            # DFX access, which only the first program runs: it stays as it is, as for an owner who prefers it
+            return False
     else:
         found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
     chosen = (found.program, found.family, found.kind, found.access)
+    # a hosted orchestrator of the first program needs no combination (`pinning`)
+    changed = found.further if held[0] is None else chosen != tuple(held)
     if held[0] is None:
-        if found.further:  # a hosted orchestrator of the first program needs no combination (`pinning`)
+        if changed:
             pinning.store(connection, task.id, found, now)
-    elif chosen != tuple(held):
+    elif changed:
         connection.execute(STORE_SQL, (*chosen, task.id))
     role = None if special else _role_model(connection, task, handling, found, known)
     if role != model:
         connection.execute(
             "UPDATE hub.task SET model_id = %s, model_by_role = %s WHERE id = %s", (role, role is not None, task.id)
         )
+    return changed
 
 
 def _role_model(
