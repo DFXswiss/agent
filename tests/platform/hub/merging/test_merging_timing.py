@@ -457,18 +457,30 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     statements: dict[str, tuple[str, Any]] = {
         "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
         # the bases of every organization (a writer without an organization limit) and of the writer's ready one
-        "executor._BASES": (executor._BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None}),
+        "executor._BASES": (
+            executor._BASES,
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None, "stopped": False},
+        ),
         "executor._BASES (ready organization)": (
             executor._BASES,
-            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": [str(org)]},
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": [str(org)], "stopped": False},
+        ),
+        # the bases of the requests a cancel stopped while they wait for the hub's facts (`executor._settle_stopped`)
+        "executor._BASES (stopped)": (
+            executor._BASES,
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None, "stopped": True},
         ),
         "executor._OLDEST (queued)": (
             executor._OLDEST,
-            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck, "stopped": False},
         ),
         "executor._OLDEST (merge queue)": (
             executor._OLDEST,
-            {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
+            {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now, "stopped": False},
+        ),
+        "executor._OLDEST (stopped)": (
+            executor._OLDEST,
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck, "stopped": True},
         ),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
         # the same read with the review columns, while the switch `records_decide` is on

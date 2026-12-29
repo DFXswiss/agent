@@ -339,9 +339,10 @@ def test_without_the_facts_of_a_merge_the_request_ends_failed_after_the_wait(che
     assert writer.reads == []
 
 
-def test_a_cancel_ends_a_request_that_waits_for_the_facts(checkpoints: Checkpoints) -> None:
-    """A request that waits after a refusal that may hide a merge is cancelled at the next pass once asked, with no
-    read and no write."""
+def test_a_cancel_ends_a_request_that_waits_for_the_facts_at_the_end_of_the_wait(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445: a request that waits after a refusal that may hide a merge keeps waiting for the hub's facts
+    once a cancel marked it, and ends `cancelled` instead of `failed` once `CONFIRM_SECONDS` passed, with no read and no
+    write. Red at b489e9dc: it ended `cancelled` at the next pass, before late facts of a merge could arrive."""
     engine = Engine()
     writer = Counted(written=Written("refused", code="queue_refused"))
     ident = queued(checkpoints, 81, engine)
@@ -349,6 +350,9 @@ def test_a_cancel_ends_a_request_that_waits_for_the_facts(checkpoints: Checkpoin
     checkpoints.outbox.desk.execute(
         "UPDATE hub.merge_request SET cancel_requested = true, looked_at = NULL WHERE id = %s", ident
     )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("cancelled", "cancelled", 0)
     assert (writer.reads, len(writer.calls)) == ([], 1)
@@ -726,28 +730,84 @@ def test_an_enqueue_github_refused_after_it_was_sent_keeps_its_status_and_class(
     assert (last["event"], last["github_status"], last["github_cause"]) == ("requeued", 403, "forbidden")
 
 
-def test_a_cancel_of_a_request_that_waits_for_the_facts_lets_the_facts_decide_first(checkpoints: Checkpoints) -> None:
-    """Follow-up of #4428 (Review 1, `requests.cancel`): a request that waits after a refusal that may hide a merge is
-    only marked `cancel_requested` by a cancel, answered `queued` with the mark; a repeated cancel writes nothing. The
-    executor's next pass claims it and reads the hub's facts first: `merged` with their commit where they show the
-    merge by then, else `cancelled` - never a read or a write at GitHub. Red before: the cancel ended it `cancelled` at
-    once, also where the facts showed the merge a moment later."""
-    engine = Engine()
-    merging, _answered = waiting(checkpoints, 129, engine)
-    stopped, _answered = waiting(checkpoints, 130, engine)
+def cancelled_by_api(checkpoints: Checkpoints, *idents: str) -> None:
+    """The scene's writer cancels each request of `idents` that waits for the hub's facts: only marked, answered
+    `queued` with its waiting reason and the mark (`requests.cancel`)."""
     browser = checkpoints.scene.writer.browser
-    for ident in (merging, stopped):
+    for ident in idents:
         status, body = error(browser.post(f"{requests_path(checkpoints)}/{ident}/cancel", json={}))
         marked = (status, body["state"], body["reason"], body["cancel_requested"])
         assert marked == (200, "queued", executor.MERGE_UNCONFIRMED, True)
+
+
+def test_a_cancel_of_a_request_that_waits_for_the_facts_lets_the_facts_decide_first(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4428 (Review 1, `requests.cancel`) and Review 1 of #4445: a request that waits after a refusal
+    that may hide a merge is only marked `cancel_requested` by a cancel, answered `queued` with the mark; a repeated
+    cancel writes nothing. It keeps waiting for the hub's facts: where they arrive after the first pass (a delivery 30
+    seconds late) it ends `merged` with their commit; without them it ends `cancelled` once `CONFIRM_SECONDS` passed,
+    not one pass earlier - never a read or a write at GitHub. Meanwhile a new request for its pull request is refused
+    `duplicate`, and accepted once it ended. Red at b489e9dc: the next pass ended both `cancelled`."""
+    engine = Engine()
+    merging, _answered = waiting(checkpoints, 129, engine)
+    stopped, _answered = waiting(checkpoints, 130, engine)
+    cancelled_by_api(checkpoints, merging, stopped)
+    browser = checkpoints.scene.writer.browser
     rows = len(details(checkpoints, merging))
     status, again = error(browser.post(f"{requests_path(checkpoints)}/{merging}/cancel", json={}))
     assert (status, again["state"], again["cancel_requested"]) == (200, "queued", True)
     assert len(details(checkpoints, merging)) == rows  # settled: no write, no row (`requests._settled`)
-    merged_in_facts(checkpoints, 129, commit="e" * 40)
     writer = Counted()
-    for _ in range(2):  # one request of the base per pass
+    for _ in range(3):  # the facts lag: every pass looks, none ends either request
         run(checkpoints, engine, writer)
+        later(checkpoints, 10)
+    assert state(checkpoints, merging) == state(checkpoints, stopped) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    status, body = ask(checkpoints, checkpoints.scene.writer, 130)
+    assert (status, "duplicate" in str(body)) == (409, True)  # the stopped request still holds its pull request
+    merged_in_facts(checkpoints, 129, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, writer)
     assert (state(checkpoints, merging), merge_sha(checkpoints, merging)) == (("merged", None, 0), "e" * 40)
+    later(checkpoints, executor.CONFIRM_SECONDS - 30 - 2 * DUE_AGAIN)  # just before the end of its wait
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, stopped) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    later(checkpoints, 2 * DUE_AGAIN)
+    run(checkpoints, engine, writer)
     assert state(checkpoints, stopped) == ("cancelled", "cancelled", 0)
     assert (writer.reads, writer.calls) == ([], [])
+    assert ask(checkpoints, checkpoints.scene.writer, 130)[0] == 200
+
+
+def test_a_stopped_request_is_settled_behind_a_freeze_and_without_a_writer(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445: a request a cancel stopped while it waits for the hub's facts never writes to GitHub, so
+    neither a freeze of its organization nor a missing writer holds it (`executor.STOPPED`, `_settle_stopped`): it ends
+    `merged` by the facts or `cancelled` at the end of its wait, and a new request for its pull request is accepted
+    afterwards. The freeze and the missing writer still hold every other request: no claim, no write, no change. Red at
+    b489e9dc: both kept the stopped request live, refusing a new request `duplicate`."""
+    engine = Engine()
+    desk = checkpoints.outbox.desk
+    merging, _answered = waiting(checkpoints, 134, engine)
+    stopped, _answered = waiting(checkpoints, 135, engine)
+    other = queued(checkpoints, 133, engine)  # an ordinary request of the same base, never written while held
+    cancelled_by_api(checkpoints, merging, stopped)
+    held = state(checkpoints, other)
+    assert held[0] == "queued"
+    # without a writer: the facts of 134 end it `merged`, the ordinary request stays as it is
+    off = Counted(on=False)
+    merged_in_facts(checkpoints, 134, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    assert run(checkpoints, engine, off) == 1
+    assert (state(checkpoints, merging), merge_sha(checkpoints, merging)) == (("merged", None, 0), "e" * 40)
+    # behind a freeze, with a writer: 135 ends `cancelled` at the end of its wait, nothing else moves
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    writer = Counted()
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, stopped) == ("cancelled", "cancelled", 0)
+    assert state(checkpoints, other) == held
+    assert (off.reads, off.calls, writer.reads, writer.calls) == ([], [], [], [])
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)
+    assert ask(checkpoints, checkpoints.scene.writer, 135)[0] == 200

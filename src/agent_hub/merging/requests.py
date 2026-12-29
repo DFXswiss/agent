@@ -1027,7 +1027,7 @@ what the hub sees at GitHub ends it (`agent_hub.personacts.settle`)."""
 
 UNCONFIRMED_WAITING = frozenset({"merge_unconfirmed", "merge_unconfirmed_workflows"})
 """The reasons of a request that waits after a refusal that may hide a merge (`executor.UNCONFIRMED_WAITING`, which
-asserts it is the same set): a cancel only marks it, so the executor's claim reads the hub's facts first (`cancel`)."""
+asserts it is the same set): a cancel only marks it, so the hub's facts decide first, 10 minutes at most (`cancel`)."""
 
 
 def _marks_only(row: tuple[Any, ...]) -> bool:
@@ -1050,9 +1050,11 @@ def cancel(
     `cancelled` at once; a running one, and a queued one that waits in its base's merge queue (`enqueued_at`), is marked
     `cancel_requested`, which the executor honours before its write or by taking it out of the merge queue first; an
     ended one stays as it is. A queued one that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`) is
-    marked as well and answered `queued` with the mark: the executor's next pass claims it and reads the hub's facts
-    first, `merged` where they show the merge, else `cancelled` (`executor._unsettled_end`), so a merge whose facts
-    arrive late is never recorded `cancelled` (follow-up of #4428).
+    marked as well and answered `queued` with the mark: it keeps waiting for the hub's facts, ends `merged` where they
+    show the merge and `cancelled` instead of `failed` at the latest after 10 minutes (`executor.CONFIRM_SECONDS`,
+    `executor._unsettled_end`), also while the organization is frozen or no writer is available (`executor.STOPPED`),
+    so a merge whose facts arrive within that limit is never recorded `cancelled` (follow-up of #4428). Until then the
+    request holds its pull request: a new request for it is refused `duplicate`.
 
     A request the read finds ended, or marked already where a mark is what a cancel writes, is answered from that read
     without a row lock: the lock made such a repetition a write transaction with a durable commit of its own that

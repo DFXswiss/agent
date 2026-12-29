@@ -705,7 +705,7 @@ describe('merge by the hub: states and lists', () => {
     t.client.on(auditPath(t), () => ({ rows: [] }));
     renderSection(t);
     const stop = await screen.findByTestId('merge.request.cancel_requested');
-    expect(stop).toHaveTextContent('ends it merged if its own facts show the merge, else stopped');
+    expect(stop).toHaveTextContent('ends it merged if its own facts show the merge, else stopped at the latest after 10 minutes');
   });
 
   it('names a person by name or in words, never by the bare ID, and shows the newest transition first', async () => {
