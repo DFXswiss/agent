@@ -11,6 +11,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { ACT_FAILURES, nameAccount, PROOF_MS } from '../../src/core/personacts/acts';
 import { ASK_MS, EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
+import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   ACT_ID,
   actRow,
@@ -570,6 +571,52 @@ describe('an act', () => {
     expect(rows[0]).toHaveTextContent('GitHub refused it.');
     expect(rows[1]).toHaveTextContent('Unclear');
     expect(rows[1]).toHaveTextContent('Look at the pull request before you try again');
+  });
+
+  it('shows the first ten conditions an act passed over, and all of them on their list page', async () => {
+    const over = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const t = await shown(actsPage({ newest: [actRow(SECOND, { passed_over: over })] }));
+    fireEvent.click(await screen.findByTestId('acts.row.passed.toggle'));
+    expect(screen.getByTestId('acts.row.conditions')).toHaveAttribute('data-count', '12');
+    expect(screen.getAllByTestId('acts.row.conditions.item')).toHaveLength(10);
+    expect(screen.queryByTestId('acts.row.conditions.next')).toBeNull();
+    const all = screen.getByTestId('acts.row.conditions.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    const to = `/github/${PULL.repo}/pull/${PULL.number}/all?list=passed&org=${t.org}&act=${ACT_ID}`;
+    expect(all).toHaveAttribute('href', to);
+    cleanup();
+    const routes = [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }];
+    mount(t, routes, to);
+    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'job-11' } });
+    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(1));
+    expect(screen.getByTestId('acts.condition')).toHaveAttribute('data-code', over[11]);
+    cleanup();
+    // an act that is no longer among the newest, and an address that names none, which reads nothing
+    mount(t, routes, to.replace(ACT_ID, SECOND));
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.passed.all.empty')).toHaveTextContent('no longer among the newest ten'),
+    );
+    cleanup();
+    const before = reads(t);
+    mount(t, routes, to.replace(ACT_ID, 'none'));
+    expect(await screen.findByTestId('acts.passed.all.empty')).toHaveAttribute('data-status', 'ready');
+    expect(reads(t)).toBe(before);
+  });
+
+  it('says that the conditions of an act could not be read, and reads them again', async () => {
+    let fails = true;
+    const t = await taskWorld();
+    t.client.on(`GET ${actsRoute(t)}`, () => {
+      if (fails) throw new HubError('unavailable', 503);
+      return actsPage({ newest: [actRow(t.me.id, { passed_over: ['draft'] })] });
+    });
+    const at = `/github/${PULL.repo}/pull/${PULL.number}/all?list=passed&org=${t.org}&act=${ACT_ID}`;
+    mount(t, [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }], at);
+    expect(await screen.findByTestId('acts.passed.all.failed')).toHaveAttribute('data-code', 'unavailable');
+    fails = false;
+    fireEvent.click(screen.getByTestId('acts.passed.all.retry'));
+    expect(await screen.findByTestId('acts.condition')).toHaveAttribute('data-code', 'draft');
   });
 
   it('speaks German', async () => {

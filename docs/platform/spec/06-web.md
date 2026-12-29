@@ -525,7 +525,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
   - Screen: the page a release is approved on: every line of the release text with the approval's one button, and above it the open checks an admin releases in spite of (§5.6b, ADR-1821); only while the hub has `merge_requests` on.
-    As steps (`?step=`), without search and sort (the exception of C4, §12.3c): every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`)
+    As steps (`?step=`), without search and sort (the exception of C4, §12.3c): every open check to confirm where more than ten are open (`checks`), every check GitHub requires (`required`), every approval given (`approvals`) and every open condition the person's own act passes over (`conditions`)
   - Right: user (the overview and the approvals: wg:read; the approval: a live release grant, or wg:write with the person's own act of ADR-3726)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
@@ -4175,6 +4175,10 @@ Until the setting names a task no run can start, and the page says so.
   The verified, decrypted events are what the page shows (`core/ci/checks.ts`); the live channel adds later states, and a run that begins meanwhile has the list read again.
   A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
+  A run shows its state only once every one of its events was read and verified, since a check that is missing may have failed.
+  Until then the page says "Being read…" / "Wird gelesen …" in its place (`data-state="reading"`).
+  After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
+  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away.
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4187,6 +4191,7 @@ Until the setting names a task no run can start, and the page says so.
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
 - **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
+  The link stands also when none of the ten newest runs can be opened here: older ones may (`ci.unreadable`).
   That page reads ten runs at a time by the hub's cursor while scrolling, in the hub's one order, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
@@ -4195,7 +4200,8 @@ Until the setting names a task no run can start, and the page says so.
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again"),
-  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`).
+  `ci.runs.overview` and `ci.checks.overview` (`.show-all`), the list pages `ci.runs.all` and `ci.checks.all` (`.back`, `.title`, `.rows`),
+  `ci.checks.reading` (`data-state`: `reading`, `unread`).
 
 ### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
 
@@ -4219,7 +4225,7 @@ Until the setting names a task no run can start, and the page says so.
   Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
-  Its steps `?step=required` and `?step=approvals` show every check GitHub requires and every approval given for the request, whose first ten the card shows.
+  Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
@@ -7917,7 +7923,10 @@ This is the one way for the whole client: there are no numbered pages and no con
 The guard of this rule (`web/tests/scripts/ten-entries.test.ts` over the sources, the volume suite over the shown pages) has no exceptions.
 It also finds a read without a limit on a page that shows anything else as well, and a list paged where it stands.
 Two short tables name what is neither, each with its reason: the reads whose entries no list shows (names, choices of a field), and the lists that belong to the place itself.
-The latter are what a person passes over before an act: it stays in the dialog, ten at a time, and the button waits until every page was opened.
+The latter are two kinds, each shown ten at a time in its place.
+What a person passes over before an act stays beside the button of that act (`ActDialog.tsx`, `ReleaseSign.tsx`, the confirmations), and the button waits until every page was opened.
+The subscriptions a login or a move could not be compared with (`ui/subscriptions/NotComparedNote.tsx`) are known only to the open flow of this browser: to leave the page for a list of them would end the flow that names them.
+Where no button waits for the person to have seen them - below an act that was done, and on the card of the release - conditions are a list like every other: the first ten and one link to their list page (`/github/:owner/:repo/pull/:number/all?list=passed&org=&act=`, and the step `?step=conditions` of the approval's page).
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least

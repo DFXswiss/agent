@@ -17,13 +17,15 @@
 //   missing right says so once. Every other one is offered, with the number of open conditions it passes over, and is
 //   confirmed in a dialog that lists them all (`ActDialog.tsx`).
 // - The newest acts with their state, read again every `EVERY_MS` while the page is visible, faster while one is being
-//   written. What GitHub made of an act shows the page of the pull request itself.
+//   written. What GitHub made of an act shows the page of the pull request itself. Of what an act passed over a row
+//   shows the first ten, with the link to all of them (`PassedAll.tsx`).
 // - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
 //   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
+import { ACT_KEY, deepLinkPath, LIST_KEY, PASSED_LIST } from '../../core/pulls/deeplink';
 import {
   askPull,
   type Facts,
@@ -53,10 +55,9 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
-import { usePlacePages } from '../lists/PlacePages';
 import { useOwnAccount } from './useOwnAccount';
 import { useProof } from './useProof';
-import { Conditions, reasonText, refusalText } from './words';
+import { FirstConditions, reasonText, refusalText } from './words';
 import '../../core/i18n/lazy/acts';
 
 /** How often the page reads again while it is visible, and while an act is being written. */
@@ -230,12 +231,11 @@ function Held({ offer }: { readonly offer: Offer }) {
 
 const RING = { waiting: 'work', done: 'ok', failed: 'bad' } as const;
 
-type ActItem = PersonAct & { readonly org: string };
+type ActItem = PersonAct & { readonly org: string; readonly pull: PullRef };
 const actKey = (item: ActItem): string => item.id;
 
 function ActRow({ item }: RowProps<ActItem>) {
   const { t } = useI18n();
-  const shown = usePlacePages(item.passed_over);
   const unclear = item.outcome === 'act_unclear' || item.outcome === 'act_unanswered';
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.row" data-act={item.act}>
@@ -256,7 +256,12 @@ function ActRow({ item }: RowProps<ActItem>) {
       )}
       {item.passed_over.length > 0 && (
         <Disclosure summary={t('acts.passed', { count: String(item.passed_over.length) })} testId="acts.row.passed">
-          <Conditions shown={shown} testId="acts.row.conditions" />
+          <FirstConditions
+            codes={item.passed_over}
+            allTo={`${deepLinkPath(item.pull)}/all`}
+            filters={{ [LIST_KEY]: PASSED_LIST, org: item.org, [ACT_KEY]: item.id }}
+            testId="acts.row.conditions"
+          />
         </Disclosure>
       )}
     </div>
@@ -507,7 +512,7 @@ function OrgActs({
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-xs font-medium text-gray-600">{t('acts.newest')}</span>
           <OverviewList
-            items={newest.map((item): ActItem => ({ ...item, org }))}
+            items={newest.map((item): ActItem => ({ ...item, org, pull }))}
             getKey={actKey}
             Row={ActRow}
             label={t('acts.newest')}
