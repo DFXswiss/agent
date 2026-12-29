@@ -58,8 +58,8 @@ export function useIdentities(): IdentitiesView {
  * the search and the order cover them all. */
 export const ACCOUNTS_PAGE = 25;
 
-/** The key of a row of a page of identities (`readIdentityPage`). */
-export const identityKey = ({ identity }: ListedIdentity): string => identity.id;
+/** The key of a row of a page of identities (`readIdentityPage`) and of a row shown for one. */
+export const identityKey = ({ identity }: Pick<ListedIdentity, 'identity'>): string => identity.id;
 
 /** The date of a time in the active locale. */
 export function useDate(): (at: string) => string {

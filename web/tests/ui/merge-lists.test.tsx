@@ -333,7 +333,7 @@ describe('the list page of the decision history', () => {
     result: 'ok',
     target_kind: 'merge_request',
     target_id: REQUEST_ID,
-    detail: { event: state, origin: 'api', state, reason: null, attempts: 0 },
+    detail: { event: state === 'running' ? 'claimed' : state, origin: 'api', state, reason: null, attempts: 0 },
   });
 
   it('reads the transitions of the newest merge, newest first, and stays with it', async () => {
@@ -387,9 +387,10 @@ describe('the list page of the decision history', () => {
       const row = auditRow(state, second);
       return { ...row, actor_kind: 'user', actor_id: person, detail: { ...row.detail, event } };
     };
-    // the hub ends a running merge itself; people only ask for one and cancel it
+    // people ask for a merge and cancel it; the hub itself ends a running one, here refused by GitHub before the cancel
+    // could take effect
     const refusal = auditRow('refused', 4);
-    const refused = { ...refusal, result: 'denied', detail: { ...refusal.detail, reason: 'no_grant' } };
+    const refused = { ...refusal, result: 'denied', detail: { ...refusal.detail, reason: 'github_refused' } };
     t.client.on(requests(t), () => ({ requests: [request(t)], total: 1 }));
     t.client.on(audit(t), () => ({
       rows: [
@@ -407,7 +408,7 @@ describe('the list page of the decision history', () => {
       return screen.queryAllByTestId('merge.history.row').map((row) => row.dataset.state);
     };
     expect(found('Olga')).toEqual(['queued']);
-    expect(found('hold no merge grant')).toEqual(['refused']);
+    expect(found('GitHub refused the merge')).toEqual(['refused']);
     expect(found('the hub')).toContain('running');
     // the person without a known name is not found by the ID, which no row shows
     expect(found(OTHER)).toEqual([]);
