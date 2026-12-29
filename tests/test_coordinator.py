@@ -2047,7 +2047,7 @@ def observe_ci(
 
     def known(*args):
         asked.append(args)
-        return git_act.Known(displays, frozenset(("check_run", *check) for check in checks), unknown)
+        return git_act.Known(displays, frozenset(("check_run", name, "completed", said) for name, said in checks), unknown)
 
     run = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "head_sha": fake.head,
            "status": "completed", "conclusion": "success", "run_attempt": 1}

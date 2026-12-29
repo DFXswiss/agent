@@ -12,6 +12,7 @@ Additive contract change (ADR-027 section 3).
   A commit status is never among them: a context shows only its newest status, whoever posted it.
 - `status` and `conclusion` are GitHub's state of the entry (`conclusion` is null while it has not ended), `at` is GitHub's time of that state: the end of a check run that ended, else its start.
   GitHub's command line prints no ID, so a client matches an entry by name, state and this time.
+  A display whose delivery holds no such time is not among the entries, and at most the 50 newest are: a client takes every other one for a check.
 - `stored_at` is when the hub got the delivery that says so and `read_at` when it answers, both by the hub's clock.
   A client that read GitHub's list before it asked the hub leaves out a display the hub knows only since then.
 - An entry whose name any other check or commit status of the head carries as well, in whatever case, is left out.
@@ -21,7 +22,7 @@ Additive contract change (ADR-027 section 3).
 
 ## Hub
 
-- One more bounded statement by index in the same transaction (`agent_hub.ghmirror.displays.HEAD`); no migration.
+- Two more bounded statements by index in the same transaction (`agent_hub.ghmirror.displays.HEAD` and `SENT`); no migration.
 
 ## Clients
 

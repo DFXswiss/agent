@@ -413,11 +413,9 @@ def _consumer_plans(writer: psycopg.Connection[Any], repository_id: int, sha: st
     reasons of S4's kinds by the partial index of the open reasons; each read for `OWNER`, where `OTHER` holds rows of
     the same IDs and commit."""
     head = (repository_id, sha, OWNER, ci.MAX_ROWS + 1)
-    runs_of = ci.run_params(repository_id, OWNER, sha)
     reads: Reads = {
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
-        ci.RUNS: (runs_of, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
-        ci.DISPLAYS: (runs_of, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
+        ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
         ci.UNHELD: ((repository_id, sha, OWNER), ("gh_sync_reason_head",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
@@ -451,7 +449,7 @@ def _displays_plans(writer: psycopg.Connection[Any]) -> dict[str, dict[str, Any]
         _uses(writer, displays.HEAD, params, *indexes)
         found = writer.execute(displays.HEAD, params).fetchone()
         assert found is not None
-        assert (len(found[3]) > ci.MAX_ROWS) is (label == "worst")
+        assert (len(found[3]) > displays.MAX_ROWS) is (label == "worst")
         assert max(len(found[3]), len(found[4])) <= displays.MAX_ROWS + 1
         asked[label] = params
     return asked

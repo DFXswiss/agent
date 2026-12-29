@@ -83,13 +83,15 @@ A push run that measures one of these jobs replaces its estimate.
 | --- | ---: | --- |
 | `web checks and release build` on a push | 15 | The job starts, decides that a push does not need its work and ends. |
 | `static` on a push | 5 | One head check and one shell step, without checkout or setup. |
-| `earlier results` on every event | 4 | The head check, one read of the statuses and at most two posts, without checkout or setup. |
+| `earlier results` on every event | 4 | Typical: the head check, one read of the statuses, at most two posts, no checkout. |
 | Setup the static checks no longer make | 31 | measured by run [51644832146](https://github.com/DFXswiss/agent/actions/runs/51644832146) |
 | Saves of the two caches | 20 | an allowance for the Python environment and mypy's results |
 | The two lists of the release gate on a push to `develop` | 10 | `scripts/list_checks.py` over the whole repository on one core, not measured by a run yet |
 | The check of the subscription kinds on a push to `develop` | 27 | `scripts/subscription_kinds.py` on one core, measured by test run tr-20a195ed259c; no run of the job yet |
 
 `earlier results` took its read and its posts over from `platform tests`, whose figures still hold them, so the sums err on the long side.
+A dispatch on `develop` runs both of its steps: it reads the statuses twice and posts up to three contexts.
+Each read and each post is tried up to three times, two seconds apart, so a run in which GitHub refuses them takes longer than the estimate.
 `platform tests` runs the static checks since ADR-2775, which ran on a runner of their own before.
 Its estimate adds both jobs as measured before, takes off the setup the static checks no longer make and adds the saves of the two caches.
 On `develop` it also adds the step that judges the two lists of the release gate, which ends at once on `staging` and `main`, and the check of the subscription kinds, which these two branches get with the next release.

@@ -5938,6 +5938,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Field `displays` **(new, ADR-3794 point 4)**: the check runs of the head that only show something and are no checks, `{app_id, read_at, entries:[{kind, name, github_id, status, conclusion, at, stored_at}]}`.
     They are the check runs of the App `app_id` that show a dispatched run or the light checks, of each name only the newest one; `kind` is always `check_run`.
     `at` is the end of a check run that ended, else its start: GitHub's command line prints no ID, so a client matches an entry by name, state and `at`, and one it cannot match is a check.
+    A display whose delivery holds no such time is not named, and at most the 50 newest are.
     `stored_at` is when the hub got the delivery that says so and `read_at` when it answers, both by the hub's clock: a client that read GitHub's list before leaves out what the hub knows only since then.
     An entry whose name any other check or commit status of the head carries as well, in whatever case, is left out.
     It is null while the hub's mirror cannot say it for the whole head (rebuilt, behind, a delivery unsettled, too many entries); a client then takes every entry for a check.

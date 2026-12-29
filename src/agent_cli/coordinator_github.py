@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
@@ -1346,7 +1345,7 @@ def _proves_a_run(check: object, known: git_act.Known) -> bool:
     """Whether a passed entry of the rollup is evidence of its own beside the inventory of the runs.
 
     A display only repeats a run, so an entry that may be one proves nothing (ADR-3794 point 4): a check
-    run without a workflow counts only when the hub keeps a check of its name that itself ended so. The
+    run without a workflow counts only when every check of its name the hub keeps itself ended so. The
     hub's own statuses prove nothing either: ``agent/hub`` always passes, and ``agent/light-checks`` is the
     display of an old head.
     """
@@ -1354,8 +1353,12 @@ def _proves_a_run(check: object, known: git_act.Known) -> bool:
         return False
     if check.get("workflowName") or git_act.kind_of(check) == "status":
         return True
-    kept = {ended for kind, name, ended in known.checks if (kind, name) == ("check_run", _check_name(check))}
-    return kept == {_rollup_state(check)}
+    kept = {
+        (status, conclusion)
+        for kind, name, status, conclusion in known.checks
+        if (kind, name) == ("check_run", _check_name(check))
+    }
+    return kept == {("completed", _rollup_state(check))}
 
 
 def _classify_rollup_and_inventory(

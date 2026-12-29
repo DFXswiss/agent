@@ -48,8 +48,9 @@ class Displays:
     """The displays of one head, and its checks."""
 
     entries: frozenset[Entry] = frozenset()
-    checks: frozenset[tuple[str, str, str]] = frozenset()
-    """The kind, the name and the conclusion (empty without one) of every entry the hub keeps as a check."""
+    checks: frozenset[tuple[str, str, str, str]] = frozenset()
+    """The kind, the name, the status and the conclusion of every entry the hub keeps as a check, the last two in small
+    letters and empty where the hub says none."""
     unknown: str | None = None
     """Why the hub names none, or not all."""
 
@@ -89,7 +90,12 @@ def of_answer(pull: Mapping[str, Any], head: str, elapsed: float) -> Displays:
         # of two with one name GitHub may show either, so none is known
         frozenset(entry for entry in entries if names[entry[1].strip().casefold()] == 1),
         frozenset(
-            (str(check.get("kind")), str(check.get("name")), str(check.get("conclusion") or "").lower())
+            (
+                str(check.get("kind")),
+                str(check.get("name")),
+                str(check.get("status") or "").lower(),
+                str(check.get("conclusion") or "").lower(),
+            )
             for check in checks
         ),
         unknown,

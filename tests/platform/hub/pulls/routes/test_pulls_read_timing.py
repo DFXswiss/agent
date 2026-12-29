@@ -43,6 +43,8 @@ seeded task (the newest still working while the task is open, 8,000 rows) and su
 (16,000 rows, `hub.session`): the `living` probe of the responsible task reads real sessions."""
 DISPLAYS, GENUINE = 40, 100
 """The check runs of the mirror on the head: those of the hub's App that only show a run, and the others."""
+FIELDS = 700
+"""The further fields of each display's delivery: about 33 KiB, twice what GitHub sends of a check run."""
 P95_SECONDS = 0.100
 SLOWEST_SECONDS = 0.100
 """Every single request of one pull request (owner's rule of ADR-1191: percentiles never excuse a request)."""
@@ -127,17 +129,26 @@ INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_i
 SELECT 90000000 + r * 1000 + k, r, repeat('b', 40), CASE WHEN k <= {DISPLAYS} THEN 'heavy run ' ELSE 'check-' END || k,
   k, CASE WHEN k <= {DISPLAYS} THEN 6080269 ELSE 15368 END,
   CASE WHEN k <= {DISPLAYS} THEN 'dfx-agent' ELSE 'github-actions' END, 'completed', 'success', 'dfxswiss',
-  sha256(k::text::bytea), 1, %(now)s, %(now)s, 'delivery'
+  sha256(k::text::bytea), k, %(now)s, %(now)s, 'delivery'
 FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, {DISPLAYS} + {GENUINE}) k;
+INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, headers, body, size, digest,
+  received_at)
+SELECT k, 'display-' || k, gen_random_uuid(), 'check_run', 'dfxswiss', '{{}}'::jsonb, b.body, octet_length(b.body),
+  sha256(b.body), %(now)s
+FROM generate_series(1, {DISPLAYS}) k CROSS JOIN LATERAL (SELECT convert_to(jsonb_build_object('check_run',
+  jsonb_build_object('id', k, 'status', 'completed', 'completed_at',
+    to_char(%(now)s::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
+  'repository', (SELECT jsonb_object_agg('url_' || n, md5(k || '-' || n)) FROM generate_series(1, {FIELDS}) n)
+  )::text, 'UTF8') AS body) b;
 INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, owner, seq, as_of, written_at, source)
 SELECT r * 1000 + k, r, repeat('b', 40), 'context-' || k, 'success', 'dev-one', 'dfxswiss', 1, %(now)s, %(now)s,
   'delivery' FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, 20) k;
-UPDATE hub.gh_position SET seq = 7, checks_since = 0, checks_through = 7, checks_cleared = true
+UPDATE hub.gh_position SET seq = 1000, checks_since = 0, checks_through = 1000, checks_cleared = true
 WHERE name = 'projector'
 """
 """The mirror of the same repositories, from which one pull request reads the entries of its head that only show
 something (`agent_hub.ghmirror.displays`): 200,000 check runs of other commits, and on the head `DISPLAYS` displays
-beside `GENUINE` checks and 20 statuses."""
+beside `GENUINE` checks and 20 statuses, and the deliveries that wrote these displays."""
 SEEDED = (
     "hub.core_repo",
     "hub.core_branch",
@@ -153,6 +164,7 @@ SEEDED = (
     "hub.gh_repo",
     "hub.gh_check_run",
     "hub.gh_status",
+    "hub.github_delivery_raw",
 )
 """The tables `SEED` writes (with `timing_links`): `quiet` vacuums and analyzes them as the server's superuser, waits
 for autovacuum and takes a checkpoint before the first timed call. ADR-1191 section 2 measures the hub's own work per

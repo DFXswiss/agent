@@ -50,8 +50,9 @@ def test_the_entries_are_known_by_name_state_and_time() -> None:
         {**ENTRY, "name": "Twice", "github_id": 7},
     ]
     answer["checks"] = [
-        {"kind": "check_run", "name": "scan", "conclusion": "success"},
-        {"kind": "status", "name": "build", "conclusion": None},
+        {"kind": "check_run", "name": "scan", "status": "Completed", "conclusion": "success"},
+        {"kind": "status", "name": "build", "status": "pending", "conclusion": None},
+        {"kind": "check_run", "name": "lint", "conclusion": "success"},
     ]
     found = displays.of_answer(answer, HEAD.upper(), 0.0)
     # a verdict's name and a commit status are never displays, whatever the answer says, and of two with one name none
@@ -62,7 +63,11 @@ def test_the_entries_are_known_by_name_state_and_time() -> None:
         ("check_run", "agent/light-checks", "completed", "failure", TIME),
         ("check_run", "test", "in_progress", "", TIME),
     }
-    assert found.checks == {("check_run", "scan", "success"), ("status", "build", "")}
+    assert found.checks == {
+        ("check_run", "scan", "completed", "success"),
+        ("status", "build", "pending", ""),
+        ("check_run", "lint", "", "success"),
+    }
 
 
 @pytest.mark.parametrize(

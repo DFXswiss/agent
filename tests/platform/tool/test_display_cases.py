@@ -65,6 +65,11 @@ def answer(*entries: Entry, checks: tuple[Entry, ...] = (), **changes: Any) -> E
     return {key: value for key, value in pull.items() if value is not ...}
 
 
+def kept(**changes: Any) -> Entry:
+    """A check of another App the hub keeps under the name of a display."""
+    return {"kind": "check_run", "name": NAME, "status": "completed", "conclusion": "success", **changes}
+
+
 def listed(rollup: list[Entry]) -> list[Entry]:
     """What `gh pr checks` makes of the list, oldest first: of a name, workflow and event only the newest entry, and no
     time of a commit status."""
@@ -287,11 +292,18 @@ def test_a_failure_that_came_after_the_rollup_is_reported(pull: Entry, case: str
     "checks",
     [
         (),
-        ({"kind": "check_run", "name": NAME, "conclusion": "failure"},),
-        ({"kind": "check_run", "name": NAME, "conclusion": None},),
-        tuple({"kind": "check_run", "name": NAME, "conclusion": c} for c in ("success", "failure")),
-        ({"kind": "status", "name": NAME, "conclusion": "success"},),
-        ({"kind": "check_run", "name": NAME.upper(), "conclusion": "success"},),
+        (kept(conclusion="failure"),),
+        (kept(conclusion=None),),
+        (kept(), kept(conclusion="failure")),
+        (kept(kind="status"),),
+        (kept(name=NAME.upper()),),
+        # a conclusion of a check that did not end, or of which the hub does not say that it did
+        (kept(status="in_progress"),),
+        (kept(status="queued"),),
+        (kept(status=None),),
+        (without(kept(), "status"),),
+        (kept(), kept(status="in_progress")),
+        (kept(), without(kept(), "status")),
     ],
 )
 @pytest.mark.parametrize("known", [True, False])
@@ -313,5 +325,5 @@ def test_the_status_that_always_passes_is_no_proof_of_a_run(pull: Entry) -> None
 
 
 def test_a_passed_check_of_another_app_the_hub_keeps_proves_its_run(pull: Entry) -> None:
-    pull.update(answer(checks=({"kind": "check_run", "name": NAME, "conclusion": "success"},)))
+    pull.update(answer(checks=(kept(),)))
     assert observed([PASSED]) == "green"

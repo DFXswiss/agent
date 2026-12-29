@@ -561,7 +561,7 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
                 (
                     f"{job_cell(BEGIN)} on every event",
                     str(BEGIN_ESTIMATE),
-                    "The head check, one read of the statuses and at most two posts, without checkout or setup.",
+                    "Typical: the head check, one read of the statuses, at most two posts, no checkout.",
                 ),
                 (
                     "Setup the static checks no longer make",

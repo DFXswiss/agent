@@ -786,6 +786,88 @@ def test_a_job_of_the_head_the_later_list_does_not_have_is_no_pass() -> None:
         measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
 
 
+def _two_reads(rollup: list[dict], listed: list[dict]) -> str:
+    """What the step says when ``gh pr checks`` lists ``listed`` after the rollup of the head."""
+
+    def runner(argv: list[str]) -> Completed:
+        view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA}
+        return Completed(0, json.dumps(listed if "checks" in argv else view | {"statusCheckRollup": rollup}), "")
+
+    try:
+        return measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
+    except GitActError as error:
+        return str(error)
+
+
+def _job(start: str, state: str = "SUCCESS", event: str = "pull_request", name: str = "test", run: int = 1) -> dict:
+    """A job of a workflow by its start (hours and minutes, empty: none yet), as both lists know it."""
+    link = f"https://github.com/owner/repo/actions/runs/{run}/job/{run}"
+    return {"name": name, "state": state, "event": event, "link": link,
+            "startedAt": f"2026-12-29T{start}:00Z" if start else UNSET}
+
+
+def _rollup_of(jobs: list[dict]) -> list[dict]:
+    done = {"SUCCESS", "FAILURE", "CANCELLED", "SKIPPED"}
+    return [
+        {"__typename": "CheckRun", "name": job["name"], "workflowName": "ci", "detailsUrl": job["link"],
+         "status": "COMPLETED" if job["state"] in done else job["state"],
+         "conclusion": job["state"] if job["state"] in done else "",
+         "startedAt": job["startedAt"], "completedAt": "2026-12-29T20:00:00Z" if job["state"] in done else UNSET}
+        for job in jobs
+    ]
+
+
+def _listed_of(jobs: list[dict]) -> list[dict]:
+    """As ``gh pr checks`` does it: the newest start first, and of a name, workflow and event only the first."""
+    kept: dict[tuple[str, str], dict] = {}
+    for job in sorted(jobs, key=lambda job: job["startedAt"], reverse=True):
+        kept.setdefault((job["name"], job["event"]), job)
+    return [
+        {"name": job["name"], "state": job["state"], "workflow": "ci", "link": job["link"],
+         "startedAt": job["startedAt"], "completedAt": UNSET}
+        for job in kept.values()
+    ]
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        [_job("15:00", "FAILURE"), _job("15:09", run=2)],  # the workflow ran again
+        [_job("15:09", run=2), _job("15:00", "CANCELLED")],  # whatever stands first
+        [_job("15:00", "FAILURE"), _job("15:09")],  # a new attempt of the same run
+        [_job("15:00", event="push"), _job("15:01", run=2)],  # two events on one head
+        [_job("15:01", event="push"), _job("15:00", "CANCELLED", run=2), _job("15:07", run=3)],
+        [_job("15:00", name=f"test ({n})") for n in range(3)],  # a matrix
+        [_job("15:00", name="test (1)"), _job("15:00", "FAILURE", name="test (2)"), _job("15:09", name="test (2)")],
+        [_job("15:00"), _job("15:00", run=2)],  # two runs that began within one second
+        [_job("")],  # no start in either list
+    ],
+)
+def test_a_normal_head_is_not_held_by_the_starts_of_its_jobs(jobs: list[dict]) -> None:
+    """Two reads of one head: the later list never begins before the rollup."""
+    assert _two_reads(_rollup_of(jobs), _listed_of(jobs)) == "mergeable number=9 checks=ok"
+
+
+def test_a_skipped_job_says_what_it_said_before() -> None:
+    """Only its state speaks, not its start."""
+    jobs = [_job("15:00"), _job("15:00", "SKIPPED", name="deploy")]
+    assert _two_reads(_rollup_of(jobs), _listed_of(jobs)) == "check deploy is SKIPPED"
+
+
+def test_a_job_that_began_again_between_the_two_reads_is_judged_by_its_new_run() -> None:
+    before = _rollup_of([_job("15:00", "FAILURE")])
+    assert _two_reads(before, _listed_of([_job("15:00", "FAILURE"), _job("15:09")])) == "mergeable number=9 checks=ok"
+    assert _two_reads(before, _listed_of([_job("15:09", "IN_PROGRESS")])) == "check test is IN_PROGRESS"
+
+
+@pytest.mark.parametrize("later", [[_job("14:00")], [_job("14:00"), _job("14:59", event="push")], [_job("")]])
+def test_a_later_list_whose_job_began_before_the_one_of_the_head_is_of_another_head(later: list[dict]) -> None:
+    """The branch moved back between the two reads: its older green job must not answer for the red one."""
+    for state in ("FAILURE", "SUCCESS"):
+        found = _two_reads(_rollup_of([_job("15:00", state)]), _listed_of(later))
+        assert found == "check test in gh pr checks is older than the one of the head"
+
+
 def test_a_red_check_behind_a_newer_green_one_of_its_name_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two Apps may use one name. Red before: the green entry hid the red one."""
     red = {**SHOWN, "name": "scan", "state": "FAILURE"}

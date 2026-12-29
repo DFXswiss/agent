@@ -44,8 +44,8 @@ class Known(NamedTuple):
 
     displays: Collection[Display] = frozenset()
     """The entries that only show something, of each name the newest one."""
-    checks: Collection[tuple[str, str, str]] = frozenset()
-    """The kind, the name and the conclusion of the entries it keeps as checks."""
+    checks: Collection[tuple[str, str, str, str]] = frozenset()
+    """The kind, the name, the status and the conclusion of the entries it keeps as checks."""
     unknown: str = ""
     """Why it says nothing, or not all."""
 
@@ -234,6 +234,21 @@ def _listed(entry: Mapping[str, object], state: object, link: object) -> tuple[s
     return _name(entry), str(state or "").upper(), str(link or ""), started, ended
 
 
+def _newest_starts(entries: Iterable[dict], workflow: str) -> dict[tuple[str, str], datetime | None]:
+    """The newest start of each job of a workflow by its name and its workflow's, None where no entry has one.
+
+    ``gh pr checks`` keeps of one name, workflow and event the entry that started last, so over all events its newest
+    start is the one of the rollup when both lists are of one head, or a later one when a job began in between.
+    """
+    found: dict[tuple[str, str], datetime | None] = {}
+    for item in entries:
+        key = (_name(item), str(item.get(workflow) or ""))
+        if key[1]:
+            starts = [at for at in (found.get(key), _time(item.get("startedAt"))) if at is not None]
+            found[key] = max(starts, default=None)
+    return found
+
+
 def _unproven(entry: object) -> bool:
     """Whether an entry of the rollup without a workflow did not pass, so that only a known display explains it."""
     if not isinstance(entry, Mapping) or entry.get("workflowName"):
@@ -349,12 +364,15 @@ def measure_mergeable(
         _name(item)  # an entry without a name is an error, whatever else it says
         if not item.get("workflowName"):
             seen.add(_listed(item, _rollup_state(item), item.get("detailsUrl") or item.get("targetUrl")))
-    # A job of a workflow is judged in that later list, which has the newest run of each: one that is missing there says
-    # that the list is of another head.
-    jobs = {(_name(item), str(item.get("workflow") or "")) for item in checks}
-    for item in rollup:
-        if item.get("workflowName") and (_name(item), str(item["workflowName"])) not in jobs:
-            raise GitActError(f"check {_name(item)} is missing in gh pr checks")
+    # A job of a workflow is judged in that later list, which has the newest run of each: one that is missing there, or
+    # that began before the one of the rollup, says that the list is of another head.
+    jobs = _newest_starts(checks, "workflow")
+    for (name, workflow), began in _newest_starts(rollup, "workflowName").items():
+        if (name, workflow) not in jobs:
+            raise GitActError(f"check {name} is missing in gh pr checks")
+        later = jobs[name, workflow]
+        if began is not None and (later is None or later < began):
+            raise GitActError(f"check {name} in gh pr checks is older than the one of the head")
     for item in checks:
         name, listed = _name(item), _listed(item, item.get("state"), item.get("link"))
         # an entry the rollup had is judged there; one it did not have came later, and nothing proves it a display

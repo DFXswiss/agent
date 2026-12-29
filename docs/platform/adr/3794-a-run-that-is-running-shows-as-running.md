@@ -74,7 +74,8 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    - It is the only entry of its name in the whole list, of any kind, in whatever case and also counting the jobs of workflows.
      GitHub keeps the check runs of each App in a check suite of its own, so a check of another App stands beside the display and never in its place.
    - The hub knows a display with its name, exactly its status, its conclusion and GitHub's time of that state: the end of a check run that ended, else its start.
-     The hub names of each name only the newest display, since GitHub shows no older one.
+     The hub names of each name only the newest display, since GitHub shows no older one, and only one whose delivery holds that time.
+     Without it the mirror keeps another time in its place, which is no evidence, so such a display counts.
    - The hub had stored that display ten seconds before the caller began to read GitHub's list.
      The caller reads the list first and the hub after it, so a display that came in between is not in the list yet, and a check with its name would stand there alone.
      The times of a display say nothing about that, because the hub sets them to those of the run.
@@ -86,11 +87,16 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    Where GitHub's list then shows no start, the entry matches nothing and counts until it ends.
    A commit status is never a display: of a context GitHub shows only the newest status, whoever posted it.
    So a status `agent/light-checks` that did not pass, from before this decision, holds its old head until the next push.
-   A passed entry without a workflow proves no run to the coordinator unless the hub keeps a check of its name that itself ended so, also while the hub says nothing.
+   A passed entry without a workflow proves no run to the coordinator unless every check of its name the hub keeps has the status `completed` and the same conclusion, also while the hub says nothing.
    Commit statuses prove it, but not the hub's own: `agent/light-checks`, and `agent/hub`, which is `success` whatever it says.
    `gh pr checks` lists of one name, workflow and event only the newest entry, so the step judges those without a workflow in `statusCheckRollup`, which drops none.
    That list is read a moment later: a failure there without a workflow is the one of `statusCheckRollup` only when name, state, link, start and end are the same, and counts otherwise.
-   A job of a workflow is judged in the later list; one of `statusCheckRollup` that is missing there stops the step, since that list is then of another head.
+   A job of a workflow is judged in the later list.
+   One of `statusCheckRollup` that is missing there, or whose newest entry there began earlier, stops the step, since that list is then of another head.
+   On one head it never does: `gh pr checks` keeps the entry that began last, so its newest start is at least the one of `statusCheckRollup`.
+   One gap of `gh pr checks` stays as it was: two workflow files with the same workflow name, job name and event hide each other there.
+   Neither list names the file, and the hub's answer names a workflow by its name only.
+   Counting every run apart would hold a normal pull request until its next push: a label or a change of the draft state starts a workflow again on the same head and often cancels the earlier run.
    That is one more field of its one `gh pr view`, no further request, and so opens no new way to GitHub beside the gap of E-93 that this step already is.
 5. **No display can carry the name of a verdict.**
    The operation `run.display` (role `coordinator`, metadata at read, checks at write) sends one form of body only and refuses each of these names before anything reaches GitHub:
