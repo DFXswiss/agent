@@ -501,6 +501,7 @@ agent-platform task ci-rerun --task <task_id> --run <run> # its failed or aborte
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+A session gets the whole output of a check that is no whole suite by running it again with `test.run` and `files`, and printing that file in a later run with `files_from`; its topic `ci` (`get_reference`) names the command and the variables it needs.
 The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
