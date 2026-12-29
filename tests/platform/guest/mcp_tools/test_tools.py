@@ -115,6 +115,13 @@ def answer_for(contracts_dir: Path, tool: str, arguments: dict[str, Any]) -> Any
     return result
 
 
+def read_of(tool: str, arguments: dict[str, Any], answer: Any) -> Any:
+    """What a session reads of ``answer``: a question about the checks of a task leaves the task's two lists out."""
+    if tool != "get_task" or not any(arguments.get(name) for name in ("ci", "ci_check", "ci_run", "ci_before")):
+        return answer
+    return {name: value for name, value in answer.items() if name not in ("sessions", "operations")}
+
+
 def wait_for(condition: Callable[[], bool], limit: float = 5.0) -> None:
     deadline = time.monotonic() + limit
     while not condition():
@@ -253,8 +260,9 @@ def test_valid_arguments_are_forwarded_and_answered(
         result = mcp.tool(tool, document)
         assert result["isError"] is False, (tool, stem, result)
         value = tool_json(result)
-        assert value == answer_for(contracts_dir, tool, document)
-        assert schemas.errors(f"mcp/tools/{tool}.output.json", value) == []
+        whole = answer_for(contracts_dir, tool, document)
+        assert value == read_of(tool, document, whole), (tool, stem)
+        assert schemas.errors(f"mcp/tools/{tool}.output.json", whole) == []
     records = forwarded(context)
     assert [(record["body"]["tool"], record["body"]["arguments"]) for record in records] == [
         (tool, document) for tool, _, document in cases
@@ -398,7 +406,8 @@ def test_an_answer_about_another_object_is_unavailable(
     ("extra", "whole"),
     [
         ({}, True),
-        ({"ci": True}, True),
+        ({"ci": False}, True),
+        ({"ci": True}, False),
         ({"ci_check": "ck-61dda3d0bf5e"}, False),
         ({"ci": True, "ci_run": CHILD_ID}, False),
         ({"ci_before": 7}, False),

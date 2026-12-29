@@ -7981,7 +7981,7 @@ Integers reject booleans.
   - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`
   - With one of the `ci` arguments the result also holds `ci`, `{events,next_before,unverified}`: the task's `ci.check` events newest first with the masked failure tail of a red check (`agent_runner.queries.ci`).
     `ci_run` (the `run` of an entry) reads the events of that run alone, however many newer ones the task has.
-    With `ci_check`, `ci_run` or `ci_before` the guest leaves `sessions` and `operations` out of what the session reads, so the answer stays small in a task with many operations.
+    With `ci` true, `ci_check`, `ci_run` or `ci_before` the guest leaves `sessions` and `operations` out of what the session reads, so the answer stays small in a task with many operations.
 - Tool: `get_task_messages`
   - Arguments: `{task_id,after?,limit?≤200}`
   - Result: chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup
