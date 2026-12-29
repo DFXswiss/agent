@@ -14571,6 +14571,130 @@
       "additionalProperties": false,
       "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at the end of that time)"
     },
+    "own_quota": {
+      "type": "object",
+      "description": "the quotas of the caller's own subscription of one provider, the same fields for every one (agent_hub.models.own_quotas): its windows, since when the provider refuses the reading and its latest limit; no window and two nulls without a subscription or before its first reading",
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fetched_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "device_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity",
+              "fetched_at",
+              "device_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "unreadable": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "since"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limited": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the latest observed limit (ADR-081 section 6)",
+              "properties": {
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "until": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "readable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "until",
+                "readable"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "provider",
+        "windows",
+        "unreadable",
+        "limited"
+      ],
+      "additionalProperties": false
+    },
     "person_act_asked": {
       "type": "object",
       "description": "ADR-3819: the act of a person on GitHub an agent asks its person for (POST /v1/orgs/{org}/person-acts with request null), as the person sees it and as their browser seals it; every field that is not of the act is null; node_id is the pull request's node ID a merge or ready signs; account_id is the GitHub account that writes the act",

@@ -466,9 +466,9 @@ def _family_model(
     accesses `_family_access` judged as those of a catalog model (`_own`, `_operator`, `_crossing` with the fallback
     settings `crossing`, `_summary`); an access the family does not have, or whose provider does not run the model
     (`programs.FamilyModel.kinds`, as a catalog model outside the kind's `allowed` list), is `not_offered`, the
-    family's table names no output limit (null), and the list prices are the catalog's, null for a model it does not
-    name."""
-    priced = catalog.models().get(item.model_id)
+    label, the day the provider retires it, the output limit and the list prices are the catalog's as for a catalog
+    model, for one it does not name the model ID and null."""
+    named = catalog.models().get(item.model_id, {})
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
         if kind not in accesses or CATALOG_KIND[kind] not in item.kinds:
@@ -484,11 +484,11 @@ def _family_model(
     return {
         "provider_family": family,
         "model_id": item.model_id,
-        "label": item.model_id,
-        "retires": None,
+        "label": named.get("label", item.model_id),
+        "retires": named.get("retires"),
         "context_window": item.context_window,
-        "max_output": None,
-        "price_per_mtok": None if priced is None else dict(priced["price_per_mtok"]),
+        "max_output": named.get("max_output"),
+        "price_per_mtok": dict(named["price_per_mtok"]) if "price_per_mtok" in named else None,
         "available": state == AVAILABLE,
         "state": state,
         "until": until,

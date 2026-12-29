@@ -259,8 +259,10 @@
       }
     },
     "gpt-5.2-codex": {
+      "label": "GPT-5.2-Codex",
       "context_window": 400000,
       "max_output": 128000,
+      "retires": "2026-07-23",
       "price_per_mtok": {
         "input": 1.75,
         "output": 14.0,
@@ -269,6 +271,7 @@
       }
     },
     "gpt-6.3-astra": {
+      "label": "GPT-6.3 Astra",
       "context_window": 1050000,
       "max_output": 128000,
       "price_per_mtok": {
@@ -286,6 +289,7 @@
       }
     },
     "gpt-6.2-sol": {
+      "label": "GPT-6.2 Sol",
       "context_window": 1050000,
       "max_output": 128000,
       "price_per_mtok": {

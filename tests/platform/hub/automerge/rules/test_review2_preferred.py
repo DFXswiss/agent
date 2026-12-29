@@ -407,9 +407,10 @@ def test_every_preferred_model_is_listed_labelled_and_no_default() -> None:
     for entry in preferred:
         assert entry["program"] == CODEX
         assert programs.allows("openai", entry["model"], "subscription")  # a subscription login runs it
-        assert entry["model"] in a38_models.PROGRAM_LABELS
-    for model in a38_models.PROGRAM_LABELS:
-        assert programs.offered(model)
+        assert entry["model"] in a38_models.labels()
+    # every model of the family has its name in the catalog, so a record of a review by any of them is complete
+    for item in programs.FAMILY_MODELS["openai"]:
+        assert a38_models.labels()[item.model_id] != item.model_id
     assert programs.FAMILY_DEFAULTS["openai"] == "gpt-6.2-sol"  # listing changes no default
     assert programs.FAMILY_DEFAULTS["openai"] != ASTRA
     [astra] = [item for item in programs.FAMILY_MODELS["openai"] if item.model_id == ASTRA]
@@ -488,7 +489,9 @@ def _record(lanes: list[dict[str, Any]]) -> str:
 def test_an_astra_record_names_the_provider_and_label_of_the_family() -> None:
     assert a38_models.expected(ASTRA) == {"provider": "OpenAI", "model": "GPT-6.3 Astra", "model_number": ASTRA}
     assert a38_models.provider_of("gpt-5.2-codex") == "OpenAI"
-    assert a38_models.expected("gpt-5.2-codex") is None  # no label: a review record may not name it
+    # every model of the family has its label in the catalog, so a record names the one its session ran with
+    codex = {"provider": "OpenAI", "model": "GPT-5.2-Codex", "model_number": "gpt-5.2-codex"}
+    assert a38_models.expected("gpt-5.2-codex") == codex
 
 
 def test_both_lanes_of_a_first_program_task_pass_with_its_fable_review_subagent() -> None:

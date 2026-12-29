@@ -81,9 +81,9 @@ newest Sol model and the family's default (`FAMILY_DEFAULTS`); `gpt-6.3-astra` i
 (1,050,000 tokens). `gpt-5.2-codex` runs only on an API key: the provider retired it for a subscription login and
 answers every such request with `400`. A model of the table must also run on the pinned program: its provider names
 the pinned version 0.166.0 as the least for `gpt-6.2-sol`, while the older Sol model `gpt-6.1-sol` needs a newer one
-and is left out (ADR-1027 amendment of 2026-12-28, point 1). Listing a model grants no access. The list prices of the
-family `openai` stand in the model catalog (`contracts/model-catalog.example.json`), which offers none of these
-models."""
+and is left out (ADR-1027 amendment of 2026-12-28, point 1). Listing a model grants no access. The label, the
+retirement day, the output limit and the list prices of the family `openai` stand in the model catalog
+(`contracts/model-catalog.example.json`), which offers none of these models."""
 
 FAMILY_DEFAULTS: dict[str, str | None] = {OPENAI: "gpt-6.2-sol", GOOGLE: None}
 """The model a session of a family runs when its task names none (module docstring): one of `FAMILY_MODELS` that

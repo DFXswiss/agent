@@ -128,6 +128,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
+from agent_platform.subscriptions import contract_body
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -138,6 +139,12 @@ GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
+
+
+def subscription_summary(body: dict[str, Any]) -> dict[str, Any]:
+    """What `credentials list` and `status` show of a subscription of any registered kind: the address of its account,
+    the kind of its login and the expiry of its token, null for what the record does not hold."""
+    return {"email": body.get("email"), "origin": body.get("kind"), "expires_at": body.get("expires_at")}
 
 
 def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
@@ -153,11 +160,8 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             # the workgroups whose task sessions may act with it (ADR-636)
             "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
-    if kind == "claude_subscription":
-        return {"email": body["email"], "origin": body["kind"], "expires_at": body.get("expires_at")}
-    if kind == "openai_subscription":
-        # the second agent program's login: only its expiry (owner decision of 2026-12-14, ADR-1027)
-        return {"expires_at": body.get("expires_at")}
+    if kind in BY_KIND:
+        return subscription_summary(body)
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
@@ -202,7 +206,8 @@ def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
 
 def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """`(version, header, body)` of a record of the user, written by the user, the actor or an entitled device
-    (`_author_key`); `Unverifiable` with the code when it does not open."""
+    (`_author_key`); `Unverifiable` with the code when it does not open. A login with its refresh token and scopes
+    (`subscriptions.contract_body`) is one of the user as well as a pasted token."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         raise Unverifiable("header_invalid")
@@ -215,7 +220,7 @@ def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not valid_body(kind, body):
+    if not isinstance(body, dict) or not (valid_body(kind, body) or (kind in BY_KIND and contract_body(body))):
         raise Unverifiable("params_invalid")
     return int(str(checked["version"])), header, body
 
@@ -1124,7 +1129,7 @@ def _register_program(tree: Tree) -> None:
         " multi_agent)",
         writes=True,
         example="agent-platform program login",
-        words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"
+        words="codex chatgpt plan openai einloggen anmelden gerät abo device subscription sign in"
         " organisation firma organization company",
         then="agent-platform program login --request <request_id> --wait 120",
     )

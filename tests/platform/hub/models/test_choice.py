@@ -184,10 +184,13 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
         for listed in items:
             model = listed.model_id
             [entry] = [item for item in found["models"] if item["model_id"] == model]
-            assert (entry["label"], entry["context_window"]) == (model, windows[model])
-            assert (entry["retires"], entry["max_output"]) == (None, None)
-            # the catalog's list prices, null for a model it does not name (the third program's)
+            # the catalog's name, end date, output limit and list prices, the same as for a model of the first program;
+            # for a model it does not name (the third program's) the ID and null
             priced = CATALOG["models"].get(model)
+            named = priced or {}
+            assert (entry["label"], entry["context_window"]) == (named.get("label", model), windows[model])
+            assert (entry["retires"], entry["max_output"]) == (named.get("retires"), named.get("max_output"))
+            assert priced is None or (entry["label"] != model and entry["max_output"] is not None)
             assert (priced is not None) is (family == "openai")
             assert entry["price_per_mtok"] == (None if priced is None else priced["price_per_mtok"])
             assert priced is None or priced["context_window"] == windows[model]

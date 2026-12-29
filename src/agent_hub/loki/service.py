@@ -63,6 +63,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.errors import HubError
 from agent_hub.loki import params as query_params
 from agent_hub.loki.params import Query
+from agent_hub.subscription_kinds import SUBSCRIPTIONS
 
 Connection = psycopg.Connection[Any]
 TYPE = "loki.query"
@@ -87,10 +88,11 @@ NOT_RELEASED = (
     "Production logs are not released to this workgroup. An admin of the organization switches them on in the"
     " workgroup's settings (Production logs) or with agent-platform wg logs --wg <workgroup id> --on."
 )
+PROVIDER_NAMES = " and ".join(entry.name for entry in SUBSCRIPTIONS if entry.family in LOG_PROVIDERS)
+"""The permitted providers as a person reads them (the registry of the subscription kinds)."""
 NOT_PERMITTED = (
     "Production logs may only be read while every running session of this task runs on an own model access of the"
-    " first or the second agent program, not on DFX access or another provider (personal-data exception of the log"
-    " store)."
+    f" providers {PROVIDER_NAMES}, not on DFX access or another provider (personal-data exception of the log store)."
 )
 NOT_KNOWN = (
     "The model access of a session of this task is not reported yet; the platform tries again. Nothing was read."
