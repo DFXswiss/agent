@@ -333,11 +333,11 @@ def _takes(facts: dict[str, Any], kinds: frozenset[str], pool: model_kinds.Serve
 def _served(
     connection: Connection,
     task: TaskRow,
+    now: datetime,
     *,
     session_id: UUID,
     facts: dict[str, Any],
     kinds: frozenset[str],
-    now: datetime,
 ) -> bool:
     """A login of `kinds` (of `_due`) serves the one session still, judged after the write's answer: as `_takes`, with
     its own read of `model_kinds.pooled`, and an own login only while a credential of those kinds is stored (`_arrived`)
@@ -437,7 +437,7 @@ def after_own_record(connection: Connection, owner: UUID, kind: str, now: dateti
 
 
 def _attempt(
-    context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection, TaskRow], bool]
+    context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Callable[[Connection, TaskRow, datetime], bool]
 ) -> int | None:
     """The attempt after `session_id` of the task in a transaction of its own under the owner's lock, then the task's
     lock, when a marked login serves the session (`serves`: `_served`) and by the rules of `retry.planned` (still the
@@ -450,7 +450,9 @@ def _attempt(
         with transaction(context.pool) as connection:
             lock_owner(connection, owner)
             task = cast(TaskRow, lock_task(connection, task_id))
-            due = retry.planned(connection, task, session_id, context.clock()) if serves(connection, task) else None
+            # after the locks: which devices are online decides what serves, and a heartbeat may expire during the batch
+            now = context.clock()
+            due = retry.planned(connection, task, session_id, now) if serves(connection, task, now) else None
             if due is not None:
                 retry.start(connection, task, due, effects, REASON, later=True)
         effects.flush()
@@ -472,9 +474,8 @@ def _walk(context: Any, owner: UUID, written: dict[str, datetime], writes: int, 
     batch = found[:RETRY_BATCH]
     # a task of another kind, and an attempt created after the marked write that failed again, wait for the next write
     # (module docstring)
-    serves = partial(_served, now=context.clock())
     results = [
-        (task, _attempt(context, owner, task, session, partial(serves, session_id=session, facts=facts, kinds=kinds)))
+        (task, _attempt(context, owner, task, session, partial(_served, session_id=session, facts=facts, kinds=kinds)))
         for task, session, _at, created, facts in batch
         if (kinds := _due(facts, created, written))
     ]
@@ -507,9 +508,8 @@ def _retry(context: Any, owner: UUID, mark: tuple[Any, ...], found: list[Any]) -
     the number created."""
     _at, writes, taken, failures, *_rest = mark
     written = _written(mark)
-    serves = partial(_served, now=context.clock())
     results = [
-        (task, _attempt(context, owner, task, session, partial(serves, session_id=session, facts=facts, kinds=kinds)))
+        (task, _attempt(context, owner, task, session, partial(_served, session_id=session, facts=facts, kinds=kinds)))
         for task, session, created, facts in found
         if (kinds := _due(facts, created, written))
     ]
