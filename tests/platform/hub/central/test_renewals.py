@@ -23,7 +23,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.central import device_state, renewals, store
-from agent_hub.credentials.claims import CLAIM_S, FINISH, UNANSWERED
+from agent_hub.credentials import claims
+from agent_hub.credentials.claims import CLAIM_S, FINISH, RULE, UNANSWERED
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import PROGRAM_RENEWAL, RENEWAL_ABILITIES, RENEWAL_FRESHNESS, RENEWAL_HEADER
@@ -2169,6 +2170,7 @@ def test_a_record_that_proves_its_login_is_claimed_while_a_renewal_opened_again_
     every_migration(owner)
     now = desk.hub.clock()
     desk.world.rows("UPDATE hub.renewal_handover SET reopened_at = %s WHERE reopened RETURNING id", now)
+    the_rule_began(desk, owner)
     passed(desk, 1, executor)
     # its next request fails and gives the claim back, which takes nothing from the proof
     for _attempt in range(2):
@@ -2185,6 +2187,135 @@ def test_a_record_that_proves_its_login_is_claimed_while_a_renewal_opened_again_
     again = further(desk, writer, kind, present["header"]["id"])
     assert desk.world.rows("SELECT id::text FROM hub.renewal_handover WHERE reopened") == [(copy,)]
     assert claim(desk, executor, writer, again)
+
+
+def the_rule_began(desk: Desk, owner: psycopg.Connection[Any], *, seconds: float = 0) -> None:
+    """The hub code that holds the claims back runs since `seconds` from now."""
+    at = desk.hub.clock() + timedelta(seconds=seconds)
+    assert owner.execute("UPDATE hub.schema_version SET applied_at = %s WHERE version = %s", (at, RULE)).rowcount == 1
+
+
+def certified_again(desk: Desk, executor: Actor) -> None:
+    """The executor loses its certification and gets a new one with a new central certificate: it opens nothing that was
+    sealed before."""
+    before = certification(desk, executor)
+    desk.fleet.platform.post({"type": "device_decertify", "device": executor.id})
+    desk.fleet.certify(executor, desk.fleet.platform_invite())
+    assert certification(desk, executor) > before
+    name(desk, executor)
+    features(desk, executor, *COMPARES)
+
+
+@EVERY_KIND
+def test_a_copy_nobody_can_open_any_more_holds_the_claims_only_until_its_sender_had_time_for_another(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    """The finding: a copy sealed to an older certification blocked the renewal of a valid login for seven days, also
+    when its sender had deleted its own row and no other copy could come."""
+    _runner, executor = pair
+    writer = desk.scene.writer
+    present, copy = opened_again(desk, pair, owner, kind, edited=2)
+    features(desk, executor, *COMPARES)
+    passed(desk, 2 * UNANSWERED.total_seconds(), executor)
+    assert rows_listed(desk, executor) == [copy]
+    assert not claim(desk, executor, writer, present, version=2)
+    certified_again(desk, executor)
+    assert rows_listed(desk, executor) == []
+    assert not claim(desk, executor, writer, present, version=2)  # the sender may hand it over again any moment
+    passed(desk, UNANSWERED.total_seconds() - 1, executor)
+    assert not claim(desk, executor, writer, present, version=2)
+    passed(desk, 1, executor)
+    assert claim(desk, executor, writer, present, version=2)
+
+
+@EVERY_KIND
+def test_a_sender_that_kept_its_renewal_holds_the_claims_back_as_before(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    """The only new refresh token stays protected: a copy for the new certification holds as every one that can be
+    opened, and once it cannot be opened either, it still shows that its sender has the renewal."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    present, copy = opened_again(desk, pair, owner, kind, edited=2)
+    certified_again(desk, executor)
+    passed(desk, 1, executor)
+    assert hand(desk, runner, present, [sealed(desk, runner, executor, present)]).json() == WAITING
+    [later] = rows_listed(desk, executor)
+    assert later != copy
+    passed(desk, 2 * UNANSWERED.total_seconds(), executor)
+    assert not claim(desk, executor, writer, present, version=2)
+    certified_again(desk, executor)
+    passed(desk, 2 * UNANSWERED.total_seconds(), executor)
+    assert rows_listed(desk, executor) == []
+    assert not claim(desk, executor, writer, present, version=2)
+    passed(desk, FINISH.total_seconds() - 4 * UNANSWERED.total_seconds(), executor)
+    assert claim(desk, executor, writer, present, version=2)
+
+
+@EVERY_KIND
+def test_a_copy_nobody_can_open_holds_no_claim_once_its_sender_may_hand_nothing_over(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    present, copy = opened_again(desk, pair, owner, kind, edited=2)
+    features(desk, executor, *COMPARES)
+    desk.fleet.platform.post({"type": "device_decertify", "device": runner.id})
+    assert rows_listed(desk, executor) == [copy]
+    assert not claim(desk, executor, writer, present, version=2)  # its executor can still open it
+    certified_again(desk, executor)
+    assert claim(desk, executor, writer, present, version=2)
+
+
+@EVERY_KIND
+def test_only_a_claim_given_under_the_rule_proves_a_later_login(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    """The hub of before gave a claim whatever waited, so a claim of then, also one that was given back, tells nothing
+    of the refresh token its device sent. Neither does one given before the waiting copy was stored."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    present, _copy = opened_again(desk, pair, owner, kind, edited=2)
+    passed(desk, 10, executor)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        record = UUID(present["header"]["id"])
+        claims.logged_in(connection, record, UUID(executor.id), version=2, now=desk.hub.clock())
+    the_rule_began(desk, owner, seconds=5)
+    passed(desk, 10, executor)
+    assert not claim(desk, executor, writer, present, version=2)
+    the_rule_began(desk, owner, seconds=-15)
+    assert claim(desk, executor, writer, present, version=2)
+    passed(desk, 1, executor)
+    certified_again(desk, executor)
+    assert claim(desk, executor, writer, present, version=2)
+    passed(desk, 1, executor)
+    assert hand(desk, runner, present, [sealed(desk, runner, executor, present)]).json() == WAITING
+    assert not claim(desk, executor, writer, present, version=2)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("legacy", [False, True], ids=["generation", "no-generation"])
+def test_a_renewal_is_not_refused_while_an_executor_certified_again_has_no_new_copy(
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, legacy: bool
+) -> None:
+    """The finding: the refusal of the copy sealed to the former certification counted for the new one, so a sender that
+    did not know the new one yet deleted its row, although the executor could open another copy."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer, kind)
+    name(desk, executor)
+    second = another_executor(desk)
+    items = [sealed(desk, runner, device, record, legacy=legacy) for device in (executor, second)]
+    assert hand(desk, runner, record, items).json() == WAITING
+    for device in (executor, second):
+        confirmed_by(desk, device, rows_listed(desk, device)[0], "refused")
+    refused = {"handed": True, "confirmed": True, "outcome": "refused"}
+    assert hand(desk, runner, record, items).json() == refused
+    certified_again(desk, second)
+    assert hand(desk, runner, record, items).json() == WAITING  # the item of `second` is passed over
+    items[1] = sealed(desk, runner, second, record, legacy=legacy)
+    assert hand(desk, runner, record, items).json() == WAITING
+    confirmed_by(desk, second, rows_listed(desk, second)[0], "refused")
+    assert hand(desk, runner, record, items).json() == refused
 
 
 CLAIMS = "/v1/device/renewal-claims"

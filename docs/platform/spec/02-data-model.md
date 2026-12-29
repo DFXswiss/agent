@@ -3097,7 +3097,9 @@ The backup exports none of them: a restored hub projects its audit again.
     While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer); the claim of a device that may not write for the owner any more holds no move.
     A write that says `renewed` leaves the older claims of the other devices behind as well.
     While a renewal of the record that was opened again waits (`renewal_handover.reopened`, at most 7 days from `reopened_at`), no device gets a claim and the record moves to no other owner.
-    That does not hold once the claims prove that the record holds a later login: the device that claimed the replaced version wrote the stored one, or a claim on the stored version was given since `reopened_at`, or a device stored a login it made as the stored version.
+    Only a copy sealed to the valid certification of its executor counts, or one whose sender may still hand the renewal over: a copy stored since `reopened_at`, or any other for 24 hours from the latest of `reopened_at`, the executor's newest entry in `platform_entry` after `executor_seq` and its newest `central_certificate`, unless a newer copy for the same executor is there.
+    That does not hold once the claims prove that the record holds a later login: the device that claimed the replaced version wrote the stored one, or a claim on the stored version was given since, or a device stored a login it made as the stored version since.
+    Since means after `reopened_at`, after the copy's `created_at` and after the `applied_at` of migration `20261229133000_renewal_reopened_at` in `schema_version`.
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
     The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A device that stored a login it made in a further record has a row of that version in the same form, which holds nobody back.

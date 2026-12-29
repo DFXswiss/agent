@@ -28,9 +28,10 @@ holds a key; it checks the signature with the sender's public key.
   the platform log again).
   `confirmed` (`_settled`): a central executor confirmed this renewal with `written`, `gone` or `superseded` (that
   `outcome`), or the newest copy of every executor (its highest `executor_seq`) is refused (`refused`) and every
-  executor that may get the renewal has one: a request names at most `MAX_ITEMS`, and the one that opens it may be
-  among the others. Null until then, also while one copy is refused and another - of another executor or of the same
-  executor's newer certification - is still open: the sender deletes its row only when confirmed. Audit
+  executor that may get the renewal has one sealed to its valid certification: a request names at most `MAX_ITEMS`, and
+  the one that opens it may be among the others, or was certified again since its copy was refused. Null until then,
+  also while one copy is refused and another - of another executor or of the same executor's newer certification - is
+  still open: the sender deletes its row only when confirmed. Audit
   `renewal_handover.put {subscription, base_version, executors}` for a request that stored a copy.
 - **The generation** of a renewal is the digest of the signature of the record it replaces (`crypto.renewal_generation`,
   signed by the sender). A record deleted and created again under its ID reaches its old versions again, so the ID and
@@ -82,8 +83,8 @@ holds a key; it checks the signature with the sender's public key.
   not compare. The confirmation of the executor takes the place of the former one,
   which `hub.row_history` keeps. The hub code of before reads `confirmed_at` alone, so to it the row is confirmed: it
   lists it to nobody, and the row is still there for this code. The trigger `renewal_handover_reopened` marks every
-  new copy of such a renewal, whichever hub code stores it. While it waits, nobody gets a claim on its record
-  (`agent_hub.credentials.claims.reopened_waits`).
+  new copy of such a renewal, whichever hub code stores it. While it waits and a copy of it can be opened or may still
+  come (`may_hand_over`), nobody gets a claim on its record (`agent_hub.credentials.claims.reopened_waits`).
 - **Who asks** (`features.asking`): what a runner may be listed, or told to write itself, follows the abilities the
   request names (header `Agent-Renewal-Features`), never the last announcement of its live channel alone: after a
   rollback the older runner of the same certificate asks before its channel is back. The announcement decides only for
@@ -128,6 +129,7 @@ ENDS = ("written", "gone", "superseded")
 OUTCOMES = (*ENDS, REFUSED)
 OPEN: dict[str, bool | str | None] = {"confirmed": False, "outcome": None}
 NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, **OPEN}
+NOBODY: Mapping[UUID, int | None] = {}
 _OPEN = "(confirmed_at IS NULL OR reopened)"
 """A copy nobody confirmed, or one that was opened again (module docstring)."""
 _OTHER_KIND = (
@@ -240,6 +242,12 @@ def _name_kind(
     ).rowcount
 
 
+def may_hand_over(connection: Connection, device: UUID, owner: UUID, root_key: bytes) -> bool:
+    """The device may hand renewals of the owner's subscriptions over: an active platform device that may read the
+    owner's records."""
+    return store.is_platform_device(connection, device) and holds(connection, device, owner, root_key)
+
+
 def hand_over(
     connection: Connection,
     *,
@@ -256,7 +264,7 @@ def hand_over(
     """`POST /v1/device/renewal-handovers` (module docstring)."""
     if any((item.get("generation_sig") is None) != (generation is None) for item in items):
         raise HubError("params_invalid", detail={"pointers": ["/generation"]})
-    if not store.is_platform_device(connection, device) or not holds(connection, device, owner, root_key):
+    if not may_hand_over(connection, device, owner, root_key):
         raise HubError("forbidden")
     found = records.load_subscription(connection, subscription)
     if found is None or found.owner.id != owner or found.primary:
@@ -272,12 +280,13 @@ def hand_over(
     if not recipients:
         recorder.unchanged()
         return {"handed": recipients is None, **OPEN}
+    valid = {recipient: certified_seq(connection, recipient, root_key) for recipient in recipients}
     sender_key = records.device_key(connection, device)
     taken = added = 0
     there: list[tuple[UUID, int]] = []  # the copies stored before, by executor and certification
     for item in sorted(items, key=lambda item: str(item["device"])):  # one order for two requests at once
         recipient = UUID(item["device"])
-        seq = certified_seq(connection, recipient, root_key) if recipient in recipients else None
+        seq = valid.get(recipient)
         if seq is None or item["seq"] != seq:
             continue  # another device, or sealed to another certification of this executor than its valid one
         _verify(
@@ -332,7 +341,7 @@ def hand_over(
         )
     else:
         recorder.unchanged()
-    return {"handed": True, **_told(connection, device, found, base_version, generation, recipients=recipients)}
+    return {"handed": True, **_told(connection, device, found, base_version, generation, recipients=valid)}
 
 
 def _told(
@@ -342,7 +351,7 @@ def _told(
     base_version: int,
     generation: str | None,
     *,
-    recipients: Sequence[UUID] = (),
+    recipients: Mapping[UUID, int | None] = NOBODY,
 ) -> dict[str, bool | str | None]:
     """What the sender is told of the end of its renewal (`_settled`): nothing of one without a generation once a record
     of the ID was removed, because it may be the end of another login's (module docstring)."""
@@ -359,23 +368,24 @@ def _settled(
     base_version: int,
     generation: str | None,
     *,
-    recipients: Sequence[UUID] = (),
+    recipients: Mapping[UUID, int | None] = NOBODY,
 ) -> dict[str, bool | str | None]:
     """How the copies of one hand-over, all of one generation, ended (module docstring): the first outcome that ended
     the renewal, else `refused` once the newest copy of every executor (its highest certification `executor_seq`) is
-    refused and each of `recipients` has one, else not confirmed - a copy one executor refused while another is open, or
-    while a newer copy of the same executor (sealed to the keys of its new certification) is open, is no answer for the
+    refused and each of `recipients`, the executors with the `seq` of their valid certification, has one sealed to
+    exactly that, else not confirmed - a copy one executor refused while another is open, or while a newer copy of the
+    same executor (sealed to the keys of its new certification) is open or still to come, is no answer for the
     sender, which then keeps its row. The former outcome of a copy opened again is none."""
     rows = connection.execute(
-        "SELECT executor_id, CASE WHEN reopened THEN NULL ELSE outcome END FROM hub.renewal_handover"
+        "SELECT executor_id, executor_seq, CASE WHEN reopened THEN NULL ELSE outcome END FROM hub.renewal_handover"
         " WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
         " AND generation IS NOT DISTINCT FROM %s ORDER BY executor_seq, created_at, id",
         (device, subscription, base_version, generation),
     ).fetchall()
-    ended = next((row[1] for row in rows if row[1] not in (None, REFUSED)), None)
-    newest = {row[0]: row[1] for row in rows}  # the last row of an executor is its newest copy
-    everywhere = newest and newest.keys() >= set(recipients)
-    if ended is None and everywhere and all(outcome == REFUSED for outcome in newest.values()):
+    ended = next((row[2] for row in rows if row[2] not in (None, REFUSED)), None)
+    newest = {row[0]: (row[1], row[2]) for row in rows}  # the last row of an executor is its newest copy
+    everywhere = newest and all(who in newest and newest[who][0] == seq for who, seq in recipients.items())
+    if ended is None and everywhere and all(outcome == REFUSED for _seq, outcome in newest.values()):
         ended = REFUSED
     return {"confirmed": ended is not None, "outcome": ended}
 
