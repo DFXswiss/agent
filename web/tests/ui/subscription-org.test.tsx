@@ -1861,9 +1861,10 @@ describe("the actions of the organization's subscriptions", () => {
     expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
     expect(await entries(MINE)).toEqual(MANAGE);
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    // that hub compares no signature: the logout is refused, and the login stays as it is
     await act(MINE, 'logout');
-    await waitFor(async () => expect(await w.opened(MINE)).not.toHaveProperty('token'));
-    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Not logged in'));
+    expect(await own.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(await w.opened(MINE)).toHaveProperty('token');
   });
 
   it('adds the need to the rows a page reads for itself, and names them before', async () => {
@@ -1988,19 +1989,27 @@ describe('moving a subscription', () => {
     expect(owner(SEAT)).toBe('me');
   });
 
-  it('says that an older hub did not take whom it serves, until the user closes that', async () => {
-    const { fail, owner } = await page();
+  it.each([
+    ['en', 'The platform must be updated first', 'Nothing was changed'],
+    ['de', 'Die Plattform muss zuerst aktualisiert werden', 'Es wurde nichts geändert'],
+  ] as const)('says at an older hub why it neither moves nor changes one (%s)', async (locale, words, nothing) => {
+    const w = await page({ older: true }, '/subscriptions/manage/all', fill, locale);
+    const { record } = w.hub.rows.get(SEAT)!;
     const seat = await act(SEAT, 'move');
-    // it knows neither `expected_sig` nor `use`
-    const unknown = () => new HubError('request_invalid', 400, { pointers: [''] });
-    fail.item = [unknown(), unknown()];
     fireEvent.click(seat.getByTestId('submove.yes'));
-    expect(await screen.findByTestId('submove.use-not-taken')).toHaveTextContent('did not take whom it serves');
-    expect(screen.queryByTestId('submove.not-compared')).toBeNull();
-    expect(owner(SEAT)).toBe('org');
-    fireEvent.click(screen.getByTestId('submove.close'));
-    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
-    expect(screen.queryByTestId('submove')).toBeNull();
+    const refused = await seat.findByTestId('submove.failed');
+    expect(refused).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(refused).toHaveTextContent(words);
+    expect(refused).toHaveTextContent(nothing);
+    fireEvent.click(seat.getByTestId('submove.no'));
+    const named = await act(SEAT, 'edit');
+    fireEvent.change(named.getByTestId('subcard.name'), { target: { value: 'Renamed' } });
+    fireEvent.click(named.getByTestId('subcard.save'));
+    const failed = await named.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(failed).toHaveTextContent(words);
+    expect(w.owner(SEAT)).toBe('me');
+    expect(w.hub.rows.get(SEAT)!.record).toBe(record);
   });
 
   it('follows a move with `onChanged` where the caller has one list', async () => {

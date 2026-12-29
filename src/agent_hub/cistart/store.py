@@ -98,7 +98,7 @@ STARTS_TOTAL_MAX = 10_000
 """The starts of a pull request the `total` of a page counts at most, so the count reads at most this many entries of
 one index and one more, whatever the pull request holds; that one more says "more than `STARTS_TOTAL_MAX`"."""
 DEVICE_SHOWN = 20
-"""The most entries the device's read answers in its three lists; `cut` says when more starts are open. It travels to
+"""The most entries the device's read answers in its four lists; `cut` says when more starts are open. It travels to
 the controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
 one start is at most about 1250 bytes as JSON (the ID 36, of a rerun the workgroup 36, the repository 140, the number
 10, the head 64, 20 names of at most 40 characters with their quotes and commas 860, the time 24, the keys and
