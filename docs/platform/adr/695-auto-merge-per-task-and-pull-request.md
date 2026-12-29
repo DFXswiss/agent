@@ -420,8 +420,10 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The list holds at most `WAITING_MAX` entries (20,000); beyond it the entries that would be taken last are dropped - those with a live attempt, then those that wait, then those due again, and due ones only of the latest turns while nothing else is left -, and since they are still finished the windows find them again within a round.
    One left out while every entry is due has no bound until it gets a place, which takes more finished pull requests of the hub than the list holds.
    So a pull request of the hub is found within ceil(N / (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`)) + 1 sweeps for N finished ones (the first sweep at the usual 50, 26 sweeps at 12,500).
+   The pull request a pass splits at `DECIDE_PER_PASS` keeps its place with the links the pass decided of it, and the next pass skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state.
+   A pass with a snapshot older than a live attempt another pass handed never lets that pull request wait (`_mark`).
    Once due it never loses its place, and each sweep that no lock or write ends decides `DECIDE_PER_PASS` links, hands `HAND_OVERS_PER_PASS` attempts over or goes through all it took; so it is decided within ceil(A / `DECIDE_PER_PASS`) + ceil(H / `HAND_OVERS_PER_PASS`) + ceil(P / `SCAN_LIMIT`) + 1 sweeps for P pull requests with A links due ahead of it, H of them ordered.
-   After a restart with 100 finished pull requests of four waiting links each, a ready one is decided in the first sweep with the newest build and in the 21st with the oldest (bound: 24); develop took the one with the newest build in the first sweep, 75dffb98 never (`test_hubdecide_progress.py`).
+   After a restart with 100 finished pull requests of seven waiting links each, a ready one is decided in the first sweep with the newest build and in the 36th with the oldest (bound: 39; without the skipped links of 0d8224c9 the 50th, develop about the 36th); 75dffb98 never (`test_hubdecide_progress.py`).
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in

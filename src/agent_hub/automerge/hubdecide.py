@@ -149,6 +149,13 @@ class Waiting(NamedTuple):
     """It holds a live attempt: asked in turn whether the attempt ended (`_asked_live`), due now when it did."""
     wgs: frozenset[str] = frozenset()
     """The workgroups of the links a pass decided of it (`again` with `wg`); none: it had none to decide."""
+    decided: frozenset[Key] = frozenset()
+    """The links of it the last pass decided on `built` in `generation` while it did not go through it in full (it split
+    the pull request at `DECIDE_PER_PASS`, a lock or `HAND_OVERS_PER_PASS` ended it): the next pass skips them while
+    the build and the generation are the same (`_candidates`), so no link is decided twice on the same state (Review 1
+    of #4209 at 0d8224c9)."""
+    generation: int = -1
+    """The generation (`_GENERATION`) of the pass that decided `decided`."""
 
 
 WAITING: dict[Pull, Waiting] = {}
@@ -288,8 +295,12 @@ ends it at its first link (`AuditHeld`) or a write overtakes it (`_GENERATION`):
 due at their place and the next sweep takes them again. Every other sweep takes the first due pull requests in the
 order of the list and goes through the first of them in full (at most `ROWS_PER_PULL`, 10, links, no more than D,
 `HAND_OVERS_PER_PASS` and the links `SCAN_LIMIT` reads, `test_hubdecide_progress.py`), and it does one of three: it
-decides D links, it hands `HAND_OVERS_PER_PASS` (10) attempts over, or it goes through every pull request it took in
-full (at most `SCAN_LIMIT`, 40), each of which then waits or is asked for its live attempt. A pull request due now
+decides D links not decided before on the same state, it hands `HAND_OVERS_PER_PASS` (10) attempts over, or it goes
+through every pull request it took in full (at most `SCAN_LIMIT`, 40), each of which then waits or is asked for its
+live attempt. The pull request a pass splits keeps its place with the links the pass decided of it (`Waiting.decided`),
+and the next pass skips them while the build and the generation are the same, so no link counts twice (the split one
+heads the next sweep: of the `SCAN_LIMIT` links read at most `ROWS_PER_PULL` - 1 are skipped, D others remain). A
+pull request due now
 never loses its place: every one that becomes due later gets a later turn, and the bound of the list drops a due one
 only while no entry waits or holds a live attempt (`WAITING_MAX`). So, counted in such sweeps:
 - found: a finished pull request of the hub is in the list within one round, at most ceil(N / (`WINDOWS_PER_SWEEP` x
@@ -304,13 +315,16 @@ only while no entry waits or holds a live attempt (`WAITING_MAX`). So, counted i
 - decided and still waiting: due after `TRIED_SECONDS`, then behind every one due now, also those that become due
   later, the longest due first: the safety net for a condition no write announces;
 - with a live attempt: asked in turn, at most ceil(L / `LIVE_LIMIT`) sweeps after the attempt ended for L live ones,
-  then due now, as a woken one, in the order they were asked;
+  then due now, as a woken one, in the order they were asked; a pass whose snapshot is older than the attempt never
+  lets it wait (`_settle`, `_mark`);
 - not the hub's (a member's) or without a task link: never in the list; the window passes it at the cost of one key.
-The scene of the blocker of 75dffb98 - after a restart 100 finished pull requests with four waiting links each and a
-ready one after them - decides the ready one in the first sweep with the newest build and in the 21st with the oldest
-(5 pull requests of four links per sweep; the bound above: 20 + 0 + 3 + 1 = 24). Develop before #4209 took the ready
-one with the newest build in the first sweep by reading every finished pull request in each sweep, the newest build
-first, and its statements went over 100 ms at 12,500; 75dffb98 never decided it (`test_hubdecide_progress.py`)."""
+The scene of Review 1 of #4209 at 0d8224c9 - after a restart 100 finished pull requests with seven waiting links each
+and a ready one after them with the oldest build - decides the ready one in the 36th sweep (D links per sweep, the
+split pull request's decided links not again; the bound above: 35 + 0 + 3 + 1 = 39), with the newest build in the
+first. Without `Waiting.decided` a sweep decided again up to six links of the pull request the one before split, and
+the ready one came in the 50th sweep (0d8224c9). Develop before #4209 took it with the newest build in the first sweep
+and with the oldest in about the 36th, by reading every finished pull request in each sweep, the newest build first,
+and its statements went over 100 ms at 12,500; 75dffb98 never decided it (`test_hubdecide_progress.py`)."""
 LIVE_LIMIT = 100
 """The most pull requests with a live attempt one pass asks whether it ended (`_asked_live`, `_LIVE_OF`), the longest
 asked first: a statement of the size `test_hubdecide_timing.py` measures."""
@@ -554,6 +568,12 @@ def _generation() -> int:
         return _GENERATION[0]
 
 
+def _mark() -> int:
+    """A turn taken by a pass before its snapshot (`_TURNS`): an entry with a later turn was written after it."""
+    with _WAITING_LOCK:
+        return next(_TURNS)
+
+
 def _due(entry: Waiting, now: datetime) -> bool:
     """Whether the entry is due: no live attempt, and never decided, woken or not finished, or its time came."""
     return not entry.live and (entry.until is None or entry.until <= now)
@@ -742,6 +762,9 @@ class Read:
     """The pull requests of which `_LINKS_OF` read every link to decide, with those links (possibly none)."""
     live: set[Pull] = field(default_factory=set)
     """Those of `examined` with a link whose attempt is live (`_LIVE_OF`)."""
+    before: dict[Pull, set[Key]] = field(default_factory=dict)
+    """The links `_LINKS_OF` read that a pass decided before on the same build and generation (`Waiting.decided`): left
+    out of `found`, and counted as decided when the pass settles (`_settle`)."""
 
 
 def _candidates(connection: Connection, now: datetime, pulls: Collection[Pull] | None) -> Read:
@@ -772,7 +795,16 @@ def _candidates(connection: Connection, now: datetime, pulls: Collection[Pull] |
     for key, _turn, pull in found:
         if pull in read.examined:
             read.examined[pull].add(key)
-    read.found = [(key, read.pulled[pull], pull) for key, _turn, pull in found[:DECIDE_PER_PASS]]
+    with _WAITING_LOCK:
+        generation = _GENERATION[0]
+        entries = {pull: WAITING.get(pull) for pull in order}
+    for key, _turn, pull in found:
+        entry = entries[pull]
+        same = entry is not None and (entry.generation, entry.built) == (generation, read.pulled[pull])
+        if same and entry is not None and key in entry.decided:  # decided on this state by the pass that split it
+            read.before.setdefault(pull, set()).add(key)
+    rest = [(key, pull) for key, _turn, pull in found if key not in read.before.get(pull, ())]
+    read.found = [(key, read.pulled[pull], pull) for key, pull in rest[:DECIDE_PER_PASS]]
     if read.examined:
         wanted = sorted(read.examined, key=lambda pull: (str(pull[0]), pull[1]))
         named = {"repos": [repo for repo, _number in wanted], "numbers": [number for _repo, number in wanted]}
@@ -907,7 +939,9 @@ def wake_writers(events: Collection[str]) -> None:
         wake(EXECUTE_JOB)
 
 
-def _settle(read: Read, decided: set[Key], ordered: set[Pull], now: datetime, generation: int) -> None:
+def _settle(
+    read: Read, decided: set[Key], ordered: set[Pull], now: datetime, generation: int, *, mark: int | None = None
+) -> None:
     """Where each pull request the pass read goes in the waiting list (module docstring, "Finding and order are two
     things"). One no longer finished or not the hub's leaves it (the windows find it again when it is). One the pass
     handed an attempt of, or went through in full (every link of it to decide decided, or none) with a live attempt, is
@@ -915,10 +949,16 @@ def _settle(read: Read, decided: set[Key], ordered: set[Pull], now: datetime, ge
     on this build, with the workgroups of its links (`again`) - but not when a write overtook the pass (`_GENERATION`):
     what it decided on the state before the write is decided again in the next sweep. Every other one is due: one due
     already keeps its place, so what the pass did not finish (another transaction's lock, `DECIDE_PER_PASS`,
-    `HAND_OVERS_PER_PASS`, `SCAN_LIMIT`) heads the next pass; one that waited, or that a build named, is due now."""
+    `HAND_OVERS_PER_PASS`, `SCAN_LIMIT`) heads the next pass, with the links it decided of it (`Waiting.decided`); one
+    that waited, or that a build named, is due now. `mark` (`_mark`, taken before the pass's snapshot): an entry another
+    pass made live after it keeps its live attempt, so a pass with an older snapshot never lets it wait (Review 1 of
+    #4209 at 0d8224c9)."""
     wgs: dict[Pull, set[str]] = {}
+    through: dict[Pull, set[Key]] = {pull: set(keys) for pull, keys in read.before.items()}
     for key, _built, pull in read.found:
         wgs.setdefault(pull, set()).add(key[0])
+        if key in decided:
+            through.setdefault(pull, set()).add(key)
     with _WAITING_LOCK:
         overtaken = generation != _GENERATION[0]
         for pull in read.taken:
@@ -926,8 +966,11 @@ def _settle(read: Read, decided: set[Key], ordered: set[Pull], now: datetime, ge
                 WAITING.pop(pull, None)
         for pull, built in read.pulled.items():
             entry = WAITING.get(pull)
+            if mark is not None and entry is not None and entry.live and entry.turn > mark and pull not in ordered:
+                continue  # another pass handed an attempt of it after this pass's snapshot: asked in turn
             keys = read.examined.get(pull)
-            done = keys is not None and keys <= decided
+            gone = frozenset(through.get(pull, ()))
+            done = keys is not None and keys <= gone
             of = frozenset(wgs.get(pull, set()) | {key[0] for key in keys or ()})
             if pull in ordered or (done and pull in read.live):
                 WAITING[pull] = Waiting(built, next(_TURNS), live=True, wgs=of)
@@ -935,7 +978,9 @@ def _settle(read: Read, decided: set[Key], ordered: set[Pull], now: datetime, ge
                 until = now + timedelta(seconds=TRIED_SECONDS)
                 WAITING[pull] = Waiting(built, next(_TURNS), again=True, until=until, wgs=of)
             elif entry is None or not _due(entry, now):
-                WAITING[pull] = Waiting(built, next(_TURNS), wgs=of)
+                WAITING[pull] = Waiting(built, next(_TURNS), wgs=of, decided=gone, generation=generation)
+            elif entry.built == built:  # keeps its place; overtaken, the generation no longer matches: nothing skipped
+                WAITING[pull] = entry._replace(decided=gone, generation=generation)
         _bounded(now)
 
 
@@ -952,6 +997,7 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
 
     now = clock()
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
+    mark = _mark()  # before the snapshot: a live attempt another pass hands after it is kept (`_settle`)
     with transaction(pool) as connection:
         connection.execute(SNAPSHOT)
         connection.execute(NO_JIT)
@@ -985,7 +1031,7 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
             continue
         ordered.add(pull)  # its attempt is live now: asked in turn whether it ended (`_asked_live`)
         handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
-    _settle(read, decided, ordered, now, generation)
+    _settle(read, decided, ordered, now, generation, mark=mark)
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)
     seen: list[tuple[UUID, int]] = []

@@ -3,16 +3,18 @@ turns ready, and every one whose live attempt ends, is decided within a bound of
 
 A simulation of `SWEEPS` sweeps of the job `automerge.hub_decide` (`hubdecide.decide_finished`) with the real limits of
 the decision (`SCAN_LIMIT`, `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`, `FINISHED_WINDOW_LIMIT`, `TRIED_SECONDS`) and a
-clock that moves `SWEEP_SECONDS` per sweep, on a real PostgreSQL. After a restart 100 finished pull requests with four
-waiting links each (`WAITING`), 40 with a live attempt (`LIVE`) and a ready one with the newest build (`READY`) after
-them in the order of the keys - the scene of the blocker. Then live attempts end (sweeps 10 and 70), a waiting one turns
+clock that moves `SWEEP_SECONDS` per sweep, on a real PostgreSQL. After a restart 100 finished pull requests with seven
+waiting links each (`WAITING`; seven does not divide `DECIDE_PER_PASS`, so passes split pull requests, Review 1 of #4209
+at 0d8224c9), 40 with a live attempt (`LIVE`) and a ready one with the newest build (`READY`) after them in the order
+of the keys - the scene of the blocker. Then live attempts end (sweeps 10 and 70), a waiting one turns
 ready and a write wakes its workgroup during a sweep (25), a new ready pull request comes (30), every build is renewed
 (60, 120), the hub restarts with a waiting one ready (90), and a write wakes every link with another one ready (110).
 The waiting list holds at most `WAITING_MAX` entries (140), fewer than the 141 and later 142 finished pull requests, so
 its overflow is part of every sweep: after each restart it leaves out the oldest builds, which are all due, until a pass
 lets entries wait, and from then it drops one that waits or holds a live attempt in each sweep and finds it again. The
 bound holds for a pull request in the list; one the overflow leaves out while every entry is due has none until it
-gets a place (`hubdecide.WAITING_MAX`), so none turns while it is left out. Each link's decision is a model
+gets a place (`hubdecide.WAITING_MAX`), so none turns while it is left out; and a restart empties the list, so the
+bound of one not decided by then counts from the restart. Each link's decision is a model
 (`hubdecide._decided`): a waiting link waits, a ready one is ordered and its attempt is live from then, the end of a
 live attempt is taken.
 
@@ -45,7 +47,7 @@ WAITING = range(1000, 1100)
 LIVE = range(900, 940)
 READY = 1100
 NEW = 1200
-LINKS = 4
+LINKS = 7
 SIZE = 140
 """`hubdecide.WAITING_MAX` in the simulation: fewer than its finished pull requests."""
 LINKS_AHEAD = len(WAITING) * LINKS + len(LIVE) + 1
@@ -63,8 +65,8 @@ BOUND = (
 )
 """After how many sweeps at most a pull request that turned ready or whose attempt ended is decided, counted from the
 sweep in which it turned, that one included: the proof's bound (`hubdecide._FINISHED_AFTER`) for the most due ahead
-of it, 23 + 1 + 4 + 1, and two sweeps more - the one that finds a new pull request and the one the write of sweep 25
-overtakes: 31."""
+of it, 38 + 1 + 4 + 1, and two sweeps more - the one that finds a new pull request and the one the write of sweep 25
+overtakes: 46."""
 MEMORY = ("WAITING", "TRIED", "TRIED_PULLS", "_DUE", "_LIVE", "_FINISHED_AFTER", "_UNLINKED_AFTER")
 """The memory of the process in every version of the module: a restart begins with all of it empty."""
 
@@ -261,6 +263,10 @@ def before(model: Model, values: dict[str, Any], everything: list[int], clock: A
         model.end(LIVE[20:])
     if sweep == 90:
         restarted()
+        # the list's places are memory: a restart begins the bound of every one not decided yet anew
+        for number in model.turned:
+            if number not in model.decided:
+                model.turned[number] = sweep
         model.turn_ready(1010)
     if sweep == 110:
         model.turn_ready(1090)

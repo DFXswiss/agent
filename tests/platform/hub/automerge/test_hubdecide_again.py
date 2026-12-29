@@ -1003,6 +1003,23 @@ def test_settling_with_a_stale_generation_lets_nothing_wait() -> None:
 
 
 @pytest.mark.usefixtures("woken")
+def test_an_older_pass_never_lets_a_live_attempt_wait() -> None:
+    """Review 1 of #4209 at 0d8224c9: a build's pass hands an attempt over after a sweep took its snapshot, which read
+    the pull request's links still waiting; the sweep settles after it and keeps the live attempt (`_mark`), so its end
+    is asked in turn instead of after `TRIED_SECONDS`. A pass whose snapshot came after the attempt settles it."""
+    now = parse_time("2026-12-28T10:00:00.000Z")
+    pull = (uuid4(), 1)
+    read = hubdecide.Read(taken=[pull], pulled={pull: now}, examined={pull: set()})
+    generation, mark = hubdecide._generation(), hubdecide._mark()  # the sweep, before its snapshot
+    hubdecide._settle(read, set(), {pull}, now, hubdecide._generation(), mark=hubdecide._mark())  # the build's pass
+    hubdecide._settle(read, set(), set(), now, generation, mark=mark)
+    assert hubdecide.WAITING[pull].live
+    hubdecide._settle(read, set(), set(), now, hubdecide._generation(), mark=hubdecide._mark())  # a later snapshot
+    assert not hubdecide.WAITING[pull].live
+    assert pull in waiting_at(now)
+
+
+@pytest.mark.usefixtures("woken")
 @pytest.mark.parametrize(
     ("scope", "left"),
     [
