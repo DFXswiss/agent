@@ -5,7 +5,8 @@
 // field for a login's token; the fields are cleared after saving and the token is never shown again. Nothing is saved
 // without the account's own address (ADR-1892 section 6e): a token of the second provider names it, with an optional
 // expiry beside it, and one that does not is not taken; a long-lived token of the first one names none, so its address is
-// a required field. Its name, its note and a move to an organization are on "Manage subscriptions", as for every
+// a required field. A saved token keeps the use of the login it replaces, so the page says when that one leaves the own
+// sessions out, as after a login on a device. Its name, its note and a move to an organization are on "Manage subscriptions", as for every
 // subscription (PR-3381).
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { tokenAddress } from '../../../../core/credentials/address';
@@ -51,11 +52,14 @@ const FORMS: Readonly<Record<Program, Form>> = {
 export function ProgramSubscription({
   provider,
   stored,
+  unused,
   onSaved,
   children,
 }: {
   readonly provider: Program;
   readonly stored: boolean;
+  /** The use kept in the record leaves the own sessions out, and the login on a device does not say so already. */
+  readonly unused: boolean;
   readonly onSaved: () => void;
   /** The control of the login on a device. */
   readonly children: ReactNode;
@@ -143,6 +147,11 @@ export function ProgramSubscription({
       {status === 'saved' && (
         <p role="status" data-testid={`${testId}.saved`}>
           {t('credentials.program-subscription.saved')}
+        </p>
+      )}
+      {status === 'saved' && unused && (
+        <p role="status" data-testid={`${testId}.choose-use`}>
+          {t('credentials.login.choose-use')}
         </p>
       )}
       {typeof status === 'object' && (

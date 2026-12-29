@@ -56,15 +56,16 @@ device's desired state").
   The ledger keeps the count of each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the
   contract's 3600 s from a restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger
   of an older start, so a restart of the controller keeps the bound, the wait and the status.
-  Of a run that ended under a later key than its first, or ended `error`, the ledger keeps the key and the end
+  Of a run that ended under a later key than its first, or ended `error` or `cancelled`, the ledger keeps the key and the end
   (`ended`, absent in a ledger of an older start), with the schedule's count (`tries`) and whether the `error` was
   judged for good (`final`: the bound reached, a reason not listed, no schedule), and the description
   of its status (`status`); it keeps every ended run of a heavy or ordered check as well.
   A restarted controller never gives a check a fresh budget of runs and never joins an old key: without a new command
-  nothing runs again - a check that ended for good (`success`, `failure`, a final `error`; a success after a retry
+  nothing runs again - a check that ended for good (`success`, `failure`, `cancelled`, a final `error`; a success after a retry
   stays a success) is restored as ended with its status and starts nothing, also when the runner no longer keeps the
   key.
-  A new command runs a light check again only after an `error`; after a restart it runs a heavy check again whatever
+  A new command runs a light check again only after an `error` or a `cancelled`, whose status is `error` too (ADR-889,
+  addendum of 2026-12-29, point 8); after a restart it runs a heavy check again whatever
   its end, under its next key (the escape hatch of ADR-889).
 
 ## A person's new command after an `error`
@@ -73,6 +74,7 @@ Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR
 whose run on that head ended `error` when a new comment names it - never a light check that ended `failure` or
 `success`, also after a restart of the controller, whether the command is read before or after the head is followed
 again.
-Within one run of the controller that holds for a heavy check as well; after a restart a new command runs a heavy
+Within one run of the controller a new command also runs a heavy check that ended `failure` again (ADR-889, addendum
+of 2026-12-29, point 7), never one that ended `success`; after a restart it runs a heavy
 check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge).
 A handled comment is never applied again, and nothing runs again by itself except by the retry schedule.

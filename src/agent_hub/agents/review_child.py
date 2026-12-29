@@ -676,7 +676,9 @@ def _holders(
             released.setdefault(item.owner, []).append(item.id)
             opens[item.id] = opening.Opening.of(item)
         pooled = {record for record, ways in opens.items() if all(way.pooled for way in ways)}
-        verified = _verified(connection, released, kind, kinds, pooled)
+        # one of the pool alone counts also where no platform device runs the program: then no device takes it
+        # (`no_device`), which is another answer than that nobody holds a record (`credential`)
+        verified = _verified(connection, released, kind, (lambda: {*kinds(), True}) if pooled else kinds, pooled)
         usable = {record: on for records in verified.values() for record, on in records.items()}
         found = {record: frozenset(replace(way, where=on) for way in opens[record]) for record, on in usable.items()}
         yield org, None, found, of_person

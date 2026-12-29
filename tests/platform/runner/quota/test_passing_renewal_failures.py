@@ -57,7 +57,7 @@ from agent_runner.sync.http import HubTransportError
 from tests.platform.contracts.harness import Contracts
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, kit_env, make_record
+from ..credentials.kit import ALICE, WALL, Env, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub
 from .test_program_quota import USAGE, quota_items
 
@@ -994,6 +994,43 @@ def test_a_waiting_renewal_never_replaces_a_newer_login_that_was_refused(store_d
         assert provider.asked == 1
 
     run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_waiting_renewal_is_dropped_once_its_record_was_stored_again(store_dsn: str, kind: str, owner: str) -> None:
+    """The renewal of version 1 waits for its write. The owner removes the record and stores another login under its ID,
+    which this device reads, and the provider refuses that one: its mark has the very version that follows the renewed
+    one, but it is the mark of the new login."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (1, 1)
+
+        def store(body: dict[str, object], version: int, ts: float) -> None:
+            of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+            scene.hub.add(body, version=version, record_id=scene.id, ts=ts, **of)
+
+        store(login_of(kind, "new"), 1, WALL + 10)
+        await scene.notice()
+        store(without_tokens(kind, renewal.RELOGIN), 2, WALL + 20)
+        await passed(scene, 30, SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # no device wrote it since
+        assert (version_of(scene), stored["relogin"], "token" in stored) == (2, renewal.RELOGIN, False)
+        assert "reason=newer_login" in scene.env.log()
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("reset", [True, False])
+def test_after_a_reset_only_the_refresh_token_proves_the_renewed_login(reset: bool) -> None:
+    """The mark counts its versions from anew then. The replaced refresh token is the login itself, whose renewal holds
+    the only copy of the next one."""
+    base, mark = login_of(KIND, "0"), without_tokens(KIND, renewal.RELOGIN)
+    assert renewal.follows(base, 1, mark, 2, reset=reset) is not reset
+    assert renewal.follows(base, 1, {**base, "name": "Seat"}, 7, reset=reset)
+    assert not renewal.follows(base, 1, login_of(KIND, "new"), 2, reset=reset)
 
 
 @EVERY_LOGIN

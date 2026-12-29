@@ -210,6 +210,29 @@ def test_a_record_this_device_wrote_takes_the_place_of_another_cached_one(store_
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("refused", [1, 4, 5])
+def test_a_connection_written_over_a_refused_version_is_the_one_this_device_uses(store_dsn: str, refused: int) -> None:
+    """The hub was set back, so this device refuses what it serves. The person connects GitHub again: the hub stores the
+    connection right above the refused version, which may be far below the one this device held. Red before: the device
+    went on with the former connection."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        former = env.hub.records[(ALICE, "github")] = make_record(github_body(), version=6)
+        await cache.fetch(env.context, ALICE, "github")
+        older = make_record(github_body(), version=refused, record_id=former["header"]["id"])
+        env.hub.records[(ALICE, "github")] = older
+        with pytest.raises(RecordRefused, match="version_conflict"):
+            await cache.fetch(env.context, ALICE, "github")
+        request_id = env.hub.add_request(seal_request("github.connect", {}))
+        assert await cache.put(env.context, ALICE, "github", github_body(token="t2"), request_id) == refused + 1
+        written = env.hub.records[(ALICE, "github")]
+        assert [row[2:] for row in await env.cache_rows()] == [(refused + 1, written)]
+        assert await cache.fetch(env.context, ALICE, "github") == written
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("kind", ["github", *KINDS])
 def test_only_a_subscription_signed_later_takes_the_place_of_a_higher_version(store_dsn: str, kind: str) -> None:
     """One removed and stored again under its ID while the device was away begins at version 1 again."""

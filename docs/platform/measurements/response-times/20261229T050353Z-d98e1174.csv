@@ -1,5 +1,0 @@
-d98e1174,2026-12-29T05:00:15.313Z,11.1,,GET /v1/device/workgroups/{wg}/audit
-d98e1174,2026-12-29T05:00:21.168Z,10.9,,GET /v1/device/workgroups/{wg}/metrics
-d98e1174,2026-12-29T05:00:09.566Z,14.7,,GET /v1/device/workgroups/{wg}/operations
-d98e1174,2026-12-29T05:00:27.408Z,12.7,,GET /v1/device/workgroups/{wg}/usage
-d98e1174,2026-12-29T05:03:43.208Z,5.0,,POST /v1/device/work-start

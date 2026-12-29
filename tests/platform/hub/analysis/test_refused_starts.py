@@ -578,7 +578,8 @@ def _org(connection: Any, reads: Reads) -> OrgView:
 def _many_devices(reads: Reads) -> PlatformLog:
     """The workgroup gets more devices than the view lists, with and without those that joined by themselves: `JOINED`
     certified platform devices whose joins stand in the organization's log, and `DEVICES_MAX` that a row assigns. All
-    are online and announced placed runs, so each is judged; the log that gave the organization its access."""
+    are online with a fresh load measurement and announced placed runs, so each may take a test VM; the log that gave
+    the organization its access."""
     world, scene, log = reads.scene.world, reads.scene, PlatformLog()
     pool, now = reads.hub.pool, reads.now()
     joined = [(device, log.certify(device)) for device in (world.device("platform") for _ in range(JOINED))]
@@ -605,6 +606,12 @@ def _many_devices(reads: Reads) -> PlatformLog:
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
         " SELECT device_id, 'test', %s, %s FROM hub.wg_device WHERE wg_id = %s",
         now,
+        now,
+        scene.wg,
+    )
+    reads.execute(
+        "UPDATE hub.device SET load_score = 0, load_measured_at = %s"
+        " WHERE id IN (SELECT device_id FROM hub.wg_device WHERE wg_id = %s)",
         now,
         scene.wg,
     )

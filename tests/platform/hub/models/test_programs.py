@@ -294,7 +294,7 @@ def test_a_re_placement_that_restores_a_checkpoint_is_refused_with_restore(
 
 
 def _task_row(keys: Keys, task: str) -> Any:
-    """The task row fields `_combination_refusal` reads for the ADR-1882 review decision: id, owner, organization and
+    """The task's fields `_combination_refusal` reads for the review decision of ADR-1882: ID, owner, organization and
     workgroup."""
     ((owner, org, wg),) = keys.rows("SELECT owner_id, org_id, wg_id FROM hub.task WHERE id = %s", task)
     return SimpleNamespace(id=task, owner_id=owner, org_id=org, wg_id=wg)
