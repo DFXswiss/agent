@@ -811,3 +811,27 @@ def test_a_stopped_request_is_settled_behind_a_freeze_and_without_a_writer(check
     assert (off.reads, off.calls, writer.reads, writer.calls) == ([], [], [], [])
     desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)
     assert ask(checkpoints, checkpoints.scene.writer, 135)[0] == 200
+
+
+def test_a_stopped_request_the_hub_stopped_holding_is_settled_without_a_writer(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445 at ef785eed: the hub stops during `_confirmed` of a request a cancel stopped while the writer
+    is off, so it stays `running` with a lease that runs out. Without a writer the pass still returns it to the queue
+    with its waiting reason and no attempt (`_EXPIRED_WAITING`, audited `lease_expired`) and settles it and the other
+    stopped request of its base by the hub's facts (`_settle_stopped`). Red at ef785eed: it stayed `running` and held
+    its base."""
+    engine = Engine()
+    held, _answered = waiting(checkpoints, 136, engine)
+    other, _answered = waiting(checkpoints, 137, engine)
+    cancelled_by_api(checkpoints, held, other)
+    crashed(checkpoints, held)
+    merged_in_facts(checkpoints, 136, commit="e" * 40)
+    merged_in_facts(checkpoints, 137, commit="f" * 40)
+    off = Counted(on=False)
+    for _ in range(2):  # the expiry and the first claim of the base, then its other stopped request
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, engine, off)
+    assert (state(checkpoints, held), merge_sha(checkpoints, held)) == (("merged", None, 0), "e" * 40)
+    assert (state(checkpoints, other), merge_sha(checkpoints, other)) == (("merged", None, 0), "f" * 40)
+    expired = [row for row in details(checkpoints, held) if row["event"] == "lease_expired"]
+    assert [row["reason"] for row in expired] == [executor.MERGE_UNCONFIRMED]
+    assert (off.reads, off.calls) == ([], [])

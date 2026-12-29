@@ -223,8 +223,13 @@ _EXPIRED = (
     " ELSE least(attempts + 1, 10) END, lease_until = NULL, claim_id = NULL, updated_at = %(now)s, state = 'queued',"
     f" reason = CASE WHEN enqueued_at IS NOT NULL OR reason IN ({_WAITING_REASONS}) THEN reason"
     " ELSE 'lease_expired' END"
-    f" WHERE state = 'running' AND lease_until < %(now)s RETURNING {C}"
+    " WHERE state = 'running' AND lease_until < %(now)s"
 )
+_EXPIRED_WAITING = f"{_EXPIRED} AND reason IN ({_WAITING_REASONS}) RETURNING {C}"
+"""`_EXPIRED` of the requests that wait for the hub's facts alone, which no write reaches: run before
+`_settle_stopped` in every pass, also without a writer, so a stop of the hub during `_confirmed` never leaves such a
+request `running` past its lease, holding its base (Review 1 of #4445 at ef785eed)."""
+_EXPIRED = f"{_EXPIRED} RETURNING {C}"
 """A running request whose lease ran out goes back to `queued`: with one more attempt and `lease_expired`, but one in
 the merge queue keeps its reason, and one that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`, a
 crash while `_confirmed` held it) keeps its waiting reason without an attempt, so the next claim settles it by the
@@ -1403,6 +1408,18 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
     return "unclear"
 
 
+def _expire(pool: Pool, clock: Callable[[], datetime], statement: str) -> int:
+    """Return the running requests whose lease ran out to the queue (`_EXPIRED`, `_EXPIRED_WAITING`), each audited
+    `lease_expired`; how many."""
+    moved = 0
+    with pool.connection() as connection, connection.transaction():
+        now = clock()
+        for expired in connection.execute(statement, {"now": now}).fetchall():
+            requests.audit(connection, expired, "lease_expired", now=now, actor=None)
+            moved += 1
+    return moved
+
+
 def _settle_stopped(pool: Pool, clock: Callable[[], datetime]) -> int:
     """Settle the requests a cancel stopped while they wait for the hub's facts (`STOPPED`), of every organization,
     also a frozen one and without an available writer (Review 1 of #4445): each is claimed only once its facts show the
@@ -1433,23 +1450,19 @@ def run_pass(
     assessor: Assessor | None = None,
     writer: Writer | None = None,
 ) -> int:
-    """One pass of the executor (module docstring); the number of requests it carried to a new state. First it settles
-    the requests a cancel stopped while they wait for the hub's facts (`_settle_stopped`), which no write reaches. Else,
-    without an available writer, it claims nothing and changes nothing: every queued request waits as it is (ADR-1660
-    section 7)."""
+    """One pass of the executor (module docstring); the number of requests it carried to a new state. First it returns
+    the requests that wait for the hub's facts and whose lease ran out (`_EXPIRED_WAITING`) and settles those a cancel
+    stopped (`_settle_stopped`), which no write reaches. Else, without an available writer, it claims nothing and
+    changes nothing: every other queued request waits as it is (ADR-1660 section 7)."""
     found_assessor = policy.current() if assessor is None else assessor
     found_writer = policy.writer() if writer is None else writer
-    moved = _settle_stopped(pool, clock)
+    moved = _expire(pool, clock, _EXPIRED_WAITING) + _settle_stopped(pool, clock)
     if not found_writer.available():
         return moved
     orgs = policy.writable_orgs(found_writer)  # from memory: the organizations it can write for now
     if orgs is not None and not orgs:
         return moved
-    with pool.connection() as connection, connection.transaction():
-        now = clock()
-        for expired in connection.execute(_EXPIRED, {"now": now}).fetchall():
-            requests.audit(connection, expired, "lease_expired", now=now, actor=None)
-            moved += 1
+    moved += _expire(pool, clock, _EXPIRED)
     with pool.connection() as connection:
         params = {
             "limit": BASES_PER_PASS,

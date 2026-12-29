@@ -81,6 +81,7 @@ What existed before this decision:
 - Every key of the queue names the organization (the unique indexes, the locks, the claim), so one tenant never blocks another tenant's requests and never learns of them.
 - `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one, and one that waits in its base's merge queue (section 4), is marked `cancel_requested`, and the executor honours that before its write or by taking it out of the merge queue first.
   One that waits after a refusal that may hide a merge (`merge_unconfirmed`, `merge_unconfirmed_workflows`) is marked as well and keeps waiting for the hub's facts: `merged` where they show the merge, else `cancelled` at the latest after 10 minutes (`CONFIRM_SECONDS`), also behind a freeze and without a writer, since it writes nothing to GitHub (follow-up of #4428, Review 1 of #4445).
+  Meanwhile a new request for the pull request is refused `duplicate`, but the merge a person's own account writes (ADR-3726) ends such a stopped request `cancelled` and takes its place at once, since GitHub would let the person merge; GitHub then judges the write, and a merge of the stopped request whose facts arrive later ends the person's request `merged`.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
 ### 3. Automatic paths enter the same queue

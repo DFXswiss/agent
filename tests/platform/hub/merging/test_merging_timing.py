@@ -456,6 +456,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
     statements: dict[str, tuple[str, Any]] = {
         "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
+        "executor._EXPIRED_WAITING": (executor._EXPIRED_WAITING, {"now": now}),
         # the bases of every organization (a writer without an organization limit) and of the writer's ready one
         "executor._BASES": (
             executor._BASES,

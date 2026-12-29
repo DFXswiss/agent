@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.errors import HubError
-from agent_hub.merging import executor
+from agent_hub.merging import executor, requests
 from agent_hub.personacts import offers, settle, store
 from agent_hub.personacts import release as personal
 from agent_hub.personacts.store import KIND
@@ -46,6 +46,7 @@ from tests.platform.hub.release.support import (
     scene_release,
     withdraw,
 )
+from tests.platform.hub.tasks.support import audit_rows
 
 AGENT = "dfxswiss/agent"
 MERGED = "e" * 40
@@ -555,6 +556,71 @@ def test_a_merge_the_facts_show_wins_over_a_lost_answer(checkpoints: Checkpoints
     release.answer(request, "act_unclear")
     release.merged_on_github()
     assert release.settle() == ("merged", None, MERGED)
+
+
+def _waiting(release: Release, *, stopped: bool) -> str:
+    """A live request of the hub's executor for the release pull request that waits for the hub's facts after a
+    refusal that may hide a merge (`merge_unconfirmed`), stopped by a cancel when `stopped` (`executor.STOPPED`)."""
+    ident = str(uuid4())
+    release.desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+        " grant_id, idempotency_key, state, reason, cancel_requested, unconfirmed_at, created_at, updated_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'main', %s, 'user', %s, 'release', %s, %s, 'queued', 'merge_unconfirmed', %s,"
+        " now(), now(), now())",
+        ident,
+        release.desk.org,
+        release.desk.wg,
+        AGENT,
+        NUMBER,
+        HEAD,
+        release.writer.id,
+        str(uuid4()),
+        f"waiting-{ident}",
+        stopped,
+    )
+    return ident
+
+
+def _requests(release: Release) -> dict[str, tuple[Any, ...]]:
+    found = release.desk.rows(
+        "SELECT id::text, state, reason, person_act IS NOT NULL, merge_sha FROM hub.merge_request"
+    )
+    return {str(row[0]): tuple(row[1:]) for row in found}
+
+
+def test_the_persons_own_merge_ends_a_wait_a_cancel_stopped(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445 at ef785eed (never stricter than GitHub): a merge request of the hub's executor waits for the
+    hub's facts after a refusal that may hide a merge and the person stopped it; GitHub lets the person merge with
+    their own account, so their approval ends the stopped request `cancelled`, audited with the person, and orders
+    their own merge in the same transaction instead of `409 duplicate`. The merge the stopped request may have made is
+    not lost: when the facts show it, GitHub refused the person's write, and the person's request ends `merged` with
+    that commit. Red at ef785eed: `409 duplicate` for up to 10 minutes."""
+    release = Release(checkpoints)
+    stopped = _waiting(release, stopped=True)
+    request = release.ordered(*release.own()["conditions"])
+    found = _requests(release)
+    assert found.pop(stopped) == ("cancelled", "cancelled", False, None)
+    [(mine, shown)] = found.items()
+    assert shown == ("queued", None, True, None)
+    ended = [row for row in audit_rows(release.desk, requests.AUDIT) if str(row[2]) == stopped]
+    assert [(str(row[1]), row[3]["event"], row[3]["state"]) for row in ended] == [
+        (str(release.writer.id), "cancelled", "cancelled")
+    ]
+    release.may(request)
+    release.merged_on_github()  # the stopped request's merge, whose facts arrive now
+    release.answer(request, "act_refused")  # GitHub refuses the person's write: already merged
+    settle.collect(_Context(release.hub))
+    found = _requests(release)
+    assert (found[mine], found[stopped][0]) == (("merged", None, True, MERGED), "cancelled")
+
+
+def test_a_live_request_that_is_not_stopped_still_holds_the_pull_request(checkpoints: Checkpoints) -> None:
+    """Only a request a cancel stopped while it waits for the hub's facts makes room for the person's own merge: one
+    that waits without a cancel keeps the pull request (`409 duplicate`), and nothing of the approval is stored."""
+    release = Release(checkpoints)
+    waiting = _waiting(release, stopped=False)
+    assert reason(release.approve(*release.own()["conditions"])) == (409, "conflict", "duplicate")
+    assert _requests(release) == {waiting: ("queued", "merge_unconfirmed", False, None)}
 
 
 def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
