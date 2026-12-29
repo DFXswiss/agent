@@ -154,8 +154,10 @@ describe('the second agent program’s subscription login', () => {
       expect(await screen.findByTestId('openai-subscription.saved')).toBeVisible();
     };
     await save(TOKEN);
-    // the login before goes as a whole, and with it its address: the new token names its own
-    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
+    // the login before goes as a whole, and with it its address: the new token names its own; with a kept name the
+    // permission for the own sessions is sealed (ADR-1882 as amended on 2026-12-29)
+    const use = { pool: false, orgs: [t.me.id] };
+    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, use, token: TOKEN, email: EMAIL });
     expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
     noSecrets();
   });

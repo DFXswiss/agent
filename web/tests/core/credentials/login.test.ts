@@ -13,7 +13,11 @@ import {
   startLogin,
   startProgramLogin,
 } from '../../../src/core/credentials/login';
-import { startPrimaryProgramLogin, startSubscriptionLogin } from '../../../src/core/credentials/subscriptions';
+import {
+  startPrimaryLogin,
+  startPrimaryProgramLogin,
+  startSubscriptionLogin,
+} from '../../../src/core/credentials/subscriptions';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { orgWorld } from './org-hub';
 import { credWorld, type CredWorld } from './world';
@@ -194,15 +198,43 @@ describe('the second agent program’s login', () => {
     ]);
   });
 
-  it('runs the primary login by hand and by itself only on a device that takes the options', async () => {
+  it.each([
+    {
+      program: 'claude',
+      start: startPrimaryLogin,
+      older: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
+      feature: 'subscriptions.own_words',
+      manual: { mode: 'manual', email: 'claude@example.com' },
+    },
+    {
+      program: 'openai',
+      start: startPrimaryProgramLogin,
+      older: ['login.program', 'subscriptions.addresses'],
+      feature: 'login.program_options',
+      manual: { kind: 'openai_subscription' },
+    },
+  ])(
+    'sends the primary login of $program only to a device that keeps what its record holds',
+    async ({ start, older, feature, manual }) => {
+      const t = await credWorld();
+      accept(t);
+      const send = (mode: 'manual' | 'automatic') => start(t.context, t.device.id, mode, 'claude@example.com');
+      const refused = { code: 'no_device_available' };
+      // its runner would store the login without what the record holds or gets meanwhile
+      announce(t, older);
+      for (const mode of ['manual', 'automatic'] as const) await expect(send(mode)).rejects.toMatchObject(refused);
+      t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+      await expect(send('manual')).rejects.toMatchObject(refused);
+      expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+      announce(t, [...older, feature]);
+      await send('manual');
+      expect((await opened(t, 0)).body).toEqual(manual);
+    },
+  );
+
+  it('runs the primary login by hand and by itself, with the options of its device', async () => {
     const t = await credWorld();
     accept(t);
-    // its runner would store the login without the mailbox the record holds or gets meanwhile
-    announce(t, ['login.program', 'subscriptions.addresses']);
-    for (const mode of ['manual', 'automatic'] as const)
-      await expect(startPrimaryProgramLogin(t.context, t.device.id, mode)).rejects.toMatchObject({
-        code: 'no_device_available',
-      });
     const options = ['login.program', 'subscriptions.addresses', 'login.program_options'];
     announce(t, options);
     await startPrimaryProgramLogin(t.context, t.device.id, 'manual');

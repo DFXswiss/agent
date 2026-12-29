@@ -13,6 +13,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { noteCredentialRotation } from '../../src/core/store/slices/credentials';
 import { setProfile } from '../../src/core/store/slices/me';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import { putTasks } from '../../src/core/store/slices/tasks';
 import { setLoad } from '../../src/core/store/slices/chat';
@@ -144,11 +145,11 @@ function device(t: CredWorld) {
 }
 
 /** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
-const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+const LOGIN_ONLY = ['subscriptions', 'subscriptions.addresses'];
+/** ... and one that takes its options and keeps the name, note, use and mailbox of the record it replaces. */
+const LOGINS = [...LOGIN_ONLY, 'subscriptions.parallel', 'subscriptions.own_words'];
 /** What a device that runs the second program's login alone announces. */
 const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
-/** ... and one that takes its options and keeps the mailbox of the record it replaces. */
-const PROGRAM_KEEPS = [...PROGRAM_ONLY, 'login.program_options'];
 
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
 function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
@@ -877,6 +878,8 @@ interface ProviderLogin {
   readonly foreign: readonly string[];
   /** What a device announces that lacks this login program alone. */
   readonly lacking: readonly string[];
+  /** What devices announce that run the login and store it without what the record it replaces holds. */
+  readonly forgetful: readonly (readonly string[])[];
   /** The person names the address first: the login by link and code names none. */
   readonly typed: string | null;
   /** The person confirms; answers the index of the request the device then ends. */
@@ -895,6 +898,12 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     automatic: { mode: 'automatic' },
     foreign: PROGRAM_ONLY,
     lacking: ['login.cli_missing', 'login.program_options'],
+    forgetful: [
+      LOGIN_ONLY,
+      [...LOGIN_ONLY, 'subscriptions.own_words'],
+      // the purpose alone does not leave it out: a runner from before the feature serves it too
+      [...LOGIN_ONLY, 'subscriptions.parallel'],
+    ],
     typed: 'claude@example.com',
     confirm: async (d) => {
       const root = d.sent.at(-1)!;
@@ -917,6 +926,7 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     automatic: { kind: 'openai_subscription', mode: 'automatic', extended: true },
     foreign: LOGINS,
     lacking: [...LOGINS, 'login.program_options'],
+    forgetful: [PROGRAM_ONLY],
     typed: null,
     confirm: async (d) => {
       expect(await screen.findByTestId('openai-login.code')).toHaveTextContent('ABCD-1234');
@@ -985,6 +995,52 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     await start();
     expect(d.sent).toHaveLength(1);
     expect(d.sent[0]).toMatchObject({ kind: p.request, follows: '' });
+  });
+
+  // the rule of the agent tool (`devicereq.serving_device`), whether or not a login is stored: the record may get a
+  // name or a mailbox while the login runs
+  it.each([true, false])('goes only to a device that keeps what its record holds (stored: %s)', async (held) => {
+    const t = await programWorld();
+    const d = device(t);
+    if (held) await seed(t, kind, { ...body, mailbox: MAILBOX });
+    const only = (features: readonly string[]) =>
+      t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
+    const oldest = p.forgetful.at(-1)!;
+    only(oldest);
+    credentialsPage(t);
+    if (held) await screen.findByTestId(`credentials.item.${kind}`);
+    await open();
+    for (const features of p.forgetful) {
+      const reads = t.client.of('GET /v1/me/devices').length;
+      only(features);
+      fireEvent.click(await screen.findByTestId(at('devices.retry')));
+      await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(reads));
+      const failed = await screen.findByTestId(at('devices.failed'));
+      expect(failed).toHaveAttribute('data-code', 'device_outdated');
+      expect(failed).toHaveTextContent('needs a newer release of the device');
+      expect(screen.queryByTestId(at('start'))).toBeNull();
+    }
+    // beside a device that keeps it, also when the hub names the other one first
+    const other = await actor('cred-other-device');
+    await t.world.admitDevice(t.me, other, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const [first, second] = [t.device.id, other.id].sort() as [string, string];
+    const rows = (features: readonly string[]) => [
+      { ...deviceRow(t, oldest), device_id: first },
+      { ...deviceRow(t, features), device_id: second },
+    ];
+    t.client.on('GET /v1/me/devices', () => ({ devices: rows(BOTH_LOGINS) }));
+    fireEvent.click(screen.getByTestId(at('devices.retry')));
+    const select = await screen.findByTestId(at('devices.select'));
+    expect(select).toHaveValue(second);
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    // the chosen device runs an older release by now: nothing is sent to it
+    t.client.on('GET /v1/me/devices', () => ({ devices: rows(oldest) }));
+    fireEvent.click(screen.getByTestId(at('mode.manual')));
+    if (p.typed !== null) fireEvent.change(screen.getByTestId(at('email')), { target: { value: p.typed } });
+    fireEvent.click(screen.getByTestId(at('start')));
+    expect(await screen.findByTestId(at('failed'))).toHaveAttribute('data-code', 'no_device_available');
+    expect(d.sent).toEqual([]);
   });
 
   it('says the same words, and where the login is stored behind the (i)', async () => {
@@ -1287,21 +1343,6 @@ describe('the code of a login', () => {
 });
 
 describe('the login of the ChatGPT subscription', () => {
-  it('is offered only a device that keeps the mailbox of its own record', async () => {
-    const t = await programWorld();
-    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, mailbox: MAILBOX });
-    // a device that would store the login without a mailbox the record holds, or gets meanwhile, is not offered
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
-    credentialsPage(t);
-    await screen.findByTestId('credentials.item.openai_subscription');
-    fireEvent.click(screen.getByTestId('openai-login.connect'));
-    const failed = await screen.findByTestId('openai-login.devices.failed');
-    expect(failed).toHaveAttribute('data-code', 'device_outdated');
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
-    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
-    expect(await screen.findByTestId('openai-login.mode.automatic')).toBeEnabled();
-  });
-
   it('is not shown while multi_agent is off', async () => {
     await programWorld(false).then(credentialsPage);
     await screen.findByTestId('credentials.section');

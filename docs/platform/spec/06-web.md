@@ -5358,17 +5358,17 @@ German addresses the person as "du" and says "Session".
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
-  The device choice offers only
-  devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
-  new subscription and of the agent tool's login), never one whose login program is missing (it announced
-  `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
-  when a device of the user announced it.
+  The device choice offers only devices that run the login and keep the name, note, use and mailbox of the record it replaces, by one rule for both subscriptions, which is the one of the agent tool's login (`primaryLoginDevices`; ADR-1882 as amended on 2026-12-29).
+  For Claude that is `GET /v1/me/devices?purpose=subscription_parallel` and a device that announced `subscriptions.own_words`; the purpose alone does not leave out an older runner, which would store the login without them.
+  The rule holds while no login is stored as well, because the record may get a name or a mailbox while the login runs.
+  When the hub's preferred device lacks the feature, the first online one in the hub's order is preselected; the start asks once more and sends nothing to a device that lacks it (`no_device_available`).
+  A device whose login program is missing is never offered (it announced `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can run the login, the section says so and names that cause when a device of the user announced it, else that a newer release is needed.
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
   mailbox of the subscription's record, for either provider; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
-  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
+  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices by the same rule (`primaryLoginDevices`:
   `GET /v1/me/devices?purpose=program_parallel`, a device that announced `login.program`, `login.program_options` and
   `subscriptions.addresses`; when the user's devices can't,
   the section names the cause as for the Claude login) and sends the device request
@@ -5520,7 +5520,7 @@ log one of them needs, is missing is "Noch nicht geprüft" and offers nothing un
 §9.14).
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
-The login of the second provider in the credentials section offers and preselects only such devices as well, also while no record is stored.
+The login of either provider in the credentials section offers and preselects only devices that keep what the record holds as well, also while no record is stored; it names no ID, so the device of a Claude login must also have announced `subscriptions.own_words` (§8.2, "Claude subscription").
 A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the automatic login of a stored subscription, which alone is compared with the account it had, names another confirmed account as the likely reason (`login-check.not-stored`), any other one, also a manual one of a stored subscription, `login-check.not-stored.new`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
