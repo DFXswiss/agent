@@ -63,9 +63,9 @@ list, file or switch names one.
   (`hub.pull_record_comparison`, SHAs and codes only, E-67) and, when it proved the review, the carried record
   (`records.store.carry_record`), which then decides as a review record does (`records.store.decide_review`, outside
   the core repositories `records.outside_light.mark`): Ready, the merge decision, the page, a device's question and the
-  start of the light checks read it. A head that adds nothing to its base (`agent_hub.pulls.unchanged`) inherits none:
-  its comparison is kept as `own_change`. A review of the head itself counts instead of it (`records.lists.DECIDING`,
-  `DECIDING_OUTSIDE`).
+  start of the light checks read it. A head that adds nothing to its base inherits none, by the comparison itself
+  (`Reads.empty`) and by the reader's count (`agent_hub.pulls.unchanged`): it is kept as `own_change`. A review of
+  the head itself counts instead of it (`records.lists.DECIDING`, `DECIDING_OUTSIDE`).
 - **Pending** (`pending`): the runs of a head whose comparison is still to come; the coordinator gives no review job for
   them meanwhile (`coordinator.machine.Facts.comparing`).
 
@@ -412,6 +412,10 @@ class Reads:
             raise Unproven(UNREADABLE)
         return base
 
+    async def empty(self, sha: str) -> bool:
+        """Whether a commit adds nothing to the base branch: GitHub's comparison of the two names no file."""
+        return not _files((await self.with_base(sha)).get("files"))
+
     async def own(self, sha: str, merged: str) -> OwnChange:
         """The change of a commit against its merge base with the commit `merged`, whole or not at all."""
         answer = await self.compare(sha, merged)
@@ -650,7 +654,7 @@ async def _merged(reads: Reads, merge: Merge, work: list[int]) -> tuple[str | No
 async def judge(app: GitHubApp, item: Due) -> Judged:
     """The comparison of one head (module docstring, "Judged"); a failed read is raised. The merge bases it names are
     the old one of the oldest merge and the new one of the last merge it judged; without a merge both are that of the
-    head."""
+    head. A head that adds nothing to the base branch inherits no review, whatever the comparison proved."""
     try:
         if item.outside:
             item = replace(item, base=await Reads(app, item).pull())
@@ -667,6 +671,8 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             bases += [old_base, new_base]
             if proof is None:
                 break
+        if None not in proofs and await reads.empty(item.head):
+            proofs, own = [None], True  # nothing is left to review, so no reduced review either
         if await reads.retargeted():
             return Judged(None, RETARGETED, bases[0], bases[-1])
         if None in proofs:

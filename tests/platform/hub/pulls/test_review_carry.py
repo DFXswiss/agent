@@ -318,6 +318,22 @@ def test_a_commit_that_adds_the_rows_of_a_measurement_keeps_the_review(app: App)
     assert judge(app) == Judged("lists", None, OLD_BASE, OLD_BASE)
 
 
+def test_a_head_without_a_change_lapses_before_the_hub_counted_its_files(app: App) -> None:
+    """#4190 and #4195: a CSV commit takes the only change back, or develop holds it already; the comparison itself says
+    that nothing is left, so no clean review stands at the head."""
+    rows_pushed(app, file(LIST, None))
+    app.compared(HEAD, OLD_BASE)
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, OLD_BASE)
+    app.commit(HEAD, OTHER, MAIN)
+    app.compared(OTHER, OLD_BASE)
+    app.compared(HEAD, MAIN)
+    app.answers[f"compare/develop...{MAIN}"]["base_commit"] = {"sha": MAIN}
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)  # no tip kept: no reduced review
+    assert app.asked[-1] == "retargets"
+    app.retargets = [{"__typename": "BaseRefChangedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
+
+
 @pytest.mark.parametrize("status", ["modified", "removed", "renamed"])
 def test_a_commit_that_edits_removes_or_renames_a_csv_file_keeps_it_too(app: App, status: str) -> None:
     more = {"previous_filename": LIST} if status == "renamed" else {}
@@ -606,7 +622,9 @@ def test_a_markdown_file_in_conflict_keeps_the_review_and_an_edited_one_does_not
     assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
     texts(app, CODE, OWN, apart, MERGED + "by hand\n")
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
-    app.compared(HEAD, MAIN)  # resolved for develop's side: the pull request changes the file no more
+    # resolved for develop's side: of its two files the pull request changes this one no more
+    app.compared(OTHER, OLD_BASE, file(), file(TEXT))
+    app.compared(HEAD, MAIN, file())
     texts(app, CODE, OWN, theirs, theirs)
     assert judge(app).proof == "lists"
     texts(app, CODE, OWN, apart, apart)  # its change was dropped without a conflict
@@ -863,7 +881,7 @@ def test_a_file_is_asked_for_only_where_its_status_says_it_is(app: App) -> None:
 def test_a_pull_request_that_ends_every_own_change_asks_for_no_entry(app: App) -> None:
     app.compared(OTHER, OLD_BASE)
     app.compared(HEAD, MAIN)
-    assert judge(app).proof == "patch"
+    assert judge(app).reason == "own_change"  # nothing is left to review
     assert "entries" not in app.asked
 
 
@@ -1246,12 +1264,13 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     reviewed(writer, scene, run=2)
     hub, pace = Hub(writer), Pace()
     assert hub.judge(app, scene, pace) == {scene.org}
-    assert len(app.asked) == len(set(app.asked)) == 7
-    # one commit, the merged one, both changes, whether their merge base is the only one, their files, the base
+    assert len(app.asked) == len(set(app.asked)) == 8
+    # one commit, the merged one, both changes, whether their merge base is the only one, their files, whether the head
+    # still changes one, the base
     assert told == [(signals.RECORDED, NUMBER)] * 2
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
-    assert len(app.asked) == 7
+    assert len(app.asked) == 8
 
 
 def test_a_pass_carries_both_reviews_to_a_head_that_only_adds_rows(

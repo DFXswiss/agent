@@ -564,15 +564,9 @@ def _decide_visual(
     except HubError as error:
         return Decision(reason=str((error.detail or {}).get("reason", "visual_facts")))
     params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
-    pull = connection.execute(PULL_HELD, params).fetchone()
-    if pull is None:
-        return Decision(reason="not_kept")
-    if pull[0] != facts.head_sha:
-        return Decision(reason="stale_head")
-    if not pull[1]:
-        return Decision(reason="not_reviewer")
-    if pull[-1]:
-        return Decision(reason=NO_CHANGE_YET)
+    refused = _pull_refused(connection.execute(PULL_HELD, params).fetchone(), facts.head_sha)
+    if refused is not None:
+        return Decision(reason=refused)
     return Decision(record=new, accepted_as=DECIDES if decides else ACCEPTED)
 
 
@@ -589,10 +583,10 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
 
 
 def _pull_refused(pull: tuple[Any, ...] | None, given: str) -> str | None:
-    """The reason the pull request's row (`PULL_HELD` or `PULL_RESPONSIBLE_HELD`) refuses a review record, in the order
-    of the reasons (module docstring): no row is `not_kept`, another head than the `given` one `stale_head`, a session
-    whose task does not review it `not_reviewer`, a head that adds nothing to its base `no_change_yet`; None when the
-    row takes it."""
+    """The reason the pull request's row (`PULL_HELD` or `PULL_RESPONSIBLE_HELD`) refuses a review record or a visual
+    one, in the order of the reasons (module docstring): no row is `not_kept`, another head than the `given` one
+    `stale_head`, a session whose task does not review it `not_reviewer`, a head that adds nothing to its base
+    `no_change_yet`; None when the row takes it."""
     if pull is None:
         return "not_kept"
     if pull[0] != given:

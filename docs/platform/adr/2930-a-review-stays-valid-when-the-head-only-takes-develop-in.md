@@ -10,6 +10,7 @@ Amended by [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps
 It replaces point 4 and points 19 to 21 and ends the judgement by rows; points 1, 3, 5 and 23 are to be read with it.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): an entry of a list that the pull request and the base branch both removed is no change of the pull request.
 Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): the rows of the heavy runs and the repair of a red run come after a clean Review 1 as well; the rows keep the reviews since ADR-3588, the repair does not.
+Amended on 2026-12-29: the hub carries no review to a head that changes no file against its base, because nothing of what was reviewed is left; the comparison names `own_change`.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
