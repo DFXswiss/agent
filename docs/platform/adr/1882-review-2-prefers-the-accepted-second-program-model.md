@@ -25,6 +25,7 @@ Amended on 2026-12-28 by the owner's decision that no subscription is a primary 
 Amended on 2026-12-28 by the same decision (section "Built: the clients name the own sessions in a use (2026-12-28)"): a use that names the person itself is the one for the own sessions, and no client shows it as an organization or loses it.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
+Amended on 2026-12-29 by the owner's order that no difference between the kinds remains (sections "The platform logs every primary record in again (2026-12-29)", "The primary record of the first program is one like the second's (2026-12-29)" and "The login of the own sessions moves for both programs (2026-12-29)"): the primary record of the first program is logged in, changed and moved by the rules of the second one's.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -449,6 +450,7 @@ It must work in production as it is now, without the relay.
    The family's quota is read by the device that measures the first program's subscriptions of the same owner, a person or an organization (`usage.polling.polls_for`, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2 as amended on 2026-12-27).
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
+   *Amended 2026-12-29 (section "The login of the own sessions moves for both programs (2026-12-29)"): `--id` and the web move the primary record of the first program by the same steps.*
    It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
    `--back --job <id>` is the way back by the same job, the dry run shows the record and moves nothing.
    A job towards an owner that holds a primary record of the kind already is `409 conflict` (`exists`).
@@ -469,6 +471,7 @@ It must work in production as it is now, without the relay.
    The way back reads a record's last done move by its completion order (`done_seq`, numbered per record under both owners' locks by the trigger `subscription_transfer_item_done_seq`), never by the wall clock of `updated_at`, which two moves may share.
    A renewal during the move: a renewal stored before the item's write is a newer version, so the hub refuses the write `version_conflict`, and the tool opens the renewed version and seals that one.
    The tool moves no login whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` (`renewal_due` with `retry_after`), so no renewal can start between the read and the write and be lost to the former owner.
+   *Amended 2026-12-29: this holds for every login with a refresh token, of either program; one without is never renewed and moves at any time.*
    The moved record keeps its reading (`subscription_quota` follows it); the person's sessions on the former own record are decided again after the item's write.
    This replaces the subsection "The existing own login" of the amendment of 2026-12-21 (a new login of the organization, the own login kept as a fallback): the owner chose the move.
 5. **Display.**
@@ -1305,6 +1308,33 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    `credentials list` shows the address, the origin and the expiry of either program's login, as the web does; of the second one's it named the expiry alone.
 
 What stays different follows from the provider alone: a pasted setup token names no account, so the login without an ID needs `--email` for it.
+
+No table, contract or feature token changes.
+
+### The login of the own sessions moves for both programs (2026-12-29)
+
+The card on "Manage subscriptions" offered for the first program's primary record its use alone, and the hub, the agent tool and the web refused to move that record to an organization.
+The owner ordered that no difference between the kinds remains.
+
+1. **The card has every action for either program**: log in, name and note, use, mailbox, log out, move and remove, beside the link "Model access".
+   The web writes the primary record by its kind and says `same_login` when the login stayed, as the agent tool does (`onelist.writePrimary`).
+2. **A job moves the primary record of either program, and back** (`orgowned.MOVABLE`).
+   At an organization a record of the first program is a further one, because an organization holds a primary record of the second program alone (`records.ORG_PRIMARY_KINDS`, the constraint `credential_org_check`).
+   Back at the person a record of either program is the login of the own sessions again while the person holds none of its kind, else a further one.
+   The first program's came back as a further one before, so a move there and back took the login away from the own sessions.
+3. **An open login holds the move up for either program** (`409 conflict`, `in_use`).
+   A login that is still running could write after the move and give the former owner a second record of the account.
+   For the second program the trigger `subscription_transfer_item_login_open` refuses the item; for the first one the hub asks the same question under the same locks (`orgowned._login_open`), so no migration is needed.
+   A set-back hub does not ask it, and it moves no primary record of the first program either.
+4. **The wait for a renewal follows the login, not the program.**
+   A login with a refresh token whose access token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved, by the agent tool and the web; before, a full login of the first program moved right before its renewal and could end with a used refresh token.
+5. **A check of a record holds only where it was made for.**
+   A record can be verified for platform devices and not for the devices of an organization, because the organizations whose log a device reads differ (`verdict.where`).
+   The placement judged that per kind of device already; the choice of a program, the hosted orchestrator and the attempts after a login (`agents.choice.Access.where`, `agents.hosted_choice`, `sessions.model_kinds`) now ask the same question, for both programs.
+   So an access that only a device of another kind could open starts no attempt, and one that is valid on a device that is there is not passed over.
+
+What stays different: `--program` is the short form for the second program's own login, `--id` names a subscription of either one.
+A hub from before answers the move of the first program's primary record with `400 request_invalid`, and nothing moves.
 
 No table, contract or feature token changes.
 

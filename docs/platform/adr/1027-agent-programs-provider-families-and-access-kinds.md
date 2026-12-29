@@ -215,6 +215,7 @@ The accesses of the first and of the second agent program are treated the same: 
   For a window of the agent tool a device runs the second program only when it announced `program.sessions` as well, because an older one has no terminal of that program.
   While the workgroup has no device at all, the own accesses of both programs count, each judged by its own limits and its reading.
   A subscription of the organization counts only when the hub's verdict verifies its record, for both programs and for the access kind alike, because the access decision places no session on another one.
+  A verdict can hold for platform devices alone or for the other ones alone; then the subscription counts for exactly the devices it holds for (`choice.Access.where`), as in the placement.
   The choice reads exactly the records the walk of that decision reads: one an organization owns serves it only while its use names it, for both programs, and one a person released counts for both, of the second program while a device opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27, point 7).
   Without any access that takes part the task runs the first program.
 - **Tasks created before the first placement**: a task the hub chose a program for keeps the access that won (`hub.task_combination.access_key`).

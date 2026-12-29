@@ -10,9 +10,15 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
 - `PUT /v1/subscriptions/{id}` with `same_login` continues no task: only the name, note, mailbox or use changed.
 - A runner sends that same write for the primary record of the first program too, after its own login, as for the second program's.
   Its `quota.need` of such a record names the blockers of every other record (`mailbox_missing`, `human_check`, `login_failed`) instead of always `manual`.
+- `POST /v1/orgs/{org}/subscription-transfers` and its item take the caller's primary `claude_subscription` record as they take the `openai_subscription` one.
+  It becomes a further record of the organization; back at the person a record of either kind is the primary one while the person holds none of its kind.
+- The item of a `claude_subscription` record is `409 conflict` with the reason `in_use` while the former owner has an open `claude.login`, as that of an `openai_subscription` record with an open `program.login`.
+- A device's return of a renewal claim (`returned`) with a `claim_id` counts only for the claim that was made with that ID, also after a set-back to a hub that knows no ID.
 
 ## Compatibility
 
 - A runner sends its own login of the first program's primary record only to a hub that announces `subscriptions.primary_renewal`; towards an older one the need stays `manual`.
 - An older runner reports `manual` as before, and the hub takes both.
+- An older hub answers the move of the primary `claude_subscription` record with `400 request_invalid` at `/subscriptions`; nothing moves, and the clients say so.
+- An older client offers no such move; for it only `in_use` is new, which it knows from the other kind.
 - Requests and answers keep their fields.

@@ -103,6 +103,7 @@ What existed (and is reused, not duplicated):
   A further subscription released to nobody or only to another organization starts no attempt.
   A person's released one of the second program counts by the same rule while a device of the task's organization opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md); `agent_hub.subscriptions.shared.Release.needs`).
   One the hub's verdict does not verify starts none either (`agent_hub.subscriptions.verdict`), nor one only the operator's pool releases when an operator restricted the task to a device that is no platform device.
+  A verdict that holds for one kind of device alone counts only while the organization has a device of that kind.
   For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`, by `agent_hub.models.access.pool_org`).
   A login of an organization's own subscription continues the waiting hosted orchestrators of its members (`model_retry.after_org_credential`), and the task row names that organization (`serving_org_id`), so no client asks the owner for a login that continues nothing.
   A login of a person's further subscription continues the owner's waiting tasks it serves (`model_retry.after_further_credential`), for both agent programs, whether the owner or the platform itself made it.
