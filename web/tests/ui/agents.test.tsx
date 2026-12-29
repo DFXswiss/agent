@@ -8,6 +8,8 @@ import { act, configure, fireEvent, render, screen, waitFor, within } from '@tes
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { loadAgents } from '../../src/core/agents/list';
+import { revokeAgent } from '../../src/core/agents/revoke';
 import { sealLabel } from '../../src/core/crypto/agent';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -158,6 +160,42 @@ describe('AgentsSection', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('shows an agent as disconnected at once when the banner of the shell disconnected it', async () => {
+    let state = 'active';
+    let reads = 0;
+    const row = () => ({
+      agent_id: AGENT,
+      state,
+      label_ct: '',
+      created_at: T,
+      confirmed_at: T,
+      claimed_at: T,
+      last_used_at: T,
+      revoked_at: null,
+      replaces: null,
+    });
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => {
+        if (target.includes('state=live')) reads += 1;
+        return answerOf([row()], target);
+      },
+      [`DELETE /v1/me/agents/${AGENT}`]: () => {
+        state = 'revoked';
+        return {};
+      },
+    });
+    mount(w, <AgentsSection />);
+    expect(await screen.findByTestId('agents.item')).toHaveAttribute('data-state', 'active');
+    // the first load of the whole list and one that brings the same agents are no reason to read again
+    await act(() => loadAgents(w.context));
+    await act(() => loadAgents(w.context));
+    expect(reads).toBe(1);
+    await act(() => revokeAgent({ ...w.context, refreshLog: async () => true }, AGENT));
+    await waitFor(() => expect(screen.getByTestId('agents.item')).toHaveAttribute('data-state', 'revoked'));
+    expect(reads).toBe(2);
+    expect(within(screen.getByTestId('agents.history')).getByTestId('agents.item')).toBeInTheDocument();
   });
 
   it('lists the agents, disconnects one and all, and shows the account audit', async () => {
