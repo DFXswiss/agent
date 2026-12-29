@@ -196,8 +196,8 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into main that the push updates
         (SOURCE, "source"): (29, "51637569614"),
-        # that release pull request
-        (GATE, "gate"): (32, "51623419108"),
+        # that release pull request; the run's second attempt, which the former limit of 32 s ended before a verdict
+        (GATE, "gate"): (40, "52480487882"),
     },
     "main": {
         (CHECK, "platform"): (platform_estimate("main"), ESTIMATE),
@@ -211,7 +211,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 526, "develop": 463, "staging": 443, "main": 273}
+SUMS = {"pull_request": 526, "develop": 463, "staging": 451, "main": 273}
 """The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")

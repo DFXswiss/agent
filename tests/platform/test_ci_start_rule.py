@@ -165,7 +165,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "15070b505f3a64d64bddc4a0059c1df611a289cf140715d14063b08c5ff3c3f2",
     "platform-release-source.yml": "acfeb8225df53cf17e13a99860c4079a2ebe98cc9352ac383fd696769d9c362c",
-    RELEASE_GATE_FILE: "6021ab7160f06f77733bbd0073c61458c742390cce9a9cf64bddb0acb04ef957",
+    RELEASE_GATE_FILE: "27a96fdea2e597895bb2fc7cf525d4ce52f22bc93ddbc5ae068bb7495614f938",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -208,7 +208,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "0a6357afd12d10d2a7f0f331da596da6b7d8e3e25fe75d9a4b5f83aa98041b20",
-    f"{WF}{RELEASE_GATE_FILE}": "8f4606dbcbbcb757feb729cbc26fd9f9c9be331bdcd920445da3d5853421bdc9",
+    f"{WF}{RELEASE_GATE_FILE}": "147f0ab5beae63aa9c73a0d69d4f998d71e739fc8ec4bc12695e769c09f7085c",
     f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",

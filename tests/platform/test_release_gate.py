@@ -1465,6 +1465,8 @@ def test_the_check_ends_before_the_limit_of_the_job() -> None:
     # the checks of the lists run beside the wait, and the last fifth is for the post; 32 s were too short for them at
     # the head of #4093, so they have twice that and more
     assert max(wait, 2 * 32) + 10 <= judge * 4 / 5
+    # an older run whose checks take as long as the former limit still ends within the wait
+    assert wait > 32 + 10
     assert judge <= seconds - 20
     assert judge + CLOSING_SECONDS <= seconds - 10
 

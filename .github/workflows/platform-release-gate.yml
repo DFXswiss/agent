@@ -222,8 +222,9 @@ jobs:
           PULL_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
           PULL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           SERVER: ${{ github.server_url }}
-          # Bound the wait for older judgments. An undecided head stays pending until this check runs again.
-          ORDER_WAIT_SECONDS: "15"
+          # Bound the wait for older judgments: longer than a healthy one takes, and short enough that the verdict still
+          # has time in JUDGE_SECONDS. An undecided head stays pending until this check runs again.
+          ORDER_WAIT_SECONDS: "60"
           # The script has to end so many seconds after its start, the wait above, the checks of both lists and
           # every call of GitHub included; the last fifth is kept for the post. What is left up to the job's limit
           # is for the job's setup before it and, after a judgement that broke or ran out of time, for the `pending`
