@@ -246,6 +246,6 @@ def test_a_page_names_no_workgroup_the_caller_does_not_read(ops: Ops) -> None:  
     rows_of(ops, task, session, minutes=[1])
     stranger = ops.scene.stranger.browser
     answer = stranger.get(ROUTE, params={"at": at(ops.scene.wg), "limit": "10"}).json()
-    nothing = {"places": [], "tasks": [], "next_before": None, "total": 0, "first_review_at": None}
+    nothing: dict[str, Any] = {"places": [], "tasks": [], "next_before": None, "total": 0, "first_review_at": None}
     assert answer == {**nothing, "unread": [ops.scene.wg]}
     assert stranger.get(path(ops), params={"limit": "10"}).status_code == 404

@@ -1691,7 +1691,7 @@ describe('Who worked on it (ADR-650)', () => {
   });
 
   /** The hub's pages of a pull request twelve tasks worked on: ten that pushed, then the eleventh and the link's. */
-  async function twelve(t: TaskWorld, link: Awaited<ReturnType<typeof sealedRow>>) {
+  async function twelve(t: TaskWorld, link: { readonly tag: string }) {
     const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
     const pushed = await Promise.all(
       Array.from({ length: 11 }, async (_, index) => ({
@@ -1738,6 +1738,9 @@ describe('Who worked on it (ADR-650)', () => {
     expect(router.state.location.pathname).toBe(`/github/${A.repo}/pull/${A.number}/all`);
     expect(router.state.location.search).toBe(`?list=involved&org=${t.org}&wg=${t.wg}`);
     // the eleven that pushed and the task of the link
+    // the second page is read once the reader comes near the end of the first
+    await screen.findByTestId('pulls.involved.all.rows');
+    readOn('pulls.involved.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } });
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(1));
@@ -1762,6 +1765,9 @@ describe('Who worked on it (ADR-650)', () => {
     const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
     expect(router.state.location.pathname).toBe(all);
     expect(router.state.location.search).toBe(`?list=involved&epoch=1&tag=${link.tag}`);
+    // the second page is read once the reader comes near the end of the first
+    await screen.findByTestId('pulls.involved.all.rows');
+    readOn('pulls.involved.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
     expect(screen.getByTestId('pulls.involved.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/pulls`);
     // a link of an epoch whose key is not held waits for it, an address that names no link finds nobody: both read nothing
