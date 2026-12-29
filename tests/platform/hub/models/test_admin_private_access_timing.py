@@ -57,6 +57,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.capacity import later
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MODEL
@@ -1845,21 +1846,32 @@ def _work_starts_beside(
     for the start while other devices have it: the admission weighs a move (`capacity.starts._move`) and computes its
     plan (`room.plan`, `load.elsewhere`, `load.with_reach`), which judges every usable candidate but the source - the
     heaviest form of the placement. With the switch on the serving and the private-only device are judged by the one
-    rule at the volume bound of 180 candidates (`_judged`: exactly once per request, exactly those two, an organization
-    served). Every one of `TRIES` requests by the hub's own measure (`_hub_each`), held to `BOUND` each; the answers are
-    printed (the first moves ask a release, later ones meet the bound of releases per source and round)."""
+    rule at the volume bound of 180 candidates (`_judged`: exactly once per start, exactly those two, an organization
+    served). The hub's worker judges each of the `TRIES` starts after the answer to its first poll, and the second one
+    tells it (`agent_hub.capacity.later`): every one of these requests by the hub's own measure (`_hub_each`), held to
+    `BOUND` each; the answers of the second polls are printed (the first moves ask a release, later ones meet the bound
+    of releases per source and round)."""
     trio, sessions = start_sessions
     judged = _judged(monkeypatch)
     client = keys.bill.meter.outbox.fleet.client(trio.source)
-    pending = iter(sessions)
     states: list[str] = []
 
-    def started() -> None:
-        response = client.post(WORK_START, json=sized(next(pending), 1, 1))
-        _ok(response)
-        states.append(str(response.json()["state"]))
+    def asked() -> Callable[[], None]:
+        """One poll of the start of each session in turn."""
+        pending = iter(sessions)
 
-    found = _hub_each(started, caplog)
+        def poll() -> None:
+            response = client.post(WORK_START, json=sized(next(pending), 1, 1))
+            _ok(response)
+            states.append(str(response.json()["state"]))
+
+        return poll
+
+    # the first poll leaves its judgement to the hub's worker, done before the next request; the second tells it
+    found = _hub_each(asked(), caplog, after=later.wait)
+    assert set(states) == {"waiting"}, states
+    states.clear()
+    found += _hub_each(asked(), caplog, after=later.wait)
     figure = max(hub for hub, _client in found)
     print(
         f"\nE-87 POST /v1/device/work-start (private organization, a move weighed, a private-only device beside): hub"
@@ -1873,6 +1885,7 @@ def _work_starts_beside(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
+@pytest.mark.usefixtures("work_starts_left")
 def test_a_work_start_of_the_private_organization_beside_a_private_only_device_is_measured(
     keys: Keys,
     start_sessions: tuple[Trio, list[str]],
@@ -1883,7 +1896,7 @@ def test_a_work_start_of_the_private_organization_beside_a_private_only_device_i
     _within(_work_starts_beside(keys, start_sessions, caplog, monkeypatch))
 
 
-@pytest.mark.usefixtures("small")
+@pytest.mark.usefixtures("small", "work_starts_left")
 def test_a_work_start_judges_the_devices_beside_the_source_by_the_rule_once(
     keys: Keys,
     start_sessions: tuple[Trio, list[str]],

@@ -21,10 +21,12 @@ from agent_hub.models import access, explain
 from agent_hub.models.access import SHARED
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
+from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _decide, _further, _session, _settings
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.kind_cases import each_kind
 
 AT = T0 + timedelta(minutes=1)
 
@@ -336,7 +338,7 @@ def test_a_session_that_waits_on_a_used_up_subscription_does_not_run_on_the_most
 def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys: Keys) -> None:
     """ADR-1882 as amended on 2026-12-27: the provider of a record a decision looked at follows its kind, also for a
     reader who gets no name; a record that no longer exists has none (null) and no name, also while a record of
-    another kind has its ID, and the owner's own subscription is the first program's."""
+    another kind has its ID."""
     scene = keys.bill.scene
     writer = scene.writer
     chosen, gone, reused = _further(keys, writer.id, 10), uuid7(), uuid7()
@@ -373,6 +375,44 @@ def test_every_candidate_names_its_provider_and_a_record_that_is_gone_none(keys:
         ]
         assert all("subscription_id" not in item for item in found["candidates"])
     assert _get(writer, session)["decision"]["chosen"]["subscription_id"] == chosen
+
+
+@each_kind()
+@pytest.mark.parametrize("pinned", ["task", "session"])
+def test_an_own_subscription_is_named_by_the_provider_of_its_program(
+    keys: Keys, subscription_kind: str, pinned: str
+) -> None:
+    """The own login a decision refused or ranked behind the chosen one has the provider of the program the session
+    is pinned to, by its own combination before the task's."""
+    entry, scene = BY_KIND[subscription_kind], keys.bill.scene
+    _further(keys, scene.writer.id, 10)
+    session = _session(keys)
+    assert _decide(keys, session, AT, applied=True) is not None
+    own = {**access.Candidate(uuid7(), SHARED, None, 30.0, T0).as_json(), "key": scene.writer.id, "source": "own"}
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT %s, session_id, 2, org_id, device_id, trigger, kind, source,"
+        " chosen, wait, reason, candidates || %s::jsonb, applied, decided_at FROM hub.access_decision"
+        " WHERE session_id = %s",
+        uuid7(),
+        json.dumps([own]),
+        session,
+    )
+    columns = "agent_program, provider_family, access_kind, created_at"
+    if pinned == "task":
+        target, place = "hub.task_combination (task_id, ", "task_id"
+    else:
+        target, place = "hub.session_combination (session_id, ", "id"
+    keys.execute(
+        f"INSERT INTO {target}{columns}) SELECT {place}, %s, %s, 'subscription', %s FROM hub.session WHERE id = %s",
+        entry.program,
+        entry.family,
+        T0,
+        session,
+    )
+    found = _get(scene.writer, session)["decision"]
+    [shown] = [item for item in [found["chosen"], *found["candidates"]] if item["source"] == "own"]
+    assert shown["provider"] == entry.family
 
 
 def test_the_newest_decision_counts_and_a_kept_subscription_without_a_candidate_is_still_named(keys: Keys) -> None:

@@ -35,6 +35,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   name - in plaintext, and who repairs it (`task_capture`): the task or pull request the request names, else a new task
   ID and the task's `task.meta` sealed by this device. The hub's answer names the entry's target (`capture`,
   `Decision.capture`), another one with `existing` when one was open already;
+- `ci_rerun` (ADR-889): for a `ci.rerun` that passed the local checks, the pull request, its head and the names of the
+  checks that run again (`ci_rerun.fields`), from which the hub stores the start (`Decision.ci_start`).
 - `pull_note` (ADR-2925): for a `pull.note` or `pull.note_list` that passed the local checks, the pull request, the
   note's class and head or the page's cursor in plaintext (`pull_note.fields`); the note's text stays sealed. The hub's
   answer is the stored note or the page of notes (`note`, `Decision.note`), which the pipeline keeps with the checks;
@@ -173,6 +175,7 @@ from agent_runner.github import (
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
+    ci_rerun,
     contentfree,
     failures,
     local_ci_record,
@@ -262,6 +265,8 @@ class Decision:
     """`task.capture` (ADR-2778): the target of the entry, `{target, existing?}`."""
     note: dict[str, Any] | None = None
     """`pull.note` and `pull.note_list` (ADR-2925): the stored note, or the page of notes without their texts."""
+    ci_start: dict[str, Any] | None = None
+    """`ci.rerun` (ADR-889): the stored start of the named checks, or the error it was refused with."""
     child_access: Order | None = None
     """The access order of the child of a `subagent.request` (ADR-818 section 5); None also when the hub made no
     decision (`child_access_named` tells the two apart)."""
@@ -559,6 +564,7 @@ async def build(
             | record_fields.fields(op.type, params, taken)
             | todo_fields(op.type, params, complete=todo_facts)
             | pull_note.fields(op.type, params)
+            | ci_rerun.fields(op.type, params)
             | page_field(op.type, params, enabled=page_facts)
             | rights.field(op.type, params, enabled=mirror_targets)
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
@@ -844,6 +850,7 @@ DECISION_FIELDS = frozenset(
         TODO_ANSWER,
         CAPTURE_ANSWER,
         pull_note.ANSWER,
+        ci_rerun.ANSWER,
         merge_release.ANSWER,
         MAC_BOOKING,
         dispatch_pull.DATA,
@@ -918,7 +925,8 @@ def parse_booking(value: object) -> dict[str, Any] | None:
 
 
 def _mapping(value: object) -> Mapping[str, Any] | None:
-    """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`, `note`), None when absent;
+    """An answer object of the decision (`milestone`, `todo`, `merge_request`, `capture`, `note`,
+    `ci_start`), None when absent;
     ValueError for one that is no object."""
     if value is not None and not isinstance(value, Mapping):
         raise ValueError("decision")
@@ -949,9 +957,16 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
-        milestone, todo, merged, assigned, noted = (
+        milestone, todo, merged, assigned, noted, started = (
             _mapping(data.get(name))
-            for name in ("milestone", TODO_ANSWER, merge_release.ANSWER, CAPTURE_ANSWER, pull_note.ANSWER)
+            for name in (
+                "milestone",
+                TODO_ANSWER,
+                merge_release.ANSWER,
+                CAPTURE_ANSWER,
+                pull_note.ANSWER,
+                ci_rerun.ANSWER,
+            )
         )
         booked = parse_booking(data.get(MAC_BOOKING))
         recorded, unrecorded = review_record.parse(data.get(review_record.DATA))
@@ -977,6 +992,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             merge_request=None if merged is None else dict(merged),
             capture=None if assigned is None else dict(assigned),
             note=None if noted is None else dict(noted),
+            ci_start=None if started is None else dict(started),
             mac_booking=booked,
             dispatch_pull=dispatch_pull.parse(data.get(dispatch_pull.DATA)),
             ready_target=ready_target.parse(data.get(ready_target.DATA)),

@@ -6,12 +6,12 @@ always created and waits `scheduling` with a reason of `WAITING`) and its last t
 of `REASONS` with its fixed `next` step; nothing the hub sends is printed as text (unknown hub reasons become
 `task_waiting`).
 
-The own Claude login is judged over every own record (`subscriptions.own_records`): one that serves a session, by its
-use or as the one of the own sessions, with a login that has not expired leaves no finding. Without one the finding is
-the reason closest to it (`CLAUDE_ORDER`); `claude_unused` is a login whose record is only measured. That is no check
-of one organization: a record may serve another one than the task's.
-
-A missing, expired, unreadable or unused own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
+A task without a named program runs on a subscription of any registered provider, so the check reads every own record of
+every one (`subscriptions.own_records`) and has a finding only while none of them can be used: a record can that serves
+a session, by its use or as the one of the own sessions, with a login that has not expired. Otherwise each provider with
+a stored record is named with the state closest to that (`STATES`), and every provider while the user stored none;
+`unused` is a login whose record is only measured. That is no check of one organization: a record may serve another one
+than the task's. A missing, expired, unreadable or unused login (`LOGIN_REASONS`) is no finding while the user's setting
 `fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
 when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
 none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
@@ -51,13 +51,13 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform.account import Account
-from agent_platform.claude import KIND as CLAUDE_KIND
 from agent_platform.claude import LOGIN_TOKEN
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.modelaccess import FALLBACK_DEFAULTS, fallback_body
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.subscription_kinds import API_KEY_KINDS, BY_KIND, SUBSCRIPTIONS
 
 REASONS: dict[str, str] = {
     "no_org": "Create an organization or join one (`agent-platform org create` / `org join`).",
@@ -72,6 +72,20 @@ REASONS: dict[str, str] = {
     ),
     "claude_unused": (
         "The Claude login is stored in a subscription that is only measured, so no session uses it. `agent-platform"
+        " subscriptions list` names its ID; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to"
+        " an organization."
+    ),
+    "openai_missing": (
+        "Run `agent-platform program login`, or store the token of your ChatGPT login (`agent-platform credentials"
+        " set-subscription --family openai`)."
+    ),
+    "openai_expired": (
+        "Run `agent-platform program login` again, or store a new token of your ChatGPT login (`agent-platform"
+        " credentials set-subscription --family openai`)."
+    ),
+    "openai_unreadable": "Store the ChatGPT login again (`agent-platform program login`).",
+    "openai_unused": (
+        "The ChatGPT login is stored in a subscription that is only measured, so no session uses it. `agent-platform"
         " subscriptions list` names its ID; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to"
         " an organization."
     ),
@@ -246,10 +260,13 @@ the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resumi
 session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
-CLAUDE_ORDER = ("claude_unused", "claude_expired", "claude_unreadable", "claude_missing")
-"""The findings of the own Claude login, the one closest to a usable login first (`_claude`)."""
-CLAUDE_REASONS = frozenset(CLAUDE_ORDER)
-"""The same as a set: `fallback.own_to_dfx` covers them (ADR-081 section 1)."""
+UNUSED, EXPIRED, UNREADABLE, MISSING = STATES = ("unused", "expired", "unreadable", "missing")
+"""What keeps a provider's own logins from serving a session, the one closest to a usable login first (`_logins`)."""
+LOGIN_REASONS = frozenset(f"{entry.family}_{state}" for entry in SUBSCRIPTIONS for state in STATES)
+"""The findings of the own subscription logins, one of each state per registered provider, which `fallback.own_to_dfx`
+covers (ADR-081 section 1)."""
+RENEWED = "oauth_login"
+"""The kind of a login a device renews before its token expires."""
 
 
 def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
@@ -306,44 +323,52 @@ def finding(check: str, reason: str) -> dict[str, str]:
     return {"check": check, "reason": reason, "next": REASONS[reason]}
 
 
-def _login_reason(body: dict[str, Any] | None, serves: bool) -> str | None:
-    """What keeps the login of one own record from serving a session, None when nothing does."""
-    if body is None:
-        return "claude_unreadable"
+def _expired(body: dict[str, Any]) -> bool:
+    """A login that must be made again: without a token, or with one that expired and that no device renews. A token
+    copied from a program's local login (`LOGIN_TOKEN`) always names its expiry."""
     if not body.get("token"):  # logged out: the record keeps its name and use and holds no login
-        return "claude_missing"
-    if body.get("kind") == LOGIN_TOKEN:
-        expires = _time(body.get("expires_at"))
-        if expires is None or expires <= datetime.now(UTC):
-            return "claude_expired"
-    return None if serves else "claude_unused"
+        return True
+    if body.get("kind") == RENEWED or ("expires_at" not in body and body.get("kind") != LOGIN_TOKEN):
+        return False
+    expires = _time(body.get("expires_at"))
+    return expires is None or expires <= datetime.now(UTC)
 
 
-def _claude(account: Account) -> str | None:
-    """The finding of the own Claude logins: None when one of the user's records, whichever it is, serves a session;
-    else the reason closest to one that does (`CLAUDE_ORDER`)."""
+def _state(body: dict[str, Any] | None, *, serves: bool) -> str | None:
+    """What keeps the login of one own record from serving a session (`STATES`), None when nothing does."""
+    if body is None:
+        return UNREADABLE
+    if _expired(body):
+        return EXPIRED
+    return None if serves else UNUSED
+
+
+def _logins(account: Account) -> list[dict[str, str]]:
+    """The findings of the own subscription logins (module docstring), none while one of them works."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
-    reasons = {"claude_missing"}
-    for record in subscriptions.own_records(account, (CLAUDE_KIND,)):
-        reason = _login_reason(record.body, record.serves())
+    states = {entry.family: MISSING for entry in SUBSCRIPTIONS}
+    for record in subscriptions.own_records(account, BY_KIND):
+        state = _state(record.body, serves=record.serves())
         if record.body is not None:
             record.body.clear()
-        if reason is None:
-            return None
-        reasons.add(reason)
-    return next(reason for reason in CLAUDE_ORDER if reason in reasons)
+        if state is None:
+            return []
+        family = BY_KIND[record.kind].family
+        states[family] = min(states[family], state, key=STATES.index)
+    stored = {family: state for family, state in states.items() if state != MISSING}
+    return [finding("credentials", f"{family}_{state}") for family, state in (stored or states).items()]
 
 
 def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, str]]:
-    """The finding of the model access the user's setting walks; the own records are opened only when it needs them."""
-    has_key = "anthropic_api_key" in kinds
+    """The findings of the model access the user's setting walks; the own records are opened only when it needs
+    them."""
+    keyed = bool(API_KEY_KINDS & kinds)
     if access == "api_key":
-        return [] if has_key else [finding("credentials", "api_key_missing")]
-    if access != "subscription" and (access != "auto" or has_key):
-        return []
-    claude = _claude(account)
-    return [] if claude is None else [finding("credentials", claude)]
+        return [] if keyed else [finding("credentials", "api_key_missing")]
+    if access == "subscription" or (access == "auto" and not keyed):
+        return _logins(account)
+    return []
 
 
 def _devices(account: Account) -> list[dict[str, str]]:
@@ -503,7 +528,7 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
     fallback = fallback_body(settings, None, None) or FALLBACK_DEFAULTS
     if access != "platform":
         found = _credentials(account, access, kinds)
-        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in CLAUDE_REASONS)]
+        findings += [item for item in found if not (fallback["own_to_dfx"] and item["reason"] in LOGIN_REASONS)]
     findings += _devices(account)
     if task is not None:
         try:

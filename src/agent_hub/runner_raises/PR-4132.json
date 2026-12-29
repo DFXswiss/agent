@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older central executor does not name the record it opened, so the hub takes no account from it and lets it write nothing outside the repositories it keeps"}

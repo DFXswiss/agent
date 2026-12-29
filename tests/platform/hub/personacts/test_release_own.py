@@ -28,7 +28,7 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import Engine, Writer, freeze_path, grant, manage, repo_id
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
-from tests.platform.hub.personacts.support import ACCOUNT, mirrored, named, reason, right, worked_out
+from tests.platform.hub.personacts.support import ACCOUNT, connect, mirrored, named, reason, right, worked_out
 from tests.platform.hub.release.support import (
     HEAD,
     NUMBER,
@@ -55,7 +55,7 @@ class Release:
     """The scene's writer without a merge grant, their own account with `role` in the repository, the open release pull
     request, a proposed text and a central executor."""
 
-    def __init__(self, checkpoints: Checkpoints, *, role: str | None = "admin", confirmed: bool = False) -> None:
+    def __init__(self, checkpoints: Checkpoints, *, role: str | None = "admin", confirmed: bool = True) -> None:
         self.checkpoints = checkpoints
         scene_release(checkpoints)
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
@@ -67,6 +67,7 @@ class Release:
         )
         mirrored(checkpoints, NUMBER, name=AGENT, head=HEAD, base="main")
         self.desk.execute("UPDATE hub.core_pull SET node_id = 'PR_release' WHERE repo_id = %s", repo_id(checkpoints))
+        self.record = connect(self.sealer, self.writer)
         if role is not None:
             named(checkpoints, self.writer.id, confirmed=confirmed)
             right(checkpoints, role, name=AGENT)
@@ -113,7 +114,8 @@ class Release:
 
     def may(self, request: str) -> tuple[int, Any]:
         client = self.checkpoints.client(self.device)
-        return error(client.post(f"/v1/device/requests/{request}/person-act", json={"account_id": ACCOUNT}))
+        body = {"account_id": ACCOUNT, "record_sig": self.record["sig"]}
+        return error(client.post(f"/v1/device/requests/{request}/person-act", json=body))
 
     def answer(self, request: str, outcome: str) -> None:
         client = self.checkpoints.client(self.device)
@@ -511,7 +513,7 @@ def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
 
 @pytest.mark.parametrize("lock", [None, _unread, _running, _frozen])
 def test_a_release_merged_on_github_is_rolled_out_by_the_approval(checkpoints: Checkpoints, lock: Any) -> None:
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     if lock is not None:
         lock(checkpoints)
     release.merged_on_github()
@@ -540,9 +542,23 @@ def test_a_grant_of_main_needs_no_account_for_the_rollout(checkpoints: Checkpoin
 
 
 def test_a_named_account_alone_rolls_nothing_out(checkpoints: Checkpoints) -> None:
-    """Nothing on GitHub judges a rollout, so the account must be the one an executor found in the record."""
+    """Nothing on GitHub judges a rollout, so the account must be the one GitHub named for the present record."""
+    release = Release(checkpoints, confirmed=False)
+    release.merged_on_github()
+    assert release.own()["refusal"] == "account_unconfirmed"
+    assert reason(release.approve("merged_on_github", rollout=True)) == (403, "forbidden", "account_unconfirmed")
+    _nothing_stored(release)
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["disconnected", "replaced"])
+def test_a_removed_connection_rolls_nothing_out(checkpoints: Checkpoints, again: bool) -> None:
+    """Red before: the proof stayed with the account's number after its connection was gone."""
     release = Release(checkpoints)
     release.merged_on_github()
+    assert release.own()["refusal"] is None
+    assert release.writer.browser.delete("/v1/me/credentials/github").status_code == 200
+    if again:
+        connect(release.sealer, release.writer)
     assert release.own()["refusal"] == "account_unconfirmed"
     assert reason(release.approve("merged_on_github", rollout=True)) == (403, "forbidden", "account_unconfirmed")
     _nothing_stored(release)
@@ -565,14 +581,14 @@ def _merged_after(release: Release, **change: Any) -> None:
     ],
 )
 def test_only_exactly_the_release_of_the_text_is_rolled_out(checkpoints: Checkpoints, change: Any, wanted: str) -> None:
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     change(release)
     assert reason(release.approve("merged_on_github", rollout=True)) == (409, "conflict", wanted)
     assert release.rows("merge_request") == 0
 
 
 def test_an_expired_text_rolls_nothing_out(checkpoints: Checkpoints) -> None:
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     release.text = release_text(release.hub.clock(), hours=1)
     release.seq, release.signed = release.target.propose(release.text)
     release.merged_on_github()
@@ -582,7 +598,7 @@ def test_an_expired_text_rolls_nothing_out(checkpoints: Checkpoints) -> None:
 
 
 def test_the_rollout_names_that_the_platform_did_not_merge(checkpoints: Checkpoints) -> None:
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     release.merged_on_github()
     status, body = release.approve(rollout=True)
     assert (status, body["detail"]) == (
@@ -593,7 +609,7 @@ def test_the_rollout_names_that_the_platform_did_not_merge(checkpoints: Checkpoi
 
 def test_a_merge_on_github_while_the_platforms_merge_was_refused_is_rolled_out(checkpoints: Checkpoints) -> None:
     """The approval of the platform's own merge ended refused; the person then merged on GitHub."""
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     request = release.ordered(*release.own()["conditions"])
     release.may(request)
     release.answer(request, "act_refused")
@@ -605,7 +621,7 @@ def test_a_merge_on_github_while_the_platforms_merge_was_refused_is_rolled_out(c
 
 
 def test_a_merge_on_github_after_a_cancelled_order_is_rolled_out(checkpoints: Checkpoints) -> None:
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     release.ordered(*release.own()["conditions"])
     release.desk.execute("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now()")
     release.merged_on_github()
@@ -615,7 +631,7 @@ def test_a_merge_on_github_after_a_cancelled_order_is_rolled_out(checkpoints: Ch
 
 
 def test_an_open_release_is_not_rolled_out_by_a_plain_approval_after_the_merge(checkpoints: Checkpoints) -> None:
-    release = Release(checkpoints, confirmed=True)
+    release = Release(checkpoints)
     assert grant(checkpoints, release.writer.id, base="main", release=True)[0] == 200
     release.merged_on_github()
     answer = approve(

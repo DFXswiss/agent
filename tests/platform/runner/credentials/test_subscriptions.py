@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.credentials import addresses, subscriptions
+from agent_runner.credentials import addresses, cache, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
@@ -123,6 +123,69 @@ def test_the_list_fetches_new_versions_and_purges_gone_records(store_dsn: str) -
         assert f"list_failed owner={ALICE} error=HubRefusal" in env.log()
         async with env.pool.connection() as conn:
             assert [item.id for item in await subscriptions.cached_of(conn, ALICE)] == [second]
+
+    run(store_dsn, body)
+
+
+def test_a_primary_record_stored_again_at_the_same_version_is_fetched_by_its_id_too(store_dsn: str) -> None:
+    """The list names no signature: the login read as the owner's primary one tells that the other copy is outdated."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = hub.add(subscription_body(), owner=ALICE, primary=True)
+        await cache.fetch(env.context, ALICE, KIND)
+        assert await subscriptions.sync_owner(env.context, ALICE) is True
+        hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
+        hub.asked.clear()
+        assert await subscriptions.sync_owner(env.context, ALICE) is True
+        assert hub.asked == []
+        await cache.fetch(env.context, ALICE, KIND)
+        for _ in range(2):
+            assert await subscriptions.sync_owner(env.context, ALICE) is True
+            assert hub.asked == [record]
+        async with env.pool.connection() as conn:
+            found = await subscriptions.cached(conn, record)
+        assert found is not None
+        assert found.record == hub.served[record].record
+
+    run(store_dsn, body)
+
+
+def test_a_refused_record_is_asked_for_with_every_list_but_not_for_a_proof(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = hub.add(subscription_body(), owner=ALICE)
+        assert await subscriptions.sync_owner(env.context, ALICE) is True
+        hub.served[record].record["sig"] = make_record({"token": "other"})["sig"]
+        with pytest.raises(RecordRefused):
+            await subscriptions.fetch(env.context, record)
+        hub.asked.clear()
+        assert await subscriptions.held_at_hub(env.context, ALICE, record) == subscriptions.STORED
+        assert hub.asked == []
+        assert await subscriptions.sync_owner(env.context, ALICE) is True
+        assert hub.asked == [record]
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("now", ["gone", "primary"])
+def test_a_refused_answer_is_forgotten_once_nobody_asks_by_the_records_id(store_dsn: str, now: str) -> None:
+    """Otherwise it says of every later login of the record that it is a former one (`quota.unopened`)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        login = {"token": "t", "refresh_token": "r", "account_id": "a"}
+        record = hub.add(login, owner=ALICE, kind=PROGRAM_KIND)
+        hub.served[record].record["sig"] = make_record({"token": "other"})["sig"]
+        for _ in range(2):  # it stands while the list names the record as a further one
+            assert await subscriptions.sync_owner(env.context, ALICE, PROGRAM_KIND) is True
+            assert list(cache.refused(env.context)) == [(record, PROGRAM_KIND)]
+        if now == "gone":
+            del hub.served[record]
+        else:
+            hub.add(login, owner=ALICE, kind=PROGRAM_KIND, primary=True, record_id=record)
+        assert await subscriptions.sync_owner(env.context, ALICE, PROGRAM_KIND) is True
+        assert cache.refused(env.context) == {}
 
     run(store_dsn, body)
 

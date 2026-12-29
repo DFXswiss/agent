@@ -21,14 +21,17 @@ from agent_runner.sessions.service import SessionService
 from agent_runner.startguard import reconcile
 from agent_runner.subagents import controller
 from agent_runner.subagents import limits as subagent_limits
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
+from tests.platform.kind_cases import each_kind
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import OWN_ORDERS, OWNER, PLATFORM, deciding, desired, order_wire, wire
 from .kit import PROMPT, PURPOSE, TASK, run, setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
+FLASH = "deepseek/deepseek-v4.1-flash-1017"
 SECOND = "codex-app-server"
 SECOND_RUNS = Program("gpt-5.2-codex", (("gpt-5.2-codex", 400_000),), (), ())
 """The hub's decision for a session of the second program (`agent_hub.agents.programs.state_entry`)."""
@@ -323,18 +326,16 @@ def test_a_resumed_child_keeps_its_requested_model(rig: Rig) -> None:
     run(rig, body)
 
 
-def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> None:
-    """Review 2 of #641: a child that asked for a model of its own keeps it when its stalled start is set up again
-    (`startguard.reconcile`), also when the hub's entry names the task's model as a required one (ADR-641 section 2);
-    a child that asked for none is set up again on what that entry names."""
+def test_a_stalled_child_is_set_up_again_on_the_model_of_its_entry(rig: Rig) -> None:
+    """A child whose stalled start is set up again (`startguard.reconcile`) runs what the hub's entry names, whether it
+    asked for a model or not: the hub names the requested model there itself, or the one it decided instead (rule E-76,
+    ADR-1027 amendment of 2026-12-29)."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
         flash, plain = uuid7(), uuid7()
-        assert (await found.subagent(parent, child=flash, model_id="deepseek/deepseek-v4.1-flash-1017")).state == (
-            "succeeded"
-        )
+        assert (await found.subagent(parent, child=flash, model_id=FLASH)).state == "succeeded"
         assert (await found.subagent(parent, child=plain)).state == "succeeded"
         senv = found.ops.kit.session_env
         task_model = "claude-fable-5-2"
@@ -344,7 +345,9 @@ def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> Non
             assert stored.state == "agent_starting"
             listed = replace(desired_of(senv, stored), vm_cpus=4, model_id_pref=task_model, model_required=True)
             entries.append(wire(listed))  # the hub's entry names the size of the workgroup's VMs (`vm_cpus`)
-        senv.desired = {"sessions": entries}  # the hub lists both children with the task's model
+        # the hub lists one child with the model it asked for, the other with the task's
+        entries[0]["model_id_pref"] = FLASH
+        senv.desired = {"sessions": entries}
         service = SessionService(senv)
         restarts: list[Desired] = []
 
@@ -357,11 +360,7 @@ def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> Non
         for child in (flash, plain):
             await reconcile._start_again(context, service, await found.stored(child))
         kept, task = restarts
-        assert (kept.session_id, kept.model_id_pref, kept.model_required) == (
-            flash,
-            "deepseek/deepseek-v4.1-flash-1017",
-            True,
-        )
+        assert (kept.session_id, kept.model_id_pref, kept.model_required) == (flash, FLASH, True)
         assert (task.session_id, task.model_id_pref, task.model_required) == (plain, task_model, True)
 
     run(rig, body)
@@ -477,6 +476,51 @@ def test_without_a_decided_model_the_requested_one_still_counts(rig: Rig) -> Non
         assert (await found.stored(same)).model_id == DECIDED
         senv = found.ops.kit.session_env
         kept = await child_model(senv, desired_of(senv, await found.stored(same)))
+        assert (kept.model_id_pref, kept.model_required) == (DECIDED, True)
+
+    run(rig, body)
+
+
+OTHER_MODEL = {"claude": "claude-opus-5-6", "openai": "gpt-6.2-sol"}
+"""A model of each provider the hub names in place of the one the child asked for."""
+
+
+@each_kind()
+def test_a_listed_child_runs_the_model_of_its_entry_whatever_it_asked_for(rig: Rig, subscription_kind: str) -> None:
+    """Rule E-76: the hub alone decides whether the model a child asked for still runs. Its entry names that model or
+    another one (a retired one is passed over, ADR-1027 amendment of 2026-12-29); only a child without an entry keeps
+    the model it asked for. No list of this device is asked, so it holds for the models of every provider."""
+    entry = BY_KIND[subscription_kind]
+    first = entry.program == SUBSCRIPTIONS[0].program
+
+    def named(at: Desired, model: str | None) -> Desired:
+        """The child as the hub lists it with `model`."""
+        if first:
+            return replace(at, vm_cpus=4, model_id_pref=model, model_required=model == DECIDED)
+        runs = Program(model, ((str(model), 400_000),), (), ())
+        return replace(
+            at, vm_cpus=4, model_id_pref=model, model_required=True, agent_program=entry.program, program=runs
+        )
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        assert (await found.subagent(parent, child=child, decision=fell_back(child), model_id=DECIDED)).state == (
+            "succeeded"
+        )
+        senv = found.ops.kit.session_env
+        alone = desired_of(senv, await found.stored(child))
+        kept = await child_model(senv, alone)
+        assert (kept.model_id_pref, kept.model_required) == (DECIDED, True)  # not listed: what it asked for
+        for model in (DECIDED, OTHER_MODEL[entry.family]):
+            senv.desired = {"sessions": [wire(named(alone, model))]}
+            wanted = desired_of(senv, await found.stored(child))
+            assert await child_model(senv, wanted) == wanted
+            assert (wanted.model_id_pref, wanted.model_required) == (model, model == DECIDED or not first)
+        # the entry of another task is none of this child
+        senv.desired = {"sessions": [wire(replace(named(alone, OTHER_MODEL[entry.family]), task_id=uuid7()))]}
+        kept = await child_model(senv, desired_of(senv, await found.stored(child)))
         assert (kept.model_id_pref, kept.model_required) == (DECIDED, True)
 
     run(rig, body)

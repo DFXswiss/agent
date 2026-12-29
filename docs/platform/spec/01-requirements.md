@@ -1427,7 +1427,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-091](../adr/091-subscriptions-at-a-glance.md) on the readings of [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); changed by [E-61](../KONZEPT.md#e-61) (2026-12-04, [ADR-642](../adr/642-every-view-in-one-place.md) §3): the subscriptions with what is left are on the page "My subscriptions" only, the home page links there
 - ID: E-31
   - Ref: [E-31](../KONZEPT.md#e-31)
-  - Rule (short): Every Claude subscription has its own login on a platform device, is measured and renewed there, never copied to a computer of the user, and serves only the sessions its owner switches on (default: measure only).
+  - Rule (short): Every subscription, Claude or ChatGPT, has its own login on a platform device, is measured and renewed there, never copied to a computer of the user, and serves only the sessions its owner switches on (default: measure only).
     Sharpened by E-62: the login, measuring and renewal run in the central executor, never on a runner device ([ADR-538](../adr/538-a-runner-is-only-hardware.md) P2).
   - Status: gebaut
   - Where: [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); target [ADR-538](../adr/538-a-runner-is-only-hardware.md)
