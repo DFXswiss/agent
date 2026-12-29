@@ -620,6 +620,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The same holds since #3903 where the link of another task came in that pass.
     The row of a close without a number is since #3903 of the one that was closed by then, by the time the hub keeps of its last close and its last reopening (`parity_store.NEWEST_HEADS`): it can be one the task had handed back.
     Where two were, it counts for neither, and one closed for good has no later row.
+    Since #4166 one whose close a row told already takes a second one only when it was reopened after that row.
     Since #3841 the pull requests of the task in every repository are asked, since no row names one: where two of them have one number and the same commit, not even a row with that number says which is meant.
     Only one that had the head within a pass of the row counts, by the kept changes of its head; where they give it to none then, each that ever had it does.
     A job that counts for none is asked for only within its own stay at the head, like every other one.
