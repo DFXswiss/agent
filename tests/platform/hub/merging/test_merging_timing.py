@@ -312,15 +312,34 @@ SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, 'review',
   FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id, generate_series(1, 2) k,
   (VALUES (false), (true)) h (old)
   WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent';
+UPDATE hub.core_repo SET github_id = 4242, coordinated = true WHERE org_id = %(org)s AND full_name = 'dfxswiss/agent';
+INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,
+  head_sha, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merge_sha, auto_merge,
+  declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at, source)
+SELECT 4240000 + n, 'dfxswiss', 4242, n, 'closed', true, false, 1, 'dev-one', 'feature', repeat('b', 40), 'develop',
+  repeat('a', 40), '{{}}', '{{}}', %(now)s, %(now)s, %(now)s, md5(n::text) || repeat('0', 8), false, '{{}}', 1,
+  decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, %(now)s, %(now)s, 'delivery'
+  FROM generate_series(1, 1000) n;
+INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at, updated_at,
+  state, read_at)
+SELECT {V7}, %(org)s, %(wg)s, 'example-org/other', n, repeat('b', 40),
+  (SELECT task_id FROM hub.core_pull_task WHERE org_id = %(org)s LIMIT 1), %(now)s, %(now)s, %(now)s,
+  CASE WHEN n %% 2 = 0 THEN 'merged' ELSE 'open' END, %(now)s
+  FROM generate_series(1, 1000) n;
 ANALYZE hub.merge_request;
 ANALYZE hub.core_pull_facts;
 ANALYZE hub.core_check;
-ANALYZE hub.pull_record
+ANALYZE hub.pull_record;
+ANALYZE hub.gh_pull;
+ANALYZE hub.pull_record_pull
 """
 """The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
 request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent`, 20,000
 check runs (60 of the measured head) and the review records of runs 1 and 2 of each of those pull requests at its head
-and at an older head, which the statements of the switch `finding_classes` count at the head (#2383)."""
+and at an older head, which the statements of the switch `finding_classes` count at the head (#2383); the mirror's rows
+of GitHub's deliveries of those 1,000 pull requests, merged, and 1,000 pull requests outside the core repositories the
+hub reads (`hub.pull_record_pull`), half of them merged, which a refusal that may hide a merge reads
+(`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`)."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 RUNNING_REQUEST = "01a28f29-0000-7000-8000-0000000005ab"
 """A running request (its claim ID is its own ID): the executor's refusal with every blocker is measured on it
@@ -386,7 +405,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     values["running"] = RUNNING_REQUEST
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
-    quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check")
+    quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
     now = hub.clock()
     recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
     org = UUID(str(scene_.org))
@@ -429,6 +448,16 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "executor._WORKFLOWS_OUTSIDE": (
             executor._WORKFLOWS_OUTSIDE,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40, "base": "develop"},
+        ),
+        # a refusal that may hide a merge reads the hub's facts of its pull request, of a pull request of the core and
+        # of one outside it (`executor._unconfirmed_waits`, `executor._confirmed`; Review 1 of #4332 at 36cf67d7)
+        "executor._MERGED_KNOWN": (
+            executor._MERGED_KNOWN,
+            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
+        ),
+        "executor._OUTSIDE_MERGED_KNOWN": (
+            executor._OUTSIDE_MERGED_KNOWN,
+            {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
         ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (
@@ -486,6 +515,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     measured.update(_decided_reads(hub.pool, owner, org, scene_.admin.id))
     with hub.pool.connection() as connection:  # the measured read found the request it is measured on
         assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
+        # the reader's row (open in `VOLUME`) was found with the mirror's commit, outside the core the merged row
+        core = connection.execute(executor._MERGED_KNOWN, statements["executor._MERGED_KNOWN"][1]).fetchone()
+        assert core is not None
+        assert core[1] is not None, core
+        outside = connection.execute(executor._OUTSIDE_MERGED_KNOWN, statements["executor._OUTSIDE_MERGED_KNOWN"][1])
+        assert outside.fetchone() == (True, None)
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()

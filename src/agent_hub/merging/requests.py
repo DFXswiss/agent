@@ -142,6 +142,15 @@ REASON_TEXTS: dict[str, str] = {
     "workflows_permission_missing": (
         "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
     ),
+    "merge_unconfirmed": (
+        "GitHub refused a merge that may have gone through; the hub waited up to 10 minutes for its own facts to show"
+        " the merge and leaves this request unconfirmed, never refused, and auto-merge may ask again with a new"
+        " request."
+    ),
+    "merge_unconfirmed_workflows": (
+        "GitHub refused a merge for the workflows permission that may have gone through; the hub waits up to 10 minutes"
+        " for its own facts to show it."
+    ),
     "attempts_exhausted": "The merge did not go through after three attempts.",
     "read_failed": "The hub could not read from GitHub whether the pull request merged.",
     "act_not_connected": "The person has no own GitHub account connected; connect it, then approve again.",

@@ -163,6 +163,34 @@ def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
         )
 
 
+GITHUB_REPO_ID = 9001
+"""GitHub's ID of the scene's core repository, as the mirror of GitHub's deliveries keys it (`merged_in_facts`)."""
+
+
+def merged_in_facts(checkpoints: Checkpoints, number: int, commit: str | None = "c" * 40, head: str = HEAD) -> None:
+    """The hub's own facts show pull request `number` merged at `head` (KONZEPT E-93): the reader's row `merged` and,
+    with `commit`, the mirror's row of GitHub's delivery (`hub.gh_pull`) with that merge commit."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", GITHUB_REPO_ID, repo_id(checkpoints))
+    set_pull(checkpoints, number, state="merged")
+    if commit is None:
+        return
+    desk.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merge_sha,"
+        " auto_merge, declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES"
+        " (%s, 'dfxswiss', %s, %s, 'closed', true, false, 1, 'dev-one', 'feature', %s, 'develop', %s, '{}', '{}',"
+        " now(), now(), now(), %s, false, '{}', 1, decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1,"
+        " now(), now(), 'delivery')",
+        424_000 + number,
+        GITHUB_REPO_ID,
+        number,
+        head,
+        "a" * 40,
+        commit,
+    )
+
+
 def reviewed(
     checkpoints: Checkpoints, number: int, run: int, blockers: int = 0, *, head: str = HEAD, outside: str | None = None
 ) -> None:
