@@ -1549,7 +1549,7 @@ def test_work_that_must_finish_does_so_before_the_cancellation(fails: bool) -> N
             await ends.wait()
             done.append(1)
             if fails:
-                raise ValueError
+                raise ValueError("work failed")
             return 1
 
         task = asyncio.create_task(cache.finished(work()))
@@ -1563,7 +1563,7 @@ def test_work_that_must_finish_does_so_before_the_cancellation(fails: bool) -> N
             await task
         assert done == [1]
         if fails:
-            with pytest.raises(ValueError, match="^$"):
+            with pytest.raises(ValueError, match="work failed"):
                 await cache.finished(work())
         else:
             assert await cache.finished(work()) == 1
