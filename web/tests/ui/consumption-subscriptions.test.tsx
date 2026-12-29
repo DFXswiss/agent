@@ -51,7 +51,7 @@ const served = (id: string, owner: string, tokens: number, share: number, primar
 interface Use {
   readonly access: string | null;
   readonly current: unknown;
-  readonly served: readonly { readonly requests: number; readonly tokens: number }[];
+  readonly served: readonly (Record<string, unknown> & { readonly requests: number; readonly tokens: number })[];
   readonly unattributed_tokens: number;
 }
 
