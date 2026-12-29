@@ -179,9 +179,10 @@ def _facts_sql() -> str:
         " r.id IS NOT NULL AND r.read_error IS NULL AND r.reader <> 'not_configured',"
         " c.state, greatest(c.read_at, r.reconciled_at), c.created_at, p.state, p.read_at, p.read_error,"
         f" CASE WHEN wa.state = '{automerge.MERGING}' THEN wa.state"
-        # only a link the hub can act on waits: its pull request is one of the reader, and no missing facts hold it
-        f" WHEN {automerge.WAITING_SQL} AND r.coordinated AND c.id IS NOT NULL AND ar.reason IS NOT NULL"
-        " AND ar.reason NOT IN ('not_tied', 'not_core', 'not_read_yet')"
+        # only a link the hub can act on waits: its pull request is one of the reader, its workgroup lets the hub merge,
+        # and no missing facts hold it
+        f" WHEN {automerge.WAITING_SQL} AND {automerge.ACTS_SQL} AND r.coordinated AND c.id IS NOT NULL"
+        " AND ar.reason IS NOT NULL AND ar.reason NOT IN ('not_tied', 'not_core', 'not_read_yet')"
         f" THEN '{automerge.WAITING}'"
         f" WHEN wa.state = '{automerge.STOPPED}' AND wt.state <> 'closed'"
         f" AND ws.setting IS DISTINCT FROM '{automerge.OFF}' AND NOT {automerge.PULL_OFF} THEN wa.state END,"

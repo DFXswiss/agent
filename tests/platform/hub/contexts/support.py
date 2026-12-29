@@ -9,16 +9,20 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 
+from agent_hub.contexts.linkstates import LinkStates
 from agent_hub.crypto import context, runlog
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.pulls.routes.support import Seed
 
 NOT_CONTRACT = {"contract": False}
 NO_AUTO_MERGE = {
@@ -218,6 +222,137 @@ class Checkpoints:
     def logged(self, task: str, session: str, output: bytes = b"1 passed\n", device: Actor | None = None) -> Sealed:
         """A complete log stored before 2026-12-12 (`stored`)."""
         return self.stored(self.seal_log(task, session, output, device))
+
+
+# --- the stored states of the linked pull requests (contracts/changes/PULLS-LINK-STATES.md) --------------------------
+
+NO_REASONS = dict.fromkeys(("not_core", "not_tied", "not_read_yet", "read_failed"), 0)
+INVOLVED = "I" * 378 + "Q"
+"""A sealed body of an involvement row of the contract's form."""
+
+
+def job_context(checkpoints: Checkpoints) -> Any:
+    """What the job `contexts.link_states` takes of the hub: its pool and its clock."""
+    hub = checkpoints.outbox.hub
+    return SimpleNamespace(pool=hub.pool, clock=hub.clock)
+
+
+def link_pass(checkpoints: Checkpoints) -> int:
+    """One pass of the job `contexts.link_states`, which the test's hub does not run by itself; the changed rows."""
+    return LinkStates()(job_context(checkpoints))
+
+
+def held_open(checkpoints: Checkpoints, *, one: bool = False) -> None:
+    """The hub's own read of the pull request of every link that has none yet (`hub.pr_link_pull`), as old as the link:
+    open, or the end the link reports; `one`: every link is one pull request, else each its own."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at, state, github_at,"
+        " read_at) SELECT l.wg_id, l.epoch, l.tag, %s, 'example-org/held',"
+        " CASE WHEN %s THEN 4212 ELSE (SELECT count(*) FROM hub.pr_link_pull) + row_number() OVER () END, 'device',"
+        " l.created_at, coalesce(l.outcome, 'open'), l.created_at, l.created_at FROM hub.pr_link l"
+        " WHERE NOT EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch"
+        " AND p.tag = l.tag)",
+        checkpoints.scene.org,
+        one,
+    )
+
+
+def stored_states(checkpoints: Checkpoints, *, one: bool = False) -> None:
+    """Every link's pull request read (`held_open`) and the states and figures stored: what a hub shows at rest."""
+    held_open(checkpoints, one=one)
+    link_pass(checkpoints)
+
+
+def tied(
+    checkpoints: Checkpoints, link: str, *, opened: float = 3600.0, epoch: int = 1, repo: str = "", **pull: Any
+) -> tuple[str, str]:
+    """The link tied to a pull request of the hub's reader: a repository with one pull request GitHub opened `opened`
+    seconds before, and the device's involvement row that names it in the clear (`hub.core_pull_task` under the row's
+    ID). `pull` changes columns of the pull request; the IDs of the repository and of the pull request."""
+    desk, scene, now = checkpoints.outbox.desk, checkpoints.scene, checkpoints.outbox.hub.clock()
+    seed = Seed(checkpoints.outbox.hub.pool, str(scene.org), now)
+    task = desk.rows("SELECT task_id::text FROM hub.pr_link WHERE wg_id = %s AND tag = %s", scene.wg, link)[0][0]
+    listed, row = uuid7(), uuid7()
+    seed.repo(repo or f"example-org/r{listed[-12:]}", id=listed, read_at=now, reconciled_at=now)
+    values = {"id": uuid7(), "created_at": now - timedelta(seconds=opened), **pull}
+    held = seed.pull(listed, 1, **values)
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'created', %s, %s, %s)",
+        row,
+        scene.wg,
+        epoch,
+        link,
+        task,
+        uuid7(),
+        INVOLVED,
+        now,
+        now,
+    )
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": row,
+            "org_id": seed.org,
+            "repo_id": listed,
+            "number": 1,
+            "task_id": task,
+            "operation_id": row,
+            "role": "created",
+            "source": "operation",
+            "at": now,
+        },
+    )
+    return listed, held
+
+
+def merge_account(checkpoints: Checkpoints) -> None:
+    """A merge account of the organization the workgroup may use, and the workgroup's auto-merge switched on."""
+    desk, scene, account = checkpoints.outbox.desk, checkpoints.scene, uuid7()
+    desk.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), now(), false, 'org')",
+        account,
+        scene.org,
+        bytes(40),
+        bytes(64),
+    )
+    desk.execute(
+        "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at) VALUES (%s, %s, %s, now())",
+        account,
+        scene.wg,
+        scene.admin.id,
+    )
+    desk.execute(
+        "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
+        " VALUES (%s, %s, true, %s, %s, now())",
+        scene.wg,
+        scene.org,
+        account,
+        scene.admin.id,
+    )
+
+
+def auto_state(checkpoints: Checkpoints, link: str, state: str, reason: str | None = None) -> None:
+    """The stored auto-merge state of a link, `merging` with its attempt."""
+    attempt = state == "merging"
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
+        " updated_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, 0, now())",
+        checkpoints.scene.wg,
+        link,
+        state,
+        reason,
+        "H" * 42 + "A" if attempt else None,
+        "F" * 42 + "Q" if attempt else None,
+        uuid7() if attempt else None,
+    )
+
+
+def waits(row: Json) -> bool:
+    """Whether the auto-merge of the row waits for something the hub can act on, by what the row shows."""
+    held = ("not_tied", "not_core", "not_read_yet", "workgroup_off", "no_merge_account")
+    return row["auto_merge"]["state"] == "waiting" and row["auto_merge"]["reason"] not in held
 
 
 def error(response: httpx.Response) -> tuple[int, Json]:

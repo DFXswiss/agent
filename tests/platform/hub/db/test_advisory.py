@@ -22,6 +22,7 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
+from agent_hub.contexts import linkstates
 from agent_hub.db import advisory
 from agent_hub.glance import check
 from agent_hub.platform import fleet_store
@@ -113,6 +114,10 @@ def _outcomes(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPa
     return hub_outcomes.sweep(_context(pool, clock))
 
 
+def _states(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
+    return linkstates.LinkStates()(_context(pool, clock))
+
+
 def _reset(pool: FailingPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(projection, "_begin", lambda connection, now: None)
     monkeypatch.setattr(projection, "_finish", lambda connection: None)
@@ -139,6 +144,7 @@ PLACES: dict[str, tuple[Place, str, tuple[Any, ...], str, Any]] = {
     "glance.stages": (_glance, ONE_KEY, (check.LOCK_KEY,), "glance.stages", []),
     "release.overview": (_overview, ONE_KEY, (overview.LOCK_KEY,), "release.overview", 0),
     "pr_outcomes_compare": (_outcomes, ONE_KEY, (hub_outcomes.LOCK_KEY,), hub_outcomes.JOB, WALKED),
+    "contexts.link_states": (_states, ONE_KEY, (linkstates.LOCK_KEY,), linkstates.JOB, 0),
     "reports.reset": (_reset, ONE_KEY, (projection.RESET_LOCK,), "reports.reset", 0),
     "prflow.ready": (
         _ready,

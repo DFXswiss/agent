@@ -42,6 +42,9 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 ## Hub
 
+Since PULLS-LINK-STATES.md (2026-12-29) the lists by state, `counts` and `total` read stored rows, so the first three points below describe the hub before it.
+`open_facts`, the count that ends at 10,001 links and `LINKS_TOTAL_MAX` are gone, and `total` is null where no figure is stored.
+
 - `agent_hub.contexts.store.list_links` reads every open link once without its body, the facts of all of them in two statements (`open_facts`) and the bodies of the page's rows, on every page of a list with `sort`, `kept` or `auto`.
   The number of open links is bounded by the open work of a workgroup, not by its history.
 - `counts` of every first page of the open list come from the same facts, by the same rules as the aggregates of before, which are gone: `untold_count_of` and `_open_counts` of `agent_hub.contexts.store`, named in PULLS-ONE-PAGE.md, and the statement of `open_counts` in PR-AGE-RESPONSIBLE.md.

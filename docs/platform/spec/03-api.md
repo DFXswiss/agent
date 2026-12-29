@@ -1054,9 +1054,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=&sort=&kept=&auto=&total=&people=` **(KOR-48)**
   - Right: wg:read
   - Request → Response: → `{items:[pr_link_row],next_cursor}`: the links of the workgroup, or of one of its tasks, newest first (`created_at`, then epoch and tag descending), `limit` 1–200 (default 100), opaque `cursor` (malformed: `400 request_invalid` at `/cursor`);
-    `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` - from the partial index `pr_link_open`, so a client lists the open pull requests in one page instead of reading every link the workgroup ever had (any other value: `400 request_invalid` at `/state`);
+    `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links whose stored state is `open`: the hub holds their pull request as open (**Stored states** below; any other value than the ones named here: `400 request_invalid` at `/state`);
+    `state=unknown` lists those the hub knows no state of, and `reason` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`) with it those of one reason;
     without `task` that list holds only the counted link of each pull request (PR-LINK-SAME below);
-    `state=obligation` (ADR-1153) is a second allowed value: it lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
+    `state=obligation` (ADR-1153) lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
     `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub);
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
     every row of this list also carries `obligation` (ADR-1153; optional in `pr_link_row`) `{state, opened_at, fix}` or null: what the merge of the link left open, `state` `review`, `fix` or `met`, `fix` the link `{epoch, tag}` or the core pull request `{number}` that fixed it;
@@ -1066,27 +1067,34 @@ The platform never writes an allowed-signers list: the line of a retired approva
     every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
     no link row carries anything of auto-fix (ADR-1088 §13): a client reads it by the repository and number of the link's opened body (`GET /v1/orgs/{org}/pulls/auto-fix` below);
     every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
-    `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
+    `stale` says whether the stored state is `open` and an age class is stored, so whether it is open for longer than 24 hours (the hub decides the age, KONZEPT E-58);
     both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
-    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every open pull request of the workgroup, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale,unknown,unknown_reasons,obligation}` of the whole workgroup, not only the page's: stored figures (**Stored states** below), of the open links alone but for the last three;
     each figure takes only the counted link of a pull request, one per pull request linked under several key epochs (PR-LINK-SAME below);
     while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
-    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links) older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
-    that first page reads every counted open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree;
-    a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
-    while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
-    with `task` or without one of those two states `person` is `400 request_invalid`, like an unknown query;
-    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links), counted from the same rows as `counts`;
+    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links) older than 24 hours, the most first and then by `person_id`, stored with `counts.stale`, so the numbers add up to it and every link has a person;
+    a page is read in one snapshot, so its rows, `counts` and `stale_people` are of one pass of the job and always agree; a later page is read at its own, later moment;
+    while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open`, `state=unknown` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
+    with `task` or without one of those three states `person` is `400 request_invalid`, like an unknown query;
+    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links), stored with `counts`;
     while it is off `person` is no parameter of the route and is refused like any unknown query
   - Order, filters and totals (contracts/changes/LISTS-LINKED-PULLS.md): the open list of a workgroup (`state=open` without `task`, with any other list `400 request_invalid`) takes `sort`, `kept`, `auto` and `people`; every list takes `total`.
-    The list of the open obligations (`state=obligation` without `task`) takes `sort` too, `newest` or `oldest` only.
-    `sort` is `newest` (the order without it), `oldest` or `need`: a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet (none kept, `checking`, or a link without a body), then the clean ones, newest first within each.
+    The lists of the open obligations and of the unknown links (`state=obligation` and `state=unknown` without `task`) take `sort` too, `newest` or `oldest` only.
+    `sort` is `newest` (the order without it: newest first by `opened_at`, as the organization's list), `oldest` or `need`: a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet (none kept, `checking`, or a link without a body), then the clean ones, newest first within each.
     `kept` (`conflict`, `untold`, `checking`, `clean`, `unknown`: no state kept yet) and `auto` (`waiting`, `merging`, `stopped`) keep only the links whose row shows that value, in the rows, `next_cursor` and `total`; `counts`, `stale_people` and `open_people` stay those of every open link of the `person` and `age`.
     A cursor belongs to the order it was answered for (another one: `400 request_invalid` at `/cursor`).
     A link whose state changes between two pages can be in both (`need`) or in none of them (`need`, `kept`, `auto`); a client keeps one row per link.
-    `total=true` adds `total` to the first page: the links of the list with all its filters, at most 10,001, which says more than 10,000.
+    `total=true` adds `total` to the first page: the stored figure with exactly the filters of the list, or null where none is stored (**Stored states** below).
     `people` (1–50) answers only that many persons of `stale_people` and `open_people`, with `stale_people_total` and `open_people_total`, and gives each person of `open_people` its `stale` links.
     A malformed value of one of them is `400 request_invalid` at its name
+  - Stored states (contracts/changes/PULLS-LINK-STATES.md, KONZEPT E-101): every row, also of the read of one link, carries `state`, `state_reason`, `opened_at` and `age` as the job `contexts.link_states` stored them (`hub.pr_link_state`, 02-data-model.md); the request computes none of them.
+    `open`: the hub holds the pull request as open; `ended` (`state_reason` `merged` or `closed`): it holds it as ended, or a device reported the end; `unknown` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`): it knows neither, and the link is in no open list and no open figure.
+    `age` is the largest of `24h`, `3d` and `7d` the pull request is open for longer than, null before; the filter `age` takes the class and the older ones.
+    In the lists by `state` without `task` the `created_at` of a row equals its `opened_at`.
+    `counts`, `stale_people`, `open_people`, their totals and `total` are rows of `hub.pr_link_figure`, stored for everybody and for each responsible person with each age: `open` alone or with one `kept` or one `auto`, `unknown` alone or with one `reason`, `obligation`.
+    `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
+    `total` is null for `kept` together with `auto`, for a task's list and for the list of every link.
+    A change shows after the next pass of the job, at most some seconds later
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
@@ -1111,8 +1119,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The hub marks the links of the workgroup among them, and those marked with one of them before, with the oldest of them by `created_at`, epoch and tag (`hub.pr_link.same_epoch`, `same_tag`); `changed` is the number of links it marked, 0 when fewer than two tags have a link.
     Audit `pr.same {epoch, same_epoch, same_tag}` per marked link with its tag as target.
     Only a merged link ends a pull request.
-    A pull request is open while none of its links is merged and at least one of them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once.
-    Its age is that of its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those of its link the conflict watch watches now, else of its newest link that has not ended.
+    A pull request goes on while none of its links is merged and at least one of them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once, as open or as unknown by the stored state above.
+    Its age counts from GitHub's opening where the hub holds it, else from its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those of its link the conflict watch watches now, else of its newest link that has not ended.
     The open list of the workgroup (`state=open` without `task`) shows that link with that age as its `created_at`, and its `counts`, `stale_people` and `open_people` count the same rows; nothing is deleted, and a task's list, the list of every link and the single read show each link as before
 - Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` **(KOR-48)**
   - Right: wg:write

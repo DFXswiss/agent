@@ -265,7 +265,7 @@ A closed task's link without an outcome gets its reader's state from the hub (am
 the reader keeps current, and only while the stored state is not `merged` and differs from the reader's: the reader's
 `merged` or `closed`, or `checking` (open again) when the stored state is `closed` and the reader keeps the pull
 request open again (reopened); the conflict columns and the reason are cleared.
-A stored `merged` is final; any other such link keeps its last state and stays open, never dropped as finished.
+A stored `merged` is final; any other such link keeps its last state, never dropped as finished.
 The write reads its candidates by the partial index `pr_link_watch_reader` of the watch rows that name a pull request
 and are not `merged` (hub migration `20261222225014_pr_link_watch_reader`) and each one's link, task, pull request and
 tie by key, never by a scan of `hub.pr_link_watch` or `hub.pr_link` (ADR-1191).
@@ -285,7 +285,14 @@ whose state is its target already, so the second writes nothing; where the reade
 current, `watch.reader_ended` takes nothing and `pulls.linked` reads the pull request itself (module docstring of
 `agent_hub.pulls.linked`, "Two jobs").
 The task stays closed, no outcome is booked and nothing is told; a link whose pull request the hub cannot read (no
-installation reaches the repository, a read that fails) keeps its stored state and stays open.
+installation reaches the repository, a read that fails) keeps its stored state.
+
+Amended on 2026-12-29 (contracts/changes/PULLS-LINK-STATES.md): a kept state decides no longer whether a link is listed
+as open.
+A link the hub cannot read is `unknown`, whatever its watch row keeps, and a link the hub holds as ended is `ended`, also
+with a kept `conflict`; the figures `conflict` and `untold` count open links alone.
+A third job, `contexts.link_states`, writes the end of a closed task's link that no open task watches on its watch row
+where the first two do not reach it, with the same columns, no outcome and no notice.
 
 ### 5. Visibility
 

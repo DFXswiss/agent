@@ -1,5 +1,5 @@
 """`pr same --wg` (contracts/changes/PR-LINK-SAME.md): the command through the tool's parser and its whole path - the
-organization of the workgroup (`find_org`), the workgroup's open list page by page (`pulls.raw_pages`), the rows opened
+organization of the workgroup (`find_org`), its open and unknown links page by page (`pulls.raw_pages`), the rows opened
 with the user's keys - against the hub double, whose answers alone stand in for the hub. A pull request linked under
 two key epochs is named with its tags under every epoch the user holds in one `POST .../pr-links/same`; only tags
 leave the tool."""
@@ -14,7 +14,7 @@ from agent_platform import pulls
 from agent_runner.crypto.log.state import WG
 
 from .conftest import Tool
-from .fakes.pulls import device_link, index
+from .fakes.pulls import device_link, index, listed
 from .hubfake import HubFake, Request, User
 from .seeding import new_task
 from .teams import assign, private_org
@@ -58,6 +58,7 @@ def test_the_tags_of_a_pull_request_linked_under_two_epochs_are_named(
     device_link(hub, account, task, "Octo/Other", 6)
     rotated(tool, hub, wg)
     after = device_link(hub, account, task, "Octo/Repo", 5)
+    before.update(state="unknown", state_reason="not_tied")  # nobody named the older link to the hub
     assert (before["epoch"], after["epoch"]) == (1, 2)
     requests = named(hub)
     code, found = tool.run("pr", "same", "--wg", wg)
@@ -69,13 +70,26 @@ def test_the_tags_of_a_pull_request_linked_under_two_epochs_are_named(
         "unopened": 0,
         "dry_run": False,
     }
-    # the whole open list was read, one link a page (three pages, each after the cursor of the one before)
-    queries = index(hub).list_queries
-    assert [query.get("cursor") for query in queries] == [None, "1", "2"]
-    assert {query["state"] for query in queries} == {"open"}
+    # the open links and the unknown ones were read whole, one link a page, each after the cursor of the one before
+    queries = [(query["state"], query.get("cursor")) for query in index(hub).list_queries]
+    assert queries == [("open", None), ("open", "1"), ("unknown", None)]
     # one request with the tags of the pull request under both epochs, newest first; no repository or number
     assert requests == [(wg, {"places": [{"epoch": 2, "tag": after["tag"]}, {"epoch": 1, "tag": before["tag"]}]})]
     assert "octo" not in str(requests).lower()
+
+
+def test_a_link_whose_state_changes_between_the_two_lists_is_counted_once(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    row = listed(device_link(hub, account, new_task(tool, wg), "Octo/Repo", 5))
+    both = {"items": [row], "next_cursor": None, "titles": {}}
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/pr-links")] = lambda body, request: (200, both)
+    requests = named(hub)
+    code, found = tool.run("pr", "same", "--wg", wg)
+    assert code == 0, found
+    assert (found["pulls"], found["unopened"], requests) == ([], 0, [])
 
 
 def test_a_dry_run_sends_nothing_and_a_single_link_is_left_alone(

@@ -102,7 +102,7 @@ repository the installation only reaches counts as outside the core repositories
   A closed task's link without an outcome whose watch does not hold `merged` takes `merged` or `closed` on its watch row
   (`hub.pr_link_watch`) when its pull request ended - by the reader's state for a repository the hub keeps current, by
   the job's read otherwise - and `checking` for a stored `closed` the hub reads open again.
-  The open list and every figure read that row (`store.OPEN_FILTER`).
+  The stored state of the link follows from that row and from the hub's read (PULLS-LINK-STATES.md); a link the hub cannot read is `unknown`, never open.
   The live frame `pr_watch` follows.
 
 ## Rollout

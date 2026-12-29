@@ -13,6 +13,7 @@ Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's
 Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
+Amended 2026-12-29 by the owner's order of a correct overview (section 14): a linked pull request is open only while the hub holds it as open, and its state, age and figures are stored.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -336,6 +337,26 @@ On the pages of this ADR it replaces the visible sentences as follows; the text 
 
 These sentences stay visible, because they are states: the sentence of a setting without a repository, a failed read with its reason, and since when the chart has its figures (sections 4, 8 and 11).
 The pages follow in a pull request of their own.
+
+### 14. The linked pull requests: one definition of open, stored states and figures
+
+Amendment of 2026-12-29 by the owner's order of a correct, tidy overview; the interface is `contracts/changes/PULLS-LINK-STATES.md`.
+On that day the figure "Open, linked to tasks" said 253: the hub held 43 of them as open, had never read 206, and held 4 as merged or closed.
+
+It replaces what sections 9 and 11 say about how the workgroup's links, their figures and their age are read.
+
+- A link is open only while the hub holds its pull request as open; a link whose pull request it holds as merged or closed, or a device reported as ended, is ended.
+- Every other link is unknown, with one reason of a closed list: the hub does not read the repository, nobody named the pull request to the hub, it is not read yet, or its read failed.
+  An unknown link is in no open figure and no open list; it has a figure and a list of its own.
+- "With a conflict", "not told or not read" and "auto-merge waiting" count open links alone, and the last one only those the hub can act on ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-29 on the figure).
+- The job `contexts.link_states` works out the state, the age class, the responsible person and every figure in the background and stores them; a request selects and sorts stored rows ([KONZEPT E-101](../KONZEPT.md#e-101)).
+- A total exists only where a figure with exactly the list's filters is stored; every other list answers null.
+- The lists by state have the order of the organization's list, newest first by GitHub's opening.
+- There is no new feature switch.
+
+Rejected: marks set by triggers on every input table, as `hub.core_pull.responsible_task` has them.
+The state of a link follows from more than ten tables, among them the watch and the auto-merge state that devices write all the time; a pass over the links that go on reads less and cannot miss an input.
+Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it only gives each link its row and the first pass fills it.
 
 ## Rejected alternatives
 

@@ -59,7 +59,9 @@ A link made within the last seconds has no stored state yet: it is answered as `
 - `open`: the open ones.
 - `conflict`: the open ones with a kept conflict.
 - `untold`: the open ones past the bound of ADR-608: a conflict no session was told of, or no state read for 15 minutes.
-- `waiting`: the open ones whose auto-merge waits; a link the hub cannot act on (`not_tied`, `not_read_yet`) is not open and so not in it.
+- `waiting`: the open ones whose auto-merge waits and that the hub can act on.
+  The hub ties the link to a pull request of a coordinated repository, holds a reason for the waiting, and the auto-merge of the workgroup is on with a usable merge account.
+  A link that waits with `not_core`, `not_tied`, `not_read_yet`, `workgroup_off` or `no_merge_account` is not in it, although its row still shows `auto_merge.state` as `waiting` with that reason.
 - `stale`: the open ones with an age class, so those older than 24 hours; with `age` it equals `open`.
 - `unknown` (new): integer, the unknown ones.
 - `unknown_reasons` (new): an object with every reason above as a key and an integer; they add up to `unknown`.

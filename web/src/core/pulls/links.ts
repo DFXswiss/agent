@@ -367,7 +367,8 @@ async function readLinks(
     counts === undefined ||
     stalePeople === undefined ||
     openPeople === undefined ||
-    !isTotal(body.total) ||
+    // null: no stored figure has exactly these filters (PULLS-LINK-STATES)
+    !(body.total === null || isTotal(body.total)) ||
     !isTotal(body.open_people_total)
   ) {
     throw new HubError('unavailable', 200);

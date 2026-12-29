@@ -688,7 +688,6 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
-   "LINKS_TOTAL_MAX": "page",
    "PEOPLE_MAX": "page",
    "max_object_bytes": "size"
   },

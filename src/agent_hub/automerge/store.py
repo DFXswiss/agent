@@ -701,6 +701,14 @@ setting `ws` and its stored state `wa`. The setting and the state are each one l
 nothing: the key holds at most one row): as plain joins, a planner that expected one link read every stored state of the
 workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,329 rows dropped for 400 open links,
 22-30 ms of the first page of `GET .../pr-links?state=open`)."""
+ACTS_SQL = (
+    "EXISTS (SELECT 1 FROM hub.auto_merge_release wr JOIN hub.credential wc ON wc.id = wr.identity_id"
+    " AND wc.kind = 'github' AND wc.owner_kind = 'org' AND wc.owner_id = wt.org_id"
+    " JOIN hub.github_enablement we ON we.identity_id = wc.id AND we.wg_id = wr.wg_id"
+    " WHERE wr.wg_id = {link}.wg_id AND wr.enabled)"
+)
+"""SQL that holds when nothing of the workgroup of `hub.pr_link {link}` holds its auto-merge (`Link.blocker` None: the
+switch on and a merge account the workgroup may use), with `WAITING_JOINS`."""
 WAITING_SQL = (
     f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
     f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
