@@ -6,6 +6,7 @@ import { b64uEncode } from '../../../src/core/encoding/b64u';
 import { entryHash } from '../../../src/core/log/entries';
 import { checkLh, fetchLog, job, refreshPlatform, verifyOrgLog } from '../../../src/core/jobs/log-verify';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { committed, openDatabase } from '../../../src/core/persist';
 import { orgEntry } from '../../../src/core/store/slices/orgs';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import { actors, type Actor } from '../log/world';
@@ -258,10 +259,14 @@ describe('sign-out and concurrency', () => {
     await verifyOrgLog(older.context, hub.world.org);
     expect((await older.persist.loadPinned(hub.world.org))!.head!.hash).toBe('x');
     expect(orgEntry(older.store.getState().orgs, hub.world.org).log!.head).toEqual(hub.world.log!.head);
-    await newer.persist.savePinned(hub.world.org, {
-      founder: pinned!.founder,
-      head: { seq: first.seq, hash: 'off-chain' },
-    });
+    // no tab sets a pin back; the off-chain one is written past `Persist`
+    const db = await openDatabase(factory);
+    const change = db.transaction('heads', 'readwrite');
+    change
+      .objectStore('heads')
+      .put({ founder: pinned!.founder, head: { seq: first.seq, hash: 'off-chain' } }, hub.world.org);
+    await committed(change);
+    db.close();
     await hub.world.admitUser(alice, (await actors('dave'))[0]);
     expect(await rejection(() => verifyOrgLog(older.context, hub.world.org))).toBe('log_rollback');
   });

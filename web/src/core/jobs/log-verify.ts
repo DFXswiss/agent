@@ -109,21 +109,19 @@ async function refreshPlatformNow(context: JobContext, generation: number): Prom
   else verified = await appendPlatform(current, read.entries, context.rootKey);
   const head = { seq: verified.state.seq, hash: verified.state.head };
   requireHead(head, read.head, 'log_chain');
-  const advance = await mayAdvance(await persist.loadPlatformHead(), head, verified.entries);
+  await requireExtends(await persist.loadPlatformHead(), head, verified.entries);
   if (store.generation !== generation) return verified;
   setPlatform(store, verified);
-  if (advance) await persist.savePlatformHead(head);
+  await persist.savePlatformHead(head);
   return verified;
 }
 
 /**
  * A stored head must not go back (L9 across tabs): one at or below the new head must lie on the new log
- * (`log_rollback`); one beyond it (another tab verified more) is kept. Returns whether the new head may be stored.
+ * (`log_rollback`); one beyond it (another tab verified more) is kept by the save itself (`core/persist`).
  */
-async function mayAdvance(stored: Head | null, head: Head, entries: readonly unknown[]): Promise<boolean> {
-  if (stored !== null && stored.seq > head.seq) return false;
-  await checkExtends(stored, entries);
-  return true;
+async function requireExtends(stored: Head | null, head: Head, entries: readonly unknown[]): Promise<void> {
+  if (stored === null || stored.seq <= head.seq) await checkExtends(stored, entries);
 }
 
 /** The founder for a first verification: the stored pin, or the key of `genesis` (checked by `anchor`). */
@@ -193,10 +191,9 @@ export async function verifyOrgLog(
   const platformBefore = store.getState().orgs.platform;
   const evidence: Evidence = { served: null };
   let log: VerifiedLog;
-  let advance: boolean;
   try {
     log = await verifyOrg(context, org, await refreshPlatform(context, generation), evidence);
-    advance = await mayAdvance((await persist.loadPinned(org))?.head ?? null, log.head, log.entries);
+    await requireExtends((await persist.loadPinned(org))?.head ?? null, log.head, log.entries);
   } catch (error) {
     if (error instanceof CryptoError && store.generation === generation) {
       blockOrg(store, org, { code: error.code, stored: before, served: evidence.served, lh: null });
@@ -210,7 +207,7 @@ export async function verifyOrgLog(
     return;
   }
   setLog(store, org, log);
-  if (advance) await persist.savePinned(org, { founder: log.state.founder, head: log.head });
+  await persist.savePinned(org, { founder: log.state.founder, head: log.head });
   context.changed?.(org);
 }
 
