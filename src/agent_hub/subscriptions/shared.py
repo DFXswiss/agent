@@ -999,7 +999,9 @@ OWN_DEVICES = "SELECT dv.id FROM hub.device dv WHERE dv.id = ANY(%s::uuid[]) AND
 OWN_DEVICE_IN = (
     "SELECT EXISTS (SELECT 1 FROM hub.org_member fd"
     " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
-    " AND " + TAKES_OWN.format(dv="dv") + " WHERE fd.org_id = %(org)s AND fd.kind = 'device' AND fd.removed_seq IS NULL"
+    " AND "
+    + TAKES_OWN.format(dv="dv")
+    + " WHERE fd.org_id = %(org)s AND fd.kind = 'device' AND fd.removed_seq IS NULL"
     + RUNS_SESSIONS
     + ASSIGNED_IN.format(w="ow", g="og", org="fd.org_id")
     + ")"

@@ -61,6 +61,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.credentials.eligibility import eligible_users
+from agent_hub.db.kept import Read
 from agent_hub.device import row as device_row
 from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL
 from agent_hub.device.state import Section, StateRequest
@@ -69,7 +70,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.accounts import duplicate_owners, duplicates_read
 from agent_hub.subscriptions.shared import KINDS, released_read, walk_kinds
-from agent_hub.subscriptions.store import shared_for
+from agent_hub.subscriptions.store import own_read, shared_for
 
 API = 11
 """11: the hub takes the account of a reading of the second program's quota (`quota.family` with `quota.account_ref`,
@@ -106,10 +107,22 @@ def _asked(request: StateRequest) -> tuple[list[str], PlatformState | None, tupl
     return orgs, platform_state(request.connection, request.config.platform_root_key), kinds
 
 
+def _takes_own(request: StateRequest) -> bool:
+    """The device announced `subscriptions.own`: it is told the records persons use for their own sessions."""
+    row = device_row.of(request.connection, request.device_id)  # kept for the request, as in `_asked`
+    return row is not None and OWN_RECORDS in row.features
+
+
+def _lists(request: StateRequest) -> tuple[Read, ...]:
+    """The reads of this area that have no rows for most devices (`Section.lists`)."""
+    if not _takes_own(request):
+        return (duplicates_read(),)
+    return duplicates_read(), own_read(request.device_id, _asked(request)[2])
+
+
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """The field of this area."""
     orgs, platform, kinds = _asked(request)
-    row = device_row.of(request.connection, request.device_id)  # kept for the request, as in `_asked`
     # the users of the device in the request's one read of them, not one read per duplicate of the whole hub (ADR-1191)
     found = duplicate_owners(request.connection)
     eligible = eligible_users(request.connection, request.device_id) if found else set()
@@ -124,7 +137,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             platform,
             kinds=kinds,
             jit_off=True,
-            own=row is not None and OWN_RECORDS in row.features,
+            own=_takes_own(request),
         ),
         "duplicates": duplicates,
         "outcomes": True,
@@ -143,6 +156,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 SECTION = Section(
     ("subscriptions",),
     provide,
-    lists=lambda _request: (duplicates_read(),),
+    lists=_lists,
     ahead=lambda request: (released_read(*_asked(request)),),
 )

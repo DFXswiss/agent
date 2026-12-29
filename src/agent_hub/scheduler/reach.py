@@ -871,7 +871,7 @@ def _ordinary(
     # an own access bars the organizations' records whatever model it serves (`access.walk`)
     barred = (serves or held) and not _crosses(connection, asked.owner, task=asked.task, session=asked.session)
     if not barred or (given_up and not held):
-        found = _released(connection, asked, walk, devices, found, own, alone=alone, held=held, barred=barred)
+        found = _released(connection, asked, walk, devices, found, own=own, alone=alone, held=held, barred=barred)
     return _with_own(connection, asked, walk, devices, found, serves=serves, now=now)
 
 
@@ -886,8 +886,8 @@ def _released(
     walk: Walk,
     devices: Sequence[str] | None,
     found: Subscriptions,
-    own: str | None,
     *,
+    own: str | None,
     alone: bool,
     held: bool,
     barred: bool,
