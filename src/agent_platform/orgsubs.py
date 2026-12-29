@@ -847,7 +847,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
-            _seal_use(body, org, target, kind)
+            _seal_use(body, org, target, kind, account.user_id)
             record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
             used = _item_use(body, target)
         finally:
@@ -872,19 +872,28 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
 
-def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> None:
+def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str, user: str) -> None:
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
     `transfer.ts`). To the organization (`target` None) a record of the first program without a use names the
     organization, because a runner from before that change refuses one that names none; every runner opens an
-    organization's record of the second program without one. Back at the person a use that names this organization alone
-    ends, for both programs: it is the organization's own, and a person's record serves others only by the person's
-    choice."""
-    own = subscriptions.org_use(org)
+    organization's record of the second program without one. The use for the own sessions of `user`, who moves the own
+    record, ends there: no session of the organization is one. When the use named nothing else, it names the
+    organization, so the record serves somebody and the hub's mirror no longer names the user.
+
+    Back at the person a use that names this organization alone ends, for both programs: it is the organization's own,
+    and a person's record serves others only by the person's choice. Beside the own sessions, which a tool from before
+    left in the use on the way to the organization, it ends as well, and they stay."""
+    own, use = subscriptions.org_use(org), body.get("use")
     if target is None:
-        if kind == subscriptions.KIND:
+        if use is not None and user in use["orgs"]:
+            left = {**use, "orgs": [item for item in use["orgs"] if item != user]}
+            body["use"] = left if left["pool"] or left["orgs"] else own
+        elif kind == subscriptions.KIND:
             body.setdefault("use", own)
-    elif body.get("use") == own:
+    elif use is not None and not use["pool"] and [item for item in use["orgs"] if item != user] == [org]:
         del body["use"]
+        if user in use["orgs"]:
+            body["use"] = subscriptions.org_use(user)
 
 
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
