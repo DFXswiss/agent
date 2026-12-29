@@ -3211,6 +3211,11 @@ The backup exports none of them: a restored hub projects its audit again.
     The unique constraint is now `renewal_handover_once` UNIQUE NULLS NOT DISTINCT (`device_id`, `subscription_id`, `base_version`, `generation`, `executor_id`, `executor_seq`).
     A row without `generation` comes from an older runner or from before the migration, which filled `kind` from the present record of the ID or its history.
     `kind` is NULL where neither names one, and where a record of the same ID and the other kind was deleted before.
+    Since pull request #4309 a hand-over whose generation is the one of the present record always stores that record's kind, and a row without a kind gets it with the next hand-over that knows it.
+  - Column since hub migration `20261229090300_renewal_proof`: `confirmed_generation` text NULL (64 lower-case hexadecimal digits), the generation a confirmation names.
+    The trigger `renewal_handover_proof` (BEFORE UPDATE, per row) skips an update that confirms a row with a `generation` and does not name exactly that one, so a confirmation of the hub code from before the generations ends no such row, also after a rollback.
+    A row without `generation` is confirmed as before.
+    The migration opened again, once, every row with a `generation` that was confirmed as `written`, `gone` or `superseded` while another generation of the same sender, record and version had a row, because nothing tells which of them that confirmation meant; `hub.row_history` keeps what those rows held.
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
     the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely.

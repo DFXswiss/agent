@@ -4135,6 +4135,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or the mark `relogin` that directly replaced the renewed version → merged into it; else dropped, `renewal.follows`).
+  The row is dropped as well when the provider kept the refresh token and the record was renewed again since: it holds the row's refresh token, an access token that is not the replaced one, and a later `expires_at` (`renewal.outdated`, both programs).
+  An equal, missing or unreadable expiry proves nothing, so the row is then written.
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
   Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the OpenAI renewer does the same, for primary and further records alike.
@@ -4350,6 +4352,7 @@ another entry not yet confirmed, is taken after that one ended.
 A refusal closes only this executor's copy at the hub.
 An entry with a generation is taken only when its second signature verifies and the opened base record yields that generation; one without comes from an older runner and is taken as before.
 A kind that is no text of a known subscription kind is refused, and an entry that fails in any other way is logged by the name of its error, stays at the hub and never stops the entries after it (`take_failed`).
+A hand-over it confirmed that a later state still lists is confirmed again with the same outcome and never taken again: the hub skips a confirmation that does not name the generation, as a hub release of before sends it to the store.
 Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `take_failed`, `confirm_failed`.
 
 **A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step

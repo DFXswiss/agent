@@ -6,11 +6,17 @@
 // without the account's own address (ADR-1892 section 6e): a token of the second provider names it, with an optional
 // expiry beside it, and one that does not is not taken; a long-lived token of the first one names none, so its address is
 // a required field. A saved token keeps the use of the login it replaces, so the page says when that one leaves the own
-// sessions out, as after a login on a device. Its name, its note and a move to an organization are on "Manage subscriptions", as for every
+// sessions out, as after a login on a device: by the body the save sealed (`storeCredential`), whatever a later read of
+// the records brings. Its name, its note and a move to an organization are on "Manage subscriptions", as for every
 // subscription (PR-3381).
 import { type FormEvent, type ReactNode, useState } from 'react';
 import { tokenAddress } from '../../../../core/credentials/address';
-import { longTokenBody, programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
+import {
+  longTokenBody,
+  programSubscriptionBody,
+  storeCredential,
+  type StoredCredential,
+} from '../../../../core/credentials/records';
 import { kindOfProvider, type Program } from '../../../../core/credentials/subscriptions';
 import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
@@ -18,7 +24,7 @@ import { useAppEnv } from '../../../shell/context';
 import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { PRIMARY } from './DevicePicker';
 
-type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
+type Status = 'idle' | 'saving' | { readonly saved: StoredCredential } | { readonly code: string };
 
 /** What a login entered by hand is made of beside its token (module comment). */
 interface Form {
@@ -52,14 +58,14 @@ const FORMS: Readonly<Record<Program, Form>> = {
 export function ProgramSubscription({
   provider,
   stored,
-  unused,
+  said,
   onSaved,
   children,
 }: {
   readonly provider: Program;
   readonly stored: boolean;
-  /** The use kept in the record leaves the own sessions out, and the login on a device does not say so already. */
-  readonly unused: boolean;
+  /** The login on a device above says already that the own sessions are left out. */
+  readonly said: boolean;
   readonly onSaved: () => void;
   /** The control of the login on a device. */
   readonly children: ReactNode;
@@ -80,15 +86,16 @@ export function ProgramSubscription({
     if (body === null) return;
     setStatus('saving');
     try {
-      await putCredential(app.tasks, kindOfProvider(provider), body);
+      const saved = await storeCredential(app.tasks, kindOfProvider(provider), body);
       setToken('');
       setValue('');
-      setStatus('saved');
+      setStatus({ saved });
       onSaved();
     } catch (error) {
       setStatus({ code: failureCode(error) });
     }
   };
+  const saved = typeof status === 'object' && 'saved' in status ? status.saved : null;
   return (
     <div className="flex flex-col gap-2" data-testid={testId}>
       <h3 className="font-semibold">{t(form.title)}</h3>
@@ -144,17 +151,17 @@ export function ProgramSubscription({
           {t('credentials.program-subscription.save')}
         </button>
       </form>
-      {status === 'saved' && (
+      {saved !== null && (
         <p role="status" data-testid={`${testId}.saved`}>
           {t('credentials.program-subscription.saved')}
         </p>
       )}
-      {status === 'saved' && unused && (
+      {saved !== null && !saved.ownSessions && !said && (
         <p role="status" data-testid={`${testId}.choose-use`}>
           {t('credentials.login.choose-use')}
         </p>
       )}
-      {typeof status === 'object' && (
+      {typeof status === 'object' && 'code' in status && (
         <p role="alert" data-testid={`${testId}.failed`} data-code={status.code}>
           {t('credentials.save-failed', { reason: reason(status.code) })}
         </p>
