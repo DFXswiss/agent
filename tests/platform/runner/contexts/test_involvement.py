@@ -801,6 +801,48 @@ def test_without_any_list_and_without_the_hubs_answer_a_write_names_no_head() ->
     assert asyncio.run(involvement.core_known(ListHub(refused), lines.append)) == CORE
 
 
+def test_a_hung_hub_delays_one_write_by_seconds_and_no_write_for_a_minute_after() -> None:
+    """Review 1 of #4172 at 526a4942, hint 2: a hub that hangs delays the write's answer by `CORE_WAIT_S` at most, and
+    no write asks again for `CORE_PAUSE_S` after that failure."""
+
+    class Hung(ListHub):
+        async def request(self, method: str, target: str) -> dict[str, Any]:
+            self.asked += 1
+            await asyncio.sleep(3600)
+            raise AssertionError("never answered")
+
+    lines: list[str] = []
+    hub, now = Hung(), [100.0]
+    saved = involvement.CORE_WAIT_S
+    involvement.CORE_WAIT_S = 0.01
+    try:
+        assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) is None
+        now[0] += involvement.CORE_PAUSE_S - 1
+        assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) is None
+        assert hub.asked == 1
+        now[0] += 1
+        asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+        assert hub.asked == 2
+    finally:
+        involvement.CORE_WAIT_S = saved
+    assert lines == ["pr_involvement_written_list TimeoutError"] * 2
+
+
+@pytest.mark.parametrize(
+    ("named", "sent"),
+    [([], []), (["b" * 40, "a" * 40], ["a" * 40, "b" * 40]), (None, None), (["x"], None), (["a" * 40] * 5, None)],
+)
+def test_a_push_names_its_boundaries_and_nothing_else_does(named: Any, sent: Any) -> None:
+    """Review 1 of #4172 at 526a4942: the push's boundary commits reach the hub with `written`; a result without them,
+    or with anything but at most four full SHAs, names none, so the head has no proof."""
+    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE}
+    if named is not None:
+        result["boundaries"] = named
+    found = involvement.written("github.push", ORG, TIED, result, CORE)
+    assert found is not None
+    assert found.get("boundaries") == sent
+
+
 def test_a_round_keeps_the_hubs_list_for_the_heads(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck = await ckit(env)

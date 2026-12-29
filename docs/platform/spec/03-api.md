@@ -7424,10 +7424,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
   - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
-    `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?}`, the head published on a listed core repository and the head the branch was at before, or `{}` for another repository or a rebase that moved nothing; never null.
-    `before_sha` null says that the write created the branch, its absence that the device cannot name the head before.
-    The runner reads the hub's list of core repositories for it when its own is older than five minutes, and leaves the field out only when it has none and the hub does not answer (`agent_runner.contexts.involvement.written`)
-  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head and the head before, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
+    `written` (only with `succeeded`, of a `github.push`, `github.rebase` or `github.create_branch`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha,before_sha?,boundaries?}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; never null.
+    `before_sha` is the head the branch was at before, null for a write that created the branch; it is kept for the record and proves nothing.
+    `boundaries` (only of a push, at most 4 SHAs) are the head's boundary commits: reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; their absence means the device could not name them, so the head has no proof.
+    The runner reads the hub's list of core repositories for it when its own is older than five minutes, waits at most 2 s for it and asks no more for a minute after a failure, and leaves the field out only when it has no list (`agent_runner.contexts.involvement.written`)
+  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head and its boundaries, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
 - `item_kind`: `usage`
   - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?}`
     `subscription_id` (only to a hub with `subscriptions.api >= 2`): the subscription record that served the requests, or null (05-runner.md §6.2).

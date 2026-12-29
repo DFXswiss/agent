@@ -348,8 +348,10 @@ def _no_core_list_read() -> Iterator[None]:
     """`agent_runner.contexts.involvement.LAST_CORE` is process state: every test starts as a process that has read no
     list of the hub yet, so a succeeded push names no `written` unless the test reads the list itself."""
     involvement.LAST_CORE.clear()
+    involvement.CORE_FAILED.clear()
     yield
     involvement.LAST_CORE.clear()
+    involvement.CORE_FAILED.clear()
 
 
 @pytest.fixture(autouse=True)

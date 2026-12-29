@@ -857,30 +857,31 @@ The exemption itself stays as decided: `protected_path`, `not_admin` and `not_el
 It reaches only a head the hub's own records prove to come from such a person's task, and never drops a condition.
 Where the hub holds no such proof, the rules that hold for everybody else apply, with the reason those rules name, and the hub decides again by itself as soon as the proof arrives.
 
-**Every head of the branch is proven to be the owner's** (`agent_hub.automerge.heads`, `owners.HEAD_OWN`, table `hub.core_head_write`, function `hub.core_head_chain`).
+**The content of the head is proven to be the owner's** (`agent_hub.automerge.heads`, `owners.HEAD_OWN`, table `hub.core_head_write`, function `hub.core_head_chain`).
 A device registers the pull request of a push or rebase only once it found it, and that of another task only after two days (`RESOLVE_WINDOW` of the runner).
 A write that never reports its end - an offline device, a stalled outbox, an operation that ended `failed` or `expired` after its push reached GitHub - is never registered at all.
 So the absence of a record of somebody else proves nothing, and the exemption rests on a positive proof instead.
-A device ties every succeeded push, rebase and creation of a branch to its repository, branch, head and the head the branch was at before with the operation's `succeeded` transition (`written`, 03-api.md), and the hub keeps it in the same transaction as the operation's end.
-The device reads the hub's list of core repositories for it whenever its own is older than five minutes, also right after a restart, so no write waits for a round of the involvement loop; it names no repository outside the list in the clear (ADR-650).
-A head of a listed core repository of the core organization gets a row with the repository, branch, head and head before; any other repository, a rebase that moved nothing, and a transition without `written` (a runner from before) get none.
-GitHub moves a branch only from exactly the head the write read before: `github.push` fast-forwards from it, `github.rebase` moves with a lease on it, `github.create_branch` creates only a branch that does not exist.
-So the rows lead from the present head back to the write that created the branch, and the way holds every head the branch had in between.
-In a core repository the exemption holds only while that way has no break, every task on it is such a person's, and no task of anybody else wrote to the branch since two days before the pull request was opened.
-A break is a head no row names: a push directly on GitHub (also GitHub's button to update the branch), a write of the hub's own path for employees, a write of a runner from before, or a write whose report never came.
-It holds the head it is on and every head on top of it, so a commit somebody else put on the branch never rides on the owner's next head; a merge of the base branch by the owner's task is a push from the head before and keeps the way.
-The account that pushed decides nothing: the platform's sessions of several persons push through the same installation and company accounts, so every row names the task, and the push events of `hub.gh_pull_event` are no proof either way; a direct push breaks the way without them, also when its event was lost.
-A report that arrives late (an offline device, a stalled outbox) closes its break: a new row has auto-merge decide the pull requests of its repository again after the commit (`hubdecide.again`), so the proof needs no person and no further device.
+What is proven is a statement about content, not about the sequence of the branch's heads: every commit reachable from the head and not contained in the repository's default branch was made by a task of the owner.
+At every push the runner walks all parents from the head down to the default branch as GitHub has it (GitHub's compare), passes over the task's own commits (`results.own_commits`, read from this device and the hub's attested results, so it survives a restart of the runner and a replacement session), and names every commit where that stops (`boundaries`, at most four).
+It names none - no proof - when GitHub does not answer, the head is more than 250 commits ahead, or more remain.
+The `succeeded` transition carries them (`written`, 03-api.md), and the hub keeps them in the same transaction as the operation's end.
+The device reads the hub's list of core repositories for it whenever its own is older than five minutes, waits at most two seconds and asks no more for a minute after a failure; it names no repository outside the list in the clear (ADR-650).
+`hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself a proven head, at most 200 heads; in a core repository the exemption holds only while every task of those rows is such a person's and no task of anybody else wrote to the branch since two days before the pull request was opened.
+A commit of anybody else therefore stops the proof wherever it sits: put on the owner's branch and built upon, also when the branch was forced back or deleted and recreated afterwards, brought by a branch created from another branch, or the second parent of a merge commit.
+A merge of the default branch by the owner's task keeps the proof, since the default branch's commits are not walked; a second task of the owner builds on the first one's proven head.
+The account that pushed decides nothing: the platform's sessions of several persons push through the same installation and company accounts, so every row names the task, and the push events of `hub.gh_pull_event` are no proof either way.
+A member's modified runner can name any branch and boundaries in `written`, but the row stays under that member's task, so it only adds a write of somebody else, which fails closed.
+A new row has auto-merge decide the pull requests of its repository again after the commit (`hubdecide.again`), so the proof needs no person and no further device.
 The merge is written for exactly the decided head (`sha` of GitHub's merge), so a head that moved meanwhile is never merged under the proof of the one before.
 The hub cannot compare a row with the operation's own parameters: they reach it sealed; the device takes repository, branch and head from exactly those parameters and the result, and the hub keeps a row only for a listed core repository of the operation's own organization and under the operation's own task.
 Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there (`hub.pull_record_pull` names only the newest head and the task of its registered write), so it cannot prove that nobody else committed below the present head.
 
-Cost for the owner's pull requests: none for one whose branch only the owner's tasks wrote through the platform after the rollout of this addendum's runner, including merges of the base branch, the coordinator's merges of a conflict by the task and repeated attempts of a push in the same process.
-A branch with a break keeps the rules of everybody else for good, as long as its pull request lives, unless a late report closes the break.
-No record of the hub names the head of a write before this addendum: parameters and results of operations are sealed, and involvement rows name no head.
-So every pull request of such a person open at the rollout has no proven head, also one that is finished and is not pushed again, and keeps the rules of everybody else.
-The hub leaves that state for such a pull request only with a new branch the owner's tasks write, and decides everything else of it by itself as before.
-A push whose attempt repeats after a restart of the runner names no head before (the branch is at its commit already) and breaks the way of its branch; so does an operation that ends `failed` after GitHub moved the branch.
+Cost for the owner's pull requests: none for one whose branch carries only the owner's tasks' commits besides the default branch, including merges of the default branch and the coordinator's merges of a conflict by the task.
+These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
+So do an operation that ended `failed` after GitHub moved the branch and a pull request open at the rollout, whose task's commits the hub's attested results name.
+A pull request of such a person open at the rollout that is not pushed again keeps the rules of everybody else: no record of the hub names its head (parameters and results are sealed, the migration fills nothing).
+These stay without proof for good, as long as the branch carries the commit: a commit no task of the owner made (a member's, one made directly on GitHub, one of the hub's write path for employees) and GitHub's "Update branch" merge commit, whose content the hub cannot prove to be only the default branch.
+No case fails open: whatever the runner cannot walk or name gives no proof.
 
 **Without a link** (`unlinked`, `merging.requests.owner_hold`).
 A link's own conditions - required approvals, a quiet time, named checks - survive its task.
@@ -893,9 +894,9 @@ The request keeps that it rests on the exemption, so each look at it in GitHub's
 Then it goes back to `queued` without an attempt, with the reason `owner_changed`, and its next claim assesses the head again under the rules of everybody else.
 This holds for every origin whose assessment lifted the exemption: auto-merge, a merge order, the path without a link and the records outside the core repositories.
 
-Reads: the way back is one PL/pgSQL function, a probe of an index that carries the head before per write, at most 200 writes, so the estimate of none of the statements that ask it passes `jit_above_cost`.
+Reads: the proof is one PL/pgSQL function, a probe of an index that carries the task and the boundaries per head, at most 200 heads.
 The branch is one range of an index that carries the task, each distinct task by its keys; one probe of the request's key and one of the pull request's keys in the executor's checks (ADR-1191, `test_merge_owners_timing.py`, which also measures every other statement that asks it, and `test_outside_hub_timing.py`).
-`hubfacts.kept_many` reads without JIT compilation, since these probes raise the estimate of a report over `jit_above_cost`.
+`hubfacts.kept_many` and `attention.pulls.lacks_sent` read without JIT compilation, since these probes raise their estimate over `jit_above_cost`.
 Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write`, the function `hub.core_head_chain` and the column `hub.merge_request.owner_exempt` with the default false.
 There is no new feature switch; the owner asked for none.
 
