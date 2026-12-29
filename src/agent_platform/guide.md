@@ -1515,7 +1515,7 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
 ```
 
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.

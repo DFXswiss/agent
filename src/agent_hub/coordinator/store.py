@@ -1180,6 +1180,7 @@ def _facts_of(
         ci=ci,
         rows_open=kept is not None and checks.rows_state(kept) != "success",
         refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
+        notice=check_details.held((kept or {}).get(check_details.KEY), check_details.NOTICE_MISSING),
         review1=reviews.get(1),
         review2=reviews.get(2),
         turn_ended=turn_ended,

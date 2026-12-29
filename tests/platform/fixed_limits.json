@@ -2887,7 +2887,9 @@
   },
   "src/agent_hub/automerge/mergerules.py": {
    "REPOS_MAX": "answer",
-   "RULES_MAX": "setting"
+   "RULES_MAX": "setting",
+   "SEEDED_MAX": "setting",
+   "STORED_MAX": "setting"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "ASKED_LIMIT": "size",
