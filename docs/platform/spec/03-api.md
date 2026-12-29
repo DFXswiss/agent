@@ -4538,7 +4538,7 @@ Follow-up requests
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
-    for an admin a page of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
@@ -4550,21 +4550,25 @@ Follow-up requests
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (for an admin the indexes of migration `20261218203702_audit_target_action`, for a member those of `20261228204042_audit_target_ranges`);
-    with `target` an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
-    a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
-    it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them, whatever the rows behind these are; it does not depend on the cursor, but may change between two requests;
-    for a member only the rows of the target this member may read count for these 5000, so rows of others never take the `total` away;
-    for a member of more than 100 workgroups it is also absent when the request has no time left to count them, and may be when more than 100 of these hold rows of the target;
+    with `target` a request reads a bounded part of the target's rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
-  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
-    Such a request reads the newest 250 rows of the task before any other filter, those no list answers among them, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
-    From these rows `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
-    For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
-    In two cases the request goes down the rows asked for themselves in bounded steps instead, whatever the newest 250 rows of the task are:
-    always for an admin when the rows of the task name more than 100 workgroups, also with `wg`, and for a member who reads more than 100 workgroups when these 250 are not found within the time of a page.
-    When it reaches the end of the rows asked for, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; one step may be enough where few rows are asked for, such as those of one workgroup or a member's own actions.
-    Otherwise `total` is absent and `next_before` set: the first page may be full, partial or without a row although the task has some, and the next pages, asked for without `total`, hold the rest.
-    With `from` after `to` nothing is read and `total` is 0.
+  - Number of the rows (`total`; contracts/changes/LISTS-ADMIN.md, contracts/changes/LISTS-INVITES-LOGS-AUDIT.md): two lists may name it.
+    A page (`before` or `limit`) of a merge request's history, `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, may name it by itself.
+    The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
+    - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
+    - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
+      With `from` after `to` nothing is read and it is 0.
+    - It is absent whenever the hub cannot settle it within its bounds of rows and time.
+      A client then shows no number and concludes nothing from it, neither that there are no rows nor that there are many.
+    - With or without it a page may hold fewer rows than `limit`, even none, and `next_before` alone says whether the list goes on.
+    - A task the reader cannot read answers like an unknown one, apart from the reader's own actions.
+    - Examples of the bounds, not a complete list; they are the hub's own and may change:
+      - A history is counted among a bounded number of rows, mostly the newest 5000: for an admin those of the whole history, also with `wg`; for a member those of the target this member may read, whatever their action.
+        With a `wg` the member reads these are the rows of the target there, with another one the member's own actions on the target.
+        So a long history may have a `total` for one reader and none for another.
+      - Over more than 100 workgroups a member's history without `wg` may also stay without one because the time of the request or the 10,000 entries such a count passes at most ran out.
+      - For a task the hub mostly looks at the newest 250 rows the reader may read, before any other filter and with the rows no list answers (`task.rank`, below) among them; they settle no `total` when there are 250 and at most 200 of them are rows asked for.
+      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle; with `wg` also after the time of a page has ended.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
