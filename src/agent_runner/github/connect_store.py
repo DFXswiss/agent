@@ -212,11 +212,13 @@ async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any
     return cast(int, header["version"]), str(header["id"]), cache.signature(record), previous
 
 
-async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None) -> str:
+async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None, first: cache.ReadFirst) -> str:
     """The legacy write of the user's primary record; its record ID. Every attempt reads the primary record again,
     carries its signing key and release into a copy of `body` (`_carry`, `_release`) and writes that copy pinned to the
     version it was read from (`cache.put` with `slot`): a release a device changed meanwhile - also one withdrawn - is
-    read again and kept, never overwritten (ADR-636)."""
+    read again and kept, never overwritten (ADR-636). Every attempt, the first one too, writes only over the record
+    `store` decided on (`first`): another one that took its place, also a new one where there was none, is refused
+    (`cache.ANOTHER_RECORD`) and stays."""
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         version, record_id, sig, previous = await _primary_slot(flow)
@@ -225,7 +227,17 @@ async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str |
         _release(built, release_wg)
         return version, record_id, sig, built
 
-    await cache.put(flow.context, flow.user, KIND, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep, slot=slot)
+    await cache.put(
+        flow.context,
+        flow.user,
+        KIND,
+        body,
+        flow.id,
+        delays=RESPOND_DELAYS,
+        sleep=flow.sleep,
+        slot=slot,
+        first=first,
+    )
     async with session(flow.context.pool) as conn:
         found = await cache.cached(conn, flow.user, KIND)
     assert found is not None  # `put` caches what it stored
@@ -274,9 +286,11 @@ async def store(
     primary_version, primary_id, _sig = await _again(
         flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read"
     )
+    first = cache.ReadFirst()
+    first.hold(primary_version, primary_id)  # the login is meant for this record, or for the empty slot
     if identity_id is not None:
         if primary_version > 0 and identity_id == primary_id:
-            return await _put_primary(flow, body, release_wg)
+            return await _put_primary(flow, body, release_wg, first)
         found = await identity_record(flow, identity_id)
         if found is None:
             raise CredentialUnavailable("missing")
@@ -284,10 +298,10 @@ async def store(
         await put_identity(flow, identity_id, body, found[0])
         return identity_id
     if primary_version == 0:
-        return await _put_primary(flow, body, release_wg)
+        return await _put_primary(flow, body, release_wg, first)
     previous = await _primary_body(flow)
     if replace_primary or _account(previous) in (None, body["user_id"]):
-        return await _put_primary(flow, body, release_wg)
+        return await _put_primary(flow, body, release_wg, first)
     created = uuid7()
     _carry(body, None, primary=False)
     await put_identity(flow, created, body, 0)

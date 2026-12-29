@@ -1,0 +1,10 @@
+{
+  "summary": "The tool list_workgroup_operations takes view, which answers why VM starts got no VM or which devices take test VMs.",
+  "parts": [
+    "contracts/common.json#/$defs/device_name_hint",
+    "contracts/common.json#/$defs/refused_vm_start",
+    "contracts/common.json#/$defs/test_vm_device",
+    "contracts/common.json#/$defs/vm_class",
+    "contracts/mcp/objects.json"
+  ]
+}

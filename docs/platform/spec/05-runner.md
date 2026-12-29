@@ -636,6 +636,10 @@ Steps (each idempotent):
   `session_transition` the runner reports the session's full current state from `runner.session` as a
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
+  Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it (`transition_resets`, §6).
+  A refused transition or report that named such a null is answered without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
+  While it still names the session's current state, the same body goes again without the null fields and without an added `resync`, also for a session that ended here: nothing else would report its `stopped` or `failed` again.
+  When the session has moved on, its full current state goes instead.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
@@ -3517,6 +3521,13 @@ What stays on the runner is execution, its own check, measurement and reporting:
   whose catalog does not serve it is refused by the check (`model_not_served`).
   Access kind and model are reported
   in `session_transition`.
+  A field left out there means "unchanged".
+  Once the model step ran, a session on its program's default model reports `model_id: null`, and one whose golden image
+  names no version of its program `agent_version: null`: "none any more", so the hub drops the model or version it
+  kept (`sessions.records.transition_body`).
+  The runner sends null only while the newest device state says `transition_resets: true`
+  (`SyncRuntime.take`); an older hub refuses a transition with a null as a whole (`request_invalid`), so it gets the
+  field left out and keeps the former value.
 - **A removed own record** (§2.6): when the owner removed the record a session runs on, the runner withdraws its
   token from the gateway at once, before any order of the hub arrives.
   This is a security property of the device and
@@ -3742,8 +3753,10 @@ Otherwise the runner provisions the direct form:
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
   Without a stamp in the daemon (after its restart, or while a delivery that changed the holder is not confirmed) the
   holder the session's row keeps decides: `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
-  family's record, never a secret.
+  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with the
+  record the guest holds, `owner:<owner>:<record>`, for both programs and every access kind, never a secret.
+  A release before kept `owner:<owner>` without the record for the first program's family; such a row says nothing about the record and counts as the owner's record a delivery names (`model.access.same_holder`), until the guest took the next delivery and the row names its record.
+  So a switch of a subagent in place between its owner's own subscription and API key changes the holder, as it always did for the second program: a refused or lost delivery withdraws the access.
   Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
   (`model.access.before_delivery`): a delivery of the same holder and kind leaves it, one while the guest provably holds
   nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
@@ -3829,7 +3842,7 @@ Otherwise the runner provisions the direct form:
   Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
   this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
-  A provisioning of the owner's own record that names no record ID (the own Claude subscription and API key) is checked there on the record it opened from (`Stamp.opened`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
+  Every provisioning of an owner's own record names the record it opened from, for both programs and also for an API key (`Stamp.record`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
   So a resume onto it from a pool entry, an empty holder or another access kind, whose purge the listener skips, never delivers a record purged while the guest created its session, also when another record of that kind was cached after the purge at any version (Review 2 of #2349, finding 1, and of #2365).
   An order of `platform` or of a shared API key is `order_invalid` as well, and so is one of a token file, which only a hub from before 2026-12-27 gives.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
@@ -4235,7 +4248,7 @@ pool VMs are deleted), so no session is placed on it; the work VMs of scope `log
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
-`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+`central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
@@ -4248,25 +4261,27 @@ or before the certificate's `seq` (04-crypto.md §4.15a).
 The executor's keys come from that log.
 
 **A runner device hands its pending renewals over** (`central.renewals.hand`): while `functions` names `measurement`
-and no valid certificate names this installation, the `quota` task does not write a row of
-`runner.subscription_renewal` itself.
+and no valid certificate names this installation, the `quota` task does not write the pending renewal of a further subscription itself, a row of
+`runner.subscription_renewal` (Claude) or `runner.program_renewal` (ChatGPT).
+Both kinds go the same way; a renewal of a primary record is not handed over.
 On every tick (30 s) it seals each row for every central executor it confirmed
 (at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`.
 The hub's
 answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
 stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
-… reason=handed_over_<outcome>`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
+… reason=handed_over_<outcome>`, for a ChatGPT login `program_pending_dropped`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
 newest copy of every executor is `refused`; while one copy is refused and another - of another executor or of the same
 executor's newer certification - is still open it is `confirmed: false` and the row stays.
 No confirmed executor, a refusal or a transport error: the row stays, the log says
 so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again.
 The device never writes a
 renewal the hub did not hand back to it.
+A renewal of a ChatGPT login goes only to an executor that announced `central.program_renewal`: the hub stores no copy for an older one, which would keep the row as a Claude one, and answers `handed: false` while no other executor takes it.
 
 **A central executor takes them** (`central.renewals.take`, only while a valid certificate names the installation):
 for each entry of `central.renewals` it checks the sender's signature with the sender's key from its own verified
-platform log, opens the seal with its device key and checks that the two records name the record, the owner and the
-versions `base_version` and `base_version + 1`; then the row is kept as its own pending renewal and written by
+platform log, opens the seal with its device key and checks that the two records name the record, the owner, the
+versions `base_version` and `base_version + 1` and one subscription kind this release knows; then the row is kept as its own pending renewal, in the table of that kind, and written by
 §10.6 (which also settles a record that changed meanwhile).
 When the row is gone it confirms with how it ended -
 `written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`).
@@ -4437,8 +4452,8 @@ what the runner does: it carries the order out and reports facts.
   and names it
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
-  before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
-  runs on, as a preference.
+  before that (`prompts.resume.desired_of`) take it; an answer that names no model starts the child on its program's
+  default, also when its request named one (rule E-76, ADR-1027 amendment of 2026-12-29).
   Once the device state lists the subagent, its resume runs the model of its entry, also when its request named another one: whether a model still runs is the hub's decision (`prompts.resume.child_model`, rule E-76).
   The hub may name the model of such a subagent as the one of its task owner's setting for
   subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
@@ -5125,6 +5140,7 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`).
+The primary record it read when it decided this is the only one it replaces: when another connection stored another record there meanwhile, the first write is refused already (`upstream_error`) and that record stays (`credentials.cache.ReadFirst`).
 `release_wg` (ADR-636: a connection made in the waiting card of a
 task or with `agent-platform github connect --release-wg`) adds that workgroup to the stored record's release `use.wgs`, next to the release a
 reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups).
@@ -6521,8 +6537,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   starts the child on the model the answer names (`child_model`) as a required model: its own check refuses an
   ordered access whose catalog does not serve it (`access_refused` `model_not_served`) and never replaces the model.
   The answer's model wins over the request's: the hub may decide another one in its place (the base's model of
-  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one; only
-  an answer that names no model (an older hub, a forgotten answer) leaves the requested model to count.
+  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one.
+  An answer whose `child_model` names no model (`model_id` null) counts as well: the child starts on its program's default, in place of a requested model its provider retired (rule E-76, ADR-1027 amendment of 2026-12-29), and the start keeps that, so no later start goes back to the requested one.
+  Only an answer without `child_model` (an older hub) leaves the requested model to count; when the answer of a hub that decides the model is forgotten, the model of the child's own entry counts before it.
   A child that names no model runs the model
   of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
   a required model (ADR-641 §2), else the model of the binding it takes over from its
@@ -6540,8 +6557,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   A resumed child that requested a model keeps the model its start took as a required model (HOT-31): the start
   keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
   set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
-  here for a parent on another device takes the required model its entry lists, the hub's decision, over its
-  request's (`remote.decided_model`).
+  here takes the model its entry lists, the hub's decision, over its request's (`remote.decided_model`), also one that
+  is not required or none, the program's default, in place of a model its provider retired meanwhile.
   One without a requested model takes the model of its entry (the task's as a required model, or the model of its
   binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
@@ -6653,12 +6670,14 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none).
   The child's device starts a child listed with `parent_elsewhere` from its listed
-  request: for a request that named a `model_id`, the model the hub decided for it, required - towards a hub that
-  decides the model access (`subscriptions.api` 6) the required model its entry lists (`session.requested_model`:
-  the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23), else the request's own
-  (`subagents.remote.decided_model`); a listed `binding`, also one to that model, is dropped, as a
-  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to that
-  model's family with its first order, ADR-818 §11 -, else the task's model
+  request: for a request that named a `model_id`, the model the hub decided for it (`subagents.remote.decided_model`) -
+  towards a hub that decides the model access (`subscriptions.api` 6) what its entry lists: a required model
+  (`session.requested_model`: the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23),
+  for which a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none, `prompts.resume.requested`, and the hub binds the child to that
+  model's family with its first order, ADR-818 §11; or a model that is not required, or none (the program's default),
+  in place of one its provider retired while the child waited for a device; only towards an older hub the request's
+  own, required -, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
   its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
   reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - the hub binds a local child

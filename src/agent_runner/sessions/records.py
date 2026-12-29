@@ -30,6 +30,7 @@ program is recorded; the transition names no `agent_kind`, so the hub
 keeps its default `claude-code` - the program a session runs is the one its task is pinned to, `Desired.agent_program`,
 ADR-1027, also the second or the third), `claude_session_id_present` and `vm_id` (ADR-075: the VM the session runs
 on, from `vm_ready` on - the VM manager names it on the row when it chose the VM, so `vm_assigning` never carries one).
+A model or version the session no longer has is reported as null to a hub that takes it (`transition_body`).
 """
 
 from __future__ import annotations
@@ -248,30 +249,39 @@ async def agent_version(conn: AsyncConnection[Any], vm_id: str | None) -> str | 
     return version if version is not None and _VERSION_RE.fullmatch(version) else None
 
 
-async def program_version(conn: AsyncConnection[Any], session_id: str) -> str | None:
-    """The version of the agent program the session runs (`runner.session.agent_program`), as the golden image of its VM
-    has it. None while the program is not recorded yet (the model step records it), and for a program of a golden
-    built before its versions were kept (`runner.golden.program_versions`): no other program's version stands for it."""
+async def program_version(conn: AsyncConnection[Any], session_id: str) -> tuple[bool, str | None]:
+    """`(known, version)`: the version of the agent program the session runs (`runner.session.agent_program`), as the
+    golden image of its VM has it. Not known while the program is not recorded yet (the model step records it) or the
+    VM's golden is not there; known and None for a program whose golden names no version of it (built before its
+    versions were kept, `runner.golden.program_versions`): no other program's version stands for it."""
     cur = await conn.execute(
         "SELECT CASE WHEN s.agent_program = 'claude-code' THEN g.claude_version"
         " ELSE g.program_versions ->> s.agent_program END FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
-        " JOIN runner.golden g ON g.version = v.golden_version WHERE s.id = %s",
+        " JOIN runner.golden g ON g.version = v.golden_version WHERE s.id = %s AND s.agent_program IS NOT NULL",
         (session_id,),
     )
     row = await cur.fetchone()
-    version = None if row is None else row[0]
-    return version if isinstance(version, str) and _VERSION_RE.fullmatch(version) else None
+    if row is None:
+        return False, None
+    version = row[0]
+    return True, version if isinstance(version, str) and _VERSION_RE.fullmatch(version) else None
 
 
-def transition_body(
-    session: LocalSession, state: str, reason: str | None, at: str, version: str | None
+async def transition_body(
+    conn: AsyncConnection[Any], outbox: Outbox, session: LocalSession, state: str, reason: str | None, *, at: str
 ) -> dict[str, object]:
+    """The `session_transition` of `session` to `state`. `agent_version` and `model_id` are left out while the runner
+    does not know them (the hub keeps what it has) and null once it knows that there is none: the image names no
+    version of the program, or the session runs its program's default model. Null goes only to a hub that takes it
+    (`sync.runtime.SyncRuntime.transition_resets`); an older one refuses the whole transition."""
+    resets = bool(getattr(outbox, "transition_resets", False))
+    known, version = await program_version(conn, session.id)
     body: dict[str, object] = {"session_id": session.id, "state": state, "reason": reason, "at": at}
-    if version is not None:
+    if version is not None or (known and resets):
         body["agent_version"] = version
     if session.model_access is not None:
         body["model_access"] = session.model_access
-    if session.model_id is not None:
+    if session.model_id is not None or (session.model_access is not None and resets):
         body["model_id"] = session.model_id
     if session.claude_session_id is not None:
         body["claude_session_id_present"] = True
@@ -329,8 +339,7 @@ async def advance(
         return None
     updated = await get(conn, session_id)
     assert updated is not None
-    version = await program_version(conn, updated.id)
-    body = transition_body(updated, state, reason, at, version)
+    body = await transition_body(conn, outbox, updated, state, reason, at=at)
     body.update(extra or {})
     await outbox.enqueue(conn, "session_transition", body)
     return updated

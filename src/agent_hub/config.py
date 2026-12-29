@@ -413,7 +413,7 @@ class ModelCatalog:
 
     def labels(self) -> dict[str, str]:
         """The name of every model the catalog names one for, of every provider alike, the withheld ones included: a
-        session on a model that is no longer offered keeps its name (`model_label` of the session rows)."""
+        session on a model that is no longer offered keeps its name (`model_label`, kept in `hub.model_name`)."""
         named = {**cast(Mapping[str, Mapping[str, Any]], self.document.get("withheld", {})), **self.models()}
         return {model: entry["label"] for model, entry in named.items() if entry.get("label")}
 

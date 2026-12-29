@@ -1186,14 +1186,15 @@ async def put(
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
     slot: Slot | None = None,
+    first: ReadFirst | None = None,
 ) -> int:
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
     `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
     attempt instead of `body` (module docstring). Every attempt writes over the record the first one read
-    (`ReadFirst`)."""
+    (`ReadFirst`), or that its caller read before (`first`)."""
     from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
 
-    first = ReadFirst()
+    first = first or ReadFirst()
     send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
     if await newest_epoch(context, owner) is None:
         raise CredentialUnavailable("key_missing")

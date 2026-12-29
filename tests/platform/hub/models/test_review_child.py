@@ -566,10 +566,11 @@ def test_an_attempt_without_a_preferred_model_has_no_fallback() -> None:
         def fetchone(self) -> Any:
             return self.row
 
-    plan: Any = SimpleNamespace(refused=UUID(int=1))
-    assert child_retry._fallback(Rows(None), plan) is None  # type: ignore[arg-type]
-    assert child_retry._fallback(Rows(("gpt-5.2-codex",)), plan) is None  # type: ignore[arg-type]
-    found = child_retry._fallback(Rows((ASTRA,)), plan)  # type: ignore[arg-type]
+    now = datetime(2026, 12, 27, tzinfo=UTC)
+    plan: Any = SimpleNamespace(refused=UUID(int=1), reviewer=None)
+    assert child_retry._fallback(Rows(None), plan, now) is None  # type: ignore[arg-type]
+    assert child_retry._fallback(Rows(("gpt-5.2-codex",)), plan, now) is None  # type: ignore[arg-type]
+    found = child_retry._fallback(Rows((ASTRA,)), plan, now)  # type: ignore[arg-type]
     assert found is not None
     assert (found.model, found.preferred, found.reason) == (FABLE, ASTRA, "no_device")
 
@@ -705,9 +706,12 @@ def test_a_policy_that_does_not_load_gives_no_review_child(keys: Keys, monkeypat
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
 
 
-def test_a_task_of_the_second_program_takes_the_ordinary_path(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_task_of_the_second_program_stores_no_combination_for_its_reviewer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`review_child.decide` for a task pinned to the second program: its own subagents run that program already, so a
-    review request of the preferred model is an ordinary child of the task's pin - no own combination, no exception."""
+    review request of the preferred model runs on the task's pin (`Kept`) - no own combination -, on a device that opens
+    its access (`test_reviewer_devices`)."""
     _accepted(monkeypatch, accepted=True)
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server", "child.program")

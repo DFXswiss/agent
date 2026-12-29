@@ -89,7 +89,7 @@ or its own (`own`: a reviewer of ADR-1882, or a subagent the hub chose the progr
 `agent_hub.agents.choice.for_child`) - stays with its parent only on a device that announced the feature and, for its
 own program, that program's runtime and what its access needs, by the one order; otherwise the parent's device is no
 candidate, and a bound child or one of a parent without `capacity.move` is refused. A child whose own program is the
-first one stays with any parent that opens its access. In a test workgroup (`_one_vm`) no child of its own program
+first one stays with any parent that opens its access. In a test workgroup (`one_vm`) no child of its own program
 starts at all: its task's one VM holds the sessions of one program (ADR-3028).
 
 **A reviewer with its own program** (ADR-1882 decision 4, as amended on 2026-12-29) is placed by these rules, the same
@@ -280,7 +280,7 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     return any(_bound_facts(connection, task))
 
 
-def _one_vm(connection: Connection, task: TaskRow) -> bool:
+def one_vm(connection: Connection, task: TaskRow) -> bool:
     """Every session of the task shares its one VM (a test workgroup, ADR-112), which holds the sessions of one program
     (ADR-3028): a child of another program than the task's starts nowhere."""
     return bool(_bound_facts(connection, task)[0])
@@ -369,10 +369,14 @@ def parent_starts(
     program"). It starts a child it keeps from the registration answer, before any device state lists it: that answer
     names the program only to a device that announced `child.program`, and without a name the runner starts the first
     program. A child of its own program (`own`), a reviewer of either program or a subagent the hub chose the program
-    for, also needs what any device of its program needs (`runtime`, `needs`, `devices`), and never starts in a test
-    workgroup (`_one_vm`); the task's own program runs on the parent's device already."""
+    for, also needs what any device of its program needs (`runtime`, `needs`), and never starts in a test workgroup
+    (`one_vm`); the task's own program runs on the parent's device already. No child starts on a device that is none of
+    its `devices`: a reviewer that runs its task's program (`review_child.Kept`) stays with its parent only where that
+    device opens one of its accesses."""
+    if devices is not None and str(parent_device) not in devices:
+        return False
     if own:
-        if (devices is not None and str(parent_device) not in devices) or _one_vm(connection, task):
+        if one_vm(connection, task):
             return False
         asked = [item for item in (runtime, needs) if item is not None]
     else:
@@ -438,7 +442,8 @@ def device_for(
     `agent_hub.operations.register._review_fallback`).
     `needs`: a feature the child's access needs of its device besides that runtime (`combinations.Combination.needs`: a
     reviewer whose only usable subscription is a further record of its organization); only such a device is a candidate.
-    `devices`: those that open one of the child's accesses (`combinations.Combination.devices`: by the key of the
+    `devices`, also for a reviewer that runs its task's program (`review_child.Kept`, without `runtime` and `own`):
+    those that open one of the child's accesses (`combinations.Combination.devices`: by the key of the
     record's owner, that feature and, for one of the operator's pool alone, a platform device), and for a program the
     hub chose (`agent_hub.agents.choice.for_child`) those the access that won can be used on; no other one, the parent's
     included, is a candidate, however empty it is, since the access decision would refuse the record there. None: no
@@ -501,8 +506,8 @@ def _by_order(
     candidates = load.among(candidates, devices)  # and only those that open one of its accesses
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
-    if own and not candidates:
-        return None  # no device of the workgroup runs the child's program: refused as ADR-1882 refuses it
+    if (own or devices is not None) and not candidates:
+        return None  # no device of the workgroup runs the child on its access: refused as ADR-1882 refuses it
     # ADR-1452: the occupancy of now and the decision's round, under the placement lock (the registration holds the
     # audit lock before it already)
     candidates = load.refreshed(connection, candidates)

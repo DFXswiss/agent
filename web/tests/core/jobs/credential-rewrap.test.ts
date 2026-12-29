@@ -405,6 +405,26 @@ describe('rotateCredentialKey', () => {
     expect(await rotateCredentialKey(again.context)).toMatchObject({ status: 'rotated', epoch: 2 });
   });
 
+  it('signs a subscription no earlier than the version it replaces, every other record at the own time', async () => {
+    const t = await credWorld();
+    const kind = 'openai_subscription';
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    await unassign(t);
+    t.clock.now = T0 + 3600_000;
+    // signed by a clock that ran ahead
+    const later = { ts: formatTime(t.clock.now + 3600_000) };
+    await seed(t, kind, PROGRAM_LOGIN, later);
+    await seed(t, 'claude_subscription', SUBSCRIPTION, later);
+    await seed(t, 'mailbox', MAILBOX, later);
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', records: 3 });
+    const signed = t.hub.rotations[0]!.records.map(({ header }) => [header.kind, header.ts]);
+    expect(Object.fromEntries(signed)).toEqual({
+      [kind]: later.ts,
+      claude_subscription: later.ts,
+      mailbox: formatTime(t.clock.now),
+    });
+  });
+
   it('re-encrypts a login token of the agent tool unchanged, with its expiry (ADR-056 section 7)', async () => {
     const t = await credWorld();
     await seed(t, 'claude_subscription', LOGIN_TOKEN);

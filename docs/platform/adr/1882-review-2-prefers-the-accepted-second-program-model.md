@@ -1457,6 +1457,7 @@ Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) sect
 - A reviewer of the preferred model of such a task is an ordinary child on the task's combination: it needs no own one and may stay beside its parent.
 - It falls back to the base's `review2_model` for the reasons `credential`, `quota` and `start_failed`, judged for the access kind its task keeps.
   `no_device` cannot hold: the program runs where its task does.
+  *Amended 2026-12-29 (section "Amendment of 2026-12-29: what still told the two kinds apart", point 1): it holds when no device that could start the reviewer opens its subscription.*
 - The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
   Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
 - In a test workgroup ([ADR-112](112-test-workgroup-vm-per-task.md)) such a task gets no reviewer of the first program: all its sessions share one VM, which holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
@@ -1465,6 +1466,46 @@ Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) sect
 - Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
 - The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
   When it gets none, it fails, and the parent's next request falls back with `start_failed`.
+  *Amended 2026-12-29 (the same section, point 1): its access and its devices are judged again like those of any reviewer, and without an access it falls back at once.*
+
+## Amendment of 2026-12-29: what still told the two kinds apart
+
+### Owner order (2026-12-27)
+
+The subscriptions of both providers have equal rights and there is no difference between them.
+The primary records are alike since the sections above; this one closes what was left.
+
+### Defect
+
+- A reviewer on its task's own preferred program was placed without the devices that open its subscription, and so was a reviewer of the first program beside a task of the second: the least loaded device could be one where the access is refused.
+- A running session of the first program did not notice that its owner's login was deleted and created again at the same version, because its provisioning named no record.
+- A device handed an unsent renewal of a further login of the first program to the central executor and kept one of the second.
+- A token of the first program could not be entered by hand, neither in the web nor in the agent tool's `credentials set-subscription`.
+- A login request of the first program that named the primary record could write another one that took its place, and one without a name was bound to no record.
+
+### Decision
+
+1. **A reviewer keeps its devices.**
+   Whether a reviewer stores a combination of its own and where it may start are two answers (`review_child.Kept`).
+   A reviewer on its task's program stores none and is placed only on a device that opens its access, at its request and at every retry; it may still run beside its parent when that device opens it.
+   A reviewer of the first program beside a task of another one names the devices of its subscription as well (`review_child.opened`).
+   Since then the records of both programs are judged before their reviewer exists, each per kind of device (`review_child._verified`).
+   While none is usable it names no device, because the base's model is the last one a review has: it starts, and its access decision says what it waits for.
+   One on an API key keeps that key at every retry.
+   In a test workgroup a retry never falls back to the first program, as a request does not: without an access or a device the reviewer ends, and the parent's next request is judged anew.
+2. **A provisioning names its record.**
+   For every program and access kind the stamp of a session names the record it was opened from (`model.access.Stamp.record`), so a login created again at the same version is a new provisioning.
+   The holder a session's row keeps names it too (`owner:<owner>:<record>`); a row of a release before, without the record, counts as the owner's record until the guest took the next delivery.
+3. **A renewal of the second program is handed over too.**
+   It goes to a central executor that announced `central.program_renewal`; while none did, `handed` is `false` and the device writes the renewal itself as before ([ADR-538](538-a-runner-is-only-hardware.md) section 7 step P2).
+4. **A token of either program is entered by hand.**
+   The one of the first names no account, so its address is required, and no expiry, so none is taken.
+5. **A login writes one record.**
+   A login request of either program that names a record writes no other one (`requests.store.login_record`), and one without a name is bound to the record its first write stored (`bind_record`).
+
+### What stays, and why
+
+- Older runners keep working: one without `central.program_renewal` gets no renewal of the second program.
 
 ## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
 

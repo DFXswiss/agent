@@ -174,7 +174,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write, bind_record, login_record
+from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, login_record
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
@@ -653,7 +653,7 @@ async def put_device_credential(
             raise HubError("forbidden")
         slot = None if body.request_id is None else login_record(connection, UUID(body.request_id))
         if slot is not None and slot != records.primary_id(connection, owner_id, kind, owner_kind):
-            # a `program.login` that names a subscription (ADR-1882 amendment of 2026-12-24) never writes another one:
+            # a login that names a subscription (ADR-1882 amendments of 2026-12-24 and 2026-12-27) never writes another:
             # a further one is written by its ID (`PUT /v1/device/subscriptions/{id}`)
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if kind == records.TELEGRAM_BOT:
@@ -693,7 +693,7 @@ async def put_device_credential(
         # transaction with its write rolls back; the binding takes no lock of the request's row, so this write waits
         # for nothing a request's transition holds (`hub.request_binding`)
         if body.request_id is not None and not bind_record(
-            connection, UUID(body.request_id), str(body.record["header"]["id"])
+            connection, UUID(body.request_id), str(body.record["header"]["id"]), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         # a write without a request that names an address is a login the platform made itself, as at a further record

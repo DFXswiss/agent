@@ -1,7 +1,7 @@
 """U-RUN-central (renewals; rule E-62, ADR-538 section 6, step P2): once the hub says the measurement runs centrally, a
 runner device hands its pending renewals sealed to the central executors and deletes a row only when one of them
 confirmed it; a central executor takes what was handed to it, writes it like its own renewals and confirms how it
-ended. Without the flag nothing changes."""
+ended. Without the flag nothing changes. One way for the further subscriptions of both programs."""
 
 from __future__ import annotations
 
@@ -9,20 +9,22 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.central import renewals as handed
+from agent_runner.credentials import program_records, subscriptions
 from agent_runner.crypto import central as crypto
 from agent_runner.crypto.log import vectors as v
 from agent_runner.orgs.book import book_for
-from agent_runner.quota import refusals, renewal
+from agent_runner.quota import program_renewal, refusals, renewal
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.sessions.records import time_text
 
 from ..credentials.kit import make_record
-from ..credentials.subscription_kit import KIND, SubscriptionHub
+from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub
 from ..model.kit import TOKEN, model_env
 from ..quota.double import USAGE_PATH, UsageDouble
 from .kit import ALICE, DESIRED, DEVICE, OTHER, Env, HandoverHub, central, head, pid, reverify, world_with_other
@@ -37,26 +39,69 @@ Json = dict[str, Any]
 Body = Callable[["Rig"], Awaitable[None]]
 
 
-class Rig:
-    """One device with the subscription and hand-over endpoints of the hub, the usage double and the token endpoint."""
+EVERY_KIND = pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND], ids=["first", "second"])
+TABLES = {KIND: "runner.subscription_renewal", PROGRAM_KIND: "runner.program_renewal"}
 
-    def __init__(self, env: Env, double: UsageDouble, auth: AuthPageDouble) -> None:
+
+class Pollers:
+    """The tasks of one daemon that renew further subscriptions: the first program's poller, which also takes what was
+    handed over, and - for the second kind - the second program's renewer."""
+
+    def __init__(self, rig: Rig) -> None:
+        context = rig.env.context
+        self.first = FurtherPoller(context=context, url=rig.double.url + USAGE_PATH)
+        self.second: program_renewal.ProgramRenewer | None = None
+        if rig.kind == PROGRAM_KIND:
+            self.second = program_renewal.ProgramRenewer(context=context, client=rig.token_endpoint)
+
+    async def tick(self, desired: Json, now: float) -> None:
+        await self.first.tick(desired, now)
+        if self.second is not None:
+            await self.second.tick({**desired, "subscriptions": {"api": program_records.PERSONAL_API}}, now)
+
+
+class Rig:
+    """One device with the subscription and hand-over endpoints of the hub, the usage double and the token endpoint of
+    the program of `kind`."""
+
+    def __init__(self, env: Env, double: UsageDouble, auth: AuthPageDouble, kind: str) -> None:
         self.env = env
-        self.records = SubscriptionHub(env.hub).install()
+        # the state names the level that serves both kinds: only then an empty list proves that a record is gone
+        self.records = SubscriptionHub(env.hub, state_api=program_records.PERSONAL_API).install()
         self.hub = HandoverHub(env.hub).install()
         self.double = double
         self.auth = auth
+        self.kind = kind
+        self.asked = 0
 
-    def poller(self) -> FurtherPoller:
-        return FurtherPoller(context=self.env.context, url=self.double.url + USAGE_PATH)
+    def token_endpoint(self) -> httpx.AsyncClient:
+        """The second program's token endpoint: every request gets the first login of the seed."""
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            self.asked += 1
+            tokens = {"access_token": codes.access_token(SEED, 1), "refresh_token": codes.refresh_token(SEED, 1)}
+            return httpx.Response(200, json={**tokens, "token_type": "Bearer", "expires_in": LIFETIME})
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    @property
+    def renewals(self) -> int:
+        """How often the provider was asked for a new login."""
+        return self.asked + self.auth.run.counters.get("refresh", 0)
+
+    def poller(self) -> Pollers:
+        return Pollers(self)
+
+    def add(self, body: Json, **options: Any) -> str:
+        return self.records.add(body, owner=ALICE, kind=self.kind, **options)
 
     async def rows(self) -> list[tuple[Any, ...]]:
-        return await self.env.rows("SELECT id::text, base_version FROM runner.subscription_renewal ORDER BY id")
+        return await self.env.rows(f"SELECT id::text, base_version FROM {TABLES[self.kind]} ORDER BY id")
 
     async def pending(self) -> str:
         """A further subscription whose renewal this device stored but the hub refused to take (`forbidden`)."""
         self.auth.run.refresh[REFRESH] = "user:inference user:profile"
-        record = self.records.add(login(), owner=ALICE)
+        record = self.add(login())
         self.records.put_refusals = [(403, {"error": "forbidden"})]
         await self.poller().tick(MEASURING, DUE)
         assert await self.rows() == [(record, 1)]
@@ -65,6 +110,14 @@ class Rig:
 
     def lines(self, prefix: str = "runner.central") -> list[str]:
         return [line for line in self.env.log().splitlines() if line.startswith(prefix)]
+
+    def dropped(self, record: str, reason: str) -> bool:
+        """The daemon said that the pending row of the record went, and why."""
+        line = {
+            KIND: f"runner.renewal pending_dropped id={record} reason={reason}",
+            PROGRAM_KIND: f"runner.renewal program_pending_dropped owner={ALICE} id={record} reason={reason}",
+        }
+        return line[self.kind] in self.lines("runner.renewal")
 
 
 def login(token: str = TOKEN, refresh: str = REFRESH, **extra: Any) -> Json:
@@ -80,17 +133,18 @@ def login(token: str = TOKEN, refresh: str = REFRESH, **extra: Any) -> Json:
     }
 
 
-def run(dsn: str, body: Body) -> None:
+def run(dsn: str, body: Body, kind: str) -> None:
     """One device; it is a central executor exactly while a certificate in the desired state names it (`DEVICE`)."""
 
     async def main() -> None:
         async with model_env(dsn, world=world_with_other()) as env:
+            env.hub.renewers.add(ALICE)
             auth = AuthPageDouble(scenario=Scenario(seed=SEED)).start()
             try:
                 env.context.config.claude_token_url = auth.page_url + codes.TOKEN_PATH
                 env.context.config.claude_oauth_client_id = codes.CLIENT_ID
                 with UsageDouble(TOKEN) as double:
-                    await body(Rig(env, double, auth))
+                    await body(Rig(env, double, auth, kind))
             finally:
                 auth.stop()
 
@@ -106,7 +160,8 @@ def fields(sender: str, recipient: str, record: str, base_version: int = 1, owne
 # -- a runner device ---------------------------------------------------------------------------------------------------
 
 
-def test_without_the_flag_a_runner_device_writes_its_renewal_itself(store_dsn: str) -> None:
+@EVERY_KIND
+def test_without_the_flag_a_runner_device_writes_its_renewal_itself(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         for desired in (DESIRED, central(rig.env, OTHER, functions=("requests",)), central(rig.env)):
@@ -117,14 +172,15 @@ def test_without_the_flag_a_runner_device_writes_its_renewal_itself(store_dsn: s
         assert await rig.rows() == []
         assert rig.records.opened(record)["token"] == codes.access_token(SEED, 1)
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
 def fns(desired: Json) -> list[str]:
     return list(desired.get("central", {}).get("functions", []))
 
 
-def test_a_runner_device_hands_its_renewal_over_and_deletes_it_when_confirmed(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_runner_device_hands_its_renewal_over_and_deletes_it_when_confirmed(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         desired = central(rig.env, OTHER)
@@ -156,13 +212,14 @@ def test_a_runner_device_hands_its_renewal_over_and_deletes_it_when_confirmed(st
         await polls.tick(desired, DUE + 3 * renewal.RETRY_S)
         assert await rig.rows() == []
         assert rig.records.puts == []
-        assert f"runner.renewal pending_dropped id={record} reason=handed_over_written" in rig.env.log()
+        assert rig.dropped(record, "handed_over_written")
         assert handed.memory_for(rig.env.context).said == set()
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_the_hub_says_when_the_owner_is_not_measured_centrally(store_dsn: str) -> None:
+@EVERY_KIND
+def test_the_hub_says_when_the_owner_is_not_measured_centrally(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         rig.hub.answer = {"handed": False, "confirmed": False, "outcome": None}
@@ -172,10 +229,11 @@ def test_the_hub_says_when_the_owner_is_not_measured_centrally(store_dsn: str) -
         assert await rig.rows() == []
         assert rig.records.served[record].record["header"]["version"] == 2
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_hand_over_that_fails_keeps_the_row_and_is_never_written_here(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_hand_over_that_fails_keeps_the_row_and_is_never_written_here(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         polls = rig.poller()
@@ -208,12 +266,13 @@ def test_a_hand_over_that_fails_keeps_the_row_and_is_never_written_here(store_ds
         assert await handed.hand(rig.env.context, desired, broken) is True
         assert rig.lines()[-1] == "runner.central handover_failed id=not-an-id code=header_invalid"
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
+@EVERY_KIND
 @pytest.mark.parametrize(("outcome", "mark"), [("written", 2), ("superseded", None), ("gone", None), ("refused", None)])
 def test_only_a_written_hand_over_keeps_what_was_noted_of_its_version(
-    store_dsn: str, outcome: str, mark: int | None
+    store_dsn: str, kind: str, outcome: str, mark: int | None
 ) -> None:
     """Otherwise the version belongs to another login, whose first `401` must get a renewal of its own."""
 
@@ -226,25 +285,34 @@ def test_only_a_written_hand_over_keeps_what_was_noted_of_its_version(
         known = await refusals.known(rig.env.context, record)
         assert (known.renewed, known.settles(2, DUE)) == (mark, mark is not None)
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_renewal_that_is_handed_over_is_never_written_here_after_a_401(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_renewal_that_is_handed_over_is_never_written_here_after_a_401(store_dsn: str, kind: str) -> None:
     """The desired state still names this device for the owner while the hub already hands the renewal over."""
 
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         rig.double.queue(USAGE_PATH, 401, {})
         desired = {**central(rig.env, OTHER), "quota_poll_owners": [ALICE]}
-        await rig.poller().tick(desired, DUE + renewal.RETRY_S)
+        polls, now = rig.poller(), DUE + renewal.RETRY_S
+        await polls.tick(desired, now)
+        if polls.second is not None:  # its quota is read by a task of its own, which tells the renewer of the `401`
+            async with rig.env.pool.connection() as conn:
+                item = await subscriptions.cached(conn, record, rig.kind)
+            assert item is not None
+            assert await polls.second.usage_settled(item, now, 401) is renewal.Outcome.WAITS
+        else:
+            assert rig.lines("runner.quota renewal_waits") == [f"runner.quota renewal_waits id={record}"]
         assert (len(rig.hub.posts), rig.records.puts, await rig.rows()) == (1, [], [(record, 1)])
-        assert rig.auth.run.counters["refresh"] == 1
-        assert rig.lines("runner.quota renewal_waits") == [f"runner.quota renewal_waits id={record}"]
+        assert rig.renewals == 1
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_central_executor_never_hands_over(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_central_executor_never_hands_over(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()
         desired = central(rig.env, DEVICE, OTHER)
@@ -255,16 +323,19 @@ def test_a_central_executor_never_hands_over(store_dsn: str) -> None:
         # once no valid certificate names this installation it hands over like a runner device
         assert handed.hands(rig.env.context, central(rig.env, OTHER)) is True
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
 # -- a central executor ------------------------------------------------------------------------------------------------
 
 
-def renewed(rig: Rig, record: str, *, base_version: int = 1, author: str = OTHER, **changes: Any) -> Json:
+def renewed(
+    rig: Rig, record: str, *, base_version: int = 1, author: str = OTHER, kind: str | None = None, **changes: Any
+) -> Json:
     """The next version of `record` as the runner device `author` sealed it after its renewal."""
     body = login(codes.access_token(SEED, 7), codes.refresh_token(SEED, 7), **changes)
-    return make_record(body, owner=ALICE, kind=KIND, version=base_version + 1, author=author, record_id=record)
+    version = base_version + 1
+    return make_record(body, owner=ALICE, kind=kind or rig.kind, version=version, author=author, record_id=record)
 
 
 def entry(rig: Rig, record: str, new: Json, *, handover: str | None = None, **changes: Any) -> Json:
@@ -289,9 +360,10 @@ def entry(rig: Rig, record: str, new: Json, *, handover: str | None = None, **ch
     }
 
 
-def test_a_central_executor_takes_writes_and_confirms_a_handed_renewal(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_central_executor_takes_writes_and_confirms_a_handed_renewal(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         item = entry(rig, record, renewed(rig, record))
         desired = central(rig.env, DEVICE, renewals=[item])
         polls = rig.poller()
@@ -316,12 +388,13 @@ def test_a_central_executor_takes_writes_and_confirms_a_handed_renewal(store_dsn
         await polls.tick(central(rig.env, DEVICE), NOW + 60)
         assert len(rig.hub.confirms) == 1
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_only_an_installation_a_valid_certificate_names_takes(store_dsn: str) -> None:
+@EVERY_KIND
+def test_only_an_installation_a_valid_certificate_names_takes(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         item = entry(rig, record, renewed(rig, record))
         polls = rig.poller()
         # listed to this device, but no certificate names it: nothing is taken
@@ -335,14 +408,17 @@ def test_only_an_installation_a_valid_certificate_names_takes(store_dsn: str) ->
         assert rig.lines() == ["runner.central take_failed error=response_invalid"] * 3
         assert await rig.rows() == []
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         new = renewed(rig, record)
         other_record = renewed(rig, "01930000-0000-7000-8000-0000000000b1")
+        other_kind = PROGRAM_KIND if rig.kind == KIND else KIND
+        foreign = [renewed(rig, record, base_version=base, kind="github") for base in (0, 1)]
         refused = {
             "signed by another key": entry(rig, record, new, signer="alice"),
             "sealed for another device": entry(rig, record, new, sealed_for=OTHER),
@@ -350,6 +426,8 @@ def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str) -
             "another record than named": entry(rig, record, other_record),
             "a base that is another version": entry(rig, record, new, base=new),
             "records out of form": entry(rig, record, {"no": "header"}),
+            "a renewal of another kind": entry(rig, record, renewed(rig, record, kind=other_kind)),
+            "records of no subscription": entry(rig, record, foreign[1], base=foreign[0]),
         }
         for number, (why, item) in enumerate(refused.items()):
             item["handover_id"] = f"01930000-0000-7000-8000-00000000010{number}"
@@ -383,20 +461,19 @@ def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str) -
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[gone]))
         assert rig.hub.confirms[-1] == {"handover_id": gone["handover_id"], "outcome": "refused"}
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_how_a_taken_renewal_ended_is_what_the_executor_confirms(store_dsn: str) -> None:
+@EVERY_KIND
+def test_how_a_taken_renewal_ended_is_what_the_executor_confirms(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         polls = rig.poller()
         # a newer login replaced the record meanwhile: superseded
-        newer = rig.records.add(login(), owner=ALICE)
+        newer = rig.add(login())
         late = entry(rig, newer, renewed(rig, newer), handover="01930000-0000-7000-8000-0000000000c1")
-        rig.records.add(
-            login("another-token", "another-refresh-token-0123456789"), owner=ALICE, version=2, record_id=newer
-        )
+        rig.add(login("another-token", "another-refresh-token-0123456789"), version=2, record_id=newer)
         # the record is gone: gone
-        gone = rig.records.add(login(), owner=ALICE)
+        gone = rig.add(login())
         lost = entry(rig, gone, renewed(rig, gone), handover="01930000-0000-7000-8000-0000000000c2")
         del rig.records.served[gone]
         desired = central(rig.env, DEVICE, renewals=[late, lost])
@@ -411,12 +488,13 @@ def test_how_a_taken_renewal_ended_is_what_the_executor_confirms(store_dsn: str)
         assert (header["version"], header["author"]) == (2, pid("alice"))  # the newer login stays
         assert await rig.rows() == []
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_confirmation_the_hub_did_not_get_is_tried_again(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_confirmation_the_hub_did_not_get_is_tried_again(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         item = entry(rig, record, renewed(rig, record))
         desired = central(rig.env, DEVICE, renewals=[item])
         polls = rig.poller()
@@ -435,16 +513,17 @@ def test_a_confirmation_the_hub_did_not_get_is_tried_again(store_dsn: str) -> No
         assert rig.lines()[-1] == f"runner.central confirm_refused handover={item['handover_id']} code=not_found"
         assert len(rig.records.puts) == 1  # written once
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_hand_over_waits_while_the_platform_log_is_behind_the_hubs_head(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_hand_over_waits_while_the_platform_log_is_behind_the_hubs_head(store_dsn: str, kind: str) -> None:
     """Review 1 of PR 1028 (ADR-471): a sender certified again with new keys is decertified, or its signature fails,
     in a copy of the platform log that is behind the hub's head. The executor waits (`log_behind`) and refuses only
     at the head; without a head of the hub it never refuses on the log."""
 
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         new = renewed(rig, record)
         context = rig.env.context
         # signed with a key this copy does not know for the sender (its new one, certified in a later entry)
@@ -480,12 +559,13 @@ def test_a_hand_over_waits_while_the_platform_log_is_behind_the_hubs_head(store_
         assert handed.behind(context, central(rig.env, DEVICE)) is False
         assert handed.behind(context, central(rig.env, DEVICE, platform_head=True)) is True
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_hand_over_that_is_not_sealed_for_this_executor_is_refused_while_behind(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_hand_over_that_is_not_sealed_for_this_executor_is_refused_while_behind(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         new = renewed(rig, record)
         sealed = entry(rig, record, new, sealed_for=OTHER, handover="01930000-0000-7000-8000-0000000002b1")
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[sealed], platform_head=head(rig.env) + 1))
@@ -504,16 +584,17 @@ def test_a_hand_over_that_is_not_sealed_for_this_executor_is_refused_while_behin
         assert handed.opened(rig.env.context, odd) == handed.REFUSED
         assert handed.opened(rig.env.context, odd, late=True) == handed.REFUSED
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_taken_hand_over_keeps_its_outcome_until_it_is_confirmed(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_taken_hand_over_keeps_its_outcome_until_it_is_confirmed(store_dsn: str, kind: str) -> None:
     """Review 1 of PR 1028: hand-over A of a record is taken and ended, its confirmation fails; hand-over B of the
     same record, listed meanwhile, must not be taken before A is confirmed - it would share A's outcome in `ended`, and
     A's confirmation would then take it away from B, which is confirmed with a wrong one."""
 
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         first = entry(rig, record, renewed(rig, record), handover="01930000-0000-7000-8000-0000000002c1")
         second = entry(rig, record, renewed(rig, record), handover="01930000-0000-7000-8000-0000000002c2")
         del rig.records.served[record]  # the record is gone at the hub: both end `gone`
@@ -535,16 +616,17 @@ def test_a_taken_hand_over_keeps_its_outcome_until_it_is_confirmed(store_dsn: st
         ]
         assert (handed.memory_for(rig.env.context).taken, renewal.watched(rig.env.context)) == ({}, {})
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_taken_hand_over_another_executor_closed_is_forgotten(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_taken_hand_over_another_executor_closed_is_forgotten(store_dsn: str, kind: str) -> None:
     """Review 1 of PR 1028 at de5239d: a hand-over this executor took is closed by another executor (`written` closes
     every copy) and leaves `central.renewals` before this one confirmed it. It is forgotten, so a later hand-over of the
     same record is taken and confirmed - it does not wait for the closed one until the daemon restarts."""
 
     async def body(rig: Rig) -> None:
-        record = rig.records.add(login(), owner=ALICE)
+        record = rig.add(login())
         first = entry(rig, record, renewed(rig, record), handover="01930000-0000-7000-8000-0000000002e1")
         polls = rig.poller()
         await polls.tick(central(rig.env, DEVICE, renewals=[first]), NOW)  # taken and written (version 2)
@@ -573,10 +655,11 @@ def test_a_taken_hand_over_another_executor_closed_is_forgotten(store_dsn: str) 
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals="x"))
         assert memory.taken == {"01930000-0000-7000-8000-0000000002e3": record}
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)
 
 
-def test_a_record_this_executor_is_writing_is_taken_after_that_write(store_dsn: str) -> None:
+@EVERY_KIND
+def test_a_record_this_executor_is_writing_is_taken_after_that_write(store_dsn: str, kind: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()  # this executor's own renewal of the record, not yet written
         first = entry(rig, record, renewed(rig, record), handover="01930000-0000-7000-8000-0000000000d1")
@@ -602,4 +685,4 @@ def test_a_record_this_executor_is_writing_is_taken_after_that_write(store_dsn: 
         assert rig.records.opened(record)["token"] == codes.access_token(SEED, 1)
         assert (handed.memory_for(rig.env.context).taken, renewal.watched(rig.env.context)) == ({}, {})
 
-    run(store_dsn, body)
+    run(store_dsn, body, kind)

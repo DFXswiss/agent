@@ -65,6 +65,7 @@ from agent_hub.costs.read import (
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.models.names import label_sql
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import addresses
@@ -196,7 +197,8 @@ _PEOPLE = (
     " ORDER BY {key} {direction}, sum(tokens) DESC, sum(api) DESC, user_id LIMIT %(people)s"
 )
 _MODELS = (
-    " SELECT nullif(model_id, ''), tm.tokens, tm.api, count(*) OVER () FROM tm"
+    " SELECT nullif(model_id, ''), tm.tokens, tm.api,"
+    f" {label_sql('tm.model_id')}, count(*) OVER () FROM tm"
     " ORDER BY model_id = '', {key} {direction}, tm.tokens DESC, tm.api DESC, model_id LIMIT %(models)s"
 )
 
@@ -211,14 +213,15 @@ _LISTED = {
     ),
     pages.MODELS: (
         "SELECT model_id AS id, model_id = '' AS ends, {key} AS k, tm.tokens AS a, tm.api AS b,"
-        " md5(model_id) AS token, tm.tokens, tm.api FROM tm"
+        " md5(model_id) AS token, tm.tokens, tm.api,"
+        f" {label_sql('tm.model_id')} AS label FROM tm"
     ),
 }
 """The lists of a page (`pages.read`), each in the order of the whole answer (`_TASKS`, `_PEOPLE`, `_MODELS`)."""
 _READ = {
     pages.TASKS: ("number", "wg_id", "user_id", "tokens", "api"),
     pages.PEOPLE: ("tasks", "tokens", "api"),
-    pages.MODELS: ("tokens", "api"),
+    pages.MODELS: ("tokens", "api", "label"),
 }
 """The columns a page reads of each list after its `pages.FIXED` ones, in the order its rows take them."""
 _SORTS = {
@@ -542,8 +545,8 @@ def _person_row(row: Sequence[Any], whole: Whole) -> dict[str, Any]:
 
 
 def _model_row(row: Sequence[Any], whole: Whole) -> dict[str, Any]:
-    model, tokens, api = row[:3]
-    return {"model_id": model or None, **_part(int(tokens), int(api), whole)}
+    model, tokens, api, label = row[:4]
+    return {"model_id": model or None, "model_label": label, **_part(int(tokens), int(api), whole)}
 
 
 def _readable(connection: Connection, org: UUID, caller: UUID) -> set[str]:
@@ -633,7 +636,7 @@ def overview(
             "bases": (BASES[source], 1),
             "tasks": (_ordered(pages.TASKS, _TASKS, tasks_sort), 6),
             "people": (_ordered(pages.PEOPLE, _PEOPLE, people_sort), 4),
-            "models": (_ordered(pages.MODELS, _MODELS, models_sort), 4),
+            "models": (_ordered(pages.MODELS, _MODELS, models_sort), 5),
         },
         {**params, **limits, "cost": cost},
     )

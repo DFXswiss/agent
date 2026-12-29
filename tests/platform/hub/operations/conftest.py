@@ -92,7 +92,7 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(placement, "outdated_devices", outdated)
     monkeypatch.setattr(placement, "outdated_parent", lambda *_args: False)
     monkeypatch.setattr(placement, "_bound", lambda *_args: False)
-    monkeypatch.setattr(placement, "_one_vm", lambda *_args: False)
+    monkeypatch.setattr(placement, "one_vm", lambda *_args: False)
     monkeypatch.setattr(placement, "below_minimum", lambda _connection, device_id: str(device_id) in old)
     monkeypatch.setattr(load, "inputs", lambda *_args, **_kwargs: load.Inputs(list(found)))
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)

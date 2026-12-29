@@ -65,14 +65,13 @@ def stamp(**fields: Any) -> access.Stamp:
 @pytest.mark.parametrize(
     ("given", "expected"),
     [
-        (stamp(opened=RECORD), RECORD),  # the owner's own of the first program
-        (stamp(record=RECORD), RECORD),  # a login of the second program, the owner's or the organization's
+        (stamp(record=RECORD), RECORD),  # a login of either program, the owner's or the organization's
         (stamp(operator=(SHARED, (0, 0, 1, 0))), RECORD),  # a shared subscription of the pool
         (stamp(operator=("sub-x", (0, 0, 1, 0))), served.UNKNOWN),
-        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of an earlier runner
-        (stamp(opened="own-a"), served.UNKNOWN),
+        (stamp(operator=("team", (0, 0, 1, 0)), record=RECORD), served.NONE),  # a token file of an earlier runner
+        (stamp(record="own-a"), served.UNKNOWN),
         (stamp(), served.UNKNOWN),
-        (stamp(access="api_key", opened=RECORD), served.NONE),
+        (stamp(access="api_key", record=RECORD), served.NONE),
         (stamp(access="platform"), served.NONE),
     ],
 )
@@ -99,11 +98,11 @@ def test_a_credential_names_its_record_only_to_a_guest_that_knows_the_field(monk
     def marked(given: access.Stamp, credential: dict[str, Any]) -> Any:
         return asyncio.run(served.marked(env, "s1", "vm-1", given, credential))
 
-    assert marked(stamp(opened=RECORD), body) == {**body, "subscription_id": RECORD}
+    assert marked(stamp(record=RECORD), body) == {**body, "subscription_id": RECORD}
     assert body == {"access": "subscription"}  # the given body stays as it is
     assert asked == [("vm-1", guest_features.SERVED_BY)]
     knows[0] = False
-    assert marked(stamp(opened=RECORD), body) is body
+    assert marked(stamp(record=RECORD), body) is body
     knows[0] = True
     assert marked(stamp(), body) is body  # a subscription whose record is not known
     assert marked(stamp(access="platform"), body) == {**body, "subscription_id": None}
@@ -111,7 +110,7 @@ def test_a_credential_names_its_record_only_to_a_guest_that_knows_the_field(monk
     assert noted == [("s1", RECORD), ("s1", RECORD), ("s1", served.UNKNOWN), ("s1", served.NONE)]
     # the relay form: the relay names the record with every answer, since its order may change under one grant
     relayed = {"relay": {"grant_id": RECORD}}
-    assert marked(stamp(opened=RECORD, grant=RECORD), relayed) is relayed
+    assert marked(stamp(record=RECORD, grant=RECORD), relayed) is relayed
     assert len(noted) == 4
 
 

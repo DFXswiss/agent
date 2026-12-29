@@ -13,19 +13,34 @@ export const PROGRAM_LOGIN = {
   expires_at: '2999-01-01T00:00:00.000Z',
   kind: 'oauth_login',
 };
-/** A stored login of every registered kind: its body, the address a page names it by, and a body from before that
- *  names none. A further kind does not compile without its entry. */
-export const STORED: Readonly<
-  Record<SubscriptionKind, { readonly body: object; readonly email: string; readonly unnamed: object }>
-> = {
+interface Stored {
+  readonly body: object;
+  readonly email: string;
+  /** A body from before that names no address. */
+  readonly unnamed: object;
+  /** The login of another account that replaces it, and its address. */
+  readonly next: { readonly body: object; readonly email: string };
+}
+
+/** The address of the account a second login confirms. */
+const NEXT = 'next@example.com';
+
+/** A stored login of every registered kind: its body and the address a page names it by. A further kind does not
+ *  compile without its entry. */
+export const STORED: Readonly<Record<SubscriptionKind, Stored>> = {
   claude_subscription: {
     body: SUBSCRIPTION,
     email: SUBSCRIPTION.email,
     unnamed: { ...SUBSCRIPTION, email: null },
+    next: { body: { ...SUBSCRIPTION, email: NEXT }, email: NEXT },
   },
   openai_subscription: {
     body: PROGRAM_LOGIN,
     email: 'program@example.com',
     unnamed: { token: 'program-login-not-real' },
+    next: {
+      body: { ...PROGRAM_LOGIN, token: `${part({})}.${part({ [PROFILE_CLAIM]: { email: NEXT } })}.not-real-0006` },
+      email: NEXT,
+    },
   },
 };
