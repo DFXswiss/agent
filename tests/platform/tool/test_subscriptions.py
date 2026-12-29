@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub.subscriptions import outcomes
-from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary
+from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary, upkeep
 from agent_platform.account import Account
 from agent_platform.credentials import MAX_ORGS, put_record
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
@@ -1118,14 +1118,18 @@ def test_a_logout_whose_address_misses_an_organization_still_says_where_the_logi
 def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, kind: str, failing: str
 ) -> None:
-    """Review 2 of #4258: the organizations are read before the write and never asked for after it. When storing the
-    remaining addresses and reading what is due fail, the logout is reported as stored, and each organization with why
-    its address is missing: one whose member key is not here never as one of the refused request."""
+    """Review 2 of #4258: the organizations are read before the write, and the command never asks for them after it.
+    The catch-up wrapping that follows every writing command does (`upkeep.follow_up`), and its failure stands in
+    `upkeep` beside the whole result. When storing the remaining addresses and reading what is due fail, the logout is
+    reported as stored, and each organization with why its address is missing: one whose member key is not here never as
+    one of the refused request."""
     monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
     acme, _beta = team(tool, "Acme"), team(tool, "Beta")
     rid, found, key = own_login(hub, account, kind), state_of(hub), subaddresses.Opener.key
     refused = {"organizations": "/v1/me", "addresses": "/v1/me/subscriptions"}[failing]
     after: list[str] = []
+    by_command: list[list[str]] = []
+    follow_up = upkeep.follow_up
 
     def refuse(_body: Any, request: Request) -> tuple[int, Any] | None:
         if not found.kind_puts:
@@ -1133,7 +1137,12 @@ def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
         after.append(request.path)
         return 403, {"error": "forbidden"}
 
+    def followed(opened: Account, report: Json) -> None:
+        by_command.append(list(after))  # the command itself is done: what was asked until here is its own
+        follow_up(opened, report)
+
     hub.hooks[("GET", refused)] = refuse
+    monkeypatch.setattr(upkeep, "follow_up", followed)
     if failing == "addresses":
         found.refuse_addresses = 1
         monkeypatch.setattr(
@@ -1145,7 +1154,8 @@ def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
     [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
     members = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
     if failing == "organizations":
-        assert (code, after, found.sealed[rid]) == (0, [], members - {first})
+        assert (code, by_command, found.sealed[rid]) == (0, [[]], members - {first})
+        assert [error["step"] for error in out["upkeep"]["errors"]] == ["orgs"]
         return
     assert (code, out["reason"], len(after)) == (1, "addresses_incomplete", 1)
     [other] = members - {first, acme}
