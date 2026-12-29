@@ -19,7 +19,8 @@
 //   author, ts}` + fresh salt and nonce, encrypted under `CK_epoch`, signed by the author.
 // - `openRecord`: owner = the user, kind as asked, author the user, a device the verified logs entitle to the user's
 //   `CK` or the user's active, not revoked agent (ADR-082 section 9.5; a caller may widen this, `AuthorKeys`), signature, `CK` of the record's epoch, and a body exactly as
-//   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise).
+//   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise); a subscription also with any mailbox of
+//   its own and with fields of a later version (`readableBody`), which a change never drops (`wholeRefusal`).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
 //   the stored version, only over the record that was read first (`ReadFirst`): another one in its place is
@@ -34,9 +35,9 @@
 //   it replaced one that renewed itself, by the body it opened for that.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
-//   `credentials` slice.
+//   `credentials` slice; of reads that overlap the one begun last counts, whichever ends last (`setCredentials`).
 import { meOrgs } from '../account/session';
-import { uuid7 } from '../encoding/ids';
+import { isUuid7, uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
 import { parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
@@ -53,7 +54,7 @@ import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
 import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs, tokenAddress } from './address';
-import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
+import { beginCredentials, type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { ownStored } from '../subscriptions/addresses';
@@ -64,6 +65,8 @@ import {
   hasSignature,
   type Held,
   heldOf,
+  NEWER_RECORD,
+  NOT_WRITTEN_WHOLE,
   signedAt,
   SUBSCRIPTION_REPLACED,
   unchanged,
@@ -170,7 +173,7 @@ export interface MailboxBody {
   readonly imap_password?: string;
   readonly oauth?: MailboxOAuth;
   readonly email: string;
-  /** KOR-74 (ADR-099 section 2): optional; checked by `core/credentials/mailboxes.ts`. */
+  /** KOR-74 (ADR-099 section 2): optional. */
   readonly name?: string;
   readonly purpose?: string;
   readonly use?: { readonly wgs: readonly string[] };
@@ -254,10 +257,30 @@ const signsIn = (value: Record<string, unknown>): boolean =>
     ? isPassword(value.imap_password)
     : value.imap_password === undefined && isOAuth(value.oauth);
 
+/** The name of a mailbox (`contracts/credentials/mailbox.json`, ADR-099 section 2). */
+export const MAILBOX_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+export const PURPOSE_MAX = 500;
+/** At most this many workgroups in a mailbox's release (`use.wgs`). */
+const MAX_MAILBOX_WGS = 50;
+
+const isPurpose = (value: unknown): boolean =>
+  typeof value === 'string' && value !== '' && [...value].length <= PURPOSE_MAX;
+
+/** The release of a mailbox: at most `MAX_MAILBOX_WGS` workgroup IDs (the clients write each once). */
+export const isMailboxUse = (value: unknown): value is { readonly wgs: readonly string[] } =>
+  isRecord(value) &&
+  keysAre(value, ['wgs']) &&
+  Array.isArray(value.wgs) &&
+  value.wgs.length <= MAX_MAILBOX_WGS &&
+  value.wgs.every(isUuid7);
+
+/** The body exactly as `contracts/credentials/mailbox.json` allows it (`name`, `purpose`, `use` optional). */
 export const isMailboxBody = (value: unknown): value is MailboxBody =>
   isRecord(value) &&
-  // name, purpose and release of KOR-74 are checked in full by `core/credentials/mailboxes.ts` (ADR-099 section 2)
   Object.keys(value).every((key) => MAILBOX_KEYS.includes(key)) &&
+  textOf(value, 'name', MAILBOX_NAME_RE, true) &&
+  (value.purpose === undefined || isPurpose(value.purpose)) &&
+  (value.use === undefined || isMailboxUse(value.use)) &&
   typeof value.imap_host === 'string' &&
   HOST_RE.test(value.imap_host) &&
   isPort(value.imap_port) &&
@@ -559,6 +582,58 @@ export function validBody(kind: CredentialKind, body: unknown): boolean {
   return BODY_CHECKS[kind](body);
 }
 
+type Parts = Readonly<Record<string, readonly string[]>>;
+/** Every field the contract of a subscription of any kind names, and the ones inside its parts. */
+const NAMED_FIELDS: readonly string[] = [...Object.keys(SUBSCRIPTION_CONTRACT), ...PROGRAM_SUBSCRIPTION_KEYS];
+const NAMED_INSIDE: Parts = { use: ['pool', 'orgs'] };
+const NAMED_IN_MAILBOX: Parts = { use: ['wgs'], oauth: OAUTH_KEYS };
+
+/** The fields `names` of `value`, and of each of `parts` in it its own ones; what is no object stays for the check. */
+const onlyNamed = (value: Record<string, unknown>, names: readonly string[], parts: Parts): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(value)
+      .filter(([name]) => names.includes(name))
+      .map(([name, found]) => {
+        const inside = parts[name];
+        return [name, inside !== undefined && isRecord(found) ? onlyNamed(found, inside, {}) : found];
+      }),
+  );
+
+/** The body of a subscription without the fields no contract names, those a later version added, also inside `use` and
+ *  `mailbox`. One that only the contract of the other kind names stays, so the check of the own kind refuses it. The
+ *  twin of `named_part` in `agent_platform.subscriptions`. */
+export function namedPart(body: Record<string, unknown>): Record<string, unknown> {
+  const found = onlyNamed(body, NAMED_FIELDS, NAMED_INSIDE);
+  if (!isRecord(found.mailbox)) return found;
+  return { ...found, mailbox: onlyNamed(found.mailbox, MAILBOX_KEYS, NAMED_IN_MAILBOX) };
+}
+
+/** Whether a stored body of `kind` can be read: as `validBody`, but the login of a subscription of either kind also with
+ *  fields a later version added and with any mailbox of `contracts/credentials/mailbox.json` as its own one (a name, an
+ *  SMTP server or the provider's sign-in, say): the agent tool stored such ones, and their logins work. The twin of
+ *  `readable` in `agent_platform.subscriptions`. A body is written only as `validBody` allows it. */
+export function readableBody(kind: CredentialKind, body: unknown): body is Record<string, unknown> {
+  if (!isSubscriptionKind(kind)) return validBody(kind, body);
+  if (!isRecord(body)) return false;
+  const { mailbox, ...login } = namedPart(body);
+  return validBody(kind, login) && (mailbox === undefined || isMailboxBody(mailbox));
+}
+
+/** Why a change of the opened `body` of a subscription (`readableBody`) is not written, null for one of the contract,
+ *  which this client writes back whole: `NOT_WRITTEN_WHOLE` when its own mailbox alone holds more, so the change can be
+ *  made once that mailbox is removed, else `NEWER_RECORD`. */
+export function wholeRefusal(kind: CredentialKind, body: Readonly<Record<string, unknown>>): string | null {
+  const { mailbox: _mailbox, ...login } = body;
+  if (validBody(kind, body)) return null;
+  return validBody(kind, login) ? NOT_WRITTEN_WHOLE : NEWER_RECORD;
+}
+
+/** Whether a device can sign in with the own mailbox of an opened subscription: every device reads it with its password
+ *  (`mailbox_fields` of `agent_runner.login.automation`), none with the provider's sign-in (`oauth`). Without one the
+ *  login of the subscription is by link and code. */
+export const mailboxSignsIn = (mailbox: unknown): boolean =>
+  isRecord(mailbox) && typeof mailbox.imap_password === 'string';
+
 /** Where the login of a subscription comes from: what its record says, a login a device made (`oauth_login`), or
  *  `pasted_token` for a record that says nothing. */
 export type LoginOrigin = SubscriptionOrigin | NonNullable<ProgramSubscriptionBody['kind']> | 'pasted_token';
@@ -578,7 +653,7 @@ export type Summary =
       readonly expiresAt: string | null;
       /** Why the login ended whatever its expiry says, null while the record names no such reason. */
       readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
-      /** The record holds its own mailbox; absent without one. */
+      /** The record holds an own mailbox a device can sign in with (`mailboxSignsIn`); absent otherwise. */
       readonly mailbox?: true;
       /** No device gives it to its person's own sessions (`leavesOwnOut`); else absent. */
       readonly ownSessions?: false;
@@ -630,7 +705,7 @@ export function summarize(kind: CredentialKind, body: unknown, owner: string | n
       origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
       expiresAt: login.expires_at ?? null,
       relogin,
-      ...(value.mailbox !== undefined && { mailbox: true }),
+      ...(mailboxSignsIn(value.mailbox) && { mailbox: true }),
       ...(owner !== null && leavesOwnOut(kind, value, owner) && { ownSessions: false }),
     };
   }
@@ -765,6 +840,9 @@ export interface SealInput {
   readonly ts: string;
   readonly key: Secret;
   readonly body: unknown;
+  /** The body is the opened one of the record sealed again (a rotation): it is kept as it is, so what can be read
+   *  (`readableBody`) is enough. */
+  readonly unchanged?: true;
   readonly signer: CryptoKey;
   /** Fixed salt and nonce (test vectors only). */
   readonly saltNonce?: readonly [Uint8Array, Uint8Array];
@@ -772,7 +850,8 @@ export interface SealInput {
 
 /** A credential record (module comment); `params_invalid` for a body the kind does not allow. */
 export function sealRecord(input: SealInput): Promise<Sealed> {
-  if (!validBody(input.kind, input.body)) refuse('params_invalid');
+  const allowed = input.unchanged === true ? readableBody : validBody;
+  if (!allowed(input.kind, input.body)) refuse('params_invalid');
   const header = newHeader({
     id: input.id,
     owner: input.owner,
@@ -821,7 +900,7 @@ export async function openRecord(
   const { owner, header: checked, sigKey } = await verified(context, kind, record, authors);
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
-  if (!validBody(kind, body)) refuse('params_invalid');
+  if (!readableBody(kind, body)) refuse('params_invalid');
   return { header: checked, body, summary: summarize(kind, body, owner) };
 }
 
@@ -888,11 +967,12 @@ async function namedSummary(
   return { ...named, email: found.email };
 }
 
-/** Loads, opens and summarizes every record into the `credentials` slice (module comment). */
+/** Loads, opens and summarizes every record into the `credentials` slice (module comment). The answer is what the slice
+ *  holds then: a read that a later one overtook answers what that one found (`setCredentials`). */
 export async function loadCredentials(context: RequestsContext): Promise<readonly CredentialEntry[]> {
-  const generation = context.store.generation;
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
+  const read = beginCredentials(context.store);
   const listed = await listCredentials(context);
   const keys = listed.length === 0 ? [] : (await listOwnKeys(context, userId, identity)).opening;
   const entries: CredentialEntry[] = [];
@@ -907,8 +987,7 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
       entries.push({ ...item, status: 'unverifiable', summary: null, code: openCode(error) });
     }
   }
-  if (context.store.generation === generation) setCredentials(context.store, entries);
-  return entries;
+  return setCredentials(context.store, read, entries);
 }
 
 /** What a new login of either subscription kind keeps of the record it replaces: its owner's words and its own mailbox,
@@ -949,6 +1028,8 @@ async function withKept(
     if (openCode(error) === 'author_not_writer' && logsIncomplete(orgs, ids)) throw error;
     return alone;
   }
+  const refusal = wholeRefusal(kind, previous);
+  if (refusal !== null) refuse(refusal);
   const login = body as Record<string, unknown>;
   const kept = Object.entries(previous).filter(([name]) => KEPT.includes(name));
   const content = withSaidUse(kind, { ...Object.fromEntries(kept), ...login }, owner);

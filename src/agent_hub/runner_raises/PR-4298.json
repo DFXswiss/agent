@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner can lose the final report of a session when the answer of the hub is lost or its store fails after a hub was rolled back, and reports the model or version of a refused transition instead of the present one"}

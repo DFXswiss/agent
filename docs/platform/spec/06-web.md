@@ -1517,7 +1517,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
      of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
-     The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
+     The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with an own mailbox that has a password, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; both hold for either provider.
      The login of the own sessions' subscription, of either provider, is in its credentials on the page "Model access"
      (§8.2, `/subscriptions/access#settings-credentials`).
@@ -5384,6 +5384,8 @@ German addresses the person as "du" and says "Session".
   Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
   A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
   That address comes from the first successful read begun after the end of that login: after a failed read a retry or the next background read names it, and a read begun before that end never does.
+  Of reads that overlap, the one begun last that succeeds decides what the section shows of every credential, whichever ends last: an overtaken read changes nothing (`setCredentials`).
+  Its late failure changes nothing either: the credentials stay shown, with an open login and a key typed so far.
   The next login ends that message.
   A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
@@ -5523,6 +5525,10 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
+The own mailbox of a stored subscription of either provider may be any body of `contracts/credentials/mailbox.json` (a name, a purpose, a release, an SMTP server or the provider's sign-in), and a field that no contract names yet keeps no record from being read (`readableBody`, as `readable` of the agent tool).
+The client writes only what the contract of the subscription allows, and never drops the rest: a change, a logout, a pasted token or a move of such a record is refused and nothing is sent; the rotation of the credential key seals the body again as it is.
+Where the own mailbox alone holds more, the refusal is `not_written_whole` and says that this mailbox can be removed first; else it is `newer_record` and says that a newer version saved the subscription.
+A device signs in only with an own mailbox that has a password (`mailboxSignsIn`): one with the provider's sign-in is shown and can be removed, but the login of its subscription is by link and code, keeps the mailbox, and "Check mailbox" is not offered.
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
 The login of either provider in the credentials section offers and preselects only devices that keep what the record holds as well, also while no record is stored; it names no ID, so the device of a Claude login must also have announced `subscriptions.own_words` (§8.2, "Claude subscription").
@@ -5603,7 +5609,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   When it leaves the person's own sessions without a login of the provider (`own_sessions` false), the page says so and what to do, until the person closes the message.
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
-  the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
+  the devices cannot store one by its ID yet, another move or a login is running, another person moved it, or the record holds more than the page can write back whole.
 - A change of a stored subscription, by its ID or by its kind, and a move replace only the record the page read, by its signature (`expected_sig`).
   A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
   So at such a hub a person's own login that is written by its kind can be neither changed nor logged out until the hub is updated.
@@ -5646,7 +5652,7 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   Both providers take all of this; for the second one the device needs `can` `program_parallel`, with a screen `program_screen`.
   Nothing is written before the login: `claude.login` or `program.login` goes out with `extended: true`, the name, the note and the subscription as plaintext `slot`; an automatic one
   may carry `account`.
-  A subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
+  A new subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
   The device stores the record with it; the use for the organizations follows ("The address of a subscription" above), and closing the page before that says that it is not saved (`CloseLogin`).
 - "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (provider, label,
   automatic login with address and new account, own mailbox) and one choice of organizations for all; "Log them all in" starts the logins one
@@ -5678,7 +5684,7 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
 - The subscription card shows the address of the own mailbox (never its password) and offers "Mailbox": set or
   replace it (the password is entered anew), remove it, and "Check mailbox" (`mailbox.check {subscription_id}`).
   "Log
-  in now/again" of a subscription with its own mailbox is automatic and goes only to such a device
+  in now/again" of a subscription with an own mailbox that has a password is automatic and goes only to such a device
   (`no_device_available` otherwise).
 
 ### 8.2a Personal rules (ADR-344, rule E-48)

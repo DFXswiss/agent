@@ -33,6 +33,7 @@ from agent_cli.pg import create_database, drop_database
 from agent_runner import lifecycle
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
+from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.login.program_login import PROGRAM_REFRESH_AGE
 from agent_runner.quota import (
     after_limit,
@@ -962,6 +963,26 @@ def test_a_key_that_is_missing_is_found_before_the_provider_is_asked(
         await passed(scene, 30, SOON)
         assert (provider.asked, provider.reads[-1]) == (1, "access-1")
         assert await scene.causes() == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_renewal_that_names_too_many_scopes_keeps_a_record_the_contract_takes(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The provider replaced the refresh token, so the login is stored, with the scopes it had: a longer list than the
+    contract takes is no list of a login, whichever program it is for."""
+    many = " ".join("scope:" + "a" * n for n in range(1, MAX_SCOPES + 2))
+    tokens = {"access_token": "access-1", "refresh_token": "refresh-1", "token_type": "Bearer", "expires_in": 30 * DAY}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(200, json={**tokens, "scope": many}))
+        await scene.tick(NOW)
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+        assert stored.get("scopes") == login_of(kind, "0").get("scopes")
+        assert Contracts.load().errors(f"credentials/{scene.record_kind}.json", stored) == []
 
     run(store_dsn, kind, owner, body)
 

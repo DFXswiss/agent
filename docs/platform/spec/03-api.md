@@ -7120,6 +7120,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hub's head key is its own (the repository, the number and the head SHA hashed) and its facts key the hash of the facts it decided on; orders, notices and tells carry `head_sha`, the head in the clear, beside the head key.
     For a found item the hub decides in the same transaction (`agent_hub.automerge.store.decide`, after the merge state was kept; the report takes the audit lock before any row of such an item) and answers `auto_merge` `{state, reason, attempt}`:
     first the outcome of the open attempt (another attempt's outcome changes nothing) - `merged` ends auto-merge of the link (`merged`), `refused` counts against the head (after three refusals of one head `stopped`, else `waiting`/`refused`, and only new facts are ordered again), `outdated` drops the attempt and the same report's facts are decided again;
+    a refusal of the hub's executor for the missing permission `workflows` counts nothing against the head (ADR-1759 §3);
     after a person's setting restarted the link while the attempt was open (`restarted`, §4.6), a `refused` or `outdated` of that attempt does not count against the head: it is audited and the link starts afresh as the setting asks (`waiting`, refusals 0, no stored facts), and the same report's facts are decided with a new attempt ID;
     then, for a candidate without an open attempt, no fresh facts `waiting` with the reason `agent_hub.automerge.reads` names (`read_throttled`, `read_failed`, `not_tied`, `not_core`, `not_read_yet`, with `detail`;
     while the hub merges by itself the condition its own row of the pull request shows as missing instead of `not_read_yet`, without `detail`, ADR-2939),
@@ -7500,7 +7501,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     Nor does any about a record whose ID was removed before and stored again, or about one the hub holds a reading of that worked, whichever of the two is newer.
     A reading that worked ends a kept `login_incomplete` whatever the time of either, for both programs, and the record is listed again.
     The removal needs a report more than 120 s later than the last write, so the device repeats it every 900 s.
-  - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` ≤ its own; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
+  - Effect: `quota_snapshot` (an `unavailable` report deletes the owner's rows with `fetched_at` < its own; at the same time a reading that worked counts; they stay in `row_history`, E-66); with `subscription_id`: `subscription_quota` of that record (newer fetch wins; a gone or primary record drops it, with `family` only a gone one or one of another owner)
     A reading, an `unavailable` report or a failure about the record before the stored one changes nothing (ADR-1892 §6d).
     Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
     Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.
@@ -7610,6 +7611,7 @@ before ADR-818 sends it, above; it goes with a primary record that becomes a fur
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values
 `subscription`, `operator`, `api_key`, `platform`); the hub then notifies the task's owner with the notification kind
 `model.switched` (`ref` = `<from>:<to>:<until or empty>`, the same access values).
+The wait of a pause reported again is stored only while the hub's own did not change after the item's `at` (`session.wait_at`), as with `session_wait`.
 HOT-26 adds the cause `renewed`
 (a refused access continued on its renewal; `until` null; sent only to a hub with `model_fallback.api >= 2`), for
 which the hub creates no notification, and the cause `model_unavailable` (a session waits because no subscription
@@ -7675,6 +7677,8 @@ A `session_transition` the session state
 machine refuses also names the hub's state of the session (`state`, HOT-44); the runner logs both states and then
 reports the session's full current state, a `session_transition` with `resync:true`, which the hub takes from every
 state that has not begun to end (not `stopping`, `stopped`, `failed`).
+A `session_transition` the hub cannot read, for example one with a null for a hub without `transition_resets`, is `rejected` with `request_invalid` and names no `state`; a resent item is answered `replayed` also when it was rejected.
+After either answer to a transition with a null the runner reports the state once more without the null (`05-runner.md` §2.3).
 Hub and runner allow the same transitions,
 the table of `contracts/enums/session-states.json`.
 The runner never sends an event it

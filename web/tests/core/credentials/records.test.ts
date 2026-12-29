@@ -1,7 +1,7 @@
 // U-WEB-credentials (WEB-10): credential records built under the current CK (against the vectors of
 // contracts/vectors/credential.json), the strict bodies of contracts/credentials/, opening with the author and epoch
 // rules, put with expected_version and the stored ID, delete and the list in the `credentials` slice.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { parseJson } from '../../../src/core/encoding/json';
@@ -29,6 +29,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { RequestError } from '../../../src/core/requests/client';
 import { createStore } from '../../../src/core/store';
 import {
+  beginCredentials,
   dismissCredentialRotation,
   MAX_NOTICES,
   noteCredentialRotation,
@@ -38,7 +39,19 @@ import { SUBSCRIPTION_KINDS } from '../../../src/core/subscriptions/kinds';
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { actor, TS } from '../log/world';
-import { API_KEY, credWorld, GITHUB, LOGIN_TOKEN, MAILBOX, seed, selfWrap, storedRecord, SUBSCRIPTION } from './world';
+import { FORMS_SECRETS, LATER_FIELDS, MAILBOX_FORMS } from './mailbox-forms';
+import {
+  API_KEY,
+  credWorld,
+  type CredWorld,
+  GITHUB,
+  LOGIN_TOKEN,
+  MAILBOX,
+  seed,
+  selfWrap,
+  storedRecord,
+  SUBSCRIPTION,
+} from './world';
 
 const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
   try {
@@ -428,6 +441,83 @@ describe('loadCredentials', () => {
     expect(t.store.getState().credentials.entries).toBeNull();
     expect(identity).toBeTruthy();
   });
+
+  describe.each(SUBSCRIPTION_KINDS)('of a %s while another read of it runs', (kind) => {
+    const login = NEW_LOGIN[kind];
+    const former = { ...login, email: 'former@example.com' };
+
+    /** Two reads that overlap: `older` found the former login, `newer` the one stored since. Each waits for its answer. */
+    async function overlapping(between: (t: CredWorld) => void = () => undefined) {
+      const t = await credWorld();
+      const answers: ((error?: HubError) => void)[] = [];
+      t.client.on(`GET /v1/me/credentials/${kind}`, async () => {
+        const { record } = t.hub.records.get(kind)!;
+        const error = await new Promise<HubError | undefined>((resolve) => answers.push(resolve));
+        if (error !== undefined) throw error;
+        return { record };
+      });
+      const read = async (at: number) => {
+        const entries = loadCredentials(t.context);
+        await vi.waitFor(() => expect(answers).toHaveLength(at));
+        return { entries, answer: answers[at - 1]! };
+      };
+      await seed(t, kind, former);
+      const older = await read(1);
+      between(t);
+      await seed(t, kind, login, { version: 2 });
+      const newer = await read(2);
+      const shown = () => t.store.getState().credentials.entries?.map((entry) => entry.summary);
+      return { t, older, newer, shown };
+    }
+
+    it('keeps what the newer one found, whichever ends last', async () => {
+      const { older, newer, shown } = await overlapping();
+      newer.answer();
+      const found = await newer.entries;
+      expect(shown()).toEqual([expect.objectContaining({ email: login.email })]);
+      older.answer();
+      // the overtaken one says what the newer one found
+      expect(await older.entries).toEqual(found);
+      expect(shown()).toEqual([expect.objectContaining({ email: login.email })]);
+    });
+
+    it('takes the older one while the newer one has no answer or fails, and then the next', async () => {
+      const { t, older, newer, shown } = await overlapping();
+      newer.answer(new HubError('unavailable', 503));
+      expect(await codeOf(() => newer.entries)).toBe('unavailable');
+      older.answer();
+      await older.entries;
+      expect(shown()).toEqual([expect.objectContaining({ email: former.email })]);
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      await loadCredentials(t.context);
+      expect(shown()).toEqual([expect.objectContaining({ email: login.email })]);
+    });
+
+    it('takes none of a former sign-in, and the first one of the next', async () => {
+      const { older, newer, shown } = await overlapping((t) => {
+        const { me, orgs } = t.store.getState();
+        t.store.reset();
+        t.store.update('me', () => me);
+        t.store.update('orgs', () => orgs);
+      });
+      older.answer();
+      await older.entries;
+      expect(shown()).toBeUndefined();
+      newer.answer();
+      await newer.entries;
+      expect(shown()).toEqual([expect.objectContaining({ email: login.email })]);
+    });
+
+    it('takes none begun for another person', async () => {
+      const { t, older, newer, shown } = await overlapping();
+      t.store.update('me', (me) => ({ ...me, userId: '0190f000-0000-7000-8000-0000000000ee' }));
+      for (const read of [older, newer]) {
+        read.answer();
+        await read.entries;
+      }
+      expect(shown()).toBeUndefined();
+    });
+  });
 });
 
 describe('putCredential', () => {
@@ -729,6 +819,26 @@ describe('putCredential', () => {
     expect(await signed()).toBe(own);
   });
 
+  it.each(LOGINS)('shows a login with more than the contract, and stores no token over it (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const wide = [
+      ...MAILBOX_FORMS.map(({ mailbox, signsIn }) => ({ extra: { mailbox }, signsIn, alone: true })),
+      ...LATER_FIELDS.map(({ extra, alone }) => ({ extra, signsIn: 'mailbox' in extra, alone })),
+    ];
+    for (const { extra, signsIn, alone } of wide) {
+      const record = await seed(t, kind, { ...body, name: 'Seat', ...extra });
+      const [entry] = await loadCredentials(t.context);
+      expect(entry).toMatchObject({ kind, status: 'verified', code: null, summary: { email: body.email } });
+      // the summary offers the automatic login, which needs a mailbox with a password
+      expect((entry!.summary as { mailbox?: boolean }).mailbox).toBe(signsIn ? true : undefined);
+      expect(JSON.stringify(entry)).not.toMatch(FORMS_SECRETS);
+      const refused = alone ? 'not_written_whole' : 'newer_record';
+      expect(await codeOf(() => putCredential(t.context, kind, body))).toBe(refused);
+      expect(t.hub.records.get(kind)!.record).toBe(record);
+    }
+    expect(t.client.of(`PUT /v1/me/credentials/${kind}`)).toHaveLength(0);
+  });
+
   it('signs a record of another kind at the own time', async () => {
     const t = await credWorld();
     await seed(t, 'mailbox', MAILBOX, { ts: formatTime(t.clock.now + 3_600_000) });
@@ -772,7 +882,7 @@ describe('deleteCredential', () => {
 describe('credentials slice', () => {
   it('keeps entries and at most three rotation notices', () => {
     const store = createStore();
-    setCredentials(store, []);
+    setCredentials(store, beginCredentials(store), []);
     expect(store.getState().credentials.entries).toEqual([]);
     for (let index = 0; index < MAX_NOTICES + 1; index += 1) {
       noteCredentialRotation(store, {

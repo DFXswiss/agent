@@ -245,7 +245,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "quota_snapshot": (
             Kept(_user("owner_id"), ("owner_id", "window"), watched=("used_percent", "resets_at", "severity")),
         ),
-        "quota_unreadable": (Kept(_user("owner_id"), ("owner_id",)),),
+        # a further refusal only moves `refused_at` (migration 20261229080600_quota_unreadable_refused_at)
+        "quota_unreadable": (Kept(_user("owner_id"), ("owner_id",), bumped=("refused_at",)),),
         "quota_limit": (Kept(_user("owner_id"), ("owner_id",), watched=("until", "readable")),),
         "operator_quota": (Kept(DEVICE, ("device_id",), watched=("snapshot",)),),
         # a subscription's rows belong to its owner, a user or (ADR-1892, migration

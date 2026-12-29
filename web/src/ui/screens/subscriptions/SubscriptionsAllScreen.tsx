@@ -204,7 +204,8 @@ function LoginSection({ state }: { readonly state: ListState }) {
       <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
       <SubscriptionLogin
         key={key}
-        // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
+        // a subscription with an own mailbox a device can sign in with (`SubscriptionRow.mailbox`) logs in automatically:
+        // a check for humans is shown here at once
         input={{
           program: login.provider,
           subscriptionId: login.key,

@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy, requests
+from agent_hub.merging.github_writer import WriterError
 from agent_hub.merging.policy import Pinned, Written
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, pull, repo_id
@@ -213,6 +214,35 @@ def test_a_refusal_for_the_missing_workflows_permission_ends_the_request_by_name
     ident = queued(checkpoints, 68, engine)
     assert run(checkpoints, engine, other) == 1
     assert state(checkpoints, ident)[:2] == ("refused", "github_refused")
+
+
+def test_a_refusal_of_a_pull_request_github_merged_meanwhile_ends_merged_on_the_first_attempt(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 2 of #4187 at 0e71c55e, finding 2: the enqueue answered a queue entry beside a workflow error, GitHub
+    merged the entry before the writer's settling read, which found no entry (`queue_refused`). The executor reads the
+    merge state before it records any refusal, on the first attempt too: `merged`, never `github_refused`. A read that
+    fails records no refusal either: unclear, one attempt, read again before any write. Red at 0e71c55e: the read came
+    only after an earlier attempt."""
+    engine = Engine()
+    writer = Scoped(written=Written("refused", code="queue_refused"), done="c" * 40)
+    ident = queued(checkpoints, 74, engine)
+    assert run(checkpoints, engine, writer) == 1
+    assert state(checkpoints, ident) == ("merged", None, 0)
+    lacking = Scoped(written=Written("refused", code=policy.WORKFLOWS_REFUSED), done="c" * 40)
+    ident = queued(checkpoints, 75, engine)
+    assert run(checkpoints, engine, lacking) == 1
+    assert state(checkpoints, ident) == ("merged", None, 0)
+
+    @dataclass
+    class Unread(Scoped):
+        def merged_at(self, request: Pinned) -> str | None:
+            raise WriterError("http_502")
+
+    unread = Unread(written=Written("refused", code="queue_refused"))
+    ident = queued(checkpoints, 76, engine)
+    assert run(checkpoints, engine, unread) == 1
+    assert state(checkpoints, ident) == ("queued", "unclear", 1)
 
 
 def test_the_dequeue_carries_no_fact(checkpoints: Checkpoints) -> None:
