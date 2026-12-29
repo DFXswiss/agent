@@ -1518,13 +1518,13 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
     assert reviewer(admin_on=True) == (None, review2_fallback.CREDENTIAL)
 
 
-def _runs_the_program(keys: Keys) -> None:
-    """The scene's device announced the second program's runtime: a reviewer needs a device of the organization that
-    runs it, whatever subscription is free (`opening.of_org`)."""
+def _runs_the_program(keys: Keys, device: Actor | None = None) -> None:
+    """The device (without one the scene's) announced the second program's runtime: a reviewer needs a device of the
+    organization that runs it, whatever subscription is free (`opening.of_org`)."""
     keys.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s AND NOT (%s = ANY(features))",
         AGENT_CODEX,
-        keys.device.id,
+        (device or keys.device).id,
         AGENT_CODEX,
     )
 
@@ -1574,6 +1574,33 @@ def test_the_reviewer_takes_an_admins_organizations_record_after_the_private_org
     found = _reviewer_decision(keys, private, session, ON)
     assert isinstance(found, review2_fallback.Fallback), found
     assert (found.reason, found.preferred) == (review2_fallback.QUOTA, ASTRA)
+
+
+def test_the_reviewer_goes_only_to_a_device_that_admits_the_admins_organization(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two devices act in both organizations, run the program and hold the key of the scene's organization, whose record
+    alone serves the private organization's reviewer. One of them did not announce `model.admin_private`: its access
+    decision would refuse the record, so the reviewer goes to the other one only."""
+    _accepted(monkeypatch, accepted=True)
+    private, _claude, session = _scene(keys)
+    _program_record(keys, keys.org)
+    other = keys.issuer
+    for org in (private, keys.org):
+        _joins(keys, org, other)
+        keys.execute(
+            "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT w.id, %s, 0 FROM hub.wg w"
+            " WHERE w.org_id = %s AND w.is_default ON CONFLICT DO NOTHING",
+            other.id,
+            org,
+        )
+    for device in (keys.device, other):
+        _holds_key(keys, keys.org, device)
+    _runs_the_program(keys, other)
+    _admits(keys, other, admits=False)
+    assert _reviewer_decision(keys, private, session, ON).devices == {keys.device.id}
+    _admits(keys, other)
+    assert _reviewer_decision(keys, private, session, ON).devices == {keys.device.id, other.id}
 
 
 def test_with_the_switch_off_the_reviewer_falls_back_as_before(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

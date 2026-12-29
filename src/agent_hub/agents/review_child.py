@@ -322,7 +322,7 @@ def _access(
     assert api_key is not None
     kind = subscription.credential_kind
     subscribed = only in (None, combinations.SUBSCRIPTION)
-    placed, own = _Placed(connection, org, family), _Own()
+    placed, own = _Placed(connection, org, family, owner=owner, admin_on=admin_on), _Own()
     if subscribed and access.has_record(connection, owner, kind):
         own = _own_login(connection, placed, task=task, owner=owner, kind=kind, model=model, now=now, admin_on=admin_on)
     quota = own.quota
@@ -331,7 +331,7 @@ def _access(
     def takes(feature: str) -> bool:
         return org is not None and shared.takes_further(connection, org, feature)
 
-    holders: Iterable[tuple[UUID, UUID | None, dict[UUID, Opening], str]] = ()
+    holders: Iterable[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str]] = ()
     if org is not None and subscribed and not own.barred and not placed.everywhere():
         holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes)
     for holder, primary, found, needs in holders:
@@ -342,7 +342,7 @@ def _access(
             )
             quota = quota or used_up
         if free:
-            opened = {found[record] for record in free}
+            opened = {item for record in free for item in found[record]}
             placed.add(opened, None if primary in free else needs, within=own.within)
         if placed.everywhere():
             break  # no other holder adds a device
@@ -361,8 +361,10 @@ class _Placed:
     records of one holder may open on other devices than those of the next, and the placement leaves some out - the
     parent's always -, so no holder's devices stand for all."""
 
-    def __init__(self, connection: Connection, org: UUID | None, family: str) -> None:
+    def __init__(self, connection: Connection, org: UUID | None, family: str, *, owner: UUID, admin_on: bool) -> None:
         self.connection, self.org, self.family = connection, org, family
+        self.owner, self.admin_on = owner, admin_on
+        self._serving: dict[bool, list[Machine]] = {}
         self.nowhere = False
         """A usable access has no device that takes it."""
         self._anywhere = False
@@ -373,6 +375,19 @@ class _Placed:
         from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
 
         return [] if self.org is None else opening.of_org(self.connection, self.org, self.family)
+
+    def _judging(self, org: UUID, accesses: Collection[Opening]) -> list[Machine]:
+        """`machines` with the organizations whose subscriptions serve the reviewer on each: those an admin's private
+        organization is served for differ between the devices, and are read once, with the first record `org` itself
+        does not have."""
+        from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
+
+        foreign = opening.foreign(accesses, org)
+        if foreign not in self._serving:
+            self._serving[foreign] = opening.served(
+                self.connection, self.machines, accesses, owner=self.owner, org=org, private=self.admin_on
+            )
+        return self._serving[foreign]
 
     @cached_property
     def _every(self) -> frozenset[str]:
@@ -400,7 +415,7 @@ class _Placed:
         if self.org is None:
             self._anywhere = True
             return
-        found = opening.reach(self.connection, self.machines, accesses)
+        found = opening.reach(self.connection, self._judging(self.org, accesses), accesses)
         found = found.on(self._every - without) if within is None else opening.Reach(found.opening & within)
         if not found.devices():
             self.nowhere = True
@@ -480,18 +495,21 @@ def _own_login(
 
 def _holders(
     connection: Connection, org: UUID, *, owner: UUID, kind: str, admin_on: bool, takes: Callable[[str], bool]
-) -> Iterator[tuple[UUID, UUID | None, dict[UUID, Opening], str]]:
+) -> Iterator[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str]]:
     """The organizations whose subscriptions of the kind `kind` serve a reviewer in `org`, lazily, each with the record
-    every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, and
-    the feature a device needs for the further ones: the task's own, then - for an admin's private organization, while
-    `admin_on` - each it is served for, then what persons released for any of these; each read only when the ones before
-    do not serve every device."""
+    every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, the
+    organizations whose sessions it serves included (`Opening.orgs`), and the feature a device needs for the further
+    ones: the task's own, then - for an admin's private organization, while `admin_on` - each it is served for, then
+    what persons released for any of these; each read only when the ones before do not serve every device."""
     from agent_hub.models import access  # noqa: PLC0415 - as in `_access`
     from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
 
-    def of_holder(holder: UUID, primary: UUID | None, records: Iterable[UUID]) -> dict[UUID, Opening]:
+    def of_holder(holder: UUID, primary: UUID | None, records: Iterable[UUID]) -> dict[UUID, frozenset[Opening]]:
         needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
-        return {record: opening.Opening(str(holder), feature) for record, feature in needs.items()}
+        orgs = frozenset({str(holder)})
+        return {
+            record: frozenset({opening.Opening(str(holder), feature, orgs=orgs)}) for record, feature in needs.items()
+        }
 
     primary = access.org_record(connection, org, kind)
     further = shared.org_further(connection, org, kind)
@@ -510,7 +528,7 @@ def _holders(
     if takes(PROGRAM_PERSONAL):
         # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
         released: dict[UUID, list[UUID]] = {}
-        opens: dict[UUID, Opening] = {}
+        opens: dict[UUID, frozenset[Opening]] = {}
         lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
         for item in shared.startable(connection, org, lent):
             released.setdefault(item.owner, []).append(item.id)

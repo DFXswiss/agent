@@ -19,7 +19,6 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access
 from agent_hub.scheduler import settings
 from agent_hub.usage import binding
-from agent_runner.quota import claims
 from agent_runner.store.migrate import migrate
 from tests.platform.hub.conftest import TEST_POSTGRES
 from tests.platform.hub.models.support import Keys
@@ -46,17 +45,6 @@ def bound(keys: Keys) -> Iterator[None]:
     yield
     binding.unbind()
     settings.unbind()
-
-
-@pytest.fixture(autouse=True)
-def named_for_the_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runner's hub names the device right before a renewal, as in the runner's own suites (`quota.claims`): the
-    scene gives its pollers their state by hand."""
-
-    async def named(_context: Any, _owner: str) -> dict[str, Any]:
-        return {}
-
-    monkeypatch.setattr(claims, "named_now", named)
 
 
 @pytest.fixture

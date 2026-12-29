@@ -156,13 +156,20 @@ def test_a_new_child_goes_to_a_device_that_opens_its_access(monkeypatch: pytest.
     assert opening.serving(NONE, [], {Opening(member)}) == frozenset()
 
 
-def _reviewer(monkeypatch: pytest.MonkeyPatch, keys: dict[str, set[str]], holders: list[Any], *, own: bool) -> Any:
+def _reviewer(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: dict[str, set[str]],
+    holders: list[Any],
+    *,
+    own: bool = False,
+    admin: dict[str, tuple[str, ...]] | None = None,
+) -> Any:
     """`review_child._access` of the second program, the only one with a reviewer of its own, where every record is
-    free: `keys` as in `_scene`, `holders` what `_holders` reads, `own`: the task's owner holds a login."""
+    free: `keys` and `admin` as in `_scene`, `holders` what `_holders` reads, `own`: the task's owner holds a login."""
     from agent_hub.agents import review_child  # noqa: PLC0415
     from agent_hub.models import access  # noqa: PLC0415
 
-    _scene(monkeypatch, keys, held=None)
+    _scene(monkeypatch, keys, held=None, admin=admin)
     asked: list[UUID] = []
 
     def read(*_args: Any, **_named: Any) -> Any:
@@ -174,7 +181,14 @@ def _reviewer(monkeypatch: pytest.MonkeyPatch, keys: dict[str, set[str]], holder
     monkeypatch.setattr(access, "has_record", lambda _connection, _owner, kind: own and kind == "openai_subscription")
     monkeypatch.setattr(access, "crosses", lambda *_: False)
     found, reason = review_child._access(
-        NONE, combinations.CODEX, task=UUID(int=9), owner=OWNER, org=ORG, model=None, now=None
+        NONE,
+        combinations.CODEX,
+        task=UUID(int=9),
+        owner=OWNER,
+        org=ORG,
+        model=None,
+        now=None,
+        admin_on=admin is not None,
     )
     return (None if found is None else (found.devices, found.needs)), reason, asked
 
@@ -183,9 +197,9 @@ def test_a_reviewer_goes_to_the_devices_of_every_usable_holder(monkeypatch: pyte
     """Review 2 of #3711: the first holder's record opens on one device and the next one's on another. Both take the
     reviewer, since the placement leaves the parent's out; a holder is read only while a device opens nothing yet."""
     org, member = str(ORG), str(MEMBER)
-    primary = (ORG, RECORD, {RECORD: Opening(org)}, PROGRAM_RECORDS)
-    lent = (MEMBER, None, {UUID(int=6): Opening(member, PROGRAM_PERSONAL)}, PROGRAM_PERSONAL)
-    pooled = (MEMBER, None, {UUID(int=7): Opening(member, PROGRAM_PERSONAL, pooled=True)}, PROGRAM_PERSONAL)
+    primary = (ORG, RECORD, {RECORD: {Opening(org)}}, PROGRAM_RECORDS)
+    lent = (MEMBER, None, {UUID(int=6): {Opening(member, PROGRAM_PERSONAL)}}, PROGRAM_PERSONAL)
+    pooled = (MEMBER, None, {UUID(int=7): {Opening(member, PROGRAM_PERSONAL, pooled=True)}}, PROGRAM_PERSONAL)
     found = _reviewer(monkeypatch, {A: {org}, B: {member}}, [primary, lent], own=False)
     assert found == ((frozenset({A, B}), None), None, [ORG, MEMBER])
     found = _reviewer(monkeypatch, {A: {org}, B: {org, member}}, [primary, lent], own=False)
@@ -197,19 +211,42 @@ def test_a_reviewer_goes_to_the_devices_of_every_usable_holder(monkeypatch: pyte
     assert found == ((frozenset({A, B}), PROGRAM_PERSONAL), None, [MEMBER, MEMBER])
 
 
+def test_a_reviewer_goes_only_to_a_device_that_admits_the_organization_whose_record_serves_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An admin's private organization (`ORG`) is served for `other` on the devices whose runner admits it: every device
+    holds the key and runs the program, but the access decision refuses the record on the others. The same holds for a
+    record a person released for `other`; what the operator's pool gives `ORG` itself serves a platform device."""
+    other, member = str(UUID(int=8)), str(MEMBER)
+    keys = {A: {other, member}, B: {other, member}, PLATFORM: {other, member}}
+    admitted = {A: (other,)}
+    held = {RECORD: {Opening(other, orgs=frozenset({other}))}}
+    primary = (UUID(other), RECORD, held, PROGRAM_RECORDS)
+    assert _reviewer(monkeypatch, keys, [primary], admin=admitted)[0] == (frozenset({A}), None)
+    assert _reviewer(monkeypatch, keys, [primary], admin={})[:2] == (None, "no_device")
+    assert _reviewer(monkeypatch, keys, [primary])[:2] == (None, "no_device")  # the switch is off
+    for pooled, devices in (((), {A}), ((str(ORG),), {A, PLATFORM})):
+        release = shared.Release(RECORD, MEMBER, "openai_subscription", (other,), pooled)
+        lent = (ORG, None, {RECORD: Opening.of(release)}, PROGRAM_PERSONAL)
+        assert _reviewer(monkeypatch, keys, [lent], admin=admitted)[0] == (frozenset(devices), PROGRAM_PERSONAL)
+
+
 def test_a_reviewer_on_an_own_login_goes_to_the_devices_that_open_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """The own login is free and bars the others, so a device without its owner's key gets no reviewer."""
-    lent = (MEMBER, None, {UUID(int=6): Opening(str(MEMBER), PROGRAM_PERSONAL)}, PROGRAM_PERSONAL)
+    lent = (MEMBER, None, {UUID(int=6): {Opening(str(MEMBER), PROGRAM_PERSONAL)}}, PROGRAM_PERSONAL)
     found = _reviewer(monkeypatch, {A: {str(OWNER)}, B: {str(MEMBER)}}, [lent], own=True)
     assert found == ((frozenset({A}), None), None, [])
 
 
 def test_the_opening_of_a_release_is_the_one_of_its_rule() -> None:
-    kind = "openai_subscription"
+    kind, orgs, other = "openai_subscription", frozenset({str(ORG)}), str(UUID(int=8))
+    through_the_pool = Opening(str(MEMBER), PROGRAM_PERSONAL, pooled=True, orgs=orgs)
     pooled = shared.Release(RECORD, MEMBER, kind, (), (str(ORG),))
-    assert Opening.of(pooled) == Opening(str(MEMBER), PROGRAM_PERSONAL, pooled=True)
+    assert Opening.of(pooled) == {through_the_pool}
     named = shared.Release(RECORD, MEMBER, kind, (str(ORG),), ())
-    assert Opening.of(named) == Opening(str(MEMBER), PROGRAM_PERSONAL)
+    assert Opening.of(named) == {Opening(str(MEMBER), PROGRAM_PERSONAL, orgs=orgs)}
+    both = shared.Release(RECORD, MEMBER, kind, (other,), (str(ORG),))
+    assert Opening.of(both) == {Opening(str(MEMBER), PROGRAM_PERSONAL, orgs=frozenset({other})), through_the_pool}
 
 
 @pytest.mark.parametrize("devices", [None, frozenset({A})])

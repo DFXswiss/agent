@@ -54,11 +54,16 @@ class Opening:
     pooled: bool = False
     orgs: frozenset[str] | None = None
     """The organizations whose sessions the record serves, one of which the session has to be served for on the device
-    (`Machine.serves`); None where whoever read the record asked that already, and for an own access."""
+    (`Machine.serves`); None for an own access, which serves its owner's sessions everywhere."""
 
     @classmethod
-    def of(cls, release: shared.Release) -> Opening:
-        return cls(str(release.owner), release.needs(), release.only_pooled())
+    def of(cls, release: shared.Release) -> frozenset[Opening]:
+        """What opens a released record: on every device for the organizations its use names, on a platform device
+        alone for those that have it through the operator's pool."""
+        ways = ((release.named, False), (release.pooled, True))
+        return frozenset(
+            cls(str(release.owner), release.needs(), pooled, frozenset(orgs)) for orgs, pooled in ways if orgs
+        )
 
 
 @dataclass(frozen=True)
@@ -70,7 +75,7 @@ class Machine:
     opens: frozenset[str]
     platform: bool
     serves: frozenset[str] = frozenset()
-    """The organizations whose subscriptions serve the session on it (`_served`)."""
+    """The organizations whose subscriptions serve the session on it (`served`)."""
 
     def takes(self, access: Opening) -> bool:
         """Its runner takes the kind of record, and the record serves the session there; whether it holds the owner's
@@ -189,7 +194,13 @@ def _needs(kind: str, held_by: str, *, primary: bool) -> str | None:
     return None if primary else PROGRAM_RECORDS
 
 
-def _served(
+def foreign(accesses: Iterable[Opening], org: UUID | str) -> bool:
+    """One of `accesses` serves no session of `org` by itself, only those an admin's private organization is served
+    for."""
+    return any(access.orgs is not None and str(org) not in access.orgs for access in accesses)
+
+
+def served(
     connection: Connection,
     devices: Sequence[Machine],
     accesses: Iterable[Opening],
@@ -201,11 +212,10 @@ def _served(
     """`devices` with the organizations whose subscriptions serve a session of `owner` in `org` on each
     (`Machine.serves`): `org` and, with the switch of an admin's private organization (`private`), those it is served
     for on the device. These are read only for a record `org` itself does not have."""
-    own = str(org)
-    foreign = private and any(access.orgs is not None and own not in access.orgs for access in accesses)
     ids = [device.id for device in devices]
-    admin = shared.admin_orgs_by_device(connection, org, owner, ids, on=True) if foreign else {}
-    return [replace(device, serves=frozenset({own, *admin.get(device.id, ())})) for device in devices]
+    asked = private and foreign(accesses, org)
+    admin = shared.admin_orgs_by_device(connection, org, owner, ids, on=True) if asked else {}
+    return [replace(device, serves=frozenset({str(org), *admin.get(device.id, ())})) for device in devices]
 
 
 def yields_on(
@@ -234,7 +244,7 @@ def opened_on(
     private: bool,
 ) -> frozenset[str]:
     """Those of `devices` that open one of `accesses` for a session of `owner` in `org`."""
-    machines = _served(connection, named(connection, devices), accesses, owner=owner, org=org, private=private)
+    machines = served(connection, named(connection, devices), accesses, owner=owner, org=org, private=private)
     return frozenset(device for found in places(connection, machines, accesses).values() for device in found)
 
 
@@ -256,7 +266,7 @@ def yields_in(
     if not found:
         return Yields()
     own = Opening(str(owner))
-    machines = _served(connection, of_org(connection, org, family), found, owner=owner, org=org, private=private)
+    machines = served(connection, of_org(connection, org, family), found, owner=owner, org=org, private=private)
     on = places(connection, machines, {*found, own})
     devices = frozenset(device for access in found for device in on[access])
     return Yields(devices, everywhere=bool(devices) and on[own] <= devices)
