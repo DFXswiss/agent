@@ -23,7 +23,9 @@ import {
   batchLogin,
   isMailbox,
   isSubscriptionRecord,
+  labelSubscription,
   loadSubscriptions,
+  logoutSubscription,
   MAX_BATCH,
   setSubscriptionMailbox,
   setSubscriptionUse,
@@ -42,6 +44,7 @@ import type { OpenedResponse, RequestView } from '../../../src/core/requests/cli
 import { prepareRequest, submitRequest } from '../../../src/core/requests/client';
 import { memberKey } from '../../ui/addresses-world';
 import type { AddressedWrite } from './address-rule';
+import { FORMS_ADDRESS, FORMS_SECRETS, LATER_FIELDS, MAILBOX_FORMS } from './mailbox-forms';
 import { A, B, body, ORG, world } from './sub-hub';
 
 const MAILBOX = {
@@ -162,6 +165,71 @@ describe('the own mailbox', () => {
     await setSubscriptionMailbox(t.context, A, null);
     expect('mailbox' in (await hub.opened(A))).toBe(false);
     expect(() => setSubscriptionMailbox(t.context, A, { ...MAILBOX, email: 'no' })).toThrow();
+  });
+
+  /** Every change of the record `A` but the removal of its own mailbox. */
+  const changes = (t: World['t']) => [
+    () => labelSubscription(t.context, A, { name: 'New' }),
+    () => labelSubscription(t.context, A, { note: 'New' }),
+    () => setSubscriptionUse(t.context, A, NOBODY, { pool: true, orgs: [] }),
+    () => logoutSubscription(t.context, A),
+    () => setSubscriptionMailbox(t.context, A, MAILBOX),
+  ];
+
+  it.each(PROGRAMS.flatMap((program) => MAILBOX_FORMS.map((one) => ({ program, ...one }))))(
+    'with $form is shown, and only its removal is written ($program)',
+    async ({ program, mailbox }) => {
+      const { t, hub } = await world();
+      const { kind } = OF[program];
+      const words = { name: 'Own', use: NOBODY };
+      for (const primary of [false, true]) {
+        await hub.add(A, stored(program, { ...words, mailbox }), { kind, primary });
+        const found = await loadSubscriptions(t.context);
+        expect(found).toMatchObject([{ status: 'logged_in', code: null, name: 'Own', mailbox: FORMS_ADDRESS }]);
+        expect(JSON.stringify(found)).not.toMatch(FORMS_SECRETS);
+        const [row, writes] = [hub.rows.get(A), hub.puts.length];
+        for (const change of changes(t)) await expect(change()).rejects.toMatchObject({ code: 'not_written_whole' });
+        expect([hub.rows.get(A), hub.puts.length]).toEqual([row, writes]);
+        await setSubscriptionMailbox(t.context, A, null);
+        expect(await hub.opened(A)).toEqual(stored(program, words));
+        // from then on it is changed like any other
+        await setSubscriptionMailbox(t.context, A, MAILBOX);
+        await labelSubscription(t.context, A, { name: 'New' });
+        expect(await hub.opened(A)).toEqual(stored(program, { ...words, name: 'New', mailbox: MAILBOX }));
+      }
+    },
+  );
+
+  it.each(PROGRAMS.flatMap((program) => LATER_FIELDS.map((one) => ({ program, ...one }))))(
+    'and the rest are read beside a later field in $place, which no change drops ($program)',
+    async ({ program, extra, alone }) => {
+      const { t, hub } = await world();
+      const content = stored(program, { name: 'Own', ...extra });
+      await hub.add(A, content, { kind: OF[program].kind });
+      expect(await loadSubscriptions(t.context)).toMatchObject([
+        { status: 'logged_in', name: 'Own', use: NOBODY, mailbox: alone ? FORMS_ADDRESS : null },
+      ]);
+      for (const change of changes(t)) await expect(change()).rejects.toMatchObject({ code: 'not_written_whole' });
+      const removal = setSubscriptionMailbox(t.context, A, null);
+      if (alone) await removal;
+      else await expect(removal).rejects.toMatchObject({ code: 'not_written_whole' });
+      expect(await hub.opened(A)).toEqual(alone ? stored(program, { name: 'Own' }) : content);
+    },
+  );
+
+  it.each(PROGRAMS)('that no contract allows, or a field of the other kind, is not read (%s)', async (program) => {
+    const { t, hub } = await world();
+    const other = program === 'claude' ? { account_id: 'acc-1' } : { scopes: ['user:profile'] };
+    for (const extra of [
+      { mailbox: null },
+      { mailbox: { ...MAILBOX, imap_port: 0 } },
+      { mailbox: { ...MAILBOX, name: 'Upper' } },
+      other,
+    ]) {
+      await hub.add(A, stored(program, extra), { kind: OF[program].kind });
+      const [found] = await loadSubscriptions(t.context);
+      expect(found).toMatchObject({ status: 'unverifiable', code: 'params_invalid', mailbox: null });
+    }
   });
 
   it('is checked on the device with the subscription named', async () => {

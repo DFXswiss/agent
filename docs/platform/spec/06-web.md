@@ -5523,6 +5523,8 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
+The own mailbox of a stored subscription of either provider may be any body of `contracts/credentials/mailbox.json` (a name, a purpose, a release, an SMTP server or the provider's sign-in), and a field that no contract names yet keeps no record from being read (`readableBody`, as `readable` of the agent tool).
+The client writes only what the contract of the subscription allows, and never drops the rest: a change, a logout, a pasted token or a move of such a record is refused with `not_written_whole` and nothing is sent, but its own mailbox can be removed where that alone holds more; the rotation of the credential key seals the body again as it is.
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
 The login of either provider in the credentials section offers and preselects only devices that keep what the record holds as well, also while no record is stored; it names no ID, so the device of a Claude login must also have announced `subscriptions.own_words` (§8.2, "Claude subscription").
@@ -5603,7 +5605,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   When it leaves the person's own sessions without a login of the provider (`own_sessions` false), the page says so and what to do, until the person closes the message.
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
-  the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
+  the devices cannot store one by its ID yet, another move or a login is running, another person moved it, or the record holds more than the page can write back whole.
 - A change of a stored subscription, by its ID or by its kind, and a move replace only the record the page read, by its signature (`expected_sig`).
   A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
   So at such a hub a person's own login that is written by its kind can be neither changed nor logged out until the hub is updated.

@@ -7,6 +7,7 @@ import { Secret } from '../../../src/core/crypto/secret';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { unlistedLogin } from '../../../src/core/subscriptions/unlisted';
 import { manageWorld, MINE, P1, P2, programBody, SEAT } from '../credentials/manage-hub';
+import { MAILBOX_FORMS } from '../credentials/mailbox-forms';
 import { A, body, world } from '../credentials/sub-hub';
 import { storedRecord } from '../credentials/world';
 
@@ -50,6 +51,18 @@ describe('the login of a subscription no list holds', () => {
     });
     await hub.add(P2, programBody(), { kind, key: Secret.random() });
     expect(await unlistedLogin(t.context, P2)).toEqual({ kind: 'link', name: null, input });
+  });
+
+  it.each([
+    { program: 'claude', kind: 'claude_subscription', login: nameless },
+    { program: 'openai', kind: 'openai_subscription', login: programBody },
+  ])('runs from an own mailbox in every form of it ($program)', async ({ program, kind, login }) => {
+    const { t, hub } = await world();
+    for (const { mailbox } of MAILBOX_FORMS) {
+      await hub.add(A, login({ mailbox }), { kind });
+      const input = { program, subscriptionId: A, mode: 'automatic', stored: true, ownMailbox: true };
+      expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: null, input });
+    }
   });
 
   it('is on "Model access" for the own subscription of either provider', async () => {

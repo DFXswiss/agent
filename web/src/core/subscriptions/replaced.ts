@@ -72,6 +72,10 @@ export const continues = (before: Held, now: Held): boolean =>
 /** The refusal of a write whose subscription was replaced since it was read. */
 export const SUBSCRIPTION_REPLACED = 'subscription_replaced';
 
+/** The refusal of a change of a stored subscription that this client can read and not write back whole
+ *  (`readableBody` of `credentials/records.ts`): the change would drop what its owner set elsewhere. */
+export const NOT_WRITTEN_WHOLE = 'not_written_whole';
+
 /** `subscription_replaced` unless `now` continues `before`. */
 export function checkContinues(before: Held, now: Held): void {
   if (!continues(before, now)) throw new RequestError(SUBSCRIPTION_REPLACED);

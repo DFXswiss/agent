@@ -16,8 +16,8 @@ import { orgKeys } from '../credentials/orgkeys';
 import { ownKeys } from '../credentials/records';
 import {
   fetchSubscription,
-  isMailbox,
   type LoginInput,
+  mailboxAddress,
   openSubscription,
   providerOfKind,
 } from '../credentials/subscriptions';
@@ -55,7 +55,7 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
       (opened) => opened.body,
       () => null,
     );
-  const own = body !== null && isMailbox(body.mailbox);
+  const own = body !== null && mailboxAddress(body) !== null;
   // the plain login is the organization's primary one's, which only the second provider has, without a name, a note
   // and a mailbox; one that does not open is named by its ID, as every further one is
   const plain = primary && body !== null && [body.name, body.note, body.mailbox].every((value) => value === undefined);

@@ -5,7 +5,8 @@
 //   newest reading), then every record (`GET /v1/subscriptions/{id}`), checked like every own record: the answer names
 //   the user, the header the record, the user and one of the two kinds; the author is the user or a device the verified
 //   logs entitle to the user's `CK`; signature, the user's `CK` of the record's epoch, a body of its kind's contract
-//   (`contracts/credentials/claude_subscription.json`, `openai_subscription.json`). Only label, note, address, status,
+//   (`contracts/credentials/claude_subscription.json`, `openai_subscription.json`), also with any mailbox of
+//   `mailbox.json` as its own one and with fields of a later version (`readableBody`). Only label, note, address, status,
 //   use and the reading leave this module – never the token. The primary record is `own sessions`; a record that does
 //   not open is `unverifiable` with its code - or `unchecked` when only its author is unknown while a log of the user's
 //   orgs, or the platform log one of them needs, is missing (no verdict yet, ADR-082 section 9.14), or when the hub
@@ -28,7 +29,8 @@
 //   same ID.
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
-//   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of either provider is written by
+//   (`mirrorOfUse`); one retry after a concurrent write. Only a body of the contract is written: a change of a record
+//   that holds more is `not_written_whole`, but the removal of its own mailbox where that alone holds it. The user's primary record of either provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`) or ended it (`logout`), so neither a new name or note nor a
 //   logout ever counts as a new login.
@@ -77,8 +79,10 @@ import {
   isProgramSubscriptionBody,
   isSubscriptionBody,
   listOwnKeys,
+  namedPart,
   type OwnKey,
   ownKeys,
+  readableBody,
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
@@ -128,7 +132,15 @@ import {
   writePrimary,
 } from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
-import { checkContinues, type Held, heldOf, loginOf, OWNERS_WORDS, signedAt } from '../subscriptions/replaced';
+import {
+  checkContinues,
+  type Held,
+  heldOf,
+  loginOf,
+  NOT_WRITTEN_WHOLE,
+  OWNERS_WORDS,
+  signedAt,
+} from '../subscriptions/replaced';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
 import { type LoginMode, startProgramLogin } from './login';
@@ -351,9 +363,14 @@ export const listedProvider = (value: unknown): Program | null =>
 export const kindOfProvider = (provider: Program): typeof KIND | typeof PROGRAM_KIND =>
   provider === 'openai' ? PROGRAM_KIND : KIND;
 
-/** Whether `body` passes the contract of its provider's records. */
+/** Whether `body` passes the contract of its provider's records: what this client writes. A stored one is read by
+ *  `readableBody`. */
 export const isBodyOf = (provider: Program, body: unknown): body is Record<string, unknown> =>
   provider === 'openai' ? isProgramSubscriptionBody(body) : isSubscriptionRecord(body);
+
+/** The address of the own mailbox an opened body holds, in whatever form (`readableBody`); null without one. */
+export const mailboxAddress = (body: Readonly<Record<string, unknown>>): string | null =>
+  isRecord(body.mailbox) ? textOr(body.mailbox.email) : null;
 
 /** The address the body of a record names: the second provider's login may name it in its token (`programEmail`). */
 export const emailOf = (provider: Program, body: Readonly<Record<string, unknown>>): string | null =>
@@ -392,7 +409,7 @@ export async function openSubscription(
   const checked = await verifyCredential(record, sigKey);
   const secret = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(secret, record, sigKey));
-  if (!isBodyOf(provider, body)) refuse('params_invalid');
+  if (!readableBody(kindOfProvider(provider), body)) refuse('params_invalid');
   return { header: checked, provider, primary: found.primary === true, body };
 }
 
@@ -443,7 +460,8 @@ export async function entryFrom(
   let status = statusOf(found);
   if (body.token === undefined) status = 'not_logged_in';
   else if (unread !== null) status = 'unchecked';
-  const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+  const { use: named } = namedPart(body);
+  const use = isUse(named) ? named : { pool: false, orgs: [] };
   // a record that names no address (an earlier setup token) shows the one the hub holds sealed for its owner; without
   // one there it is in no list (`holdsNone`)
   const { owner, version } = opened.header as { owner: string; version: number };
@@ -462,7 +480,7 @@ export async function entryFrom(
     email,
     // an organization's subscription serves its own sessions, a primary one the user's own
     use: meta.primary || org !== undefined ? null : use,
-    mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
+    mailbox: mailboxAddress(body),
   };
   return { item, body };
 }
@@ -1145,6 +1163,16 @@ async function checkOwnWords(context: RequestsContext): Promise<void> {
 export const lacksOwnWords = async (context: RequestsContext): Promise<boolean> =>
   (await eligibleDevices(context)).some(({ features }) => features?.includes(OWN_WORDS) !== true);
 
+/** Whether the opened body is one this client can write back whole (`isBodyOf`); false when only its own mailbox is of
+ *  another form than the one of the contract. `not_written_whole` for one with fields a later version added, which no
+ *  change here can keep. */
+function checkWhole(provider: Program, opened: Readonly<Record<string, unknown>>): boolean {
+  const { mailbox: _mailbox, ...login } = opened;
+  if (isBodyOf(provider, opened)) return true;
+  if (!isBodyOf(provider, login)) refuse(NOT_WRITTEN_WHOLE);
+  return false;
+}
+
 const compared = (only: Only | undefined): Pick<Only, 'compared'> =>
   only?.compared === undefined ? {} : { compared: only.compared };
 
@@ -1166,6 +1194,7 @@ async function changeOnce(
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
+  const whole = checkWhole(provider, opened.body);
   const primary = (answer as Record<string, unknown>).primary !== false && !released;
   const latest = keys.latest;
   const version = opened.header.version as number;
@@ -1185,6 +1214,9 @@ async function changeOnce(
   if (released && marked && isUseOf(body.use, userId)) delete body.use;
   const login = loginOf(body);
   edit(body, provider, primary);
+  // over such a mailbox only its removal is written: any other edit, a new one in its place too, would lose settings
+  // nobody saw here
+  if (!whole && body.mailbox !== undefined) refuse(NOT_WRITTEN_WHOLE);
   // an edit the provider's contract does not allow is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');
   if (org === undefined && primary && firstWords(opened.body, body)) {

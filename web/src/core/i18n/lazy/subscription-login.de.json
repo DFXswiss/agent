@@ -169,6 +169,7 @@
   "refusal.signature_hub_outdated": "Die Plattform muss zuerst aktualisiert werden: Vorher könnte sie ein anderes Abo als dieses überschreiben. Es wurde nichts geändert. Versuche es nach dem nächsten Update erneut.",
   "refusal.own_words_device_outdated": "Es wurde nichts gespeichert: Eines deiner Geräte läuft noch mit einer älteren Version, auf der deine Sessions diese Anmeldung mit einem Namen oder einer Notiz nicht mehr finden würden. Versuche es nach dem nächsten Release der Geräte erneut.",
   "refusal.use_changed": "Die Verwendung wurde inzwischen anderswo geändert und gibt das Abo weiter frei, als du gesehen hast. Es wurde nichts gespeichert. Prüfe die aktuelle Verwendung und wähle erneut.",
+  "refusal.not_written_whole": "Es wurde nichts geändert: Dieses Abo enthält Einstellungen, die diese Seite nicht wieder speichern kann, etwa weitere Angaben seines eigenen Postfachs. Lade die Seite neu und versuche es erneut; bleibt es dabei, entferne zuerst das eigene Postfach des Abos und gib es danach neu ein.",
   "refusal.org_key_missing": "Dieser Browser hat den aktuellen Schlüssel der Organisation noch nicht. Ein Admin, der ihn hat, öffnet die Seite oder rotiert den Schlüssel.",
   "refusal.org_readers_unknown": "Das Protokoll der Organisation ist nicht vollständig geladen. Versuche es gleich noch einmal.",
   "refusal.address_required": "Die E-Mail-Adresse des Kontos fehlt, und ohne sie wird kein Abo gespeichert. Melde dieses Abo neu an.",

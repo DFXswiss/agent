@@ -38,6 +38,7 @@ import { SUBSCRIPTION_KINDS } from '../../../src/core/subscriptions/kinds';
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
 import { actor, TS } from '../log/world';
+import { FORMS_SECRETS, LATER_FIELDS, MAILBOX_FORMS } from './mailbox-forms';
 import {
   API_KEY,
   credWorld,
@@ -772,6 +773,21 @@ describe('putCredential', () => {
     const forged = { ...record, header: { ...record.header, ts: later } };
     t.hub.records.set(kind, { record: forged as never, version: 1, epoch: 1, updated_at: TS });
     expect(await signed()).toBe(own);
+  });
+
+  it.each(LOGINS)('shows a login with more than the contract, and stores no token over it (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const wide = [...MAILBOX_FORMS.map(({ mailbox }) => ({ mailbox })), ...LATER_FIELDS.map(({ extra }) => extra)];
+    for (const extra of wide) {
+      const record = await seed(t, kind, { ...body, name: 'Seat', ...extra });
+      const [entry] = await loadCredentials(t.context);
+      expect(entry).toMatchObject({ kind, status: 'verified', code: null, summary: { email: body.email } });
+      expect(entry!.summary).toMatchObject('mailbox' in extra ? { mailbox: true } : {});
+      expect(JSON.stringify(entry)).not.toMatch(FORMS_SECRETS);
+      expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('not_written_whole');
+      expect(t.hub.records.get(kind)!.record).toBe(record);
+    }
+    expect(t.client.of(`PUT /v1/me/credentials/${kind}`)).toHaveLength(0);
   });
 
   it('signs a record of another kind at the own time', async () => {

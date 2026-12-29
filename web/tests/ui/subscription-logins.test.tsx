@@ -14,6 +14,7 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
+import { FORMS_ADDRESS, FORMS_SECRETS, MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
 import { programBody } from '../core/credentials/manage-hub';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
@@ -449,6 +450,34 @@ describe('SubscriptionCard', () => {
     fireEvent.click(within(broken).getByTestId('subcard.remove'));
     fireEvent.click(within(broken).getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(screen.queryByTestId(`subcard.${other}`)).toBeNull());
+  });
+
+  it.each(
+    [
+      { kind: 'claude_subscription', login: body },
+      { kind: 'openai_subscription', login: programBody },
+    ].flatMap((one) => MAILBOX_FORMS.map((held) => ({ ...one, ...held }))),
+  )('shows a $kind whose own mailbox holds $form, and says why it saves no name', async ({ kind, login, mailbox }) => {
+    const content = login({ email: 'team@example.com', name: 'Team', mailbox });
+    const { hub } = await withCard({ kind }, content);
+    const card = await screen.findByTestId(`subcard.${A}`);
+    expect(within(card).getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/);
+    fireEvent.click(within(card).getByTestId('subcard.details.toggle'));
+    expect(within(card).getByTestId('subcard.mailbox')).toHaveTextContent(FORMS_ADDRESS);
+    choose(card, 'edit');
+    fireEvent.change(within(card).getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.click(within(card).getByTestId('subcard.save'));
+    const failed = await within(card).findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'not_written_whole');
+    expect(failed).toHaveTextContent("remove the subscription's own mailbox first");
+    expect([await hub.opened(A), hub.puts]).toEqual([content, []]);
+    // what it says to do works
+    fireEvent.click(within(card).getByTestId('subcard.cancel'));
+    choose(card, 'mailbox.open');
+    fireEvent.click(await within(card).findByTestId('submailbox.remove'));
+    await waitFor(() => expect(hub.puts).toHaveLength(1));
+    expect(await hub.opened(A)).toEqual(login({ email: 'team@example.com', name: 'Team' }));
+    expect(document.body.innerHTML).not.toMatch(FORMS_SECRETS);
   });
 
   it('names a record from before that has no address by its record ID, also once its login expired', async () => {

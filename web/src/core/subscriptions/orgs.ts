@@ -19,7 +19,7 @@
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { isUuid7 } from '../encoding/ids';
-import { emailOf, isMailbox, listedProvider, openSubscription, type Program } from '../credentials/subscriptions';
+import { emailOf, listedProvider, mailboxAddress, openSubscription, type Program } from '../credentials/subscriptions';
 import { adminLog, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -170,7 +170,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
           [opened.name, opened.note, opened.mailbox].some((value) => value !== undefined),
         name: text(opened.name, 64),
         email,
-        mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,
+        mailbox: mailboxAddress(opened),
         token: typeof opened.token === 'string',
         code: null,
       });
