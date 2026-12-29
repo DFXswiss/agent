@@ -33,6 +33,7 @@ from .conftest import (
     Login,
     Provider,
     Run,
+    cli_argv,
     code_for,
     full_argv,
     mailbox_body,
@@ -101,7 +102,7 @@ def test_a_login_fills_the_named_subscription(
     run_request(store_dsn, tmp_path, provider.request, body, check, **provider.further(login))
 
 
-@pytest.mark.parametrize("provider", ["first", "second"])
+@pytest.mark.parametrize("provider", ["first", "first-primary", "second"])
 def test_a_login_over_a_stored_login_keeps_its_owners_words(
     store_dsn: str,
     tmp_path: Path,
@@ -109,8 +110,8 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
     provider: str,
 ) -> None:
     """PR-3381: a person logs an own, named and annotated subscription in again on the device, with a request that names
-    neither the name nor the note (as an older client's never does). The first provider's request names the record; a
-    person's primary login of the second one is named by its kind alone. The new login is stored over the old one, and
+    neither the name nor the note (as an older client's never does). The request names the record; a person's primary login of
+    either provider is named by its kind alone, the first one's with the address of the setup token. The new login is stored over the old one, and
     the owner's words and the address of the same account stay."""
     words = {"name": "Team 2", "note": "for the reviews"}
     second = provider == "second"
@@ -125,13 +126,14 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
     else:
         login = doubles()
         kind, request = "claude_subscription", "claude.login"
-        body = {"mode": "manual", "subscription_id": RECORD}
+        body = {"mode": "manual", **({"email": USER} if provider == "first-primary" else {"subscription_id": RECORD})}
         old = subscription_body("old", email=USER, **words)
         token, config = codes.access_token(codes.DEFAULT_SEED, 1), {"subscription_login_argv": full_argv(login)}
+        argv = cli_argv(login)
 
     def before(env: Env) -> None:
         hubs.append(SubscriptionHub(env.hub).install())
-        hubs[0].add(old, owner=ALICE, kind=kind, primary=second, record_id=RECORD)
+        hubs[0].add(old, owner=ALICE, kind=kind, primary=provider != "first", record_id=RECORD)
 
     async def check(run: Run) -> None:
         first = await run.wait_bodies(1)
@@ -296,27 +298,33 @@ def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_pr
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
-def test_a_login_of_the_primary_record_through_its_id_is_refused(
-    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+def test_a_login_of_the_primary_record_through_its_id_keeps_the_owners_words_and_the_mailbox(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider
 ) -> None:
     login = doubles()
+    words = {"name": "Mine", "note": "for reviews", "mailbox": mailbox_body(login)}
+    hubs: list[SubscriptionHub] = []
+
+    def before(env: Env) -> None:
+        hubs.append(SubscriptionHub(env.hub).install())
+        held = subscription_body("old", email=USER, **words)
+        hubs[0].add(held, owner=ALICE, kind=provider.record, primary=True, record_id=RECORD)
 
     async def check(run: Run) -> None:
-        hub = SubscriptionHub(run.env.hub).install()
-        hub.add(subscription_body(), owner=ALICE, primary=True, record_id=RECORD)
         first = await run.wait_bodies(1)
-        follow = await run.follow({"code": await asyncio.to_thread(code_for, login, first[0]["url"])})
-        await run.settle()
-        assert run.bodies(follow) == [{"step": "failed", "code": "upstream_error"}]
-        assert "store_failed reason=refused code=primary" in run.env.log()
+        await provider.by_hand(run, login, first[0])
+        stored = hubs[0].opened(RECORD)
+        assert {name: stored[name] for name in words} == words
+        assert stored["token"] == provider.tokens()["token"]
 
     run_request(
         store_dsn,
         tmp_path,
-        "claude.login",
-        {"mode": "manual", "subscription_id": RECORD},
+        provider.request,
+        provider.root(mode="manual", subscription_id=RECORD),
         check,
-        config={"subscription_login_argv": full_argv(login)},
+        **provider.further(login),
+        before=before,
     )
 
 
@@ -466,11 +474,10 @@ GENERAL = "general@example.test"
 """The address of the owner's general mailbox: another account than the record's."""
 TARGETS = pytest.mark.parametrize(
     ("provider", "named"),
-    [(FIRST, True), (SECOND, True), (SECOND, False)],
-    ids=["first-by-id", "second-by-id", "second-primary"],
+    [(FIRST, True), (FIRST, False), (SECOND, True), (SECOND, False)],
+    ids=["first-by-id", "first-primary", "second-by-id", "second-primary"],
 )
-"""The record a login is for: by its ID, or the owner's primary one, which a login without an ID names. The primary
-record of the first provider keeps neither an address nor a mailbox."""
+"""The record a login is for: by its ID, or the owner's primary one, which a login without an ID names."""
 
 
 def automatic(
@@ -504,7 +511,7 @@ def automatic(
         provider.request,
         provider.root(mode="automatic", extended=True, **by_id, **options),
         settled,
-        **provider.further(login),
+        **{**provider.primary(login), **provider.further(login)},
         automation=True,
         records={"mailbox": {**mailbox_body(login), "imap_user": GENERAL, "email": GENERAL}},
         before=install,
