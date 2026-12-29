@@ -1247,16 +1247,19 @@ async def storing(context: Any, *, own: bool = False) -> AsyncIterator[Held]:
 
 async def _left_behind(context: Any, held: Held, *, own: bool) -> None:
     """Recall each login of `held` whose record this device learnt to be gone since the fetch or the write began
-    (`_gone_since`). Not the first version of an own write: the deletion may be the one of the record before it, stored
-    again under its ID. Then, and after an empty list nobody proved yet, the owner is only read with the next reconcile.
+    (`_gone_since`). After a fetch that was cut short an empty list nobody proved yet counts too: its reader found no
+    copy here, so it asked for no proof, and nobody else would; a login that is still there comes back with the read of
+    the owner at the next reconcile. Not the first version of an own write: the deletion may be the one of the record
+    before it, stored again under its ID. Then, and for an own write after such a list, the owner is only read again.
     A failure is logged: the caller raises what ended the block, and the owner is read again."""
     for record, asked in held:
         if _generation_id(record) is None:
             continue
         gone = _gone_since(context, record, asked)
-        if gone or unlisted(context, record, asked, unproven=True):
+        maybe = gone or unlisted(context, record, asked, unproven=True)
+        if maybe:
             unread(context).add(str(record["header"]["owner"]))
-        if gone and not (own and record["header"]["version"] == 1):
+        if (gone and record["header"]["version"] != 1) if own else maybe:
             try:
                 await recall(context, record)
             except Exception as exc:

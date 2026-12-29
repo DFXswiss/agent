@@ -20,6 +20,10 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   never on another UTC day. The runner does not know the hub's price list versions (the device state says only
   whether one is in force, `billing.active`), so it cannot split at a price list change; a version whose
   `valid_from` falls inside a window prices at most the `WINDOW_S` of requests before it with the newer list.
+  Whether a subscription was its owner's own is decided by its use at the time of each request, which its owner may
+  change within a window. So where the hub charges by that (`model.usage`), an item keeps the requests it adds up in
+  `parts`, each with its `at` and `delta`; it holds at most `MAX_PARTS` of them, only deltas that both have them merge,
+  and a single one is written without.
 - `flush(conn, env, every=False)`: writes the outbox items of the rows whose first delta is `WINDOW_S` old or whose
   session has ended (`stopped`, `failed`, or no longer known), all rows with `every` - each that no journal page holds
   at that moment (below). The daemon task `usage_merge`
@@ -52,6 +56,8 @@ from agent_runner.sync.outbox import order_lock
 
 WINDOW_S = 10.0
 TICK_S = 1.0
+MAX_PARTS = 100
+"""The most `parts` of one item (`contracts/outbox/objects.json`)."""
 
 
 KEY = ("model", "access_origin", "triggered_by", "subscription_id", "subscription_unknown")
@@ -69,7 +75,10 @@ def _day(item: Mapping[str, Any]) -> str | None:
 
 
 def mergeable(row: Mapping[str, Any], item: Mapping[str, Any]) -> bool:
-    """Whether `item` may merge into the pending `row` (module docstring: same billing key and UTC day)."""
+    """Whether `item` may merge into the pending `row` (module docstring: same billing key and UTC day, and room for its
+    `parts`)."""
+    if ("parts" in row) != ("parts" in item) or len(row.get("parts", ())) >= MAX_PARTS:
+        return False
     days = (_day(row), _day(item))
     return _key(row) == _key(item) and (None in days or days[0] == days[1])
 
@@ -78,7 +87,13 @@ def merged(old: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]:
     """`new` with the deltas of `old` added (module docstring)."""
     delta = {name: min(int(old["delta"].get(name, 0)) + int(value), MAX_COUNT) for name, value in new["delta"].items()}
     kept = {"at": old["at"]} if "at" in old and "at" not in new else {}  # a request without a valid time keeps the last
-    return {**new, **kept, "delta": delta}
+    parts = {"parts": [*old["parts"], *new["parts"]]} if "parts" in old and "parts" in new else {}
+    return {**new, **kept, **parts, "delta": delta}
+
+
+def _written(item: Mapping[str, Any]) -> dict[str, Any]:
+    """The outbox body of a pending `item`: one request needs no `parts`."""
+    return {name: value for name, value in item.items() if name != "parts" or len(value) > 1}
 
 
 async def _lock(conn: AsyncConnection[Any]) -> None:
@@ -94,11 +109,12 @@ async def add(conn: AsyncConnection[Any], env: Any, item: Mapping[str, Any]) -> 
     )
     row = await cur.fetchone()
     if row is not None and not mergeable(row[0], item):
-        await env.outbox.enqueue(conn, "usage", row[0])  # another model, access or day: the pending item is complete
+        # another model, access or day, or no room for its parts: the pending item is complete
+        await env.outbox.enqueue(conn, "usage", _written(row[0]))
         row = None
     body, first = (dict(item), now) if row is None else (merged(row[0], item), float(row[1]))
     if now - first >= WINDOW_S:
-        await env.outbox.enqueue(conn, "usage", body)
+        await env.outbox.enqueue(conn, "usage", _written(body))
         await conn.execute("DELETE FROM runner.usage_pending WHERE session_id = %s", (session_id,))
         return
     await conn.execute(
@@ -120,7 +136,7 @@ async def flush(conn: AsyncConnection[Any], env: Any, every: bool = False) -> in
     )
     rows = await cur.fetchall()
     for session_id, body in rows:
-        await env.outbox.enqueue(conn, "usage", body)
+        await env.outbox.enqueue(conn, "usage", _written(body))
         await conn.execute("DELETE FROM runner.usage_pending WHERE session_id = %s", (session_id,))
     return len(rows)
 

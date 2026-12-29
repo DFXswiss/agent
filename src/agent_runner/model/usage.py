@@ -33,6 +33,8 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
   older guest the only one the session ever held, except in the relay form - never the one the session runs on when the
   record is handled -, else null; `subscription_unknown: true` beside a null where a subscription may have served it,
   only towards a hub with `subscriptions.usage_unknown`.
+- `parts`, only towards a hub with `subscriptions.usage_parts`: the requests a merged item adds up, each with its time
+  and delta (`model.merge`), where the hub charges by the use of the subscription (`_judged_each`).
 
 **The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
 deferred and moves no session - the pool's refusals and the exhaustion check, which did that here until ADR-818, are
@@ -199,6 +201,13 @@ def _foreign(env: Any, session: LocalSession, status: object, model: object) -> 
         env.log(f"runner.model model_foreign session_id={session.id} access={kind} model={model}")
 
 
+def _judged_each(desired: Mapping[str, Any] | None, item: Mapping[str, Any]) -> bool:
+    """The hub charges the request unless its subscription was its owner's own at that time, so a merged item has to
+    name it: a subscription record served it, the reported access is charged, and the hub takes the `parts`."""
+    charged = item.get("access_origin") in ("operator", "platform")
+    return charged and bool(item.get("subscription_id")) and "at" in item and served.takes_parts(desired)
+
+
 async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
     session = await journal.session(conn, record)
     if session is None:
@@ -215,6 +224,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     served_by = await served.of_request(conn, journal.env.desired, session, body)
     if served.api(journal.env.desired):
         item.update(served_by)
+    if _judged_each(journal.env.desired, item):
+        item["parts"] = [{"at": item["at"], "delta": item["delta"]}]
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     _foreign(journal.env, session, body.get("status"), body.get("model"))

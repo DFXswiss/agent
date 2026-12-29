@@ -1549,7 +1549,8 @@ def test_a_read_cancelled_while_it_asks_for_the_proof_keeps_no_deleted_login(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, proven: bool
 ) -> None:
     """An empty list comes while the login is stored, and the read asks for its proof. The reader of the list gets that
-    proof first, and the waiting read is cancelled: the login leaves once the deletion is `proven`, else it stays."""
+    proof first, or found no copy and asked for none, and the waiting read is cancelled: the login leaves in both cases,
+    and one the hub still holds comes back with the next read."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -1566,12 +1567,18 @@ def test_a_read_cancelled_while_it_asks_for_the_proof_keeps_no_deleted_login(
                 cache.proved(env.context, ALICE, kind, order[0])
             raise asyncio.CancelledError
 
-        monkeypatch.setattr(cache, "taken", ending)
-        monkeypatch.setattr(subscriptions, "_served", asking)
-        with pytest.raises(asyncio.CancelledError):
+        async def read() -> None:
             await (cache.fetch(env.context, ALICE, kind) if primary else subscriptions.fetch(env.context, record, kind))
-        assert await _held(env, record, kind, primary=primary) == (None if proven else 1)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(cache, "taken", ending)
+            patched.setattr(subscriptions, "_served", asking)
+            with pytest.raises(asyncio.CancelledError):
+                await read()
+        assert await _held(env, record, kind, primary=primary) is None
         assert ALICE in cache.unread(env.context)
+        await read()
+        assert await _held(env, record, kind, primary=primary) == 1
 
     run(store_dsn, body)
 

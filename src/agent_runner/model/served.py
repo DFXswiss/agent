@@ -82,6 +82,11 @@ def takes_unknown(desired: Mapping[str, Any] | None) -> bool:
     return _section(desired).get("usage_unknown") is True
 
 
+def takes_parts(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `parts` of a `usage` item (`subscriptions.usage_parts`)."""
+    return _section(desired).get("usage_parts") is True
+
+
 def _record_id(value: object) -> str | None:
     return value if isinstance(value, str) and _UUID_RE.fullmatch(value) else None
 

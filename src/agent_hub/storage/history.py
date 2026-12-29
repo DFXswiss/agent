@@ -9,7 +9,7 @@ unusable. The hub reads `hub.row_history` for four things, the first three throu
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
-- the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.is_own`);
+- the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger

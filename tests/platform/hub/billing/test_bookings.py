@@ -196,6 +196,73 @@ def test_a_request_is_charged_by_the_use_of_its_time(bill: Bill, subscription_ki
     assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
 
 
+def _changed_twice(bill: Bill, record: str, first: list[str], second: list[str]) -> list[str]:
+    """The owner gives the `record` the use `first` and then `second`; times before, between and after the two changes,
+    by the clock of the history the hub keeps."""
+    for orgs in (first, second):
+        bill.execute(
+            "UPDATE hub.subscription_use SET orgs = %s, set_at = clock_timestamp() WHERE credential_id = %s",
+            *(Jsonb(orgs), record),
+        )
+        bill.execute("SELECT pg_sleep(0.05)")
+    [(one,), (two,)] = bill.rows(
+        "SELECT changed_at FROM hub.row_history WHERE table_name = 'subscription_use'"
+        " AND row_key ->> 'credential_id' = %s ORDER BY changed_at",
+        record,
+    )
+    step = timedelta(milliseconds=20)
+    bill.meter.until(max(bill.hub.clock(), two + timedelta(seconds=1)))
+    return [format_time(moment) for moment in (one - step, one + step, two + step)]
+
+
+@each_kind()
+@pytest.mark.parametrize("merged", [False, True], ids=["separate", "merged"])
+@pytest.mark.parametrize("own_between", [True, False], ids=["own-between", "own-around"])
+def test_each_request_around_two_changes_is_charged_by_its_own_use(
+    bill: Bill, subscription_kind: str, *, own_between: bool, merged: bool
+) -> None:
+    """The owner adds the own sessions and takes them away again, or the other way round, before anything is reported:
+    each request is judged by its time, whether the runner reports it alone or adds it up with the others."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    lent, own = [bill.org], [bill.org, owner]
+    around, between = (lent, own) if own_between else (own, lent)
+    record = _record(bill, session, subscription_kind, around)
+    times = _changed_twice(bill, record, between, around)
+    fields = {"model": "claude-sonnet-5-5", "access_origin": "operator", "subscription_id": record}
+    paid = [times[0], times[2]] if own_between else [times[1]]
+    if merged:
+        used = [{**TOKENS, "output_tokens": 100_000 * (place + 1)} for place in range(3)]
+        parts = [
+            {"at": at, "delta": usage_body(session, **tokens)["delta"]} for at, tokens in zip(times, used, strict=True)
+        ]
+        total = {name: sum(tokens[name] for tokens in used) for name in TOKENS}
+        assert bill.usage(session, at=times[2], tokens=total, parts=parts, **fields) == ("ok", None)
+        # sonnet: 1M input x 2 and 0.1M output x 10 USD per request and place
+        expected = [sum(2_000_000 + 1_000_000 * (times.index(at) + 1) for at in paid)]
+    else:
+        for at in times:
+            assert bill.usage(session, at=at, tokens=TOKENS, **fields) == ("ok", None)
+        expected = [3_000_000] * len(paid)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == expected
+    [(last,)] = bill.rows("SELECT max(at) FROM hub.charge")
+    assert format_time(last) == paid[-1]
+
+
+@each_kind()
+def test_a_merged_item_whose_requests_are_all_own_or_all_lent(bill: Bill, subscription_kind: str) -> None:
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    now = format_time(bill.hub.clock())
+    part = {"at": now, "delta": usage_body(session, **TOKENS)["delta"]}
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "at": now}
+    double = {name: 2 * count for name, count in TOKENS.items()}
+    for orgs in ([owner], [bill.org]):
+        record = _record(bill, session, subscription_kind, orgs)
+        assert bill.usage(session, subscription_id=record, tokens=double, parts=[part, part], **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [6_000_000]
+
+
 @each_kind()
 @pytest.mark.parametrize("removed", [False, True], ids=["kept", "removed"])
 @pytest.mark.parametrize("marked", [False, True], ids=["further", "primary"])
