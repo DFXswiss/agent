@@ -290,7 +290,7 @@ class FurtherPoller(OwnLogins):
         self.line(f"stored_again id={item.id}")
 
     def met(self, item: subscriptions.Subscription) -> None:
-        """The cached record of this round: one of the known version with another signature was stored again (`anew`)."""
+        """The cached record of this round; one of the known version with another signature was stored again."""
         known = self.states.get(item.id)
         if known is not None and known[0] == item.version and known != item.state:
             self.anew(item)
