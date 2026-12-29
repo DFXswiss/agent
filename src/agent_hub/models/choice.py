@@ -51,8 +51,8 @@
   among those accesses, else null) and `selectable` (`available` or `quota_used_up`: a person may choose the model, a
   used-up one runs once its quota is free again).
   `withheld`: the catalog's models the provider does not offer at all, with their reason. The readings are those of
-  "My subscriptions" for the own subscription (its primary reading, the newest measuring device's windows with its
-  latest limit, `agent_hub.subscriptions.store.reading_of`), of `GET /v1/orgs/{org}/quotas` for the
+  "My subscriptions" for the own subscription (its reading with its latest limit,
+  `agent_hub.subscriptions.store.family_reading`), of `GET /v1/orgs/{org}/quotas` for the
   DFX access (`agent_hub.models.quotas`) and of `subscription_quota` for the shared subscriptions; nothing here is a
   list of its own.
   While the feature `multi_agent` is on (ADR-1027) every model names its `provider_family` - a catalog model `claude`
@@ -97,7 +97,7 @@ from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.shared import released_in, walk_kinds
-from agent_hub.subscriptions.store import family_reading, reading_of
+from agent_hub.subscriptions.store import family_reading
 from agent_hub.tasks.service import task_for_write
 from agent_hub.usage import binding
 
@@ -300,12 +300,7 @@ def _own(
     # (`org_models`, `_own_refused`, as a new start sees it: `access.own_step`): it offers nothing
     if not held:
         return _entry("subscription", available=False, reason=NO_ACCESS)
-    # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
-    reading = (
-        reading_of(connection, user, user, primary=True)
-        if program is None
-        else family_reading(connection, user, program)
-    )
+    reading = family_reading(connection, user, program)  # the windows "My subscriptions" shows
     windows = [] if reading is None else reading["windows"]
     family = quotas.model_family(model)
     release = quotas.own_release(connection, user, windows, now, family=family, blocked=False, program=program)

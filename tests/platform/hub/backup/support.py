@@ -1930,6 +1930,11 @@ class Estate:
                 (self.subscription, writer.id, Jsonb([{"window": "seven_day", "used_percent": 12.0}]), now, device.id),
             ),
             (
+                "INSERT INTO hub.subscription_limit (credential_id, owner_id, at, until, readable, device_id,"
+                " fetched_at) VALUES (%s, %s, %s, %s, true, %s, %s)",
+                (self.subscription, writer.id, now, now + timedelta(hours=2), device.id, now),
+            ),
+            (
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, false, %s, %s)",
                 (self.subscription, writer.id, Jsonb([org]), now),

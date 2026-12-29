@@ -4,7 +4,8 @@
 checks `org:member`):
 
 - `own`: the caller's own subscription - its quota windows (as `GET /v1/me/quotas`), since when it refuses the read
-  (`unreadable`) and the latest observed limit (`limited`, `hub.quota_limit`).
+  (`unreadable`) and the latest observed limit (`limited`, `hub.subscription_limit`), of its one record a form
+  without an ID means (ADR-1892 section 6g).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
   latest `org_operator_subscriptions`, ADR-079): the further subscriptions its owner released for the pool then serve
   its sessions (`agent_hub.subscriptions.shared`). `subscriptions` is always empty: it listed the token files of the
@@ -22,7 +23,7 @@ the states below.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
 subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's
-reading shows, for the own subscription those of the newest measuring device with its latest limit):
+reading shows, for the own subscription with its latest limit):
 
 - `binding_window(windows, now)`: the window that binds a subscription now - of its whole windows the one with the
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
@@ -52,12 +53,19 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
-from agent_hub.usage.routes import quota_rows
+from agent_hub.usage.routes import quota_state
 
 Connection = psycopg.Connection[Any]
 WHOLE = ("five_hour", "seven_day")
 FULL = 100.0
+OWN_LIMIT = (
+    "SELECT l.at, l.until, l.readable FROM hub.credential c JOIN hub.subscription_limit l ON l.credential_id = c.id"
+    " WHERE c.owner_id = %s AND c.kind = %s AND c.is_primary"
+)
+"""The latest observed limit of an owner's own subscription: by the index `credential_owner_primary`, then the primary
+key of the limits."""
 MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")
@@ -188,8 +196,7 @@ def own_usage(
 ) -> dict[str, Any]:
     """The same `state` (with `fable` `fable_state`) of the caller's own (primary) subscription, by the same rule
     (with its latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions`
-    shows (the newest measuring device's, `agent_hub.subscriptions.store`), so that its binding window and release
-    never come from a stale row of another device. `held`: as in `own_release`."""
+    shows (`agent_hub.subscriptions.store`). `held`: as in `own_release`."""
     release = own_release(connection, user, windows, now, fable=fable, held=held)
     return _usage(windows, release, now, fable)
 
@@ -214,14 +221,9 @@ def own_release(
     model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
     subscriptions" shows the block. `held`: the limits that hold for `limits.own_key`, when the caller read them
     already (`limits.active`). `program`: the provider family of a further agent program whose subscription `windows`
-    are of; its limits are those of the family's key, and `hub.quota_limit` - what an older runner reported of the first
-    program's subscription - says nothing of it."""
-    limit = (
-        connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
-        if program is None
-        else None
-    )
-    until = None if limit is None else limit[0]
+    are of; its limits are those of the family's key, and no device reports an observed one of it."""
+    limit = connection.execute(OWN_LIMIT, (user, kind_of(None))).fetchone() if program is None else None
+    until = None if limit is None else limit[1]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
     key = limits.own_key(user, program)
     kept = limits.active(connection, [key], now).get(key, []) if held is None else held
@@ -275,13 +277,11 @@ def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> d
 
 def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     """The `own` part: the windows, since when it is not readable and the latest observed limit."""
-    unreadable = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()
-    limit = connection.execute(
-        "SELECT at, until, readable FROM hub.quota_limit WHERE owner_id = %s", (user,)
-    ).fetchone()
+    windows, unreadable = quota_state(connection, user)
+    limit = connection.execute(OWN_LIMIT, (user, kind_of(None))).fetchone()
     return {
-        "windows": quota_rows(connection, user),
-        "unreadable": None if unreadable is None else {"since": format_time(unreadable[0])},
+        "windows": windows,
+        "unreadable": None if unreadable is None else {"since": format_time(unreadable)},
         "limited": None
         if limit is None
         else {"at": format_time(limit[0]), "until": _when(limit[1]), "readable": limit[2]},

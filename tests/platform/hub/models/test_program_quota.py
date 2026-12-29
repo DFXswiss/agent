@@ -1,6 +1,6 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 section 6, owner decision of 2026-12-14): the readings of the second agent
 program's own subscription login (`quota` with `family`) are kept with that record (`hub.subscription_quota`,
-`agent_hub.subscriptions.store.store_family_reading`), never in the first program's windows, and its own step
+`agent_hub.subscriptions.store.store_reading`), never in the first program's windows, and its own step
 (`agent_hub.models.access.own_step`) is used up by them exactly as the first program's own subscription is by its
 readings (`own_step`); the hub decides again for the sessions under the family's own key (`own:<family>:<owner>`)."""
 
@@ -101,8 +101,14 @@ def _reading(keys: Keys, *windows: dict[str, Any], unavailable: bool = False, se
     return meter.status("quota", body, meter.low)
 
 
+READINGS = (
+    "SELECT q.credential_id FROM hub.subscription_quota q JOIN hub.credential c ON c.id = q.credential_id"
+    " WHERE c.kind = %s"
+)
+
+
 def _first_windows(keys: Keys) -> list[tuple[Any, ...]]:
-    return keys.rows('SELECT "window" FROM hub.quota_snapshot WHERE owner_id = %s', keys.bill.scene.writer.id)
+    return keys.rows(READINGS, "claude_subscription")
 
 
 @pytest.mark.parametrize(
@@ -400,9 +406,7 @@ def _of_program(keys: Keys, family: str | None) -> dict[str, Any]:
 
 def _read(keys: Keys) -> tuple[int, int]:
     """How many readings of the first and of the second program are stored."""
-    [(first,)] = keys.rows("SELECT count(*) FROM hub.quota_snapshot")
-    [(second,)] = keys.rows("SELECT count(*) FROM hub.subscription_quota")
-    return first, second
+    return len(keys.rows(READINGS, "claude_subscription")), len(keys.rows(READINGS, "openai_subscription"))
 
 
 CENTRAL: tuple[tuple[tuple[str, ...], str], ...] = ((), "low"), (("low", "high"), "low"), (("high",), "high")

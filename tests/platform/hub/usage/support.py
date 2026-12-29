@@ -98,11 +98,20 @@ class Meter:
         fetched: str | None = None,
         family: str | None = None,
     ) -> Any:
-        """The reading of the owner's own subscription, of the second program with `family`."""
+        """The reading of the owner's own subscription: of the program of `kind`, or of the one `family` names."""
         body = self.quota_body(owner, *windows, fetched=fetched)
+        family = family or dict(PROGRAMS)[self.kind]
         if family is not None:
             body["family"] = family
         return self.status("quota", body, device or self.low)
+
+    def kept(self, owner: str) -> list[tuple[Any, ...]]:
+        """The windows the hub keeps with the owner's records: `(window, used percent, device)`, by the window."""
+        return self.rows(
+            "SELECT w ->> 'window', (w ->> 'used_percent')::float8, q.device_id::text FROM hub.subscription_quota q,"
+            " jsonb_array_elements(q.windows) w WHERE q.owner_id = %s ORDER BY 1, 2",
+            owner,
+        )
 
     # --- scene ---
 

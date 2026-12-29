@@ -85,9 +85,7 @@ def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter, subsc
     meter.desk.offline(meter.low)
     meter.desk.offline(meter.high)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([], [])
-    assert meter.rows(
-        'SELECT used_percent, device_id::text FROM hub.quota_snapshot WHERE "window" = %s', "five_hour"
-    ) == [(30.0, meter.high.id)]
+    assert meter.kept(writer.id) == [("five_hour", 30.0, meter.high.id)]
 
 
 @each_kind()
@@ -186,30 +184,23 @@ def test_with_multi_agent_off_the_second_programs_owner_is_not_measured(meter: M
 
 
 @each_kind()
-def test_quota_snapshots_keep_the_newest_fetch(meter: Meter, subscription_kind: str) -> None:
+def test_the_newest_reading_is_kept_whole(meter: Meter, subscription_kind: str) -> None:
     meter.kind = subscription_kind
     writer = meter.scene.writer.id
     meter.subscribe(meter.scene.writer)
     resets = meter.time(3600)
     first = (window("five_hour", 12.5, resets), window("weekly:opus", 85))
     assert meter.quota(writer, *first, fetched=meter.time(-2)) == ("ok", None)
-    assert meter.rows(
-        'SELECT "window", used_percent, resets_at IS NULL, severity, device_id::text FROM hub.quota_snapshot'
-        ' WHERE owner_id = %s ORDER BY "window"',
-        writer,
-    ) == [("five_hour", 12.5, False, None, meter.low.id), ("weekly:opus", 85.0, True, "warning", meter.low.id)]
-    # a newer fetch replaces a window, an older one (a late retry, the previous polling device) does not
+    assert meter.kept(writer) == [("five_hour", 12.5, meter.low.id), ("weekly:opus", 85.0, meter.low.id)]
+    # a newer reading takes its place, whatever windows it has; an older one (a late retry, the previous polling
+    # device) changes nothing
     assert meter.quota(writer, window("five_hour", 40, resets), fetched=meter.time()) == ("ok", None)
     older = (window("five_hour", 1, resets), window("seven_day", 3))
     assert meter.quota(writer, *older, fetched=meter.time(-60)) == ("ok", None)
-    assert meter.rows(
-        'SELECT "window", used_percent FROM hub.quota_snapshot WHERE owner_id = %s ORDER BY "window"', writer
-    ) == [("five_hour", 40.0), ("seven_day", 3.0), ("weekly:opus", 85.0)]
+    assert meter.kept(writer) == [("five_hour", 40.0, meter.low.id)]
     # rule E-66: the replaced reading is kept in row_history (the older fetch replaced nothing)
-    assert meter.rows(
-        "SELECT op, row_key ->> 'window', old_values, sel_kind, sel_id::text FROM hub.row_history"
-        " WHERE table_name = 'quota_snapshot'"
-    ) == [("update", "five_hour", {"used_percent": 12.5}, "user", writer)]
+    [(op, _key, old, kind, sel)] = history(meter.hub.pool, "subscription_quota")
+    assert (op, kind, sel, old["windows"]) == ("update", "user", writer, list(first))
 
 
 @each_kind()
@@ -222,7 +213,7 @@ def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Met
     assert meter.quota(scene.stranger.id, window("five_hour", 1)) == ("rejected", "forbidden")
     assert meter.quota(meter.low.id, window("five_hour", 1)) == ("rejected", "forbidden")
     assert meter.quota(scene.reader.id, window("five_hour", 1)) == ("rejected", "forbidden")  # no subscription
-    assert meter.rows("SELECT count(*) FROM hub.quota_snapshot") == [(0,)]
+    assert meter.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
     rejected = audit_rows(meter.desk, "outbox.rejected")
     assert [(row[0], row[1], row[3]["item_kind"], row[3]["code"]) for row in rejected] == [
         ("device", UUID(meter.high.id), "quota", "forbidden"),
@@ -237,9 +228,8 @@ def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Met
     assert response.json()["results"][0]["error"] == "request_invalid"
 
 
-@each_kind()
-def test_me_quotas_shows_only_own_rows_newest_first(meter: Meter, subscription_kind: str) -> None:
-    meter.kind = subscription_kind
+def test_me_quotas_shows_the_newest_own_reading_alone(meter: Meter) -> None:
+    """The form names no record and no program: it is about the first one's, as every client reads it."""
     scene = meter.scene
     for owner in (scene.writer, scene.reader):
         meter.subscribe(owner)
@@ -253,9 +243,7 @@ def test_me_quotas_shows_only_own_rows_newest_first(meter: Meter, subscription_k
     assert [(row["window"], row["used_percent"], row["device_id"]) for row in body["quotas"]] == [
         ("seven_day", 50, meter.low.id),
         ("weekly:opus", 90, meter.low.id),
-        ("five_hour", 5, meter.low.id),
     ]
-    assert body["quotas"][2]["resets_at"] is not None
     assert body["quotas"][0]["resets_at"] is None
     assert body["quotas"][1]["severity"] == "warning"
     assert scene.admin.browser.get("/v1/me/quotas").json() == {"quotas": [], "unreadable": None}
@@ -276,50 +264,44 @@ def test_me_quotas_needs_a_signed_in_user(meter: Meter) -> None:
     )
 
 
-def test_an_unavailable_quota_drops_the_older_windows_of_the_owner(meter: Meter) -> None:
+def test_an_unavailable_quota_takes_the_place_of_the_older_windows(meter: Meter) -> None:
     """KOR-05 (B-18): the usage endpoint refused the owner's token; the web then shows "not available", not an old
-    snapshot. Windows fetched later than the report stay (and a later fetch brings them back)."""
+    snapshot. A reading fetched later than the report stays (and a later fetch brings one back)."""
     writer = meter.scene.writer.id
     meter.subscribe(meter.scene.writer)
-    assert meter.quota(writer, window("five_hour", 12), window("seven_day", 3), fetched=meter.time(-120)) == (
-        "ok",
-        None,
-    )
+    unreadable = "SELECT unreadable, unreadable_since FROM hub.subscription_quota WHERE owner_id = %s"
+    earlier = (window("five_hour", 12), window("seven_day", 3))
+    assert meter.quota(writer, *earlier, fetched=meter.time(-120)) == ("ok", None)
     assert meter.quota(writer, window("weekly:opus", 5), fetched=meter.time(-10)) == ("ok", None)
     unavailable = {"owner_id": writer, "unavailable": True, "fetched_at": meter.time(-60)}
     assert meter.status("quota", unavailable, meter.low) == ("ok", None)
-    assert meter.rows('SELECT "window" FROM hub.quota_snapshot WHERE owner_id = %s', writer) == [("weekly:opus",)]
-    # KOR-40: a window read after the refusal means the subscription was readable then: no marker
-    assert meter.rows("SELECT count(*) FROM hub.quota_unreadable WHERE owner_id = %s", writer) == [(0,)]
+    # KOR-40: a window read after the refusal means the subscription was readable then
+    assert meter.kept(writer) == [("weekly:opus", 5.0, meter.low.id)]
+    assert meter.rows(unreadable, writer) == [(False, None)]
     # only the polling device may report it
     assert meter.status("quota", {**unavailable, "fetched_at": meter.time()}, meter.high) == ("rejected", "forbidden")
-    assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer) == [(1,)]
-    assert meter.status("quota", {**unavailable, "fetched_at": meter.time()}, meter.low) == ("ok", None)
-    assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer) == [(0,)]
-    # rule E-66: every dropped window is kept in row_history, the readers no longer see it
-    dropped = meter.rows(
-        "SELECT row_key ->> 'window' FROM hub.row_history WHERE table_name = 'quota_snapshot' AND op = 'delete'"
-        " ORDER BY 1"
-    )
-    assert dropped == [("five_hour",), ("seven_day",), ("weekly:opus",)]
-    # the newest report is a refusal: the web says "not readable"
-    assert len(meter.rows("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", writer)) == 1
+    assert meter.rows(unreadable, writer) == [(False, None)]
+    refused_at = meter.time()
+    assert meter.status("quota", {**unavailable, "fetched_at": refused_at}, meter.low) == ("ok", None)
+    assert meter.kept(writer) == []
+    # the newest report is a refusal: the web says "not readable" since the first of them, however often it is read
+    assert meter.status("quota", {**unavailable, "fetched_at": meter.time(0.5)}, meter.low) == ("ok", None)
     answer = meter.scene.writer.browser.get("/v1/me/quotas").json()
     contracts_registry().validate("api/me-quotas.response.json", answer)
-    assert answer["unreadable"] is not None
+    assert answer == {"quotas": [], "unreadable": {"since": refused_at}}
     assert meter.quota(writer, window("five_hour", 20), fetched=meter.time(1)) == ("ok", None)
-    assert meter.rows('SELECT "window", used_percent FROM hub.quota_snapshot WHERE owner_id = %s', writer) == [
-        ("five_hour", 20.0)
-    ]
-    assert meter.rows("SELECT count(*) FROM hub.quota_unreadable WHERE owner_id = %s", writer) == [(0,)]
-    # rule E-66: the cleared marker is kept in row_history (by its owner); the web reads "readable" again
-    [(op, key, _old, kind, sel)] = history(meter.hub.pool, "quota_unreadable")
-    assert (op, key, kind, sel) == ("delete", {"owner_id": writer}, "user", writer)
+    assert meter.kept(writer) == [("five_hour", 20.0, meter.low.id)]
+    assert meter.rows(unreadable, writer) == [(False, None)]
     assert meter.scene.writer.browser.get("/v1/me/quotas").json()["unreadable"] is None
-    # a late report of a refusal older than that read leaves no marker
+    # rule E-66: every replaced reading and the refusal are kept in row_history, the readers no longer see them
+    kept = history(meter.hub.pool, "subscription_quota")
+    assert [(op, sel) for op, _key, _old, _kind, sel in kept] == [("update", writer)] * len(kept)
+    assert [row[2]["windows"] for row in kept if row[2].get("windows")] == [list(earlier), [window("weekly:opus", 5)]]
+    assert [row[2]["unreadable"] for row in kept if "unreadable" in row[2]] == [False, True]
+    # a late report of a refusal older than that read changes nothing
     late = {"owner_id": writer, "unavailable": True, "fetched_at": meter.time(0)}
     assert meter.status("quota", late, meter.low) == ("ok", None)
-    assert meter.rows("SELECT count(*) FROM hub.quota_unreadable WHERE owner_id = %s", writer) == [(0,)]
+    assert meter.rows(unreadable, writer) == [(False, None)]
     # windows and the marker together break the contract (and the hub's own body check)
     both = {**meter.quota_body(writer, window("five_hour", 1)), "unavailable": True}
     response = meter.push("quota", both, meter.low, extensions={"contract": False})
@@ -335,7 +317,7 @@ def test_an_unavailable_quota_drops_the_older_windows_of_the_owner(meter: Meter)
     for body in refused:
         response = meter.push("quota", body, meter.low, extensions={"contract": False})
         assert response.json()["results"][0]["error"] == "request_invalid", body
-    assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer) == [(1,)]
+    assert meter.kept(writer) == [("five_hour", 20.0, meter.low.id)]
 
 
 def test_the_own_quotas_are_read_by_pages(meter: Meter) -> None:

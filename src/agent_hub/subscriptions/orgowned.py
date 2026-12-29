@@ -69,6 +69,7 @@ MIRRORS = (
     "hub.subscription_account",
     "hub.subscription_need",
     "hub.subscription_failure",
+    "hub.subscription_limit",
     "hub.mailbox_write",
 )
 """The tables that keep the current owner of a subscription next to its record ID, one row per record; a transfer

@@ -60,9 +60,7 @@ def test_only_the_central_executor_reports_an_owners_windows(meter: Meter) -> No
     assert (meter.poll_owners(runner), meter.poll_owners(executor)) == ([], [writer.id])
     assert meter.quota(writer.id, window("five_hour", 20), device=runner) == ("rejected", "forbidden")
     assert meter.quota(writer.id, window("five_hour", 30), device=executor) == ("ok", None)
-    assert meter.rows(
-        'SELECT used_percent, device_id::text FROM hub.quota_snapshot WHERE "window" = %s', "five_hour"
-    ) == [(30.0, executor.id)]
+    assert meter.kept(writer.id) == [("five_hour", 30.0, executor.id)]
 
 
 def test_an_online_device_of_an_organization_yields_to_the_central_executor(meter: Meter) -> None:

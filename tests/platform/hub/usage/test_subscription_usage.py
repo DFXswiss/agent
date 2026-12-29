@@ -655,34 +655,22 @@ def test_a_record_the_caller_cannot_open_is_read_the_same_way_for_both_programs(
     outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub keeps
     no use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here. A person's own
     subscription of either program is named `primary`, one the owner released no more is not, and each has its own
-    measured window: the first program's primary record the one kept with its owner, every other the one kept with the
-    record."""
+    measured window."""
     writer, reader = meter.scene.writer, meter.scene.reader
     kept = [(FIRST, True), (FIRST, False), (SECOND, True), (SECOND, False)]
     records = {_record(meter, reader, primary=primary, kind=kind): (kind, primary) for kind, primary in kept}
     used = {record: 10.0 * (index + 1) for index, record in enumerate(records)}
     resets, now = meter.time(3 * 86400), meter.hub.clock()
-    for record, (kind, primary) in records.items():
-        if (kind, primary) == (FIRST, True):
-            meter.execute(
-                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
-                " VALUES (%s, 'seven_day', %s, %s, %s, %s)",
-                reader.id,
-                used[record],
-                resets,
-                now,
-                meter.low.id,
-            )
-        else:
-            meter.execute(
-                "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id) VALUES (%s, %s, %s, false, %s, %s)",
-                record,
-                reader.id,
-                Jsonb([window("seven_day", used[record], resets)]),
-                now,
-                meter.low.id,
-            )
+    for record in records:
+        meter.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+            " device_id) VALUES (%s, %s, %s, false, %s, %s)",
+            record,
+            reader.id,
+            Jsonb([window("seven_day", used[record], resets)]),
+            now,
+            meter.low.id,
+        )
         meter.execute(
             "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
             " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"

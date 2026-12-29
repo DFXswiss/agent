@@ -159,20 +159,12 @@ class Held:
         assert found.json()["results"][0]["status"] == "ok"
 
     def read(self, at: str) -> None:
-        """A reading that worked, where the hub keeps the one of this record."""
-        meter, now = self.meter, self.meter.hub.clock()
-        if self.kind == CLAUDE and self.primary:
-            meter.execute(
-                'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id)'
-                " VALUES (%s, 'seven_day', 12, %s, %s, %s)",
-                self.owner, now, at, meter.low.id,
-            )  # fmt: skip
-        else:
-            meter.execute(
-                "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id) VALUES (%s, %s, '[]', false, %s, %s)",
-                self.record, self.owner, at, meter.low.id,
-            )  # fmt: skip
+        """A reading that worked."""
+        self.meter.execute(
+            "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
+            " device_id) VALUES (%s, %s, '[]', false, %s, %s)",
+            self.record, self.owner, at, self.meter.low.id,
+        )  # fmt: skip
 
     def works(self, at: str, **extra: Any) -> None:
         """The item of a reading that worked, by the record's ID where the program's items name it."""
@@ -191,7 +183,6 @@ class Held:
         )  # fmt: skip
 
     def unread(self) -> None:
-        self.meter.execute("DELETE FROM hub.quota_snapshot")
         self.meter.execute("DELETE FROM hub.subscription_quota")
 
     def waited(self) -> None:

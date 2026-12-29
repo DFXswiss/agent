@@ -88,7 +88,7 @@ _WRITER_READING = """
 INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)
 VALUES (%(id)s, %(writer)s, %(windows)s, false, %(now)s, %(device)s)
 """
-"""The writer's reading of the second program's login, written as `store_family_reading` keeps it."""
+"""The writer's reading of the second program's login, written as `store_reading` keeps it."""
 SAMPLED = 1_000
 """Subscription records of other owners with a course (`hub.subscription_sample`)."""
 SAMPLE_DAYS = 10

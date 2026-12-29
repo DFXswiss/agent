@@ -5,6 +5,7 @@ Amended again 2026-12-23 (section 6c): the address travels sealed in the record'
 Amended 2026-12-27 (section 6d): the measuring device stores the address, and a subscription is listed only with the outcome of its measurement; it ends Limit 1 and Limit 2 of section 6c.
 Amended again 2026-12-27 (section 6e): a subscription cannot be stored without its address; it replaces what sections 6c and 6d say of a missing one.
 Amended a third time 2026-12-27 (section 6f): a refused reading is a need with its time, for every reader, and never usable.
+Amended 2026-12-29 (section 6g): readings, refusals and observed limits are kept with their record for every subscription, also a person's primary one.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Amended 2026-12-27 by ADR-1882 (section "Built: one list and one shape"): an organization's list holds the subscriptions of both providers in one array and one shape, and the KAS login in a field of its own; where this record says `program_records`, that is the form for older clients.
 Sections 6b and 6c amend [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
@@ -480,6 +481,32 @@ A record whose usage reading the provider refused was shown as not measured and 
   A need for a login that the device names, or a request the provider refuses, excludes it as before.
 
 Rejected: showing the last figure that was measured beside a refused reading, because sessions on other devices change it and nobody could tell how much is left.
+
+### 6g. Amended 2026-12-29: what is measured of a subscription is kept with its record
+
+The owner decided on 2026-12-27 that there is no primary subscription: every subscription is an equal record with its own ID.
+Until now the hub kept the reading, the refusal and the observed limit of a person's primary first-program record by its owner (`quota_snapshot`, `quota_unreadable`, `quota_limit`), and those of every other record with the record.
+
+- **One place.** `subscription_quota` holds the newest reading or refusal of every record of both programs, a person's and an organization's, with the time since when it is refused; `subscription_limit` holds its latest observed limit.
+  `subscription_need` and `subscription_failure` name the record already.
+- **A report names its record.** One without `subscription_id`, from an older runner, is about the owner's one record that runner reads; the hub resolves it once and keeps the reading under the ID.
+  One that names the primary record by its ID is kept like every other one; it was dropped before.
+- **A reading replaces the one before it as a whole.** The former table kept each window by its own newest fetch, so a window an account no longer has stayed in `GET /v1/me/quotas`.
+- **Another use moves nothing.** When a record stops being the primary one, its reading, refusal, limit and need stay where they are; only the marks under the owner's access key are carried to the record's.
+- **Data.** The migration `20261229001031_subscription_state_by_record` copies the former rows to the record they are about and removes none.
+  A row that was measured before the stored record was created is about the one before it and is never copied; it stays in its table.
+  Of a first record this leaves out the reading of a device whose clock runs behind, until its next measurement (at most 15 minutes).
+  The migration does not ask the kept rows (`row_history`) whether there was a record before: their index for that is built after its transaction when one run applies both files.
+- **Locks.** The migration takes the locks of the three former tables and of `subscription_quota` all at once, trying for at most 60 s without holding anybody up, and else ends without a change.
+  From then to the commit the writers of these tables and the readers of `subscription_quota` wait; in that time it reads a few rows by primary key per person who has one.
+- **Rollout and rollback.** The previous hub runs on the schema unchanged and writes the former tables; triggers copy what it writes to the record.
+  After a rollback it shows a person's own first-program subscription as it last stored it itself, until the next measurement (at most 15 minutes).
+  A later release removes the triggers and the three tables.
+- **Clients.** Every answer keeps its form, and no runner or tool has to change.
+
+Not part of this: the limits the hub keeps centrally (`access_limit`) of an owner's own step still stand under `own:<owner>` and `own:<family>:<owner>` ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
+
+Rejected: writing both places for the time after a rollback, because every measurement would cost twice the writes for a state one measurement repairs.
 
 ### 7. Performance
 

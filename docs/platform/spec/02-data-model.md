@@ -2901,8 +2901,9 @@ The backup exports none of them: a restored hub projects its audit again.
     The reasons `session_ended`, `task_closed` and `request_failed` exist since `20261225070813_mac_booking_holder_end_reasons`, with the partial indexes `mac_booking_holder_open_session` and `mac_booking_holder_open_task` of the open rows.
 - Table: `quota_snapshot`
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`
-  - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05)
-    A new primary record of the program whose readings are kept here deletes the rows of the one before, those of `quota_unreadable` as well (ADR-1892 §6d)
+  - Notes: the reading of a person's primary first-program record as a hub from before `20261229001031_subscription_state_by_record` keeps it, by owner; no answer reads it, `quota_unreadable` or `quota_limit` any more (ADR-1892 §6g)
+    What such a hub still writes there during a roll-out or after a rollback is copied to the record at the commit (triggers `quota_snapshot_by_record`, `quota_unreadable_by_record`, `quota_limit_by_record`); a later release removes the three tables.
+    A new primary record of that program deletes the rows of the one before, those of `quota_unreadable` as well (ADR-1892 §6d)
 - Table: `subscription_use`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at`
   - Keys: GIN index (`orgs`) (`subscription_use_orgs`, hub migration 0034); index (`credential_id`) WHERE `pool` (`subscription_use_pool`, hub migration `20261223182610_subscription_use_pool`), the indexed path of the volume bound's pool branch (ADR-1907 section 7a)
@@ -2972,10 +2973,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the plaintext mirror of the workgroup sealed in a user's `personal_rules` record of one workgroup (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3), sent by the owner's client; it keeps one record per user and workgroup and decides which record a device is answered for a workgroup (`GET /v1/device/personal-rules/{owner}`), the runner acts on the sealed `wg`;
     the general record (primary) has no row
 - Table: `subscription_quota`
-  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
-  - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`)
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`, `unreadable_since` NULL (since when the provider refuses the read)
+  - Notes: the newest reading of each Claude subscription, primary or further (KOR-69, hub migration 0033, ADR-090 §4; every one since `20261229001031_subscription_state_by_record`, ADR-1892 §6g)
   - Notes: also the newest reading of each subscription of the second agent program (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
+- Table: `subscription_limit`
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `at`, `until` NULL (no known end), `readable` bool, `device_id`, `fetched_at`; index (`owner_id`)
+  - Notes: the latest limit a device observed of a subscription (`quota.limited`, KOR-50, ADR-081 §6), by its record (hub migration `20261229001031_subscription_state_by_record`, ADR-1892 §6g); a later report without one sets `until` to its fetch time
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`unreadable`),
     `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`,
@@ -3394,7 +3398,7 @@ Only `dfx_issuer` (`announced_at`) and `personal_rules_use` (`set_at`) pass it.
 than `set_at` changed, so a mirror sent again with the same value updates nothing.
 Selections of note: `notification`
 by its `org_id`, else (an account notification) by its recipient; `github_app` by the owner of its credential record;
-`key_wrap` and `scope_epoch` of scope `cred` by their owner; the rows of a subscription (`subscription_quota`,
+`key_wrap` and `scope_epoch` of scope `cred` by their owner; the rows of a subscription (`subscription_quota`, `subscription_limit`,
 `subscription_use`, `subscription_account`, `subscription_need`, `subscription_usage`, `subscription_sample`,
 `mailbox_write`) by their owner, a user or an organization (ADR-1892, migration
 `20261221110000_subscription_transfer`).
@@ -3411,7 +3415,7 @@ The triggers of `task`, `work_start` and `run_placement` fire only on `UPDATE`, 
 
 The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
 (w `used_percent`, `resets_at`, `severity`), `quota_unreadable`, `quota_limit` (w `until`, `readable`),
-`operator_quota` (w `snapshot`), `subscription_quota` (w `windows`, `unreadable`), `subscription_use`,
+`operator_quota` (w `snapshot`), `subscription_quota` (w `windows`, `unreadable`), `subscription_limit` (w `until`, `readable`), `subscription_use`,
 `subscription_account` (w `account_ref`, `source`), `subscription_need` (w `cause`, `blocker`, `device_id`),
 `subscription_usage` (w `owner_id`, `org_id`: an update only adds to the counters), `subscription_sample`,
 `subscription_transfer` (w `items`, `done`, `failed`; by its `org_id`), `subscription_transfer_item` (w `from_owner`,

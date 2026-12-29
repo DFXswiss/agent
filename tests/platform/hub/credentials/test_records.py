@@ -16,7 +16,7 @@ from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from agent_hub.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS, SUBSCRIPTIONS
-from agent_hub.subscriptions.reported import by_owner
+from agent_hub.subscriptions.reported import kind_of
 from tests.platform.hub.credentials.support import Desk, database_dump
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
@@ -363,8 +363,8 @@ def test_an_organization_holds_a_primary_record_of_the_second_programs_subscript
 @pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
 @pytest.mark.parametrize("refused", [False, True])
 def test_a_new_primary_subscription_inherits_no_outcome(desk: Desk, kind: str, refused: bool) -> None:
-    """ADR-1892 section 6d: the reading or the refusal its owner keeps is of the record before. A new version of the
-    same record keeps it, and a program whose readings are kept with their records leaves it alone."""
+    """ADR-1892 sections 6d and 6g: the reading or the refusal a former hub kept by the owner is of the record before. A
+    new version of the same record keeps it, and a record of the other program leaves it alone."""
     writer, device = desk.scene.writer, desk.scene.device
     first = desk.record(writer, kind)
     assert desk.put(writer, first, 0).status_code == 200
@@ -387,4 +387,5 @@ def test_a_new_primary_subscription_inherits_no_outcome(desk: Desk, kind: str, r
     assert desk.world.rows(kept) == [(1,)]
     assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 200
     assert desk.put(writer, desk.record(writer, kind), 0).status_code == 200
-    assert desk.world.rows(kept) == [(0 if by_owner(kind, True) else 1,)]
+    assert desk.world.rows(kept) == [(0 if kind == kind_of(None) else 1,)]
+    assert desk.world.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]

@@ -195,9 +195,10 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
     such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
     leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
-    limit either, but the usage area dropped the windows read before it (`hub.quota_snapshot`) or stored it as the
-    family's reading, and released the observed limit (`hub.quota_limit`): those of a former login - a new version is
-    polled at once - no longer hold its sessions, so the hub decides again for the sessions that wait on it.
+    limit either, but the usage area kept it in the place of the record's windows read before it
+    (`hub.subscription_quota`) and released the record's observed limit (`hub.subscription_limit`): those of a former
+    login - a new version is polled at once - no longer hold its sessions, so the hub decides again for the sessions
+    that wait on it.
 
     A reading that names its record beside the family (`subscription_id`) is read under the keys of exactly that record
     (`agent_hub.subscriptions.store.record_keys`); nothing follows when the owner holds no such record.

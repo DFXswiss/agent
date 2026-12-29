@@ -462,7 +462,7 @@ def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_us
     def one_by_one(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("read per subscription")
 
-    monkeypatch.setattr(usage, "readings_for", one_by_one)
+    monkeypatch.setattr(usage, "readings_of", one_by_one)
     monkeypatch.setattr(usage, "subscription_usage", one_by_one)
     rows = {row["id"]: row for row in _shared(writer)}
     assert next(iter(rows)) == busy  # the newest change first

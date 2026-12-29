@@ -1,6 +1,6 @@
 """U-HUB-usage (subscriptions, KOR-69, ADR-090 section 4): `quota` items with `subscription_id` keep the newest reading
-of a further subscription (only from the polling device, never for the primary or a gone record), `GET
-/v1/me/subscriptions` shows each record's reading (the primary one's from the owner's windows) and the device state
+of the subscription they name (only from the polling device, never for a gone record), those without it the reading of
+the primary one, `GET /v1/me/subscriptions` shows each record's reading and the device state
 announces `subscriptions.api`."""
 
 from __future__ import annotations
@@ -89,8 +89,6 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
         "unreadable": True,
         "windows": [],
     }
-    # the owner's own windows and limit are untouched
-    assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer.id) == [(0,)]
     # the owner's own record has the outcome of `Meter.subscribe`, a failure: listed without a reading (section 6d)
     assert {record for record, found in readings.items() if found is not None} == {first, second}
     # an older report than the stored one changes nothing; a newer one replaces it
@@ -107,22 +105,22 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
     assert meter.rows("SELECT count(*) FROM hub.subscription_quota WHERE credential_id = %s", first) == [(0,)]
 
 
-def test_readings_of_the_primary_or_a_gone_record_are_dropped_and_other_devices_refused(meter: Meter) -> None:
+def test_readings_of_a_gone_record_are_dropped_and_other_devices_refused(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     meter.subscribe(writer)
     meter.subscribe(reader)
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
-    assert _reading(meter, writer, primary, window("seven_day", 1)) == ("ok", None)
+    assert _reading(meter, writer, primary, window("seven_day", 1)) == ("ok", None)  # like every other record
     assert _reading(meter, writer, new_id(), window("seven_day", 1)) == ("ok", None)
     theirs = _further(meter, reader)
     assert _reading(meter, writer, theirs, window("seven_day", 1)) == ("ok", None)  # not the writer's record
-    assert meter.rows("SELECT count(*) FROM hub.subscription_quota") == [(0,)]
+    assert meter.rows("SELECT credential_id::text FROM hub.subscription_quota") == [(primary,)]
     further = _further(meter, writer)
     body = {**meter.quota_body(writer.id, window("seven_day", 1)), "subscription_id": further}
     assert meter.status("quota", body, meter.high) == ("rejected", "forbidden")
 
 
-def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None:
+def test_a_reading_without_an_id_is_the_primary_records(meter: Meter) -> None:
     writer = meter.scene.writer
     meter.subscribe(writer)
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
@@ -135,7 +133,7 @@ def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None
         "fetched_at": first,
         "device_id": meter.low.id,
         "unreadable": False,
-        "windows": [window("five_hour", 90), window("seven_day", 40)],
+        "windows": list(windows),
     }
     gone = {"owner_id": writer.id, "unavailable": True, "fetched_at": second}
     assert meter.status("quota", gone, meter.low) == ("ok", None)
@@ -147,9 +145,16 @@ def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None
     }
 
 
+def _aged(meter: Meter) -> None:
+    """Every record was stored an hour ago: a row by owner from before its creation is about the record before it."""
+    meter.execute("UPDATE hub.credential SET created_at = created_at - interval '1 hour'")
+
+
 def test_the_primary_reading_names_the_newest_device_only(meter: Meter) -> None:
+    """Of the rows a hub from before ADR-1892 section 6g writes by window and owner."""
     writer = meter.scene.writer
     meter.subscribe(writer)
+    _aged(meter)
     rows = [
         ("five_hour", 10.0, meter.low.id, -9),
         ("seven_day", 20.0, meter.high.id, -4),
@@ -239,6 +244,7 @@ def test_the_primary_state_comes_from_the_windows_its_reading_shows(meter: Meter
     windows - the ones its reading shows - never a stale row of the older device."""
     writer = meter.scene.writer
     meter.subscribe(writer)
+    _aged(meter)
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
 

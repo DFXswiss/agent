@@ -497,9 +497,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
         "monitor": ("latest", "one row per task that had the mode monitor: its newest state and settings (ADR-940)"),
-        "quota_snapshot": ("latest", "the newest quota reading per owner"),
-        "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
-        "quota_limit": ("latest", "the limit per owner"),
+        "quota_snapshot": ("latest", "the newest reading per owner of a hub from before ADR-1892 section 6g"),
+        "quota_unreadable": ("latest", "the unreadable quota per owner of a hub from before ADR-1892 section 6g"),
+        "quota_limit": ("latest", "the limit per owner of a hub from before ADR-1892 section 6g"),
         "operator_quota": (
             "latest",
             "empty since 20261227165119_no_token_files, its last rows kept in row_history: a token file is no"
@@ -510,6 +510,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
         "subscription_failure": ("latest", "one row per subscription record whose measurement gave no reading"),
+        "subscription_limit": ("latest", "the latest observed limit per subscription record"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
         "org_rotation_record": (

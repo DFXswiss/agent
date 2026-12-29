@@ -12,12 +12,11 @@ A sample keeps the states it was stored with. Since 2026-12-15 (ADR-818 section 
 under both states (the window leaves no share, `agent_hub.subscriptions.summary.window_product`), so the course shows
 the same; no sample is rewritten (E-66).
 
-- `record_reading(connection, owner, subscription)`: after a `quota` item (`agent_hub.usage.outbox`) the sample of the
-  subscription it measured - the further one (`subscription`), or the owner's primary record (`None`): its reading
-  (`agent_hub.subscriptions.store.reading_of`), `state` and `fable_state` at the reading's `fetched_at` (the rule of
-  `agent_hub.models.quotas`, the primary record with its latest limit; a limit without a known end keeps it used up
-  for an unknown time, so its states name no release, as the list's do once the windows' resets have passed). Nothing
-  without a record or a reading; a record of another owner or of the other kind (primary or not) gets no row.
+- `record_reading(connection, owner, record)`: after a `quota` item (`agent_hub.usage.outbox`) the sample of the
+  record it measured: its reading (`agent_hub.subscriptions.store.reading_of`), `state` and `fable_state` at the
+  reading's `fetched_at` (the rule of `agent_hub.models.quotas`, the primary record with its latest observed limit; a
+  limit without a known end keeps it used up for an unknown time, so its states name no release, as the list's do once
+  the windows' resets have passed). Nothing without the owner's record or a reading.
 - `record_family_reading(connection, owner, family)`: after a `quota` item with `family` the sample of the owner's
   own subscription login of that family (the second agent program, kept in `subscription_quota`): its reading and
   its states by the rule of a further subscription with the limit of the family's own key (`own:<family>:<owner>`),
@@ -83,6 +82,7 @@ UPSERT_SAMPLE = (
 """The sample of a record of the owner; a newer measurement of a bucket replaces the stored one and keeps the stored
 row's owner (a bucket the former owner of a transferred record measured stays that owner's), whose sample the course
 reads by the owner stored with it: the steps are written under that owner (`store_sample`)."""
+OBSERVED_LIMIT = "SELECT until FROM hub.subscription_limit WHERE credential_id = %s"
 PRUNE_OWN = (
     "DELETE FROM hub.subscription_sample s WHERE s.bucket < %(before)s AND EXISTS (SELECT 1 FROM"
     " hub.subscription_sample n WHERE n.credential_id = s.credential_id AND n.bucket > s.bucket)"
@@ -105,25 +105,20 @@ PRUNE_NEWEST_OWN = (
 has a newer one."""
 
 
-def record_reading(connection: Connection, owner: UUID, subscription: UUID | None) -> None:
+def record_reading(connection: Connection, owner: UUID, record: UUID) -> None:
     """The sample of the subscription a `quota` item measured (module docstring)."""
-    primary = subscription is None
-    if subscription is None:
-        found = connection.execute(
-            "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", (owner, SUBSCRIPTION)
-        ).fetchone()
-        if found is None:
-            return
-        subscription = UUID(str(found[0]))
-    reading = reading_of(connection, subscription, owner, primary)
+    identity = load_identity(connection, record, SUBSCRIPTION)
+    if identity is None or identity.owner.id != owner:
+        return
+    reading = reading_of(connection, record)
     if reading is None:
         return
     at = parse_time(reading["fetched_at"])
     windows = reading["windows"]
-    if primary:
+    if identity.primary:
         state = own_usage(connection, owner, windows, at)
         fable = own_usage(connection, owner, windows, at, fable=True)
-        limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (owner,)).fetchone()
+        limit = connection.execute(OBSERVED_LIMIT, (record,)).fetchone()
         if limit is not None and limit[0] is None:
             # limited without a known end: used up for an unknown time, whatever a window's reset (module docstring)
             state, fable = _unknown_release(state), _unknown_release(fable)
@@ -131,14 +126,14 @@ def record_reading(connection: Connection, owner: UUID, subscription: UUID | Non
         # with the limit the hub keeps centrally at the time of the reading (ADR-818 section 6): the sample holds the
         # state the page showed then; a sample stored before the central limits existed keeps the state it was
         # stored with - no limit held then, so both rules give it the same state
-        limit = limits.of(connection, str(subscription), at)
-        state, fable = further_usage(windows, at, limit), further_usage(windows, at, limit, fable=True)
+        held = limits.of(connection, str(record), at)
+        state, fable = further_usage(windows, at, held), further_usage(windows, at, held, fable=True)
     store_sample(
         connection,
-        subscription,
+        record,
         owner,
         kind=SUBSCRIPTION,
-        primary=primary,
+        primary=identity.primary,
         at=at,
         reading=reading,
         state=state,

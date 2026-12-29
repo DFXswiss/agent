@@ -177,21 +177,7 @@ def _own(keys: Keys, kind: str, used: float) -> str:
     writer = keys.bill.scene.writer.id
     _record(keys, writer, kind)
     [(record,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, kind)
-    if kind == SECOND:
-        _reading(keys, record, writer, used)
-        return str(record)
-    # the primary record of the first program keeps its reading by its owner (`store.reading_of`)
-    for name, share in (("five_hour", used), ("seven_day", 0)):
-        keys.execute(
-            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at,'
-            " device_id) VALUES (%s, %s, %s, %s, NULL, %s, %s)",
-            writer,
-            name,
-            share,
-            LATER,
-            keys.hub.clock(),
-            keys.device.id,
-        )
+    _reading(keys, record, writer, used)
     return str(record)
 
 
@@ -274,16 +260,8 @@ def _role_model(keys: Keys, model: str) -> None:
     )
 
 
-def _week_used(keys: Keys, kind: str, record: str, access: str) -> None:
+def _week_used(keys: Keys, record: str) -> None:
     """The newest reading of `record` names a used-up week of the family of the first program's `MODEL`."""
-    if access == "own" and kind == FIRST:  # its reading is kept by its owner (`_own`)
-        keys.execute(
-            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at,'
-            " device_id) SELECT owner_id, 'weekly:Sonnet', 100, resets_at, NULL, fetched_at, device_id"
-            " FROM hub.quota_snapshot WHERE owner_id = %s AND \"window\" = 'seven_day'",
-            keys.bill.scene.writer.id,
-        )
-        return
     week = json.dumps([window("weekly:Sonnet", 100, format_time(LATER))])
     keys.execute(
         "UPDATE hub.subscription_quota SET windows = windows || %s::jsonb WHERE credential_id = %s", week, record
@@ -670,7 +648,7 @@ def test_a_used_up_week_of_the_tasks_model_counts_as_in_the_access_decision(keys
     which a role model is not. No model of the second program has a week of its own, so such a week counts for none."""
     _role_model(keys, MODEL[kind])
     held = _own if access == "own" else _shared
-    _week_used(keys, kind, held(keys, kind, 0), access)
+    _week_used(keys, held(keys, kind, 0))
     held(keys, OTHER[kind], 90)
     task, _session = _new(keys)
     leaves = kind == FIRST and access == "shared"
