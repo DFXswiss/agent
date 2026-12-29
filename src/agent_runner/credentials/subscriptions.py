@@ -345,7 +345,7 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
     return None
 
 
-async def present(context: Any, record_id: str, kind: str = KIND) -> Subscription | None:
+async def present(context: Any, record_id: str, kind: str) -> Subscription | None:
     """The record whose sealed use decides for whom else it serves: the cached copy, read anew when there is none or
     when this device knows of a newer login of the record (`cache.superseded`), whose release may be withdrawn. None
     after a `404`; `RecordRefused` while the hub still answers a former login."""

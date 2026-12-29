@@ -561,18 +561,18 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
     run(store_dsn, body, pooled=False)
 
 
-def test_a_hand_over_names_the_login_it_replaces_by_its_time_and_signature(monkeypatch: Any) -> None:
+def test_a_hand_over_names_the_login_it_replaces(monkeypatch: Any) -> None:
     handed: list[tuple[Any, ...]] = []
 
-    async def hand_over(_context: Any, *args: Any, at: str | None = None, sig: str | None = None) -> None:
-        handed.append((*args, at, sig))
+    async def hand_over(_context: Any, *args: Any, replaced: Any = None) -> None:
+        handed.append((*args, replaced))
 
     monkeypatch.setattr(gateways, "hand_over", hand_over)
     renewer = renewal.Renewer(context=SimpleNamespace(log=io.StringIO()))
     signed, ends = "2026-01-01T00:00:00.000Z", "2026-01-02T00:00:00.000Z"
     item = subscriptions.Subscription(RECORD, ALICE, False, 4, {"header": {"ts": signed}, "sig": "signature"})
     asyncio.run(renewer._hand_over(item, NEW, ends))
-    assert handed == [(RECORD, 5, NEW, ends, signed, "signature")]
+    assert handed == [(RECORD, 5, NEW, ends, item.record)]
 
 
 def test_a_failing_hand_over_only_logs(monkeypatch: Any) -> None:
