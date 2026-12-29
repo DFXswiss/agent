@@ -159,8 +159,8 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "7ec1d878725989afd3473b2df27211d3650b12ee3c914150f12b2f994a792570",
-    "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
+    "auto-release-pr.yaml": "15070b505f3a64d64bddc4a0059c1df611a289cf140715d14063b08c5ff3c3f2",
+    "platform-release-source.yml": "acfeb8225df53cf17e13a99860c4079a2ebe98cc9352ac383fd696769d9c362c",
     RELEASE_GATE_FILE: "6068ce5a350d0b8ca8929cb62bd156c11c1f182ca1c40aadec108f4b119232d9",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
@@ -203,7 +203,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
+    f"{WF}platform-release-source.yml": "0a6357afd12d10d2a7f0f331da596da6b7d8e3e25fe75d9a4b5f83aa98041b20",
     f"{WF}{RELEASE_GATE_FILE}": "6eec234c3066679191e5a2ecc1b2d10e33765f7826a33f78e239784d9cc752aa",
     f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -4832,8 +4832,16 @@ def test_the_release_signal_s_first_step_compares_with_case(env: dict[str, str],
 
 SOURCE_FAKE_GH = r"""#!/usr/bin/env bash
 # `gh api repos/<repo>/pulls/<n> --jq ...`: the facts of the pull request one per line, as the real jq filter prints
-# them; FAKE_FACTS names the file with them, FAKE_FAIL fails the call
+# them; FAKE_FACTS names the file with them, FAKE_FAIL fails the call. `gh api repos/<repo>/compare/<this>...<now>`
+# answers FAKE_RELATION and fails without one
 set -euo pipefail
+case "$1 $2" in
+  "api repos/$REPO/compare/$HEAD_SHA..."*"?per_page=1")
+    [ -n "${FAKE_RELATION:-}" ] || { echo "HTTP 404" >&2; exit 1; }
+    echo "$FAKE_RELATION"
+    exit 0
+    ;;
+esac
 [ "$1 $2" = "api repos/$REPO/pulls/$PR" ] || { echo "fake gh: unexpected $*" >&2; exit 2; }
 if [ -n "${FAKE_FAIL:-}" ]; then echo "HTTP 502" >&2; exit 1; fi
 cat "$FAKE_FACTS"
@@ -4901,7 +4909,20 @@ def test_the_release_source_check_fails_a_case_variant(tmp_path: Path, env: dict
         ({"state": "closed"}, {}, "pull request #7 is closed, not open"),
         ({"base": "develop"}, {}, "develop is no release branch"),
         ({"head_repo": ""}, {}, "not from develop of "),
-        ({"head_sha": "b" * 40}, {}, f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now"),
+        # another head without the commit of the run did not replace it, and an unread relation proves nothing
+        ({"head_sha": "b" * 40}, {"FAKE_RELATION": "behind"}, "which does not replace it (behind)"),
+        ({"head_sha": "b" * 40}, {"FAKE_RELATION": "diverged"}, "which does not replace it (diverged)"),
+        ({"head_sha": "b" * 40}, {}, "HTTP 404"),
+        # a replaced head excuses no other refusal
+        ({"head_sha": "b" * 40, "author": "someone"}, {"FAKE_RELATION": "ahead"}, "only the release automation"),
+        ({"head_sha": "b" * 40, "head_ref": "feature"}, {"FAKE_RELATION": "ahead"}, "not from feature of o/r"),
+        ({"head_sha": "b" * 40, "head_repo": "x/r"}, {"FAKE_RELATION": "ahead"}, "not from develop of x/r"),
+        ({"head_sha": "b" * 40, "base": "develop"}, {"FAKE_RELATION": "ahead"}, "develop is no release branch"),
+        (
+            {"head_sha": "b" * 40},
+            {"FAKE_RELATION": "ahead", "EVENT": "workflow_dispatch", "REF": "refs/heads/feature"},
+            "runs on develop, not on refs/heads/feature",
+        ),
         ({}, {"PR": ""}, "'' is no pull request number"),
         ({}, {"PR": "7; true"}, "'7; true' is no pull request number"),
         ({}, {"FAKE_FAIL": "1"}, "HTTP 502"),
@@ -4920,6 +4941,51 @@ def test_the_release_source_check_reads_the_pull_request_fresh_and_fails_closed(
     assert code != 0, out
     assert message in out, out
     assert output == ""
+
+
+@pytest.mark.parametrize("state", ["open", "closed"])
+@pytest.mark.parametrize(
+    "env", [{}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}], ids=["pull-request", "dispatch"]
+)
+def test_a_run_for_a_replaced_head_is_outdated_and_not_failed(tmp_path: Path, state: str, env: dict[str, str]) -> None:
+    """Owner, 2026-12-28 (ADR-943, addendum of 2026-12-29): a newer merge replaced the head before its run started, so
+    the first step ends without a failure, also when the pull request is merged by then. It hands on no base, only that
+    the head is outdated, so nothing judges it."""
+    facts = {"head_sha": "b" * 40, "state": state}
+    code, out, output = _source(tmp_path, facts, FAKE_RELATION="ahead", **env)
+    assert code == 0, out
+    assert f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now; the run of that head decides" in out
+    assert output == "outdated=yes\n"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_replaced_head_shows_pending_under_the_required_name(tmp_path: Path, fails: bool) -> None:
+    """The green end of an outdated run is no result: the required name stands `pending` on the older head, never
+    `success`, and a post that fails three times fails the job."""
+    step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][1]
+    assert step == dispatch_status.release_source_outdated()
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> "$LOG"\nexit {int(fails)}\n', encoding="utf-8")
+    (tools / "sleep").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+    env = {
+        "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "LOG": str(tmp_path / "log"),
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_RUN_ID": "42",
+        "CONTEXT": step["env"]["CONTEXT"],
+        "COMMIT": SOURCE_HEAD,
+    }
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+    call = (
+        f"api -X POST repos/o/r/statuses/{SOURCE_HEAD} -f state=pending -f context=release source branch "
+        "-f description=outdated: a newer head replaced this one -f target_url=https://github.com/o/r/actions/runs/42"
+    )
+    assert (tmp_path / "log").read_text(encoding="utf-8").splitlines() == [call] * (3 if fails else 1)
+    assert (done.returncode != 0) is fails, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize("raw", ["open\nstaging\n", "", "open\nstaging\no/r\ndevelop\nsha\nbot\nextra\n"])
@@ -4958,7 +5024,10 @@ def test_the_release_source_check_runs_on_the_dispatched_head_and_not_on_ready()
     assert "ready_for_review" not in on["pull_request"]["types"]
     assert on["workflow_dispatch"]["inputs"]["pr"]["required"] is True
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
-    first, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    first, outdated, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    # a head a newer one replaced is shown as not judged, on the commit the run checks, and nothing after it judges it
+    assert outdated == dispatch_status.release_source_outdated()
+    assert checkout["if"] == ancestry["if"] == dispatch_status.RELEASE_SOURCE_JUDGED
     # a dispatched run reports as the required status, since GitHub does not evaluate its check run for a required check
     assert status == dispatch_status.release_source_final()
     assert data["jobs"]["source"]["permissions"] == dispatch_status.RELEASE_SOURCE_PERMISSIONS
@@ -5726,8 +5795,10 @@ RELEASE_SOURCE_RULE = (
     "posted by a schedule sweep instead, which this change does not build. GitHub holds the `pull_request` run of a "
     "pull request the workflow token opened until a person approves it, so the release automation starts the check "
     "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
-    "the dispatched run fails when the pull request's head is no longer the commit it checks. GitHub does not "
-    "evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as "
+    "a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source "
+    "branch` as `pending` on its older head and ends without a red result, and only the run of the current head "
+    "decides. GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run "
+    "posts its result last as "
     "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
     "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
     "stands already."
