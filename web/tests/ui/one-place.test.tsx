@@ -259,7 +259,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1027: the model access records of the family google, plus the kept older rows of the family openai (listed and
   // removable only), only on the page "Model access"
   ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
-  // the own subscription login of either provider, a record under CK, only in the section "Credentials"
+  // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
+  // "Credentials" like the first program's
   ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
   // ADR-418 as amended on 2026-12-23: the KAS login of each organization the user is an active admin of (a row that
   // opens its card, `OrgKasCard`), only in the section "Credentials", below the list; every organization on the full

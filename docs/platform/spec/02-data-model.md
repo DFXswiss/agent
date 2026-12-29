@@ -439,7 +439,7 @@ Size limits from `04-crypto.md` E8.
   - Six indexes, one per order of the task list: `wg_id`, the figure descending (one never measured as -1), `task_id` descending.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
   - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
-    A statement takes at most 25 tasks and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    A statement takes at most 25 tasks with together at most 250 sessions (a task with more is alone) and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
     A task with more than 25 of them is read in parts of 25, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
@@ -1809,6 +1809,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
   - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed for want of an access for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
     The write (`agent_hub.sessions.model_retry.after_credential`) continues at most two such tasks itself and, under the owner's advisory lock in its own transaction, upserts the row exactly when a further task waits (`written_at` the newest write, `writes` one higher, `done_at` NULL); a write that leaves none marks an open row done.
+    A login of a person's own subscription, written by its ID (`after_own_record`), and one of an organization's subscription (`after_org_credential`, for each member with a waiting hosted orchestrator) only upsert the row, while such a task waits.
     `kinds` names each credential kind written since the mark opened with the time of its newest write, so a pass continues only the tasks a written kind serves (`agent_hub.sessions.model_kinds`).
     The newest write's kind carries `written_at`, so a `written_at` that is the time of no kind is the write of a hub from before the column and stands for the first program's kinds at that time.
     The object is empty once the row is done.
@@ -2652,7 +2653,6 @@ The backup exports none of them: a restored hub projects its audit again.
     Since migration `20261224005232_request_binding` the hub binds in `request_binding` and still honours this column, which stays for the roll-out and a rollback (`requests.store.bind_record`); it is legacy: still read, written only by the previous hub code.
     The trigger `device_request_binding_kept` (migration `20261224012514_request_binding_kept`) refuses a statement that sets the column of a request bound in `request_binding` to another record (`check_violation`), so after a rollback the previous hub code's repeat naming another record rolls back as a whole.
   - Notes: the partial index `device_request_program_login_open` on (`coalesce(org_id, user_id)`) WHERE `kind = 'program.login'` AND `state IN ('pending','delivered')` (migration `20261223233051_transfer_login_open_any`, which drops the index `device_request_program_login_unbound` of the unbound ones) holds the active login requests, bound or not, which hold a move of their owner's login up.
-    Its twin `device_request_first_login_open` on the same expression WHERE `kind = 'claude.login'` AND `state IN ('pending','delivered')` (migration `20261229052105_transfer_login_open_both`, ADR-1882 amendment of 2026-12-29) does the same for a login of the first program.
 - Table: `release_review` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `release_id` PK → `release_request`, `org_id`, `wg_id`, `request_id` UNIQUE (the `device_request` of kind `github.release_review`), `merge_request_id` UNIQUE, `person_id`, `device_id`,
     `outcome` NULL CHECK in (`given`,`review_not_connected`,`review_no_access`,`review_refused`,`review_stale`,`review_invalid`,`review_unreachable`,`review_facts_missing`), `outcome_at` NULL (set with it), `written_at` NULL (the last write the hub let the central executor make), `writes` smallint (how many it let happen for the present request, at most 3), `created_at`
@@ -2936,7 +2936,6 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`
   - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05)
     A new primary record of the program whose readings are kept here deletes the rows of the one before, those of `quota_unreadable` as well (ADR-1892 §6d)
-    A move of the primary record to an organization keeps its newest reading with the record (`subscription_quota`), and one back that makes it the primary one again keeps it here again (ADR-1882 amendment of 2026-12-29)
 - Table: `subscription_use`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at`
   - Keys: GIN index (`orgs`) (`subscription_use_orgs`, hub migration 0034); index (`credential_id`) WHERE `pool` (`subscription_use_pool`, hub migration `20261223182610_subscription_use_pool`), the indexed path of the volume bound's pool branch (ADR-1907 section 7a)
@@ -3025,7 +3024,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
+    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer).
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
+    The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer
 - Table: `quota_unopened`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `failed_at`
@@ -3056,7 +3057,6 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: since 2026-12-28 a start of the hub marks every item it inserts with its program, also one that becomes the new owner's primary record, since the limit counts that one too; the trigger still decides for an insert that names no mark
   - Notes: `done_seq` integer NULL, set for every `done` item (migration `20261223200001_transfer_login_replay_order`, ADR-1882 amendment): the trigger `subscription_transfer_item_done_seq` numbers a record's done moves 1, 2, 3, ... under both owners' locks, UNIQUE (`credential_id`, `done_seq`) WHERE `state = 'done'`; the way back reads the highest one.
   - Notes: the trigger `subscription_transfer_item_login_open` (the same migration) refuses an item of an `openai_subscription` record that becomes `done` while its `from_owner` has an active `program.login`, bound or not since migration `20261223233051_transfer_login_open_any` (constraint name `subscription_transfer_item_login_open`, `check_violation`), for every writer, not during a restore.
-    Since migration `20261229052105_transfer_login_open_both` it refuses an item of a `claude_subscription` record the same way while its `from_owner` has an active `claude.login`; each kind waits for the login request of its own provider alone.
 - Table: `org_rotation_record`
   - Columns: (`org_id` → `org`, `user_id`, `rotation_id`, `credential_id`) PK, `kind`, `version`, `epoch`, `header_text`, `ct`, `sig`, `author_key`, `created_at`; writer grants SELECT, INSERT, DELETE
   - Notes: the records of a rotation of an organization's credential key uploaded in parts (ADR-1882, hub migration `20261225014115_org_rotation_record`), sealed as `credential` stores them; each was checked under `author_key`, the author's signing key then.

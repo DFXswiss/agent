@@ -31,11 +31,12 @@ from agent_hub.device.features import (
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
+from agent_hub.operations import placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reach, reschedule, settings
-from agent_hub.sessions import model_kinds, model_retry, recovery, retry, rows
+from agent_hub.sessions import child_retry, model_kinds, model_retry, recovery, retry, rows
 from agent_hub.sessions.taskstate import lock_task
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, verified_only
 from tests.platform.hub.models.test_access import (
     CATALOG,
     DEEPSEEK,
@@ -44,6 +45,7 @@ from tests.platform.hub.models.test_access import (
     _child,
     _decide,
     _further,
+    _kind,
     _limit,
     _private_org,
     _read,
@@ -181,6 +183,29 @@ def test_a_window_is_placed_only_where_its_program_has_a_terminal(keys: Keys, na
     assert _changes(keys)[session] == (session_types.CHANGE if second else None)
     assert desk.prompt(keys.bill.scene.writer, task).status_code == 200
     assert _changes(keys)[session] is None
+
+
+@BOTH
+def test_a_subagent_of_a_window_goes_wherever_its_program_runs(keys: Keys, bound: None, named: dict[str, str]) -> None:
+    """A subagent is of no session type: its first placement and its next attempt take a device that runs the program
+    of its task without the terminal the main session of the window needs, for either program."""
+    desk, second = _desk(keys), named is CODEX_LOGIN
+    _obeying(keys, AGENT_CODEX)
+    desk.offline(keys.issuer)
+    assert _put(keys, named).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    task, now = _window(keys).json()["task"]["task_id"], keys.hub.clock()
+
+    def online(found: list[Any]) -> list[str]:
+        return [item.device_id for item in found if item.online]
+
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        window_goes = online(load.inputs(connection, desk.wg, now, 60, task=task).candidates)
+        assert window_goes == ([] if second else [keys.device.id])
+        assert online(placement._inputs(connection, row, now, 60).candidates) == [keys.device.id]
+        assert online(child_retry.of_task(connection, row, now)) == [keys.device.id]
 
 
 def test_only_a_main_session_of_the_second_program_is_asked_for_its_type(keys: Keys) -> None:
@@ -421,6 +446,25 @@ def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Ke
     assert _hosted(keys) == (None, None)
     _subscription(keys, not second, 60)
     assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+def test_a_subscription_brings_its_program_only_for_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, there: bool
+) -> None:
+    """The walk judges with the verified platform state on a platform device and without it on every other one, and so
+    does this choice, for either program. Red before: it judged with the platform state alone."""
+    free = _subscription(keys, second, 0)
+    _subscription(keys, not second, 60)
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _grant_operator_subscriptions(keys)
+    assert _hosted(keys) == CHOSEN[second]
+    verified_only(monkeypatch, free, there=there)
+    for on_platform in (True, False):
+        for device in (keys.device, keys.issuer):
+            _kind(keys, device, "platform" if on_platform else "org")
+        assert _hosted(keys) == CHOSEN[second if on_platform is there else not second]
 
 
 @EITHER

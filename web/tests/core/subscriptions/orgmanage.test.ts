@@ -383,10 +383,12 @@ describe('changing a managed subscription', () => {
     // new login and name no address; the logout is none of them and names it
     const said = [path, true, false];
     expect(writes).toEqual(id === SEAT ? [] : [said, said, said, [path, undefined, true]]);
+    // the first name of the login of the own sessions seals its owner's permission for them
+    const own = { pool: false, orgs: [w.t.me.id] };
     expect(await w.opened(id)).toEqual(
       id === SEAT
         ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine' }
-        : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine' },
+        : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine', use: own },
     );
     expect(w.owner(id)).toBe('me');
     await removeSubscription(w.t.context, id, id === MINE);

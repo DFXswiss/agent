@@ -8,9 +8,7 @@
   before; with `older` the hub is one before that form: it refuses the parameter (`400 request_invalid`) and serves the
   second provider's record by its kind alone (`/v1/me/credentials/{kind}`);
 - `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
-  `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`); without
-  `keeps_fields` a write of the first provider's record that leaves its login alone is `409 conflict`
-  (`device_outdated`);
+  `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, also one of `unlisted`, which the list leaves out, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
@@ -35,8 +33,7 @@
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
   `outdated` (none) and `cli_missing` (`login.cli_missing`), both with `subscriptions.addresses` (ADR-1892 section 6e),
   `subscriptions.parallel` (KOR-73) for the devices in `parallel`, `vnc` for those in `screens`, `login.program` for
-  those in `programs`, `login.program_options` for those in `options` and `login.primary_options` for those in
-  `primaries`.
+  those in `programs` and `login.program_options` for those in `options`.
 """
 
 from __future__ import annotations
@@ -86,12 +83,8 @@ class Subscriptions:
     options: set[str] = field(default_factory=set)
     """Devices that announce `login.program_options`: they take the options of that login; one outside `programs` lacks
     its login program."""
-    primaries: set[str] = field(default_factory=set)
-    """Devices that announce `login.primary_options`: they take the login of a person's primary record by its ID and
-    keep the owner's fields of it."""
-    keeps_fields: bool = True
-    """False: a device of the user would lose a name or note of the first provider's primary record, so the hub refuses
-    a write of it that leaves the login alone (`409 conflict`, `device_outdated`)."""
+    old_words: set[str] = field(default_factory=set)
+    """Devices whose runner is from before `subscriptions.own_words`; every other current one announces it."""
     puts: list[Json] = field(default_factory=list)
     kind_puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
@@ -201,29 +194,16 @@ def add(hub: HubFake, owner: str, record: Json, reading: Json | None = None) -> 
     return str(header["id"])
 
 
-def own_login(  # noqa: PLR0913 - the parts of a seeded record
-    hub: HubFake,
-    user: User,
-    kind: str,
-    content: object,
-    *,
-    record_id: str | None = None,
-    reading: Json | None = None,
-) -> str:
-    """Seed the user's primary login of `kind`, sealed by the user, with its reading; its ID."""
-    found = record_id or uuid7()
-    fields = new_header(id=found, owner=user.id, kind=kind, version=1, epoch=1, author=user.id, ts=now_ms_text())
-    record = seal_credential(user.cred_keys[1], fields, body_json(content), user.identity.sig)
-    hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
-    state_of(hub).readings[user.id if kind == KIND else found] = reading
-    return found
-
-
 def second(
     hub: HubFake, user: User, content: object, *, record_id: str | None = None, reading: Json | None = None
 ) -> str:
-    """Seed the user's own login of the second provider (`own_login`); its ID."""
-    return own_login(hub, user, SECOND_KIND, content, record_id=record_id, reading=reading)
+    """Seed the user's own login of the second provider, sealed by the user, with its reading; its ID."""
+    found = record_id or uuid7()
+    fields = new_header(id=found, owner=user.id, kind=SECOND_KIND, version=1, epoch=1, author=user.id, ts=now_ms_text())
+    record = seal_credential(user.cred_keys[1], fields, body_json(content), user.identity.sig)
+    hub.credentials[(user.id, SECOND_KIND)] = {"record": record, "version": 1}
+    state_of(hub).readings[found] = reading
+    return found
 
 
 def kind_of(record: Json) -> str:
@@ -399,8 +379,6 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.kind_puts.append(body)
         if found.older and body.keys() & {"same_login", "expected_sig"}:
             return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}
-        if not found.keeps_fields and kind == KIND and body.get("same_login") is True:
-            return 409, {"error": "conflict", "detail": {"reason": "device_outdated"}}
         hub.address_rule = not found.older
         return original_kind_put(request, body, kind)
 
@@ -419,6 +397,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         if device in found.cli_missing
                         else ["subscriptions", "subscriptions.addresses"]
                     )
+                    if device not in found.outdated | found.old_words:
+                        row["features"].append("subscriptions.own_words")
                     if device in found.parallel and device not in found.cli_missing:
                         row["features"].append("subscriptions.parallel")
                     if device in found.screens:
@@ -427,8 +407,6 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         row["features"].append("login.program")
                     if device in found.options:
                         row["features"].append("login.program_options")
-                    if device in found.primaries:
-                        row["features"].append("login.primary_options")
         return status, answer
 
     def usage(request: Request, body: Any) -> tuple[int, Any]:

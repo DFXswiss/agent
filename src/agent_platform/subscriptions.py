@@ -29,7 +29,7 @@ measure only). The token is created on the device and never printed here.
   `own sessions`), the last reading (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`,
   `measured_at`, `device_id`; one whose measurement failed: `measured_at` null and `failure` `{cause, at, text}` - the
   hub lists a subscription only with a reading or its failure, ADR-1892 section 6d) and, for a
-  further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
+  subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, per provider when there are several, "usable now: x of y", "net x% free", the next release;
   `agent_platform.subsummary`) - every figure of "how much is left" is in
@@ -84,8 +84,7 @@ measure only). The token is created on the device and never printed here.
   organization's other ones of that provider (`creds.ended`, `same_account_login`).
 - `login`, `rename`, `note`, `mailbox`, `logout` and `remove` do the same with the ID of a subscription of either
   provider, the user's or an organization's, the primary one included; `logout` keeps its name, note, address, mailbox
-  and use, and the second provider's record says why there is no login (`relogin` `logged_out`). A device that would
-  lose such a field of the first provider's primary record refuses the change and the login (`device_outdated`).
+  and use, and in one of the second provider says why there is no login (`relogin` `logged_out`).
 - `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
   2026-12-27), a person's primary one too: with its first use it is no primary one any more, and it serves the user's
   own sessions only where its use names their organization (amendment of 2026-12-28). An organization's subscription
@@ -97,9 +96,9 @@ measure only). The token is created on the device and never printed here.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
-  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The primary record of either provider
-  is written where the hub takes it (`sublist.store`), a new use of it by its ID. The provider offers no revocation of
-  a setup token: `logout` answers `revoke_at` (where the user revokes it).
+  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The user's own primary record of
+  either provider is written where the hub takes it (`sublist.store`), a new use of either by its ID. The provider
+  offers no revocation of a setup token: `logout` answers `revoke_at` (where the user revokes it).
 - `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
   the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
@@ -167,7 +166,7 @@ subscriptions do not replace each other:
   then every login starts and the tool follows them up to `--wait` seconds, its starts and rounds of reads paced to
   `REQUESTS_PER_MINUTE` (a read the hub refuses for the rate waits and is read again): one result per subscription
   with its step and `next`.
-- `subscriptions mailbox --id (... | --clear | --check)`: set or remove the own mailbox of a further subscription, or
+- `subscriptions mailbox --id (... | --clear | --check)`: set or remove the own mailbox of a subscription, or
   let a device check it (`mailbox.check {subscription_id}`); `list` shows its address (`mailbox`), never the
   password. The new login of a record with its own mailbox goes only to such a device as well.
 - `subscriptions check --request [--out FILE] [--click X,Y | --relay]`: the state of one login; the newest picture of a
@@ -212,7 +211,6 @@ from agent_platform.credentials import (
 )
 from agent_platform.devicereq import (
     LOGIN_KINDS,
-    PRIMARY_OPTIONS_FEATURE,
     PROGRAM_LOGIN,
     PROGRAM_LOGIN_PURPOSE,
     PROGRAM_PARALLEL,
@@ -300,11 +298,6 @@ class LoginForm:
     """Only a hub with the feature `multi_agent` on takes it."""
     plan: Callable[[dict[str, Any]], str | None]
     """The plan an opened login names, read only where this provider names it; None when it names none."""
-    primary_feature: str | None = None
-    """What a device announces that takes the login of a person's primary record by its ID; None: that login names no
-    ID, and every device that takes the login finds the record itself."""
-    by_hand: str | None = None
-    """The command that logs a person's primary record in on a device without `primary_feature`."""
 
 
 def _stored_plan(body: dict[str, Any]) -> str | None:
@@ -314,15 +307,7 @@ def _stored_plan(body: dict[str, Any]) -> str | None:
 
 
 LOGIN_FORMS = {
-    "claude": LoginForm(
-        "claude.login",
-        (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN),
-        REVOKE_AT,
-        False,
-        _stored_plan,
-        PRIMARY_OPTIONS_FEATURE,
-        "agent-platform claude login --email <address>",
-    ),
+    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan),
     "openai": LoginForm(
         PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, plan_of
     ),
@@ -725,19 +710,13 @@ def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]
         )
 
 
-DEVICE_OUTDATED = "device_outdated"
-
-
 def explain(error: PlatformError) -> None:
     """Names the reason of a hub refusal about a subscription in the failure, so its `next` says what to do: the limit
     of a program (`FULL`), a further second-program subscription while the switch is off (`program_exists` for a move,
-    `program_further_off` for a login), a device whose runner keeps only one of them (`program_device_outdated`), one
-    that would lose a name or note of the primary record (`device_outdated`) and a write without the account's address
-    (`address_required`). The hub's `detail` itself is never printed."""
+    `program_further_off` for a login), a device whose runner keeps only one of them (`program_device_outdated`) and a
+    write without the account's address (`address_required`). The hub's `detail` itself is never printed."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
-    if DEVICE_OUTDATED in (code, reason) or code == "peer_outdated":
-        error.fields["reason"] = DEVICE_OUTDATED
-    elif code == "size_exceeded" and reason in FULL:
+    if code == "size_exceeded" and reason in FULL:
         error.fields["reason"] = str(reason)
     elif code == "conflict" and reason == "exists":
         error.fields["reason"] = "program_exists"
@@ -1017,23 +996,19 @@ def _device(
     screen: bool = False,
     org: str | None = None,
     kind: str = KIND,
-    primary: bool = False,
 ) -> Target:
     """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
     `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`, for the second
     program the ones of the same meaning, `LoginForm.purposes`; the default
-    workgroup first, online only), with its keys from the verified logs (module docstring). `primary`: the user's own
-    primary record is named by its ID, which takes a device that announced `LoginForm.primary_feature`. Without one:
-    `no_device` with the reason of `devicereq.serving_reason` (`device_not_assigned`, `device_offline`,
-    `login_cli_missing` or `device_outdated`)."""
-    form = login_form(kind)
-    plain, side, seen = form.purposes
+    workgroup first, online only), with its keys from the verified logs (module docstring). Without one: `no_device`
+    with the reason of `devicereq.serving_reason` (`device_not_assigned`, `device_offline`, `login_cli_missing` or
+    `device_outdated`)."""
+    plain, side, seen = login_form(kind).purposes
     purpose = seen if screen else side if parallel else plain
     if org is not None:  # an organization's subscription (ADR-1892): a device that reads the organization's key
         found, keys, able = devicereq.org_serving_device(account, org, device, purpose)
         return found, keys, side in able
-    feature = form.primary_feature if primary else None
-    found, keys, able = devicereq.serving_device(account, device, purpose, feature=feature)
+    found, keys, able = devicereq.serving_device(account, device, purpose)
     return found, keys, side in able
 
 
@@ -1181,6 +1156,11 @@ def org_use(org: str) -> dict[str, Any]:
     return {"pool": False, "orgs": [org]}
 
 
+def own_use(user: str) -> dict[str, Any]:
+    """The use of a person's record that serves the person's own sessions alone, in the form of `org_use`."""
+    return org_use(user)
+
+
 def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
     """A use of the user's own subscription as the tool shows it: `own` true and the organizations alone when it names
     the user itself, the use for the own sessions; every other one as it is."""
@@ -1215,8 +1195,8 @@ def _seal_put(
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
     so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
-    The user's own primary login (`primary`) goes where the hub takes it, by its kind, which knows no use. The answer
-    is the hub's with the signature of the record written (`sig`)."""
+    The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use.
+    The answer is the hub's with the signature of the record written (`sig`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -1229,10 +1209,10 @@ def _seal_put(
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
-    own = kind if primary and org is None else None
-    if own is None and (org is None or "use" in body):
+    own_kind = kind if primary and org is None else None
+    if own_kind is None and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    stored = sublist.store(account, record_id, put, own=own, same_login=same_login)
+    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login)
     return {**stored, "sig": record["sig"]}
 
 
@@ -1364,24 +1344,18 @@ def _run_login(
     *,
     parallel: bool = False,
     known: bool = False,
-    primary: bool = False,
     org: str | None = None,
 ) -> dict[str, Any]:
-    """Send the login of `record_id` (`known`: an existing record, `login --id`; `primary`: the user's own primary one;
-    `org`: one of that organization, ADR-1892; None: a primary one the device finds without its ID) and follow it up to
-    `--wait`; a failure after it was sent says what is running (`_resumable`)."""
+    """Send the login of `record_id` (`known`: an existing record, `login --id`; `org`: one of that organization,
+    ADR-1892; None: the organization's primary one of the second program) and follow it up to `--wait`; a failure after
+    it was sent says what is running (`_resumable`)."""
     kind = entry["kind"]
     form = login_form(kind)
     if form.switched:
         _require_program(account)
     screen = getattr(args, "vnc", False) is True
     wide = parallel or entry["extended"] or screen or (kind == PROGRAM_KIND and entry["mode"] == "automatic")
-    try:
-        target = _device(account, args.device, parallel=wide, screen=screen, org=org, kind=kind, primary=primary)
-    except PlatformError as error:
-        if primary and form.by_hand is not None and error.fields.get("reason") == DEVICE_OUTDATED:
-            error.fields["resume"] = form.by_hand  # what every device takes
-        raise
+    target = _device(account, args.device, parallel=wide, screen=screen, org=org, kind=kind)
     # only an automatic login of a stored record is compared with the account it had (`login.requests.own_choice`)
     compared = known and entry["mode"] == "automatic"
     prepared = {**_send(account, target, record_id, {**entry, "vnc": screen}, org), "stored": compared}
@@ -1485,10 +1459,10 @@ def _ensure_key(account: Account, org: str) -> None:
 def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`subscriptions login`: with `--id` the login of an existing subscription of either program, the user's own or an
     organization's the user is an active admin of (ADR-1892: every admin logs it in alike); with `--request` the login
-    an earlier call started (`_follow`). A primary record is named by its ID where its provider's login takes one
-    (`LoginForm.primary_feature`); the second program's is logged in as `program login` does, unless an organization's
-    holds something to keep. Every login of a stored record goes only to a device that takes the options (`parallel`):
-    another one stores its login without a mailbox the record holds by then."""
+    an earlier call started (`_follow`). The primary record of the second program is logged in as `program login` does,
+    unless an organization's holds something to keep; the first program's names its ID, so a runner that does not keep
+    what a primary record holds refuses the login. Every login of a stored record goes only to a device that takes the
+    options (`parallel`): another one stores its login without a mailbox the record holds by then."""
     _wait_option(args)
     request, code = getattr(args, "request", None), getattr(args, "code", False) is True
     if (args.id is None) == (request is None) or (code and request is None):
@@ -1503,14 +1477,12 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     entry["kind"] = sublist.kind_of(answer)
     _check_email(entry)
     org, held = _held(account, record_id, answer)
-    primary = answer.get("primary") is True
-    # without its ID the device itself finds a person's primary record and keeps what it holds
-    keeps = org is not None and (held is None or bool(held & set(KEPT)) or not _plain(entry, args))
-    by_id = not primary or keeps or login_form(entry["kind"]).primary_feature is not None
+    # the device itself keeps what a person's primary record holds, without its ID (`program_records.store_login`)
+    named = org is not None and (held is None or bool(held & set(KEPT)) or not _plain(entry, args))
+    by_id = answer.get("primary") is not True or entry["kind"] == KIND or named
     slot = record_id if by_id else None
-    own = primary and org is None
     # only a device that keeps every field: what the record holds may change until the login is stored
-    found = _run_login(account, args, context, slot, entry, parallel=True, known=True, primary=own, org=org)
+    found = _run_login(account, args, context, slot, entry, parallel=True, known=True, org=org)
     return {"subscription_id": record_id, **found}
 
 
@@ -1703,7 +1675,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """Set, remove or check the own mailbox of a further subscription (ADR-100 sections 1 and 7), or take it over
+    """Set, remove or check the own mailbox of a subscription (ADR-100 sections 1 and 7), or take it over
     from the KAS account (`--from-kas`, `agent_platform.kas_mailbox`)."""
     _wait_option(args)
     if args.from_kas:
@@ -1727,8 +1699,7 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         answer = fetch(account, record_id)
         org = None if answer is None else owner_keys(account, answer)[0]
         kind = KIND if answer is None else sublist.kind_of(answer)
-        own = answer is not None and org is None and answer.get("primary") is True
-        device, keys, _side = _device(account, args.device, parallel=True, org=org, kind=kind, primary=own)
+        device, keys, _side = _device(account, args.device, parallel=True, org=org, kind=kind)
         request: dict[str, Any] = {"subscription_id": record_id}
         if org is not None:  # the own mailbox of an organization's subscription (ADR-1892)
             request["owner"] = org
@@ -1787,10 +1758,10 @@ def _released(
 def _new_login(
     account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]
 ) -> tuple[str, dict[str, Any]]:
-    """The account of a write that changes the login of the user's own primary record of either provider - a logout
-    -, and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores
-    only with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or
-    names since, else the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
+    """The account of a write that changes the login of the user's own primary record of either provider - a logout -,
+    and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores only
+    with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or names
+    since, else the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
@@ -1798,6 +1769,38 @@ def _new_login(
     latest = max(keys)
     sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
     return email, subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
+
+
+WORDS = frozenset({"name", "note"})
+OWN_WORDS_OUTDATED = "own_words_device_outdated"
+
+
+def _first_words(account: Account, kind: str, before: set[str], body: dict[str, Any]) -> None:
+    """An edit gave the user's primary record its first name or note: the fields it had `before` hold no name, note or
+    use. Then, and only then, the owner's permission for the own sessions is sealed with it (`own_use`), because a
+    runner refuses them a named record of the first program without one. One that had a name without a use is not
+    given it: it may be a further one its owner only measures."""
+    if before & {*WORDS, "use"} or not WORDS & set(body):
+        return
+    if kind == KIND:
+        _own_words(account)
+    body["use"] = own_use(account.user_id)
+
+
+def _comparing(compared: sublist.Compared | None) -> dict[str, Any]:
+    """The field `compared` of a write that holds only while another record is in its state (`change`)."""
+    if compared is None:
+        return {}
+    return {"compared": {"id": compared[0], "version": compared[1][0], "sig": compared[1][1]}}
+
+
+def _own_words(account: Account) -> None:
+    """The first name or note of the user's primary record of the first program needs every device's runner to know it
+    (`devicereq.OWN_WORDS`): an older one takes a record with a name, note or use for a further one, so the own sessions
+    would find no access there. `no_device` with the devices that must update first; nothing is written."""
+    lacking = devicereq.without_feature(account, devicereq.OWN_WORDS)
+    if lacking:
+        raise PlatformError("no_device", reason=OWN_WORDS_OUTDATED, devices=lacking)
 
 
 def _address_first(account: Account, record_id: str, opened: sublist.Seen, email: str, keys: dict[int, bytes]) -> None:
@@ -1810,10 +1813,11 @@ def _address_first(account: Account, record_id: str, opened: sublist.Seen, email
     subaddresses.store_sealed(account, record_id, opened, email, own)
 
 
-def _compared_field(compared: sublist.Compared) -> dict[str, Any]:
-    """The other record a write names with the state it was compared in (`change`)."""
-    other, (version, sig) = compared
-    return {"compared": {"id": other, "version": version, "sig": sig}}
+def _explain_write(error: PlatformError) -> None:
+    """Names the reason of a refused change (`change`): the address the hub asks for, or a renewal that still runs."""
+    subaddresses.explain_required(error)
+    if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "in_use":
+        error.fields["reason"] = "renewal_running"
 
 
 def change(
@@ -1833,13 +1837,14 @@ def change(
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
-    either provider is changed like a further one; the hub refuses a name, note or mailbox a device of the person would
-    lose (`device_outdated`). `released`: the edit names whom the record serves, which the owner chooses for every
-    record: the primary one of either provider is written by its ID with that use, and the hub ends its mark. Every
-    write names the signature of the record it opened, so one deleted and created again meanwhile is `version_conflict`
-    like a newer version. `only`: the change is made to the record in this state alone, in every attempt; `compared`:
-    and only while that other record is in its state (`sublist.Compared`). The address an edit gives to a record of the
-    user that named none is stored sealed before the record is replaced (`_address_first`)."""
+    either provider is changed like a further one. `released`: the edit names whom the record serves, which the owner
+    chooses for every record: the primary one of either provider is written by its ID with that use, and the hub ends
+    its mark. The first name or note of a primary record seals the owner's permission with it (`_first_words`); the
+    request names no use, which would end the mark. Every write names the signature of the record it opened, so one
+    deleted and created again meanwhile is `version_conflict` like a newer version. `only`: the change is made to the
+    record in this state alone, in every attempt; `compared`: and only while that other record is in its state
+    (`sublist.Compared`). The address an edit gives to a record of the user that named none is stored sealed before the
+    record is replaced (`_address_first`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1855,13 +1860,17 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
-        before, login_before = _used_orgs(body), _login_of(body)
+        if released and org is None and answer.get("primary") is True and body.get("use") == own_use(account.user_id):
+            del body["use"]  # sealed with a name for the mark a chosen use ends, no choice of the owner
+        before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
         version = int(str(header["version"]))
         try:
+            if primary and org is None:
+                _first_words(account, kind, fields, body)
             named = _released(account, header, body, before, org)
             given = subaddresses.body_address(kind, body) if email is None else None
             sig = str(answer["record"]["sig"])
@@ -1869,8 +1878,7 @@ def change(
                 email, named = _new_login(account, header, email or given, keys)
             elif org is None and given is not None:
                 _address_first(account, record_id, (version, sig), given, keys)
-            other = {} if compared is None else _compared_field(compared)
-            named = {**named, "expected_sig": sig, **other}
+            named = {**named, "expected_sig": sig, **_comparing(compared)}
             stored = _seal_put(
                 account,
                 record_id,
@@ -1886,9 +1894,7 @@ def change(
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
-            explain(error)
-            if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "in_use":
-                error.fields["reason"] = "renewal_running"
+            _explain_write(error)
             raise
         finally:
             body.pop("mailbox", {}).clear()

@@ -56,7 +56,7 @@ import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kind
 import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { isContractUse, type SubscriptionUse } from './use';
+import { hasWords, isContractUse, soleUse, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -167,8 +167,9 @@ export interface MailboxBody {
 }
 
 /** `setup_token`: a long-lived token of `claude setup-token`; `login_token`: the access token of the local Claude Code
- *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7). */
-export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token'] as const;
+ *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7); `oauth_login`: the full login a
+ *  device made (ADR-092). */
+export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token', 'oauth_login'] as const;
 export type SubscriptionOrigin = (typeof SUBSCRIPTION_ORIGINS)[number];
 
 /** The subscription login of the first agent program (`contracts/credentials/claude_subscription.json`): a token its
@@ -177,7 +178,7 @@ export type SubscriptionOrigin = (typeof SUBSCRIPTION_ORIGINS)[number];
 export interface SubscriptionBody {
   readonly token?: string;
   readonly email: string | null;
-  readonly kind: SubscriptionOrigin | 'oauth_login';
+  readonly kind: SubscriptionOrigin;
   readonly expires_at?: string;
   readonly refresh_token?: string;
   readonly scopes?: readonly string[];
@@ -187,6 +188,7 @@ export interface SubscriptionBody {
   readonly name?: string;
   readonly note?: string;
   readonly use?: SubscriptionUse;
+  /** The subscription's own mailbox for the automatic login (`isOwnMailbox`). */
   readonly mailbox?: unknown;
 }
 
@@ -364,7 +366,7 @@ const MAX_SCOPES = 32;
 const SUBSCRIPTION_CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
   token: matches(PRINTABLE_RE),
   email: (value) => value === null || isEmail(value),
-  kind: (value) => value === 'oauth_login' || (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value),
+  kind: (value) => (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value),
   expires_at: isHeaderTime,
   refresh_token: matches(PRINTABLE_RE),
   scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
@@ -866,11 +868,14 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
  *  names, never the replaced record's. */
 const KEPT: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 
-/** `body` with the words of the stored record it replaces (`KEPT`). A record that does not open is replaced, as a
- *  device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no word is lost. */
+/** `body` with the words of the stored record it replaces (`KEPT`), and with the permission of its `owner` for the own
+ *  sessions when it then has a name or a note and no use: the user stores this login for them. A record that
+ *  does not open is replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is
+ *  stored, so no word is lost. */
 async function withKept(
   context: RequestsContext,
   kind: CredentialKind,
+  owner: string,
   body: unknown,
   stored: unknown,
   keys: readonly OwnKey[],
@@ -886,7 +891,8 @@ async function withKept(
     return body;
   }
   const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => KEPT.includes(name));
-  return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  const whole: Record<string, unknown> = { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  return hasWords(whole) && !('use' in whole) ? { ...whole, use: soleUse(owner) } : whole;
 }
 
 /** The record a write read first, over all its attempts: a later attempt that finds another record in its place is
@@ -940,7 +946,7 @@ async function putOnce(
     author: userId,
     ts: formatTime(context.now()),
     key: key.key,
-    body: await withKept(context, kind, body, stored, owned.opening),
+    body: await withKept(context, kind, userId, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
   // only over the record that was read: one deleted and created again may have its ID and its version; a hub that does

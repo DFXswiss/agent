@@ -84,9 +84,10 @@ REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
 GITHUB_SIGN_IN = "github_sign_in"
 GITHUB_OAUTH_APP = "github_oauth_app"
-SUBSCRIPTION_LOGIN = "subscription_login"
-"""The purpose of `GET /v1/me/devices` for a Claude login: a device that announced `subscriptions` and not
-`LOGIN_CLI_MISSING` (`agent_hub.requests.purposes`)."""
+SUBSCRIPTION_PARALLEL = "subscription_parallel"
+"""The purpose of `GET /v1/me/devices` for a Claude login with its options (automatic, a mailbox, a registration): a
+device that announced `subscriptions` and `subscriptions.parallel` and not `LOGIN_CLI_MISSING`
+(`agent_hub.requests.purposes`)."""
 PROGRAM_LOGIN_PURPOSE = "program_login"
 """The purpose of `GET /v1/me/devices` for the second agent program's login (`program.login`): a device that announced
 `login.program` - its runner handles the kind and the program's login command is there
@@ -95,14 +96,14 @@ PROGRAM_PARALLEL, PROGRAM_SCREEN = "program_parallel", "program_screen"
 """That login with the options of the first program's one (automatic, a mailbox, a registration; the device announced
 `login.program_options`), and with the screen of its sandbox as well (`vnc`)."""
 PROGRAM_PURPOSES = frozenset({PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN})
+OWN_WORDS = "subscriptions.own_words"
+"""The feature of a runner that keeps the name, note, use and mailbox of the user's primary record of the first program
+at a login without an ID, and takes a named one for the login of the own sessions (`agent_runner.sync.ws.FEATURES`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
 PROGRAM_LOGIN_FEATURE, PROGRAM_OPTIONS_FEATURE = "login.program", "login.program_options"
 """The features of a device that runs the second program's login, and of every runner that knows it: the latter
 without the former says that a login program is missing there (`agent_runner.sync.ws.PROGRAM_LOGIN`)."""
-PRIMARY_OPTIONS_FEATURE = "login.primary_options"
-"""The feature of a device that logs the first provider's primary record in by its ID and keeps its name, note and
-mailbox; an older one refuses such a login."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
 PROGRESS_STAGES = frozenset(
     {
@@ -465,26 +466,14 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
     return found
 
 
-def _announcing(
-    rows: list[dict[str, Any]], preferred: str | None, purpose: str, feature: str
-) -> tuple[list[dict[str, Any]], str | None]:
-    """`for_purpose` for a request only a device that announces `feature` takes: any other row cannot serve `purpose`,
-    and without the hub's preferred one the first online row in the hub's order is taken."""
-    left = [
-        row if feature in _features(row) else {**row, "can": [name for name in row["can"] if name != purpose]}
-        for row in rows
-    ]
-    able = [str(row.get("device_id")) for row in left if purpose in row["can"] and row.get("online") is True]
-    return left, preferred if preferred in able else next(iter(able), None)
-
-
 def serving_device(
     account: Account, device: str | None, purpose: str, *, assign: bool = False, feature: str | None = None
 ) -> tuple[str, Keys, list[str]]:
     """The named device when it can serve `purpose`, else the one the hub prefers for it (the default workgroup
     first, online only), with its keys from the verified logs and the purposes it `can` serve. With `assign` and
-    without any device one is assigned to the default workgroup first (as `choose_device`); with `feature` only one
-    that announces it counts (`_announcing`). Without one: `no_device` with `reason` (`serving_reason`)."""
+    without any device one is assigned to the default workgroup first (as `choose_device`). With `feature` only a device
+    that announced it serves the purpose, and without a named one the first such device online in the hub's order is
+    taken. Without one: `no_device` with `reason` (`serving_reason`)."""
     home = home_wg(account)
     rows, preferred = for_purpose(account, purpose, wg=home)
     if assign and device is None and not rows and home is not None:
@@ -492,7 +481,12 @@ def serving_device(
         device_assign(account, home)
         rows, preferred = for_purpose(account, purpose, wg=home)
     if feature is not None:
-        rows, preferred = _announcing(rows, preferred, purpose, feature)
+        rows = [
+            row if feature in _features(row) else {**row, "can": [name for name in row["can"] if name != purpose]}
+            for row in rows
+        ]
+        serving = [str(row.get("device_id")) for row in rows if purpose in row["can"] and row.get("online") is True]
+        preferred = preferred if preferred in serving else next(iter(serving), None)
     able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`for_purpose`)
     chosen = preferred if device is None else uuid_argument(device)
     serves = chosen is not None and purpose in able.get(chosen, [])
@@ -534,6 +528,12 @@ def _lacks_program(features: list[str], purpose: str) -> bool:
 def _features(row: dict[str, Any]) -> list[str]:
     found = row.get("features")
     return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
+
+
+def without_feature(account: Account, feature: str) -> list[str]:
+    """The user's active devices, online or not, that did not announce `feature`, sorted (`GET /v1/me/devices`)."""
+    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+    return sorted({str(row.get("device_id")) for row in rows if feature not in _features(row)})
 
 
 # --- requests ---

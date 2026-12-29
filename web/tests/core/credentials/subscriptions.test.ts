@@ -542,32 +542,71 @@ describe('changes', () => {
     expect((await hub.opened(A)).name).toBe('Team');
   });
 
-  it.each(KINDS)('of a $kind that serves the own sessions are written by its kind and leave it there', async (one) => {
+  it.each(KINDS)('of the $kind of the own sessions are written by its kind, and it stays theirs', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({ name: 'Old' }), { kind, primary: true });
+    await labelSubscription(t.context, A, { name: 'New', note: 'for reviews' });
+    const box = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
+    const mailbox = { ...box, email: 'box@example.com' };
+    await changeSubscription(t.context, A, (found) => void (found.mailbox = mailbox));
+    expect(await hub.opened(A)).toEqual({ ...one.login({ name: 'New', note: 'for reviews' }), mailbox });
+    // the owner's words are no new login, and the hub, which cannot open the record, is told so
+    expect(hub.puts.map(({ body: sent }) => [sent.same_login, sent.address, 'use' in sent])).toEqual([
+      [true, undefined, false],
+      [true, undefined, false],
+    ]);
+    // a logout is one, and names the account again
+    await logoutSubscription(t.context, A);
+    expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', note: 'for reviews', mailbox });
+    expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
+    expect(hub.puts.at(-1)!.body.address).toBeDefined();
+    expect(hub.rows.get(A)!.primary).toBe(true);
+    const writes = t.client.calls.filter(({ method }) => method === 'PUT').map(({ target }) => target);
+    expect(new Set(writes)).toEqual(new Set([`/v1/me/credentials/${kind}`]));
+  });
+
+  it.each(KINDS)('of the $kind of the own sessions get a first name once every device knows it', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;
     await hub.add(A, one.login({}), { kind, primary: true });
-    const written = () => t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body);
-    await labelSubscription(t.context, A, { name: 'Mine', note: 'for reviews' });
-    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', note: 'for reviews' });
-    // the owner's words alone: no new login, no use, and only over the record that was opened
-    expect(written()).toEqual([expect.objectContaining({ same_login: true, expected_sig: expect.any(String) })]);
-    expect(written()[0]).not.toHaveProperty('use');
-    expect(written()[0]).not.toHaveProperty('address');
-    await logoutSubscription(t.context, A);
-    expect(await hub.opened(A)).toEqual({ ...one.out, name: 'Mine', note: 'for reviews' });
-    // a changed login brings the address of its account again
-    expect(written()[1]).toHaveProperty('address');
-    expect(written()[1]).not.toHaveProperty('same_login');
-    expect([hub.rows.get(A)!.primary, t.client.of(`PUT /v1/subscriptions/${A}`)]).toEqual([true, []]);
+    const row = { device_id: t.device.id, kind: 'platform', org_id: t.org, wg_ids: [t.wg], online: false };
+    const listed = (features?: string[]) =>
+      t.client.on('GET /v1/me/devices', () => ({
+        devices: [{ ...row, last_seen_at: null, can: [], ...(features && { features }) }],
+      }));
+    // an older runner takes the first provider's record with a name or a note for a further one; the second's never
+    for (const features of [undefined, ['subscriptions.parallel']]) {
+      listed(features);
+      for (const labels of [{ name: 'Mine' }, { note: 'for reviews' }]) {
+        if (kind !== 'claude_subscription') continue;
+        const saved = labelSubscription(t.context, A, labels);
+        await expect(saved).rejects.toMatchObject({ code: 'own_words_device_outdated' });
+      }
+    }
+    expect(hub.puts).toEqual([]);
+    if (kind === 'claude_subscription') listed(['subscriptions.own_words']);
+    await labelSubscription(t.context, A, { name: 'Mine' });
+    // with the user's permission for the own sessions, in the body alone: a use in the request would end the mark
+    const own = { pool: false, orgs: [t.me.id] };
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use: own });
+    expect(['use' in hub.puts.at(-1)!.body, hub.rows.get(A)!.primary]).toEqual([false, true]);
+    // a record that has a name already loses nothing by a further word
+    listed([]);
+    await labelSubscription(t.context, A, { note: 'for reviews' });
+    expect(await hub.opened(A)).toMatchObject({ note: 'for reviews', use: own });
+    // a chosen use ends the mark, and with it the permission that was sealed for it
+    const use = { pool: false, orgs: [t.org] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use });
   });
 
-  it.each(KINDS)('of a $kind that an older device would lose are refused, with nothing stored', async (one) => {
+  it.each(KINDS)('of a $kind that has a name and no use get no permission by another name', async (one) => {
+    // it may be a further one the user only measures, which the hub names as the primary one
     const { t, hub } = await world();
-    await hub.add(A, one.login({}), { kind: one.kind, primary: true });
-    hub.failPut = [new HubError('conflict', 409, { reason: 'device_outdated' })];
-    const refused = labelSubscription(t.context, A, { name: 'Mine' });
-    await expect(refused).rejects.toMatchObject({ code: 'conflict', detail: { reason: 'device_outdated' } });
-    expect('name' in (await hub.opened(A))).toBe(false);
+    await hub.add(A, one.login({ name: 'Old' }), { kind: one.kind, primary: true });
+    await labelSubscription(t.context, A, { name: 'New', note: 'for reviews' });
+    expect(await hub.opened(A)).toEqual(one.login({ name: 'New', note: 'for reviews' }));
   });
 
   it("seals no change the contract of the record's program refuses", async () => {

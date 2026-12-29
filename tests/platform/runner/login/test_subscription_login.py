@@ -23,7 +23,7 @@ from agent_doubles.login_cli.authpage import CHALLENGE_BOX, Scenario
 from agent_runner.quota import after_login
 
 from ..credentials.kit import ALICE, Env, opened_addresses
-from ..credentials.subscription_kit import SubscriptionHub, subscription_body
+from ..credentials.subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
 from ..sync.fakehub import SCHEMAS
 from .conftest import (
     FAST,
@@ -33,6 +33,7 @@ from .conftest import (
     Login,
     Provider,
     Run,
+    cli_argv,
     code_for,
     confirm_by_hand,
     full_argv,
@@ -40,6 +41,7 @@ from .conftest import (
     run_request,
     script_argv,
 )
+from .test_program_login import ACCOUNT, TOKEN, program, tokens
 
 RECORD = "01930099-0000-7000-8000-0000000000b1"
 BOX: dict[str, object] = {
@@ -101,89 +103,53 @@ def test_a_login_fills_the_named_subscription(
     run_request(store_dsn, tmp_path, provider.request, body, check, **provider.further(login))
 
 
-PLACES = pytest.mark.parametrize("primary", [True, False], ids=["primary", "by-id"])
-"""The record a login fills: the owner's primary one, which a request without an ID means, or the one its ID names."""
-
-
-def held_login(
+@pytest.mark.parametrize("provider", ["first", "first-primary", "second"])
+def test_a_login_over_a_stored_login_keeps_its_owners_words(
     store_dsn: str,
     tmp_path: Path,
-    login: Login,
-    provider: Provider,
-    held: dict[str, Any],
-    check: Callable[[Run, SubscriptionHub], Any],
-    *,
-    primary: bool,
-    named: bool,
+    doubles: Callable[..., Login],
+    provider: str,
 ) -> None:
-    """A person's login on the device over the stored record `held`, by its ID (`named`) or without one."""
+    """PR-3381: a person logs an own, named and annotated subscription in again on the device, with a request that names
+    neither the name nor the note (as an older client's never does). The request names the record; a person's primary
+    login of either provider is named by its kind alone, the first one's with the address of the setup token. The new
+    login is stored over the old one, and the owner's words and the address of the same account stay."""
+    words = {"name": "Team 2", "note": "for the reviews"}
+    second = provider == "second"
     hubs: list[SubscriptionHub] = []
+    argv: tuple[str, ...] = ("claude", "setup-token")  # the login command of a primary record
+    if second:
+        kind, request = PROGRAM_KIND, "program.login"
+        body = {"kind": PROGRAM_KIND}
+        old = {"token": "old", "account_id": ACCOUNT, "kind": "oauth_login", "email": USER, **words}
+        token, config = TOKEN, {}
+        argv = (str(program(tmp_path, tokens=tokens())), "login", "--device-auth")
+    else:
+        login = doubles()
+        kind, request = "claude_subscription", "claude.login"
+        body = {"mode": "manual", **({"email": USER} if provider == "first-primary" else {"subscription_id": RECORD})}
+        old = subscription_body("old", email=USER, **words)
+        token, config = codes.access_token(codes.DEFAULT_SEED, 1), {"subscription_login_argv": full_argv(login)}
+        argv = cli_argv(login)
 
-    def install(env: Env) -> None:
+    def before(env: Env) -> None:
         hubs.append(SubscriptionHub(env.hub).install())
-        hubs[0].add(held, owner=ALICE, kind=provider.record, primary=primary, record_id=RECORD)
+        hubs[0].add(old, owner=ALICE, kind=kind, primary=provider != "first", record_id=RECORD)
 
-    # the first program's token of a login without an ID names no address, so its request does
-    options = {"subscription_id": RECORD} if named else {} if provider.device_code else {"email": USER}
-    program = provider.further(login) if named else provider.primary(login)
-    body = provider.root(mode="manual", **options)
-    run_request(
-        store_dsn, tmp_path, provider.request, body, lambda run: check(run, hubs[0]), **program, before=install
-    )
-
-
-@PLACES
-def test_a_login_over_a_stored_login_keeps_its_owners_words(
-    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider, primary: bool
-) -> None:
-    """A person logs an own, named and annotated subscription with a mailbox in again on the device, with a request
-    that names none of the three (as an older client's never does): the new login is stored over the old one, and the
-    owner's words and the address stay."""
-    login = doubles()
-    words = {"name": "Team 2", "note": "for the reviews", "mailbox": mailbox_body(login)}
-
-    async def check(run: Run, hub: SubscriptionHub) -> None:
+    async def check(run: Run) -> None:
         first = await run.wait_bodies(1)
-        await provider.by_hand(run, login, first[0])
-        stored = hub.opened(RECORD)
-        assert (hub.served[RECORD].primary, hub.served[RECORD].record["header"]["version"]) == (primary, 2)
-        assert stored["token"] == provider.tokens()["token"]
-        assert {name: stored[name] for name in (*words, "email")} == {**words, "email": USER}
-        assert SCHEMAS.errors(f"credentials/{provider.record}.json", stored) == []
-
-    held = subscription_body("old", email=USER, **words)
-    held_login(store_dsn, tmp_path, login, provider, held, check, primary=primary, named=not primary)
-
-
-def test_a_login_never_replaces_the_record_that_took_the_place_of_its_own(
-    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider
-) -> None:
-    """The owner stores another primary record while the finished login is written: that record stays."""
-    login = doubles()
-
-    async def check(run: Run, hub: SubscriptionHub) -> None:
-        first = await run.wait_bodies(1)
-        stores, placed = run.env.hub.put, []
-
-        def put(owner: str, kind: str, sent: Any) -> tuple[int, dict[str, Any]]:
-            if not placed:
-                del hub.served[RECORD]
-                placed.append(hub.add(subscription_body("other"), owner=ALICE, kind=provider.record, primary=True))
-            return stores(owner, kind, sent)
-
-        run.env.hub.put = put  # type: ignore[method-assign]
         answered = None
-        if provider.device_code:
-            await asyncio.to_thread(confirm_by_hand, login, first[0]["url"], first[0]["user_code"])
-        else:
+        if not second:
             answered = await run.follow({"code": await asyncio.to_thread(code_for, login, first[0]["url"])})
         await run.settle()
-        assert run.bodies(answered)[-1] == {"step": "failed", "code": "upstream_error"}
-        assert hub.opened(placed[0], author="alice")["token"] == "other"
-        assert run.env.hub.records[(ALICE, provider.record)]["header"]["id"] == placed[0]
+        assert run.bodies(answered)[-1] == {"step": "done"}
+        stored = hubs[0].opened(RECORD)
+        assert hubs[0].served[RECORD].record["header"]["version"] == 2
+        assert stored["token"] == token
+        assert {name: stored[name] for name in ("name", "note", "email")} == {**words, "email": USER}
+        assert SCHEMAS.errors(f"credentials/{kind}.json", stored) == []
 
-    held = subscription_body("old", email=USER)
-    held_login(store_dsn, tmp_path, login, provider, held, check, primary=True, named=False)
+    run_request(store_dsn, tmp_path, request, body, check, argv=argv, config=config, before=before)
 
 
 WRONG_CODE = Path(__file__).parent / "fixtures" / "auth-login-2.1.355-wrong-code.json"
@@ -333,20 +299,34 @@ def test_a_new_login_signs_in_with_the_address_the_record_holds_and_needs_the_pr
     run_request(store_dsn, tmp_path, "claude.login", body, check, config={"subscription_login_argv": argv})
 
 
-def test_a_login_by_the_id_of_the_primary_record_is_stored_as_that_record(
+def test_a_login_of_the_primary_record_through_its_id_keeps_the_owners_words_and_the_mailbox(
     store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider
 ) -> None:
     login = doubles()
+    words = {"name": "Mine", "note": "for reviews", "mailbox": mailbox_body(login)}
+    hubs: list[SubscriptionHub] = []
 
-    async def check(run: Run, hub: SubscriptionHub) -> None:
+    def before(env: Env) -> None:
+        hubs.append(SubscriptionHub(env.hub).install())
+        held = subscription_body("old", email=USER, **words)
+        hubs[0].add(held, owner=ALICE, kind=provider.record, primary=True, record_id=RECORD)
+
+    async def check(run: Run) -> None:
         first = await run.wait_bodies(1)
         await provider.by_hand(run, login, first[0])
-        assert (hub.served[RECORD].primary, hub.served[RECORD].record["header"]["version"]) == (True, 2)
-        assert hub.opened(RECORD)["name"] == "Own"
-        assert hub.puts == []  # nothing on the endpoint of the further records
+        stored = hubs[0].opened(RECORD)
+        assert {name: stored[name] for name in words} == words
+        assert stored["token"] == provider.tokens()["token"]
 
-    held = subscription_body("old", email=USER, name="Own")
-    held_login(store_dsn, tmp_path, login, provider, held, check, primary=True, named=True)
+    run_request(
+        store_dsn,
+        tmp_path,
+        provider.request,
+        provider.root(mode="manual", subscription_id=RECORD),
+        check,
+        **provider.further(login),
+        before=before,
+    )
 
 
 @pytest.mark.parametrize(
@@ -404,6 +384,11 @@ def test_an_automatic_login_signs_in_with_the_given_address(
         bodies = await run.wait_bodies(3, seconds=60)
         assert bodies[-1]["automation"] == "failed"
         login.auth.set_scenario(Scenario())
+        if provider.device_code:  # nobody can tell who confirmed it, so it is held to the address the request names
+            await asyncio.to_thread(confirm_by_hand, login, bodies[-1]["url"], bodies[-1]["user_code"])
+            await run.settle()
+            assert (run.bodies()[-1], hub.served) == ({"step": "failed", "code": "token_invalid"}, {})
+            return
         await provider.by_hand(run, login, bodies[-1])
         assert hub.opened(RECORD)["email"] == USER  # the relay finished it: the address the program reports
 
@@ -532,7 +517,7 @@ def automatic(
         provider.request,
         provider.root(mode="automatic", extended=True, **by_id, **options),
         settled,
-        **(provider.further(login) if named else provider.primary(login)),
+        **{**provider.primary(login), **provider.further(login)},
         automation=True,
         records={"mailbox": {**mailbox_body(login), "imap_user": GENERAL, "email": GENERAL}},
         before=install,

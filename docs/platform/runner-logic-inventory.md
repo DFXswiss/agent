@@ -1002,8 +1002,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
-  - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
-  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing.
+  - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `owner_secret`; `src/agent_runner/model/limits.py` `Limits.recheck` (111)
+  - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; one whose sealed use does not name its owner is refused.
   - Package: WP-21
 - ID: MQ-24
   - Risk: high
@@ -1096,7 +1096,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose
-  - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
+  - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.attend`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
   - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
   - Package: WP-24
 - ID: MQ-51
@@ -3435,7 +3435,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
   - Decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
   - Why: a business rule applied to content is none of the necessities of ADR-820 section 3; the central executor applies it with the login (CR-14), because the hub must not read the content.
     Added after #3379 (32aeedb0e), which brought the name; the inventory had missed it.
@@ -6433,7 +6433,7 @@ covers that.
 - Module: `src/agent_runner/quota/renewal.py`
   - Items: MQ-47, MQ-51
 - Module: `src/agent_runner/quota/subscription.py`
-  - Items: MQ-28, MQ-47, MQ-49, MQ-51
+  - Items: MQ-28, MQ-47, MQ-49, MQ-50, MQ-51
 - Module: `src/agent_runner/quota/tasks.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/unopened.py`

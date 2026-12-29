@@ -501,6 +501,7 @@ agent-platform task ci-rerun --task <task_id> --run <run> # its failed or aborte
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
+A session gets the whole output of a check that is no whole suite by running it again with `test.run` and `files`, and printing that file in a later run with `files_from`; its topic `ci` (`get_reference`) names the command and the variables it needs.
 The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to `--job`.
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
@@ -2862,9 +2863,10 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` and `mailbox` take any of them the same way, also your user's primary one of either provider.
-The primary one (`own sessions`) serves your user's own sessions; it is written by `claude login`, `claude connect` and `program login` and by `login --id`.
-A name, a note, a mailbox or a login by ID of the primary Claude one needs devices that keep such fields: while one of yours is older, the answer is `device_outdated`, and `claude login --email <address>` still logs it in there.
+`use` takes any of them the same way; a primary one is one like any other after it.
+`mailbox` takes a subscription of either provider by its `--id` as well, your user's primary ones included.
+The primary one (`own sessions`, written by `claude login` and `claude
+connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
@@ -2878,7 +2880,7 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one `next` names the same command as for every other: `subscriptions login --id <id>`.
+A primary one gets the same login command as `next` as every other one, whichever its provider.
 A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
 A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
 So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
@@ -2912,7 +2914,12 @@ starts: one of an account that is there already stays yours (`same_account_as`),
 (`renewal_due`, move it after `retry_after`); the others move.
 The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
-either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
+either agent program, the one of your own sessions too, and `--back --id <subscription>` brings one back that you moved
+there, also from the web; it is the one of your own sessions again while you hold no other, it has no use of its own
+(one set to `use --measure` stays a further one) and every device of yours runs a current runner, else a further one.
+It waits for a due renewal (`renewal_due`) as below, and `hub_refused` with `in_use` means that a login of it still runs
+or that a device may still store a renewal of it: finish the login or wait until it ended, then go on with
+`--job <transfer_id>`.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
 `signature_hub_outdated` on a change or a move of a subscription: this hub is older and could not tell a subscription

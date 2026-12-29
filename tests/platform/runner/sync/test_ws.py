@@ -214,7 +214,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "model.program_records,model.program_personal,ready.hub,review.ended,github.release_review,"
                 "github.person_act,wait.self_pull,mac.refusal,loki.pending,subscriptions.addresses,program.sessions,"
                 "start.confirmed,subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
-                "login.primary_options,central.requests,central.measurement,central.program_renewal,central.revocation"
+                "subscriptions.own_words,"
+                "central.requests,central.measurement,central.program_renewal,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log

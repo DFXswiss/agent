@@ -378,9 +378,10 @@ def valid_cloudflare_pages(body: dict[str, Any]) -> bool:
 
 
 def _subscription(body: dict[str, Any]) -> bool:
-    """The whole contract, for the primary record as for a further one: its owner may name it, give it a mailbox or log
-    it out, and a device stores a full login in it."""
-    from agent_platform.subscriptions import contract_body  # noqa: PLC0415 - it imports this module
+    """A body of `contracts/credentials/claude_subscription.json`, the primary record's like a further one's: a full
+    login, the owner's words for it and its own mailbox are as valid there as in the second program's record, so none
+    of them keeps `credentials list` or the rotation of `CK` from opening it."""
+    from agent_platform.subscriptions import contract_body  # noqa: PLC0415 - subscriptions imports this module
 
     return contract_body(body)
 

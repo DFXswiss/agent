@@ -21,7 +21,7 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import access, gateways, operator, ordered, orders, provision
+from agent_runner.model import access, gateways, operator, ordered, orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families
 from agent_runner.relay.resolver import ExecutorResolver
@@ -67,10 +67,10 @@ def run(dsn: str, body: Body) -> None:
     asyncio.run(main())
 
 
-def org_request(env: Env, owner: str = ORG_A) -> str:
-    """An open login request the hub accepts for the owner's records."""
+def org_request(env: Env) -> str:
+    """An open login request the hub accepts for the organization's records."""
     request_id = uuid7()
-    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": owner, "follows": ""}})
+    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": ORG_A, "follows": ""}})
     return request_id
 
 
@@ -526,28 +526,6 @@ def test_a_login_of_the_primary_record_keeps_its_endpoint(store_dsn: str, named:
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND], ids=["first", "second"])
-@pytest.mark.parametrize("owner", [ALICE, ORG_A])
-def test_a_login_of_a_primary_record_keeps_its_words_and_serves_its_owner(
-    store_dsn: str, kind: str, owner: str
-) -> None:
-    """One slot builder for the logins of both programs: name, note and mailbox stay. A `use` stays too, but not where
-    it would keep a person's own record from the person's sessions (`provision.further`)."""
-
-    async def body(env: Env, hub: SubscriptionHub) -> None:
-        words = {"name": "Seat", "note": "Kept", "mailbox": MAILBOX}
-        use = {"pool": False, "orgs": [ORG_A]}
-        record = hub.add(login("one", use=use, **words), owner=owner, kind=kind, primary=True)
-        fresh = login("fresh")
-        stored = await program_records.store_login(env.context, owner, None, fresh, org_request(env, owner), kind=kind)
-        assert stored == 2
-        dropped = (kind, owner) == (KIND, ALICE)
-        assert hub.opened(record) == {**fresh, **words, **({} if dropped else {"use": use})}
-        assert not provision.further(kind, {**fresh, **words})  # only a use makes a record a further one
-
-    run(store_dsn, body)
-
-
 @pytest.mark.parametrize("owner", [ALICE, ORG_A])
 @pytest.mark.parametrize("primary", [True, False])
 def test_the_platforms_own_login_is_written_without_a_request(store_dsn: str, owner: str, primary: bool) -> None:
@@ -700,6 +678,36 @@ def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(stor
         fresh = login("fresh")
         assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 4
         assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("word", ["name", "note"])
+@pytest.mark.parametrize(
+    ("former", "use"),
+    [
+        ({}, {"pool": False, "orgs": [ALICE]}),
+        ({"name": "Former"}, None),
+        ({"note": "Former"}, None),
+        ({"use": {"pool": False, "orgs": []}}, {"pool": False, "orgs": []}),
+    ],
+    ids=["unnamed", "name", "note", "measured"],
+)
+def test_the_first_words_of_a_primary_record_seal_its_owners_permission(
+    store_dsn: str, former: dict[str, Any], use: dict[str, Any] | None, word: str, kind: str
+) -> None:
+    """A runner refuses the own sessions a named record of the first program without a use, so the login that brings the
+    first name or note seals the use that names the owner, for either kind. One that had them without a use, or with
+    another one, keeps what it says: no login lets a record that is measured only serve them."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("one", **former), owner=ALICE, kind=kind, primary=True)
+        fresh = login("fresh", **{word: "Seat"})
+        assert await program_records.store_login(env.context, ALICE, record, fresh, None, kind=kind) == 2
+        assert (hub.opened(record).get("use"), hub.served[record].primary) == (use, True)
+        assert "use" not in env.hub.writes[-1]  # it would end the mark of the primary record
 
     run(store_dsn, body)
 

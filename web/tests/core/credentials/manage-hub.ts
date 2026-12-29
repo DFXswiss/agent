@@ -5,8 +5,7 @@
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
 // and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows neither
-// `same_login` nor `expected_sig`; what that one needs (`needs`) it names in the figures alone. It moves no login of the
-// own sessions of the first provider.
+// `same_login` nor `expected_sig`; what that one needs (`needs`) it names in the figures alone.
 // Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -16,7 +15,6 @@ import { openCredential } from '../../../src/core/crypto/credential';
 import type { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 import { AUTH_CLAIM, PROFILE_CLAIM, PROGRAM_KIND } from '../../../src/core/subscriptions/addresses';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
@@ -260,25 +258,12 @@ export async function manageWorld(options: ManageOptions = {}) {
       // an older hub's form, which `answer` does not check
       return unchecked(t.clock.now, variant(t.clock.now, rows));
     });
-  // the login of the own sessions of either provider by its kind, which serves an older client and an older hub
-  for (const { kind } of SUBSCRIPTIONS) {
-    const primaryOwn = () => {
-      const found = of(me, kind === PROGRAM_KIND).find(([, row]) => row.primary);
-      if (found === undefined) throw new HubError('not_found', 404);
-      return found;
-    };
-    const byKind = `/v1/me/credentials/${kind}`;
-    t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn()[1].record }));
-    t.client.on(`PUT ${byKind}`, (sent) => {
-      // a field an older hub does not know: it points at the body
-      if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
-      // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
-      const { same_login: words } = sent as { same_login?: boolean };
-      checkAddresses(sent as AddressedWrite, !older && words !== true, []);
-      return byId('PUT', primaryOwn()[0], sent as Record<string, unknown>);
-    });
-    t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn()[0], {}));
-  }
+  // the own login of either provider by its kind, which serves an older client and an older hub too
+  const primaryOwn = (kind: string) => {
+    const found = of(me, kind === PROGRAM_KIND).find(([, row]) => row.primary);
+    if (found === undefined) throw new HubError('not_found', 404);
+    return found;
+  };
   if (older)
     t.client.on('GET /v1/me/credentials', () => ({
       credentials: of(me, true)
@@ -289,6 +274,19 @@ export async function manageWorld(options: ManageOptions = {}) {
           return { kind: PROGRAM_KIND, version, epoch: 1, updated_at: ts };
         }),
     }));
+  for (const kind of ['claude_subscription', PROGRAM_KIND]) {
+    const byKind = `/v1/me/credentials/${kind}`;
+    t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn(kind)[1].record }));
+    t.client.on(`PUT ${byKind}`, (sent) => {
+      // a field an older hub does not know: it points at the body
+      if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
+      const { same_login: words } = sent as { same_login?: boolean };
+      checkAddresses(sent as AddressedWrite, !older && words !== true, []);
+      return byId('PUT', primaryOwn(kind)[0], sent as Record<string, unknown>);
+    });
+    t.client.on(`DELETE ${byKind}`, () => byId('DELETE', primaryOwn(kind)[0], {}));
+  }
 
   // the transfer jobs (`agent_hub.subscriptions.orgowned`)
   const base = `/v1/orgs/${t.org}/subscription-transfers`;
@@ -301,11 +299,9 @@ export async function manageWorld(options: ManageOptions = {}) {
       filter: string;
       subscriptions: string[];
     };
-    // an older hub moves no login of the own sessions of the first provider
-    if (
-      older &&
-      subscriptions.map((item) => hub.rows.get(item)).some((row) => row?.primary === true && !isProgram(row))
-    )
+    // a hub from before 2026-12-29 moves no primary record of the first provider
+    const wanted = subscriptions.map((item) => hub.rows.get(item));
+    if (older && wanted.some((row) => row?.primary === true && !isProgram(row)))
       throw new HubError('request_invalid', 400, { pointers: ['/subscriptions'] });
     for (const job of jobs.values())
       if (subscriptions.some((item) => job.items.get(item) === 'pending'))
@@ -348,12 +344,12 @@ export async function manageWorld(options: ManageOptions = {}) {
     if (header.owner !== target_ || header.id !== subscription || header.version !== expected + 1)
       throw new HubError('request_invalid', 400, { pointers: ['/record'] });
     const program = isProgram(row);
-    const free = of(target_, program).every(([, item]) => !item.primary);
-    // back at the user it is the login of the own sessions while they have none, unless its use names somebody
+    // back at a person a record is a further one unless the item says that its use names nobody
     const { use } = sent.body as { use?: { pool: boolean; orgs: string[] } };
-    const nobody = use === undefined || (!use.pool && use.orgs.length === 0);
+    const chosen = target_ === me && !(use?.pool === false && use.orgs.length === 0);
     hub.rows.set(subscription!, {
-      primary: free && (older || job.direction === 'to_org' ? program : nobody),
+      // an organization holds a primary record of the second provider alone (`ORG_PRIMARY_KINDS`)
+      primary: !chosen && (program || target_ === me) && of(target_, program).every(([, item]) => !item.primary),
       record,
       version: expected + 1,
       reading: null,

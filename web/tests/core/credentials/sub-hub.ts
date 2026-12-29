@@ -9,7 +9,6 @@ import { type actor, TS } from '../log/world';
 import { sealed } from '../github/identity-hub';
 import { account, asked, assertListPair, SUMMARY, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses, type OwnerAddress } from './address-rule';
-import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 import { firstOf } from './first-rows';
 import { credWorld, type CredWorld } from './world';
 
@@ -79,19 +78,18 @@ export class SubHub {
       if (match[2] !== undefined) this.checkSeen(id, new URLSearchParams(match[2]));
       return this.handle(method, id, options.body as Record<string, unknown>);
     };
-    // the login of the own sessions is written by its kind, the one route the hub takes it on without a use; without one
-    // the route stays the one of the credential world
-    for (const { kind } of SUBSCRIPTIONS) {
-      const route = `PUT /v1/me/credentials/${kind}`;
-      const others = t.client.routes.get(route);
-      t.client.on(route, (sent, target) => {
-        const found = [...this.rows].find(([, row]) => row.primary && (row.kind ?? SUBSCRIPTIONS[0].kind) === kind);
-        if (found !== undefined) return this.putOwn(found[0], sent as Record<string, unknown>);
-        if (others === undefined) throw new HubError('not_found', 404);
-        return others(sent, target);
+    t.client.on('GET /v1/me/subscriptions', (_body, target) => firstOf(this.list(), target, 'total'));
+    // the primary record of either provider is written by its kind (`putPrimary`); without one the credential world's
+    for (const kind of ['claude_subscription', 'openai_subscription']) {
+      const put = `PUT /v1/me/credentials/${kind}`;
+      const stored = t.client.routes.get(put);
+      t.client.on(put, (sent, target) => {
+        const id = this.primaryOf(kind);
+        if (id !== undefined) return this.putPrimary(id, sent as Record<string, unknown>);
+        if (stored === undefined) throw new HubError('not_found', 404);
+        return stored(sent, target);
       });
     }
-    t.client.on('GET /v1/me/subscriptions', (_body, target) => firstOf(this.list(), target, 'total'));
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
     // subject of tests/ui/subscriptions.test.tsx), checked with the list beside them, so this hub serves no pair that
     // `assertListPair` refuses
@@ -179,13 +177,18 @@ export class SubHub {
       throw new HubError('version_conflict', 409, { compared: id });
   }
 
-  /** A write of the login of the own sessions by its kind: it stays that one, and it names its account anew unless the
-   *  write says that only the owner's words changed. */
-  putOwn(id: string, body: Record<string, unknown>) {
+  private primaryOf(kind: string): string | undefined {
+    const own = [...this.rows].find(([, row]) => row.primary && (row.kind ?? 'claude_subscription') === kind);
+    return own?.[0];
+  }
+
+  /** `PUT /v1/me/credentials/{kind}` over the primary record: it stays the primary one, and a write that does not say
+   *  `same_login` is a new login, which names its account. */
+  private putPrimary(id: string, body: Record<string, unknown>) {
     checkAddresses(body as unknown as AddressedWrite, body.same_login !== true, []);
-    const answer = this.handle('PUT', id, body);
+    const stored = this.handle('PUT', id, body);
     this.rows.set(id, { ...this.rows.get(id)!, primary: true });
-    return answer;
+    return stored;
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {

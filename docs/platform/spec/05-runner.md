@@ -3710,6 +3710,11 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
+  A subscription record of either program whose body holds a `use` serves the owner's own sessions only when that use names the owner, on the direct path and at the relay; a null or malformed one names nobody.
+  Without a `use` it serves them, but not a `claude_subscription` with a name or a note: that is a further one whose owner has not chosen its use, which is measured only.
+  An `openai_subscription` with a name or a note and without a `use` still serves them, because such primary records are in use.
+  Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a mailbox changes nothing.
+  The clients and the login on the device seal the `use` that names the owner with the first name or note of a primary record of either program.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
@@ -4121,6 +4126,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   The marks of the owner's list decide which record is the primary one, for both programs alike: a marked record takes the place of the cached one also while that is still listed, as a further one, and whether or not a renewal of it waits.
   Without a waiting renewal the new record takes the old one's place as soon as the device reads it, after a change notice, for a renewal or with the next list of its owner, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
+  Where the device holds a primary record twice, under its owner and by its ID, the list of its owner brings both copies to the login the hub holds, whichever was behind and also at the same version (`_outdated`, `_later`).
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
@@ -4148,7 +4154,10 @@ An entry under `models` opens no access: Codex's models are listed there with th
   The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens, has a new version or was stored again, which the signature tells.
   The signature of a refused record is not proven; it is only compared, so it says whether two answers of the hub are the same record.
   While the hub's last answer for a record stands refused, the login cached under its ID neither ends those failures by opening nor counts its own.
-  A refused answer stands until the record is fetched again, or until the owner's list no longer names it as one that is read by its ID (`credentials/subscriptions.py`, `_drop_refused`).
+  A refused answer stands until the record is fetched again, under its owner or by its ID, or until the owner's list no longer names it as one that is read by its ID (`credentials/subscriptions.py`, `_drop_refused`).
+  The order in which the fetches began decides, not the order in which they ended: a refusal of an earlier fetch says nothing after a later one found another login (`credentials/cache.py`, `answered`).
+  A refused fetch counts, and is reported, with the time it began (`fetched_at`), so the hub never holds it against a login stored after it.
+  Right before the report is stored the device checks that the refusal still stands, and for a login that did not open that it is still the cached one; else nothing is sent.
   The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
   The hub refuses a reading of either program from a device it did not elect with `403 forbidden` and keeps nothing of it; a report with `unopened` it takes from every eligible device, so all failures of a round count although the first one moves the duty (03-api.md §6.1).
 - A stop of the daemon cancels no renewal under way, of either agent program, for as long as its supervisor waits (7 s from the signal, §1.1): the request to the provider and the storing of its answer go on (`renewal.to_end`), and no request begins while the daemon stops (`claims.allowed`).
@@ -4165,16 +4174,21 @@ An entry under `models` opens no access: Codex's models are listed there with th
 - A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
   Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
   No item judged of the former login is sent once the next one is cached.
+  A device that missed the removal holds the former login at a higher version.
+  It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
+  Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
+  When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
   The address is the one the record names, for ChatGPT the one of its access token first; where it names none, the owner's address the hub holds under an older epoch is opened with that epoch's `CK` and sealed again;
-  a Claude record without either is asked for at the provider's profile endpoint, once per version: another login is asked about anew.
+  a Claude record without either is asked for at the provider's profile endpoint, once per login: another one is asked about anew.
   An address the record names is stored whatever became of its login.
   When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
   The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
-  A login is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need.
-  Where the device holds a primary record twice at the same version, the round judges the login the readings use.
+  A login of either program is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need (`need.waits`).
+  That costs a new login no time: the round that runs at once after it (`quota/after_login.py`) judges it first and then measures it.
+  Where the device holds a primary record twice, at whatever versions, the round judges the login the readings use.
   One that is stored again under the same ID and version between that round and the readings waits for the next round, and nothing said of the login before it is reported of it.
   While the hub or the provider gives no answer about such a login it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.
@@ -4303,9 +4317,10 @@ from the usage endpoint's answer (`quota/need.py`):
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary
-  Claude record, `address_unknown` and `login_incomplete`: its owner logs it in).
-  A ChatGPT record is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
+  `login_incomplete`: its owner logs it in).
+  Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
+  Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes
@@ -4788,12 +4803,10 @@ The root body may add `subscription_id` (the further subscription to
 fill; a new ID creates it), `name`, `note` and, for `automatic`, `email` (the address to sign in with instead of the
 mailbox's).
 With `subscription_id` step 5 reads the current record (`GET /v1/device/subscriptions/{id}`), keeps its
-`name`, `note`, `mailbox` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
-/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`).
-A login of the primary record, without an ID or by its ID, goes through the same function as one of ChatGPT (`credentials.program_records.store_login`) and keeps the same words, but never a `use` that would keep a person's own record from the person's sessions.
-Another record that took the primary one's place while the login was written stays as it is (`upstream_error`).
+`name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
+/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the ID of the owner's primary record logs that one
+in too, stored with `PUT /v1/device/credentials/{owner}/{kind}` (ADR-1882 as amended on 2026-12-29).
 A malformed field ends `upstream_error` before the program starts.
-A runner that keeps the words of a primary record at a login (`name`, `note`, `mailbox`) and reads a primary record with them announces `login.primary_options`.
 The runner announces the
 feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
 (`LOGIN_ARGV`, by default the same `claude` as `SUBSCRIPTION_LOGIN_ARGV`) resolves in its `PATH` as the login resolves
@@ -4848,7 +4861,7 @@ KOR-73, ADR-100.
 It serves `program.login` as well (§10.2b, ADR-1882 as amended on 2026-12-27); "Second program" below names what its pages need besides.
 Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 
-- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the further subscription's record, else the owner's single
+- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the subscription's record (the primary one's too, also for a login without `subscription_id`), else the owner's single
   `mailbox` credential (`credential_missing` without any).
   Address: the request's `email`, else the record's,
   else the mailbox's own.
@@ -4875,7 +4888,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
-  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28).
+  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28 and 2026-12-29).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
@@ -5302,7 +5315,7 @@ device state no longer lists them, and the reconcile step `monitor` no longer ha
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
 `LOGIN_ARGV`, with `--email <address>` appended when an address is known (the automatic login's, else the one the
-record holds); the primary record keeps the setup-token relay of §11.2.
+record holds), the primary record's ID included; only a login without `subscription_id` keeps the setup-token relay of §11.2.
 Same temporary directory, allow-list
 environment, `BROWSER` capture helper (so the device never opens a browser), PTY and cleanup as §11.2, and:
 
@@ -5335,9 +5348,9 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `use` (no `relogin`).
   The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
-### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+### 11.7 The platform's own login of a subscription (SUB-NEED, 2026-12-01)
 
-The device that measures the owner logs a further subscription in again by itself - without a request and without a
+The device that measures the owner logs a subscription in again by itself - without a request and without a
 person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`).
 It runs the full login of §11.6 with
@@ -5352,7 +5365,9 @@ Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mai
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
 The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
 The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
-A ChatGPT record, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
+A ChatGPT record is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
+The primary record of either provider is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for a Claude record only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
+`quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.

@@ -1,8 +1,9 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
 // and "Delete"), the API keys, the Claude and the ChatGPT subscription (`ProgramSubscription.tsx`), both with the same
 // login (`ProgramLogin.tsx`: relay or mailbox automation) and a field for a token entered by hand, and the mailbox of
-// the automation. A finished login closes and names the address it connected. For an expired subscription token the one control of the login reads "Log in
-// again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once, `?renew=openai` (`RENEW_OPENAI`) the ChatGPT one.
+// the automation. A finished login closes and names the address it connected. For an expired subscription token the
+// one control of the login reads "Log in again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once,
+// `?renew=openai` (`RENEW_OPENAI`) the ChatGPT one.
 // All records are encrypted and opened in the browser
 // under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
 // section (WEB-09). While the hub has `org_kas` and `org_subscriptions` on, an active admin also finds the KAS login of each of its
@@ -143,13 +144,14 @@ export function CredentialsSection() {
   // the login of either provider: one that has ended reads "Log in again" on its one control (`loginLabel`)
   const claude = loginState(entries, 'claude_subscription', now);
   const openai = loginState(entries, 'openai_subscription', now);
-  const login = (program: Program, state: typeof claude, automatic: boolean) => {
+  // its device signs in with the mailbox its own record holds, else with the general one
+  const login = (program: Program, state: typeof claude) => {
     const known = connected[program];
     return (
       <ProgramLogin
         program={program}
         login={state}
-        automatic={automatic}
+        automatic={stored('mailbox') || state.mailbox}
         connected={known && (known.email ?? (known.read ? state.email : null))}
         asked={asked === program}
         onOpened={opened}
@@ -176,7 +178,7 @@ export function CredentialsSection() {
       <OrgKasLogins round={kasRound} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
       <ProgramSubscription provider="claude" stored={claude.stored} onSaved={load}>
-        {login('claude', claude, stored('mailbox') || claude.mailbox)}
+        {login('claude', claude)}
       </ProgramSubscription>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
       {multiAgent && (
@@ -185,8 +187,7 @@ export function CredentialsSection() {
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
           <ProgramSubscription provider="openai" stored={openai.stored} onSaved={load}>
-            {/* its device takes the mailbox its own record holds as well */}
-            {login('openai', openai, stored('mailbox') || openai.mailbox)}
+            {login('openai', openai)}
           </ProgramSubscription>
         </>
       )}

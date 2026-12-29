@@ -118,15 +118,14 @@ from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
+from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import (
-    PRIMARY_OPTIONS,
     PROGRAM_PERSONAL,
     PROGRAM_RECORDS,
     SUBSCRIPTION_ADDRESSES,
     TELEGRAM,
     outdated_devices,
 )
-from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -148,8 +147,7 @@ that serves it where one exists, else a runner device that serves it), stored on
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
 request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
 as amended on 2026-12-21), as the organization's record under its credential key."""
-FIRST_LOGIN = "claude.login"
-SUBSCRIPTION_LOGINS = frozenset({FIRST_LOGIN, PROGRAM_LOGIN})
+SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
 which the hub names (`bound_record`)."""
 RELEASE_REVIEW = "github.release_review"
@@ -596,8 +594,8 @@ def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def login_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The subscription a login names (`slot`, `_program_slot`, `_primary_slot`), None for one that names none: the
-    owner's primary one; read without a lock by the request's primary key, as `authorizes_write` reads it."""
+    """The subscription a login of either program names (`slot`), None for the owner's primary one; read without a lock
+    by the request's primary key, as `authorizes_write` reads it."""
     row = connection.execute(
         "SELECT slot FROM hub.device_request WHERE id = %s AND kind = ANY(%s)",
         (request_id, sorted(SUBSCRIPTION_LOGINS)),
@@ -693,28 +691,6 @@ def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: U
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
     if found is None and held_subscriptions(connection, owner.id, PROGRAM_SUBSCRIPTION) >= MAX_SUBSCRIPTIONS:
         raise program_full(PROGRAM_SUBSCRIPTION)
-
-
-def _primary_slot(connection: Connection, device_id: UUID, owner: Owner, slot: UUID) -> None:
-    """A `claude.login` that names the primary subscription of its `owner` (`slot`), the sender, goes only to a device
-    that announced `login.primary_options`, as a `program.login` that names a record needs its feature
-    (`_program_slot`): an older runner refuses a login by the ID of the primary record, so it is `409 peer_outdated`
-    with that device. The login without a slot, which fills the same record, still goes to it, and so does one of any
-    other record."""
-    found = load_subscription(connection, slot)
-    if found is None or not found.primary or found.owner != owner:
-        return
-    outdated = outdated_devices(connection, [str(device_id)], PRIMARY_OPTIONS)
-    if outdated:
-        raise HubError("peer_outdated", detail={"devices": outdated})
-
-
-def _login_slot(connection: Connection, kind: str, device_id: UUID, owner: Owner, slot: UUID, *, create: bool) -> None:
-    """The subscription a login names, by the rule of its request `kind`; a request of another kind names none here."""
-    if kind == PROGRAM_LOGIN:
-        _program_slot(connection, device_id, owner, slot, create=create)
-    elif kind == FIRST_LOGIN:
-        _primary_slot(connection, device_id, owner, slot)
 
 
 ANNOUNCED = {RELEASE_REVIEW: RELEASE_REVIEW_FEATURE, PERSON_ACT: PERSON_ACT_FEATURE}
@@ -834,9 +810,14 @@ def create_request(
         kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
-    if slot is not None and not header["follows"]:
-        owner = Owner(user_id, USER) if org_id is None else Owner(org_id, ORG)
-        _login_slot(connection, str(header["kind"]), device_id, owner, slot, create=org_program_subscriptions)
+    if header["kind"] == PROGRAM_LOGIN and slot is not None and not header["follows"]:
+        _program_slot(
+            connection,
+            device_id,
+            Owner(user_id, USER) if org_id is None else Owner(org_id, ORG),
+            slot,
+            create=org_program_subscriptions,
+        )
     expire_due(connection, now, user_id=user_id)
     expires_at = now + TTL_BY_KIND.get(str(header["kind"]), TTL)
     if header["follows"]:

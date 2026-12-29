@@ -352,30 +352,6 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     expect(hub.puts).toEqual([]);
   });
 
-  it('logs the login of the own sessions in without its ID, by hand with the address of its account', async () => {
-    const { t } = await world();
-    accept(t);
-    const own = { ...of, subscriptionId: A, plain: true };
-    const byHand = { ...own, mode: 'manual' as const };
-    await startSubscriptionLogin(t.context, t.device.id, { ...byHand, email: ' own@example.com ' }, true);
-    await startSubscriptionLogin(
-      t.context,
-      t.device.id,
-      { ...byHand, ownMailbox: true, email: 'own@example.com' },
-      true,
-    );
-    const sentNow = await sent(t);
-    // the device keeps the name, the note and the mailbox of the record it finds, and takes its mailbox by itself
-    expect(sentNow).toEqual([
-      { plain: {}, body: { ...base, mode: 'manual', extended: true, email: 'own@example.com' } },
-      { plain: {}, body: { ...base, mode: 'automatic', extended: true } },
-    ]);
-    // nobody else names the address of an account that is logged in by hand
-    const nameless = startSubscriptionLogin(t.context, t.device.id, byHand, true);
-    await expect(nameless).rejects.toMatchObject({ code: 'address_required' });
-    expect(await sent(t)).toHaveLength(2);
-  });
-
   it('refuses what needs the new path on an older device', async () => {
     const { t } = await world();
     accept(t);

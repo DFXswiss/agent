@@ -943,8 +943,7 @@ describe("the actions of the organization's subscriptions", () => {
   });
 
   // the plain login of the second provider keeps nothing of the primary record, so it is taken only when it surely has
-  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case, here a further
-  // one, as a primary one of that provider takes none of them (`changeSubscription` refuses it)
+  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case
   it.each(
     [
       { provider: 'openai', id: P1 },
@@ -1585,32 +1584,25 @@ describe("the actions of the organization's subscriptions", () => {
     });
   });
 
-  it.each([
-    { id: SEAT, place: 'a further one', primary: false },
-    { id: SEAT, place: 'the own sessions', primary: true },
-    { id: MINE, place: 'the own sessions', primary: true },
-  ])(
-    'an own login by its mailbox waits for the person at a check for humans ($id, $place)',
-    async ({ id, primary }) => {
-      const own = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
-      const extra = { mailbox: { ...own, email: 'box@example.com' } };
-      const second = id === MINE;
-      const w = await page({}, undefined, async (world) => {
-        await fill(world);
-        if (second) await world.put(id, programBody(extra), { program: true, own: true, primary: true });
-        else await world.put(id, body(extra), { own: true, primary });
-      });
-      manageDevices(w, [
-        ...['subscription_login', 'subscription_parallel', 'subscription_screen'],
-        ...['program_login', 'program_parallel', 'program_screen'],
-      ]);
-      await act(id, 'login');
-      await waitFor(() => expect(w.d.sent).toHaveLength(1));
-      // the device finds the record of the own sessions, its mailbox and its address without an ID
-      const named = { ...(second && { kind: 'openai_subscription' }), ...(!primary && { subscription_id: id }) };
-      expect(await w.d.opened(0)).toEqual({ ...named, mode: 'automatic', extended: true, vnc: true });
-    },
-  );
+  it.each([SEAT, MINE])('an own login by its mailbox waits for the person at a check for humans (%s)', async (id) => {
+    const own = { imap_host: 'imap.example.com', imap_port: 993, imap_user: 'box', imap_password: 'not-real' };
+    const extra = { mailbox: { ...own, email: 'box@example.com' } };
+    const second = id === MINE;
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      if (second) await world.put(id, programBody(extra), { program: true, own: true, primary: true });
+      else await world.put(id, body(extra), { own: true });
+    });
+    manageDevices(w, [
+      ...['subscription_login', 'subscription_parallel', 'subscription_screen'],
+      ...['program_login', 'program_parallel', 'program_screen'],
+    ]);
+    await act(id, 'login');
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    // the device finds the primary record of the second provider, its mailbox and its address without an ID
+    const named = second ? { kind: 'openai_subscription' } : { subscription_id: id };
+    expect(await w.d.opened(0)).toEqual({ ...named, mode: 'automatic', extended: true, vnc: true });
+  });
 
   it('logs out with the address of the right provider and removes', async () => {
     const w = await page();
@@ -1970,6 +1962,27 @@ describe('moving a subscription', () => {
     await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
     await waitFor(() => expect(rows('orgmanage.list')).not.toContain(SEAT));
     expect(owner(SEAT)).toBe('me');
+  });
+
+  it.each([
+    { provider: 'claude', id: SEAT, other: MINE },
+    { provider: 'openai', id: MINE, other: SEAT },
+  ])('moves the $provider login of the own sessions from its card, and back', async ({ provider, id, other }) => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      if (provider === 'claude') await world.put(id, body({ email: 'mine@example.com' }), { own: true, primary: true });
+    });
+    const found = await act(id, 'move');
+    expect(found.getByTestId('submove.text')).toHaveTextContent('no longer have it as your login');
+    fireEvent.click(found.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('orgmanage.list')).toContain(id));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([other]));
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['org', false]);
+    const back = await act(id, 'move');
+    fireEvent.click(back.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', true]);
+    expect(within(await card(id)).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
   });
 
   it('says why it did not move, and goes on when it is pressed again', async () => {

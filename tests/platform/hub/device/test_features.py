@@ -7,6 +7,7 @@ import pytest
 
 from agent_hub.device import features
 from agent_hub.stream import presence
+from agent_platform.devicereq import OWN_WORDS
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import CURRENT_RUNNER_FEATURES, HubHarness
 from tests.platform.hub.kept import history
@@ -62,7 +63,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
     assert features.PROGRAM_OPTIONS in runner_ws.FEATURES  # ADR-1027 as amended 2026-12-27
-    assert features.PRIMARY_OPTIONS in runner_ws.FEATURES  # ADR-1882
+    assert OWN_WORDS in runner_ws.FEATURES  # ADR-1882 as amended 2026-12-29, read by the clients
     assert features.PROGRAM_RENEWAL in runner_ws.CENTRAL_FEATURES  # ADR-538 step P2
     assert features.REVIEW_ONCE in runner_ws.FEATURES  # ADR-1145 as amended 2026-12-15
     assert features.PROGRAM_LOGIN == runner_ws.PROGRAM_LOGIN
@@ -99,9 +100,8 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert kept == ordered[:bound]
     cut = ordered[bound:]
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
-    assert {features.LOG_CAPACITY, features.MAC_REFUSAL, features.PROGRAM_PERSONAL} <= set(kept)
-    assert {features.PRIMARY_OPTIONS, features.PROGRAM_RENEWAL} <= set(kept)
-    assert (features.PROGRAM_SESSIONS in kept) is (bound > 48)  # a hub of 48 is older than that token
+    assert {features.LOG_CAPACITY, features.MAC_REFUSAL, features.PROGRAM_SESSIONS} <= set(kept)
+    assert {features.PROGRAM_PERSONAL, features.PROGRAM_RENEWAL} <= set(kept)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 

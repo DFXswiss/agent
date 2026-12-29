@@ -43,15 +43,14 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   organization's records that were not compared are named (`not_compared`), as for `--id` of either program. It is
   opened with the caller's `CK` (a device entitled to it logged it in), sealed again under the organization's newest
   epoch with the same ID and the next version, one record - never two live copies of the login. A login whose access
-  token is renewed within
-  `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved (`renewal_due` with `retry_after`; the dry run names it), and a
-  renewal stored before the item's write is opened and sealed again (`version_conflict`, `_move`). `--job <id>` goes
-  on with it, `--back --job <id>` moves it back to the caller.
+  token is renewed within `RENEW_BEFORE_S` plus `MOVE_MARGIN_S` is not moved (`renewal_due` with `retry_after`; the dry
+  run names it), and a renewal stored before the item's write is opened and sealed again (`version_conflict`,
+  `_move`). `--job <id>` goes on with it, `--back --job <id>` moves it back to the caller.
 - `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
-  one of the caller's own subscriptions moves, of either program, the one of the own sessions included, and one whose
-  login is renewed soon waits (`renewal_due`) for either. `--back --id <subscription>` moves one of
-  the organization's back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any
-  other).
+  one of the caller's own subscriptions moves, of either program, the login of the own sessions or a further one
+  (amendment of 2026-12-29), with the same comparison and the same wait for a renewal. `--back --id <subscription>`
+  moves one of the organization's back that the caller moved there, whatever job or client moved it
+  (`not_moved_by_you` for any other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - A hub that does not compare the signature of the record a move read moves nothing (`signature_hub_outdated`): it could
@@ -198,9 +197,9 @@ def _expires(body: dict[str, Any]) -> float | None:
 
 
 def _renewal_due(body: dict[str, Any], now: float) -> float | None:
-    """When the login may be moved again (seconds), None when it may be moved now (`MOVE_MARGIN_S`). A login without a
-    refresh token is renewed by nobody, so it moves at any time."""
-    expiry = _expires(body) if "refresh_token" in body else None
+    """When the login may be moved again (seconds), None when it may be moved now (`MOVE_MARGIN_S`). Only a login that
+    holds a refresh token is renewed, of either program (`agent_runner.quota.renewal.renewable`)."""
+    expiry = _expires(body) if isinstance(body.get("refresh_token"), str) else None
     if expiry is None or now < expiry - RENEW_BEFORE_S - MOVE_MARGIN_S:
         return None
     return expiry
@@ -532,12 +531,6 @@ def _program_entry(record_id: str, kind: str, version: int, body: dict[str, Any]
     return entry
 
 
-def _refuse_due(entry: dict[str, Any]) -> None:
-    """`renewal_due` for a login whose access token is renewed soon (`_program_entry`), before any job."""
-    if entry["renewal_due"]:
-        raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
-
-
 def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bool) -> dict[str, Any]:
     """`subscriptions transfer --program` and `--id` of a subscription of the second provider (module docstring): the
     caller's own `record_id` moves to the organization without a new login: its primary record of the kind, or a further
@@ -560,7 +553,8 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
     if dry_run:
         return {"org_id": org, "program": True, "dry_run": True, "subscriptions": [entry]}
     _refuse_held(entry)
-    _refuse_due(entry)
+    if entry["renewal_due"]:
+        raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
     return _one_job(account, org, record_id, f"program={kind}", named)
 
 
@@ -843,7 +837,6 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         if due is not None:
             # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
             # (the next step names that, `renewal_due_job`: a new forward job would be refused `duplicate`)
-            body.pop("mailbox", {}).clear()
             body.clear()
             retry = format_time(datetime.fromtimestamp(due, UTC))
             raise PlatformError("invalid_argument", reason="renewal_due_job", retry_after=retry, transfer_id=job)
@@ -856,7 +849,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
-            _seal_use(body, org, target, kind)
+            _seal_use(body, org, account.user_id, kind, back=target is not None)
             record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
             used = _item_use(body, target)
         finally:
@@ -883,33 +876,39 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
 
-NOBODY: dict[str, Any] = {"pool": False, "orgs": []}
-"""The empty use: the record is measured and serves nobody."""
-
-
-def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> None:
+def _seal_use(body: dict[str, Any], org: str, person: str, kind: str, *, back: bool) -> None:
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
-    `transfer.ts`). To the organization (`target` None) a record of the first program without a use names the
+    `transfer.ts`). To the organization a record of the first program without a use names the
     organization, because a runner from before that change refuses one that names none; every runner opens an
-    organization's record of the second program without one. Back at the person a use that names this organization alone
-    ends, for both programs: it is the organization's own, and a person's record serves others only by the person's
-    choice. So does one that names nobody: the hub makes the login the person's primary one while they have none, and
-    a primary one names no use."""
-    own = subscriptions.org_use(org)
-    if target is None:
-        if kind == subscriptions.KIND:
-            body.setdefault("use", own)
-    elif body.get("use") in (own, NOBODY):
-        del body["use"]
+    organization's record of the second program without one. The use that names the `person` alone, the permission for
+    the own sessions, names the organization there. `back` at the person a use that names this organization alone ends,
+    for both programs: it is the organization's own, and a person's record serves others only by the person's choice.
+    One with a name or a note then holds the permission for the own sessions in its place, without which a runner may
+    refuse it as the person's login (`operator.serves_owner` of the runner)."""
+    theirs, own = subscriptions.org_use(org), subscriptions.own_use(person)
+    if not back:
+        if body.get("use") == own:
+            body["use"] = theirs
+        elif kind == subscriptions.KIND:
+            body.setdefault("use", theirs)
+    elif body.get("use", theirs) == theirs:
+        body.pop("use", None)
+        if subscriptions.WORDS & set(body):
+            body["use"] = own
 
 
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
     """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
-    one the empty use, since a person's record without a use serves nobody; none for an organization's record of the
-    second program without one, which serves that organization."""
-    if "use" in body:
+    one, or with the one for the person's own sessions alone, the empty use, with which the hub may make it their login;
+    none for an organization's record of the second program without one, which serves that organization. A
+    record that comes back with the use that names nobody (`use --measure`) names none either: with the empty use the
+    hub would make it the login of the own sessions, which its sealed use refuses, and without one it stays a further
+    record that serves nobody."""
+    if target is not None and body.get("use") == {"pool": False, "orgs": []}:
+        return {}
+    if "use" in body and (target is None or body["use"] != subscriptions.own_use(target)):
         return {"use": dict(body["use"])}
-    return {} if target is None else {"use": dict(NOBODY)}
+    return {} if target is None else {"use": {"pool": False, "orgs": []}}
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -1008,19 +1007,21 @@ def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, A
 def _transfer_one(
     account: Account, org: str, record_id: str, answer: dict[str, Any], *, dry_run: bool
 ) -> dict[str, Any]:
-    """`subscriptions transfer --id` of the own subscription `answer` of the first provider, the primary one included
-    (module docstring). One that does not open names its code, one of an account the organization already holds is
-    `same_account` (`_compared`), and one whose login is renewed soon `renewal_due`, as for the second provider; each
-    before any job."""
+    """`subscriptions transfer --id` of the own subscription `answer` of the first provider, the one of the own sessions
+    too (module docstring). One that does not open names its code, one of an account the organization already holds is
+    `same_account` (`_compared`) and one that is renewed soon `renewal_due`, as for the second provider; each before any
+    job."""
     try:
-        header, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
+        _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     # `open_own` takes a record of the first program's kind only
-    now = datetime.now(UTC).timestamp()
-    entry = _program_entry(record_id, sublist.kind_of(answer), int(str(header["version"])), body, now)
+    entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
     entry.update(name=body.get("name"), email=body.get("email"))
     try:
+        due = _renewal_due(body, datetime.now(UTC).timestamp())
+        if due is not None:
+            entry.update(renewal_due=True, retry_after=format_time(datetime.fromtimestamp(due, UTC)))
         named = _compared(account, org, entry, body, sublist.kind_of(answer))
     finally:
         body.pop("mailbox", {}).clear()
@@ -1028,7 +1029,8 @@ def _transfer_one(
     if dry_run:
         return {"org_id": org, "dry_run": True, "subscriptions": [entry]}
     _refuse_held(entry)
-    _refuse_due(entry)
+    if due is not None:
+        raise PlatformError("invalid_argument", reason="renewal_due", retry_after=entry["retry_after"])
     return _one_job(account, org, record_id, f"id={record_id}", named)
 
 

@@ -23,7 +23,7 @@ from agent_hub.central import device_state, renewals, store
 from agent_hub.credentials.claims import CLAIM_S, FINISH, UNANSWERED
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PRIMARY_OPTIONS, PROGRAM_RENEWAL
+from agent_hub.device.features import PROGRAM_RENEWAL
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin import store as join_store
@@ -813,14 +813,8 @@ def renewed(
 
 
 def by_the_owner(desk: Desk, owner: Actor, record: Json, version: int, *, primary: bool, **said: object) -> None:
-    """The owner writes the record as `version`: a login, a logout or an edit, which the hub cannot open. Every device
-    keeps the owner's words (`login.primary_options`), without which the hub stores no edit of a primary record."""
+    """The owner writes the record as `version`: a login, a logout or an edit, which the hub cannot open."""
     header = record["header"]
-    desk.world.rows(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features) RETURNING id",
-        PRIMARY_OPTIONS,
-        PRIMARY_OPTIONS,
-    )
     new = desk.record(owner, header["kind"], record_id=header["id"], version=version, body=PROGRAM_LOGIN)
     path = f"/v1/me/credentials/{header['kind']}" if primary else f"/v1/subscriptions/{header['id']}"
     answer = owner.browser.put(path, json={"record": new, "expected_version": version - 1, **said})
@@ -1105,6 +1099,35 @@ def test_a_late_return_ends_no_newer_claim_of_the_same_device(
     assert not claim(desk, higher, writer, record, version=version)
     assert not claim(desk, lower, writer, record, version=version, returned=True, claim_id=second)
     assert claim(desk, higher, writer, record, version=version)
+
+
+@EVERY_LOGIN
+def test_a_claim_an_older_hub_granted_again_does_not_end_with_the_former_identifier(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """A hub set back to a release from before the identifiers grants the device its next claim and leaves the former
+    identifier in the row. A late return that names it ends nothing: the other device waits for the request under way.
+    A return without an identifier, as that hub asks for, ends the claim the device holds."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    former = granted(desk, lower, writer, record)
+    passed(desk, 1, lower, higher)
+    rows = desk.world.rows(
+        "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, 1, %s)"
+        " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+        " claimed_at = EXCLUDED.claimed_at RETURNING claim_id::text",
+        record["header"]["id"],
+        lower.id,
+        desk.hub.clock(),
+    )
+    assert rows == [(former,)]
+    assert not claim(desk, lower, writer, record, returned=True, claim_id=former)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, CLAIM_S, higher)
+    assert not claim(desk, higher, writer, record)
+    assert not claim(desk, lower, writer, record, returned=True)
+    assert claim(desk, higher, writer, record)
 
 
 def released(desk: Desk, owner: Actor, record: Json, version: int) -> Any:

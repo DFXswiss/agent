@@ -14,12 +14,11 @@ the second provider was first stored it names nowhere, so `created_at` is that t
 What that login needs, which such a hub names in its figures alone, is taken from there for the callers that show it
 (`mine` with `figures`).
 
-A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). A write of the user's primary
-record of either provider that names no use is the one exception: every hub takes it under
-`/v1/me/credentials/{kind}` alone. A hub before this form also reads the user's own login of the second provider
-there alone (`BY_KIND` marks such an answer). That route
-removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so such a
-login is never removed at such a hub (`discard`).
+A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's primary record is the
+one exception, kept in this module: every hub takes a write of it under `/v1/me/credentials/{kind}` alone, whichever its
+provider. The one of the second provider a hub before this form also serves there alone (`BY_KIND` marks such an
+answer). That route removes whatever login is there at that moment - it takes no ID and no version and names nothing it
+removed -, so such a login is never removed at such a hub (`discard`).
 """
 
 from __future__ import annotations
@@ -236,17 +235,15 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def store(
-    account: Account, record_id: str, put: dict[str, Any], *, own: str | None = None, same_login: bool = False
+    account: Account, record_id: str, put: dict[str, Any], *, own_kind: str | None = None, same_login: bool = False
 ) -> dict[str, Any]:
-    """`PUT /v1/subscriptions/{id}`; the user's own primary login by its kind (`own`), of either provider. The hub
+    """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
     cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
-    the use changed. `put_over` keeps the signature of the record that was read in every write but one: the second
-    provider's login at a hub from before the field, which `put_known` still writes, as it did before."""
+    the use changed. `put_known` carries what an older hub does not know, `put_over` the write by the ID."""
     said = {**put, "same_login": True} if same_login and "address" not in put else put
-    if own is None:
-        return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
-    path = f"{CREDENTIALS}/{own}"
-    return put_known(account, path, said) if path == SECOND_PATH else put_over(account, path, said, NEWER_BY_ID)
+    if own_kind is not None:
+        return put_known(account, f"{CREDENTIALS}/{segment(own_kind)}", said)
+    return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
 
 
 NEWER = ("compared", "expected_sig", "same_login")
@@ -254,7 +251,7 @@ NEWER = ("compared", "expected_sig", "same_login")
 such a hub still refuses the write when another record is stored, because the record names its ID there."""
 NEWER_BY_ID = ("same_login", "compared")
 """The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps
-comparing by them. `expected_sig` is none of them (`put_over`); the same holds of the first provider's own login."""
+comparing by them. `expected_sig` is none of them (`put_over`)."""
 SIGNATURE_OUTDATED = "signature_hub_outdated"
 """The reason of a refused write over a stored record at a hub that does not compare its signature (`put_over`)."""
 

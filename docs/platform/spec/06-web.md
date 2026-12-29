@@ -5246,12 +5246,9 @@ measured).
 Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
-The line of the subscription of the person's own sessions, of either provider, has the same actions and the link "Model access" to the page where a token is entered by hand.
-Its login is the plain one, without its ID, which every device takes that keeps what the record holds; one by hand of a Claude subscription names the address of its record.
-A record from before that holds no address and no mailbox has no login on its line: the link then reads "Log in now" when one is needed, and the address is entered on "Model access".
-The hub stores a name, a note or a mailbox of the Claude one only when every device that opens the person's records keeps them (`login.primary_options`, 05-runner.md); else nothing is saved and the line says that one of the devices must be updated first (`device_outdated`).
+The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
+It has the actions of every other subscription on its line as well (ADR-1882 as amended on 2026-12-29).
 "Remove" asks for confirmation as before.
-A move between the person and an organization is the same for both providers: a login that is renewed within the next minutes does not move, and one that comes back is the one of the own sessions again only while the person has none and its use names nobody.
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
@@ -5366,7 +5363,8 @@ German addresses the person as "du" and says "Session".
   when a device of the user announced it.
   Alternatively its long-lived token (`claude setup-token`) is pasted (password type) with the address of its account, a required field, because this token does not name it; the (i) of that field says so.
   The browser stores it as `setup_token`, without an expiry, in the same form as the token of a ChatGPT login (`ProgramSubscription.tsx`).
-- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
+- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
+  mailbox of the subscription's record, for either provider; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
@@ -5536,6 +5534,7 @@ No subscription of either agent program is stored without the e-mail address of 
 - Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
   A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
+- The first name or note of the person's own login of the first provider is refused (`own_words_device_outdated`) while a device of the person did not announce `subscriptions.own_words`; an older runner would take it for a further subscription (ADR-1882 as amended on 2026-12-29).
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
 - The client writes no record before its login is complete, and the device stores the record with the address the account itself has, never one somebody typed.
   The one exception is the setup-token login of the own first subscription: it names no account, so the device stores the address entered for it.
@@ -5589,7 +5588,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
+- "Move to an organization" is an action on the card of every own subscription, the one of the own sessions included, on this page alone (rule E-61).
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.

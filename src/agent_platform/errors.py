@@ -479,11 +479,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
     ),
-    ("hub_refused", "device_outdated"): (
-        "One of your devices runs an older version that would lose the name, note or mailbox of this subscription, or "
-        "cannot log it in, so nothing was changed or sent: run the command again once the platform updated that "
-        "device (`agent-platform device list`)."
-    ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
         "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "
@@ -837,6 +832,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "device_outdated"): (
         "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
         "platform updated the device."
+    ),
+    ("no_device", "own_words_device_outdated"): (
+        "Nothing was changed: a device of yours (`devices`) runs an older version that takes your own login for a "
+        "shared one as soon as it has a name or a note, so your sessions there would find no access. Run the command "
+        "again once the platform updated the device (`agent-platform device list`)."
     ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program of this subscription (Claude Code or Codex, at the version the "

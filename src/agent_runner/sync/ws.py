@@ -210,7 +210,7 @@ FEATURES = (
     "child.program",
     "work.placed",
     "login.program_options",
-    "login.primary_options",
+    "subscriptions.own_words",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -315,12 +315,6 @@ option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `m
 `relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
 `credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
 check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
-`login.primary_options` - a login of a person's primary subscription (a login without `subscription_id`) keeps the
-name, the note and the mailbox of the stored record for both kinds and reads its mailbox for the automatic login
-(`credentials.program_records.store_primary`), and a name or a note never makes a record a further one
-(`model.provision.FURTHER_FIELDS`), so the clients write a name or a note into the primary record of either kind, and
-send its login with these options, only where every device that opens it announced this
-(`agent_hub.device.features.PRIMARY_OPTIONS`);
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device;
@@ -332,7 +326,12 @@ device;
 `work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
 device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
 (`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
-devices that announced it."""
+devices that announced it;
+`subscriptions.own_words` - the owner's primary subscription of the first program stays the login of the own sessions
+with a name or a note and a sealed use that names the owner, and a login without an ID keeps the name, note, use and
+mailbox of the stored one (`model.operator`, `login.requests`, ADR-1882 as amended on 2026-12-29), so the clients give
+that record its first name or note only while every device of the owner announced it, and send that login only to such
+a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -365,9 +364,9 @@ CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.program_
 `mailbox.check`), the measurement and renewal of subscriptions, the pending renewals of either kind a runner device
 hands over (`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
 first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), and the revocation of the GitHub
-tokens the runner devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
-gives a device those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so
-the announcement alone makes no device a central executor (ADR-820 section 3)."""
+tokens the runner devices minted (`agent_runner.central.minted`). A capability of the release, announced by every
+runner of it: the hub gives a device those functions only while a valid central certificate names it
+(`agent_hub.central.store.serving`), so the announcement alone makes no device a central executor (ADR-820 section 3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and

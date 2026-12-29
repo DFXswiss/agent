@@ -51,8 +51,9 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 A stored model credential of either agent program (`agent_hub.sessions.model_kinds.MODEL_KINDS`), by the owner or by a
 device answering the owner's request, lets the owner's tasks that failed because they had no access of that kind
 continue (`agent_hub.sessions.model_retry`, ADR-079; the attempts are created waiting in the same transaction, and the
-scheduler's worker places them right after the answer, ADR-2431); a renewal continues no task that already waits, and
-counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
+scheduler's worker places them right after the answer, ADR-2431). A login the platform made itself - a device's write
+without a request that names the account's `address` - does the same; a renewal continues no task that already waits,
+and counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4). A login of an organization's own
 subscription continues the hosted orchestrators of its members that wait for an access
@@ -150,11 +151,10 @@ from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.agents.store import agent_author_key
 from agent_hub.credentials import claims, notices, orgkas, personal_rules, records, renewal
-from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_eligible, is_org, writes_for
+from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.crypto.encoding import b64u_decode
-from agent_hub.device.features import PRIMARY_OPTIONS, outdated_devices
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
@@ -164,7 +164,6 @@ from agent_hub.models import candidate_rows, occasions, pending
 from agent_hub.modes.choice import session_agent
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
-from agent_hub.orgs.admit import MAX_DETAIL_DEVICES
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.logs import member_orgs, platform_state
 from agent_hub.orgs.routes import parse_id, user_id
@@ -174,7 +173,7 @@ from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
-from agent_hub.subscriptions import accounts, addresses, shared
+from agent_hub.subscriptions import accounts, addresses
 from agent_hub.telegram import store as telegram
 from agent_hub.workgroups.routes import path_id
 
@@ -347,19 +346,6 @@ def bind_scheduler(context: HubContext) -> None:
     scheduler_settings.bind(context.config)
 
 
-def _require_primary_options(connection: Any, user: UUID, kind: str) -> None:
-    """A name or note of a person's primary subscription (`same_login`) is stored only once every device that opens the
-    person's records keeps it: an older runner would write its next login or renewal of the first program's record
-    without them. `409 peer_outdated` with those devices and the reason `device_outdated`. The runners of before keep
-    the words of the second program's record already."""
-    if kind not in shared.walk_kinds():
-        return
-    devices = [str(device) for device in eligible_device_ids(connection, user)]
-    outdated = outdated_devices(connection, devices, PRIMARY_OPTIONS)
-    if outdated:
-        raise HubError("peer_outdated", detail={"reason": "device_outdated", "devices": outdated[:MAX_DETAIL_DEVICES]})
-
-
 @router.put("/v1/me/credentials/{kind}", auth="browser", right="user")
 async def put_credential(context: Context, principal: CurrentPrincipal, kind: str, body: PutBody) -> dict[str, Any]:
     user, found_kind = user_id(principal), _kind(context, kind)
@@ -378,8 +364,6 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         _require_orchestrator(connection, principal, found_kind)
-        if words_only:
-            _require_primary_options(connection, user, found_kind)
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
@@ -568,10 +552,11 @@ def _continued(
     login: bool,
 ) -> None:
     """What a device's write of the owner's primary record `record` (the owner with its kind) continues; `login`: a
-    subscription login on a device (ADR-011) stored it. It is also the occasion to decide the access of live sessions
-    again (ADR-818 section 6), right after the answer (`agent_hub.models.pending`), at the time of the write: a
-    person's for the owner's sessions, an organization's for the sessions on it and those that wait where it is
-    released, as every other way to store one (`agent_hub.subscriptions.routes._decide_again`)."""
+    subscription login on a device (ADR-011), or one the platform made itself, stored it. It is also the occasion to
+    decide the access of live sessions again (ADR-818 section 6), right after the answer (`agent_hub.models.pending`),
+    at the time of the write: a person's for the owner's sessions, an organization's for the sessions on it and those
+    that wait where it is released, as every other way to store one
+    (`agent_hub.subscriptions.routes._decide_again`)."""
     owner_id, owner_kind = owner
     if owner_kind == records.USER:
         # the same continuation as after the owner's own write (ADR-079); the renewal of a stored login is no login and
@@ -688,12 +673,12 @@ async def put_device_credential(
             connection, UUID(body.request_id), str(body.record["header"]["id"]), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        # a write without a request that names an address is a login the platform made itself, as at a further record
+        # (`PUT /v1/device/subscriptions/{id}`): the claims on the login before end with it
+        login = body.request_id is not None or body.address is not None
         if kind in ADDRESSED and change.stored:
             # ADR-1892 section 6e: a login may name another account, so it ends the stored addresses and brings its
             # own; a renewal is the same account and keeps them, and an idempotent repeat stores no version
-            # a write without a request that names an address is a login the platform made itself, as at a further
-            # record (`PUT /v1/device/subscriptions/{id}`): the claims on the login before end with it
-            login = body.request_id is not None or body.address is not None
             org, item = owner_kind == records.ORG, UUID(body.record["header"]["id"])
             claims.carry(connection, [] if login else [item], writer=device)
             addresses.with_record(
@@ -715,9 +700,8 @@ async def put_device_credential(
             accounts.login_renewed(
                 connection, renewed.id, version=renewed.version, stored_at=renewed.updated_at, now=written
             )
-        login = body.renewal is None and change.stored
-        stored, owner_of = UUID(str(body.record["header"]["id"])), (owner_id, owner_kind)
-        _continued(connection, effects, owner_of, record=stored, kind=kind, written=written, login=login)
+        stored, owner_of, new = UUID(str(body.record["header"]["id"])), (owner_id, owner_kind), login and change.stored
+        _continued(connection, effects, owner_of, record=stored, kind=kind, written=written, login=new)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

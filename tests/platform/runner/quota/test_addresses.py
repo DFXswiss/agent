@@ -334,11 +334,13 @@ def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answe
     run(store_dsn, body, answers)
 
 
-def test_a_primary_login_stored_again_at_the_same_version_is_judged_as_the_one_the_poller_reads(store_dsn: str) -> None:
-    """The notice read it as the owner's primary record; the copy kept by its ID is still the login before it."""
+@pytest.mark.parametrize("former", [1, 3])
+def test_a_primary_login_stored_again_is_judged_as_the_one_the_poller_reads(store_dsn: str, former: int) -> None:
+    """The notice read it at version 1 as the owner's primary record; the copy kept by its ID is still the login before
+    it, at version `former`."""
 
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
-        record = hub.add(subscription_body(), owner=ALICE, primary=True)
+        record = hub.add(subscription_body(), owner=ALICE, primary=True, version=former)
         await synced(env)
         hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
         await cache.fetch(env.context, ALICE, KIND)

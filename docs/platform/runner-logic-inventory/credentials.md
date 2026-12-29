@@ -301,7 +301,7 @@
 - where: `src/agent_runner/login/requests.py` `claude_login` (495), `_login` (439), `_plan` (414), `_stored` (207), `_store` (382)
 - names: `agent_runner.login.requests:claude_login`, `agent_runner.login.requests:_login`, `agent_runner.login.requests:_plan`, `agent_runner.login.requests:_stored`, `agent_runner.login.requests:_store`
 - kind: choose, fallback, local-state, policy-check
-- decides: full login or setup-token relay by `subscription_id`; whether the automation runs (`AGENT_RUNNER_LOGIN_AUTOMATION`); the address to sign in with (request, then record, then mailbox); that an agent's consents are ignored; fall-back to the relay on any automation failure.
+- decides: full login or setup-token relay by `subscription_id`; whether the automation runs (`AGENT_RUNNER_LOGIN_AUTOMATION`); the address to sign in with (request, then record, then mailbox), the primary record's own mailbox and address included; the name, note, use and mailbox kept from the replaced record; that an agent's consents are ignored; fall-back to the relay on any automation failure.
 - inputs: the request body, `config.login_automation`, `config.login_argv`, `config.subscription_login_argv`, the stored record and mailbox.
 - hub knows today: nothing (request and responses are sealed); it routes the request to a device.
 - two devices differ: the same request is automatic on one device and falls back to the manual relay on another.
@@ -902,7 +902,7 @@
 - risk: low
 
 ### CR-60  An automatic login replaces only a login of the same account
-- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
 - names: `agent_runner.login.requests:own_choice` (listed in `tests/platform/runner_decisions/WP-25.json`, `ceiling` 9)
 - kind: policy-check
 - decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.

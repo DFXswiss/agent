@@ -201,23 +201,16 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
     return [{"model_id": model, "context_window": window} for model, window in catalog.allowed_models(kind)]
 
 
-FURTHER_FIELDS = frozenset({"use"})
-"""The field only a further subscription carries (ADR-090 section 1): such a body served as the owner's primary record
-is not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them). A name, a note and
-a mailbox are the owner's words on any record, also the primary one (`credentials.program_records.store_primary`)."""
-
-
-def further(credential_kind: str, body: Mapping[str, Any]) -> bool:
-    """The body of the owner's `claude_subscription` is that of a further subscription (`FURTHER_FIELDS`): measured
-    only or shared with organizations, never the owner's own access."""
-    return credential_kind == "claude_subscription" and bool(FURTHER_FIELDS & set(body))
+def unchosen(credential_kind: str, body: Mapping[str, Any]) -> bool:
+    """The body of a `claude_subscription` with a name or a note and without a use: a further subscription whose owner
+    has not chosen its use yet, measured only and never the owner's own access (`operator.serves_owner`)."""
+    return credential_kind == "claude_subscription" and "use" not in body and bool({"name", "note"} & set(body))
 
 
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
-    """The secret of a decrypted owner credential, or None when the body does not carry a usable one (or is the body
-    of a further subscription)."""
-    if further(credential_kind, body):
-        return None
+    """The secret of a decrypted owner credential, or None when the body does not carry a usable one, by one rule for
+    either kind, whatever stands beside the login. Whom the token may serve is the caller's check: the own sessions
+    `operator.serves_owner`, an organization `operator.sealed_use_allows`."""
     value = body.get(SECRET_FIELDS[credential_kind])
     if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
         return None

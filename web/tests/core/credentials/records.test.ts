@@ -167,6 +167,23 @@ describe('bodies', () => {
       expect(valid({ relogin: 'logged_out', ...wrong })).toBe(false);
   });
 
+  it.each([
+    ['claude_subscription', { ...SUBSCRIPTION, kind: 'oauth_login', refresh_token: 'refresh-not-real' }],
+    ['openai_subscription', { token: 'program-token', kind: 'oauth_login', refresh_token: 'refresh-not-real' }],
+  ] as const)('accepts a full login with its own name, note, use and mailbox (%s)', async (kind, login) => {
+    // the primary record of either provider: a refusal here would keep the rotation of the credential key from it
+    const body = { ...login, name: 'Mine', note: 'n', use: { pool: false, orgs: [] }, mailbox: MAILBOX };
+    expect(validBody(kind, body)).toBe(true);
+    expect(validBody(kind, { ...body, extra: 1 })).toBe(false);
+    expect(validBody(kind, { ...body, mailbox: { ...MAILBOX, imap_port: 0 } })).toBe(false);
+    const t = await credWorld();
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const opened = await openRecord(t.context, kind, await storedRecord(t, kind, body), keys);
+    expect(opened.body).toEqual(body);
+    expect(opened.summary).toMatchObject({ kind, origin: 'oauth_login', mailbox: true });
+    expect(JSON.stringify(opened.summary)).not.toContain('refresh-not-real');
+  });
+
   it('summarizes without any secret', () => {
     expect(summarize('github', GITHUB)).toEqual({ kind: 'github', login: 'octo-cat' });
     expect(summarize('anthropic_api_key', API_KEY)).toEqual({ kind: 'anthropic_api_key' });
@@ -486,6 +503,29 @@ describe('putCredential', () => {
     expect(sigs().slice(3)).toEqual([undefined]);
   });
 
+  it('keeps the name of the login it replaces with the permission for the own sessions', async () => {
+    const t = await credWorld();
+    const kind = 'openai_subscription';
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    const login = { token: 'program-token', email: 'program@example.com' };
+    const nobody = { pool: false, orgs: [] };
+    for (const [former, use] of [
+      [{ name: 'Seat' }, { use: { pool: false, orgs: [t.me.id] } }],
+      [{ name: 'Seat', use: nobody }, { use: nobody }],
+      [{}, {}],
+    ] as const) {
+      await seed(t, kind, { ...login, ...former });
+      await putCredential(t.context, kind, login);
+      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+      const { body } = await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
+      expect(body).toEqual({ ...login, ...former, ...use });
+    }
+    // the request itself names none: it would end the mark of the primary record
+    const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
+    expect(sent.some((item) => 'use' in item)).toBe(false);
+  });
+
   it.each(SUBSCRIPTION_KINDS)(
     'keeps the words and the mailbox of the login a new token replaces (%s)',
     async (kind) => {
@@ -497,7 +537,7 @@ describe('putCredential', () => {
       const next = { ...NEW_LOGIN[kind], token: 'another-token', email: 'new@example.com' };
       expect(await putCredential(t.context, kind, next)).toBe(2);
       const stored = await openCredential(t.credKey, t.hub.records.get(kind)!.record, t.me.identity.sigPublic());
-      expect(parseJson(stored)).toEqual({ ...next, ...words });
+      expect(parseJson(stored)).toEqual({ ...next, ...words, use: { pool: false, orgs: [t.me.id] } });
     },
   );
 
