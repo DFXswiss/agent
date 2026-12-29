@@ -327,11 +327,12 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Since 2026-12-24: the second part of ML-06 (#2885, `develop` 7d69364), the fourth and fifth parts of ML-18 (#2804, `develop` e5e2957; #2802, `develop` 1c0f509), #2806 (`develop` 5f8ed9c) and the follow-ups of ML-15 and ML-16 (#2651, `develop` 7a85da7).
   - On 2026-12-27: step 1 of the second part of ML-05 (#3200, `develop` 564d32f) and the follow-up of ML-06 (#3176, `develop` 84a4ebb).
   - Later on 2026-12-27 (read at `develop` 2ed0221, so the line "Merged" above is short of them): steps 2 and 3 of the second part of ML-05 with their follow-ups (#3292, `develop` 1cbbd9c, and #3342, `develop` 0ae6144; #3348, `develop` 17e2d3b, and #3376, `develop` 37cefb8) and point (a) of ML-17 (#2965, `develop` 457deb2); see their packages.
-- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance and its switch; its violations over 100 ms are no condition any more, see its package).
+- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: its acceptance on `dev` with three devices, not evidenced and no condition of its switch since the owner's decision of 2026-12-29) and the rest of ML-19 (its acceptance and its switch; its violations over 100 ms are no condition any more, see its package).
 - In work, an open draft of the task of ADR-2020: #3292, step 2 of the second part of ML-05 (the image executor on the archive channel); merged since (`develop` 1cbbd9c, see above).
 - Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
   - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
 - Switches, as `src/agent_hub/features.json` holds them at `develop` 7d69364: `vm_launcher`, `central_images`, `guest_hub_link`, `ci_check_anywhere` and `placement_free_figure` on in `dev`, `stg`, `prd` and `local`; `child_anywhere` on in `dev`, `stg` and `prd`, off in `local`; `placed_test_runs` on in `local` only; `work_vm_anywhere` off everywhere.
+  - Since then `work_vm_anywhere` is on in `dev` (the owner's order of 2026-12-26) and in `stg` and `prd` (the owner's decision of 2026-12-29, #4319, `develop` fda60518), off in `local`; see package ML-18.
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: steps 4 and 5 of the second part of ML-05 (step 3 merged since, see above) and ML-07 to ML-13.
   - The rest of ML-06 after its second part and #3176 has no merged code, and no open pull request builds it (the open pull requests read on 2026-12-27 at `develop` 90ac40e).
@@ -581,8 +582,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
       - twelve placed VMs in use at a device in one role leave its further calls in that role `busy`, and eight whose source and target it is all its further calls, never a placed test run
-    - the acceptance run on `dev` with three devices (#2236 names it), before the switch goes on in `stg` and `prd`
-      - in `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26
+    - the acceptance run on `dev` with three devices (#2236 names it): no record of it is found, so it is not evidenced and stays left
+      - in `dev` the switch went on first, as the means of that run, by the owner's order of 2026-12-26
+      - the run was named as the condition for `stg` and `prd`; by the owner's decision of 2026-12-29 the switch went on there without it, with #4319 (`develop` fda60518, after its repair #4329, `develop` b5c565ce), so it is no condition of the switch any more
+      - merged into `develop` or `staging` is not live in production: that takes the release into `main`, its rollout and runners of version 179 or newer (`KEPT_DISK_VERSION`)
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
   - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the hub, then the runner; the minimum does not rise (ADR-1932), because the hub places a start elsewhere only between devices that announce the feature, so no older runner gets an order it carries out wrongly

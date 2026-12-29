@@ -14,6 +14,7 @@ Spec: `docs/platform/spec/13-work-vm.md` sections 12.0a and 12.2d, `docs/platfor
   - A device whose runner is below 179 or unknown gets no placed work VM, new or resumed, and the hub places nothing for its sessions: they start their work VMs on their own device as with the switch off, the test VM of a `test.run` with its cores.
   - On `dev`, where `work_vm_anywhere` is on, a device keeps the running and stopped placements it has until its runner is updated; a placement that has not started there yet is withdrawn and judged anew, and a stopped one is resumed only after the update (`device_outdated` until then), as contracts/changes/ML-18-END-DECIDED-AT-HUB.md describes for a runner below the version.
   - On `stg` and `prd` the switch is off until #4319, so nothing is placed there and nothing changes.
+  - Later decision, 2026-12-29: #4319 switched it on in `stg` and `prd` by the owner's decision, merged into `develop` right after this change, so there too only runners of 179 or newer take part once the release reaches them.
 - **Deploy order: the runners first, then the hub.**
   A hub of this change before the runners places nothing until a runner of 179 runs on both devices of a placement, so it costs placements on `dev` meanwhile, never a refusal.
   A runner of this change at a hub of before takes a placed VM above one core, which that hub places only for a running `test.run`.

@@ -6796,8 +6796,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
     A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The session's calls reach a placed VM between two devices as the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint.
-    The switch's environments are in `src/agent_hub/features.json`; the acceptance run on `dev` with three devices is the condition for switching it on.
-    In `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run.
+    The switch's environments are in `src/agent_hub/features.json`: on in `dev`, `stg` and `prd`, off in `local`.
+    In `dev` it went on first, by the owner's order of 2026-12-26, as the means of the acceptance run on `dev` with three devices; in `stg` and `prd` it went on by the owner's decision of 2026-12-29 with #4319, for which that run was no condition any more.
+    That acceptance run is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
+    A placement in production needs the release into `main`, its rollout and runners of version 179 or newer on both devices (`KEPT_DISK_VERSION`).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
   - Request → Response: body `{placement_id, event, reason?, resumed_at?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `stopped`: it had stopped the VM and keeps the disk, `ending`: it can serve the VM no more and asks for the end, `ended`: it deleted the VM) → `{state, kept_until?}`: the placement's state after the report.
