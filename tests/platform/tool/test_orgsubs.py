@@ -352,8 +352,7 @@ class Hub:
             if self.further.pop(rid, None) is None:
                 self.own_program = None
         else:
-            nobody = {"pool": False, "orgs": []}
-            if self.own_program is None and (not self.knows_use or body.get("use") == nobody):
+            if self.own_program is None and body.get("use") == {"pool": False, "orgs": []}:
                 self.own_program = record
             else:  # beside the user's own login, or with a use that names somebody, it becomes a further one
                 self.further[rid] = record
