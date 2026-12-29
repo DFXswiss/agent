@@ -1204,6 +1204,11 @@ EXCLUDED: Mapping[str, str] = {
         "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
         " the same tables: a restore's triggers write them again, and its step counts folds and empties them"
     ),
+    "task_figure": (
+        "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
+        " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
+        " the job consumption.task_figures computes them again"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"

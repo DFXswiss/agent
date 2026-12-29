@@ -239,17 +239,21 @@ def store(
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
     The hub cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's
-    words or the use changed. `put_known` carries what an older hub does not know."""
-    path = SECOND_PATH if own_second else f"/v1/subscriptions/{segment(record_id)}"
+    words or the use changed. `put_known` carries what an older hub does not know, `put_over` the write by the ID."""
     said = {**put, "same_login": True} if same_login and "address" not in put else put
-    return put_known(account, path, said, NEWER if own_second else NEWER_BY_ID)
+    if own_second:
+        return put_known(account, SECOND_PATH, said)
+    return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
 
 
 NEWER = ("compared", "expected_sig", "same_login")
-"""The fields of a write an older hub may not know, the newest one first."""
-NEWER_BY_ID = ("same_login", "compared", "expected_sig")
+"""The fields of a write by the record's kind an older hub may not know, the newest one first. Without `expected_sig`
+such a hub still refuses the write when another record is stored, because the record names its ID there."""
+NEWER_BY_ID = ("same_login", "compared")
 """The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps
-comparing by them."""
+comparing by them. `expected_sig` is none of them (`put_over`)."""
+SIGNATURE_OUTDATED = "signature_hub_outdated"
+"""The reason of a refused write over a stored record at a hub that does not compare its signature (`put_over`)."""
 
 
 def unknown_field(error: PlatformError) -> bool:
@@ -271,6 +275,18 @@ def put_known(account: Account, path: str, put: dict[str, Any], newer: tuple[str
                 raise
         put = {field: value for field, value in put.items() if field != name}
     return account.call("PUT", path, put)
+
+
+def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str, ...] = ()) -> dict[str, Any]:
+    """`put_known` for a write that replaces a record by its ID and never goes without `expected_sig`. A record deleted
+    and created again under the same ID has the same version, so without the signature the write could replace the login
+    of another account. A hub that does not know the field stores nothing and is refused with `SIGNATURE_OUTDATED`."""
+    try:
+        return put_known(account, path, put, newer)
+    except PlatformError as error:
+        if "expected_sig" not in put or not unknown_field(error):
+            raise
+    raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
 
 
 Seen = tuple[int, str]

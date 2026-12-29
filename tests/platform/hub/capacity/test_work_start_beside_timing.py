@@ -11,11 +11,13 @@ of them together leave the caller's reported RAM no room for a further start, so
 another idle main session is judged in full and waits with the reason `busy` - its disk fits, the RAM does not.
 
 Measured at the hub (`HubTime`, from the request handed to the application to the last byte of its answer), each call
-on its own against `BOUND`, no average. Asserted besides: the bookings of the caller are read with `room.booked_many`,
-whose statements do not grow with the moves (one for the moves, one batch of their tasks' needs, one for the open
-grants, one for the unstarted children), and never task by task (`room.need_mib` at most once per judgement, the plan
-of a move reading the judged task's own need): before #2651 the path read `room.booked_mib`, one round of `need_mib`
-statements per booking move.
+on its own against `BOUND`, no average. The hub's worker judges the start after the answer to its first poll and the
+next one tells it (`agent_hub.capacity.later`): a call is these two requests, its figure the slower one.
+Asserted besides: the bookings of the caller are read with `room.booked_many`, whose statements do not grow with
+the moves (one for the moves, one batch of their tasks' needs, one for the open grants, one for the unstarted
+children), and never task by task (`room.need_mib` at most once per judgement, the plan of a move
+reading the judged task's own need): before #2651 the path read `room.booked_mib`, one round of `need_mib` statements
+per booking move.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import pytest
 
 from agent_hub.capacity import room
 from tests.platform.hub.capacity.test_work_start_timing import _SEVERAL, BOUND, PATH, TRIES, _seeded, body
+from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
@@ -75,6 +78,7 @@ def _counted(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("work_starts_left")
 def test_a_start_beside_an_open_grant_waits_busy_within_100_ms_however_many_moves_book_the_device(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, central_images: Switched
 ) -> None:
@@ -87,7 +91,11 @@ def test_a_start_beside_an_open_grant_waits_busy_within_100_ms_however_many_move
         connection.execute(_SEVERAL, values)
         marked = connection.execute(_BOOKED_CALLER, values).rowcount
     assert marked == MOVES, marked
-    caller = fleet.client(scene.device)
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    caller = Told(fleet.client(scene.device), hub_time)
 
     def post(session: str, ticket: int, action: str = "poll") -> str:
         response = caller.post(PATH, json=body(session, ticket, action))
@@ -95,17 +103,13 @@ def test_a_start_beside_an_open_grant_waits_busy_within_100_ms_however_many_move
         return str(response.json()["state"])
 
     assert post(mains[0], 1) == "grant"  # the first grant: its runner's physical check decides, as before
-    stack = hub.app.middleware_stack
-    assert stack is not None
-    hub_time = HubTime(stack)
-    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     counted = _counted(monkeypatch)
     seconds: list[float] = []
     for index in range(TRIES):
         session, ticket = mains[1 + index], 100 + index
         before = len(hub_time.seconds)
         assert post(session, ticket) == "waiting"
-        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        assert len(hub_time.seconds) == before + 1, "a measured call leaves exactly one figure"
         seconds.append(hub_time.seconds[-1])
         assert desk.rows(_TICKET, session, f"{ticket:016x}") == [(None, "busy")], index  # the disk fits, the RAM not
         post(session, ticket, "close")  # unmeasured: the next try is judged as the only waiting start

@@ -465,8 +465,8 @@ async def get_task_ci(
 
 @router.post("/v1/device/work-start", auth="device", right="device")
 async def work_start(context: Context, principal: ActiveDevice, body: starts.Request) -> dict[str, Any]:
-    """Collect, relinquish or cancel a work VM start reservation. A start that met a held placement lock waits, and its
-    judgement follows right after this answer (`agent_hub.capacity.later`)."""
+    """Collect, relinquish or cancel a work VM start reservation. A start that is to be judged waits: its judgement
+    follows right after this answer (`agent_hub.capacity.later`)."""
     effects = Effects()
     device = device_id(principal)
     result = await _write(

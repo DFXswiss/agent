@@ -2339,9 +2339,27 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    a followed head posts a new status on the same commit and context, when GitHub refuses it for good - `not_found`,
    `unprocessable`, `gone` -, after 1 h, the oldest beyond 200 waiting, and all of them when the controller restarts,
    which keeps them in memory only), so it does not stay `pending`.
-   Where another followed head already reports that context on the same commit (a new turn after a restart with a changed
-   definition, or another pull request), no last word is posted: that head posts its own current status again.
-   Its link is the head's page, as for
+   Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
+   that context itself, its earlier turn posts no last word there: the newer status stays.
+   Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
+   status is posted again.
+   Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
+   request by that result while the check is heavy.
+   Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
+   replaces it, or a `failure` GitHub had refused, and every other last word is held.
+   Once GitHub took a `failure` of a check, no older `success` is posted there once more or as a last word, also when a
+   `pending` or an `error` followed it; only a followed pull request whose `success` GitHub had refused still posts it.
+   Where such a `success` would be a last word and a `pending` or an `error` followed that `failure`, an `error` with the
+   reason why the head was superseded is posted instead.
+   The `failure` that still waits gives way to a newer `success` of another pull request on that context.
+   It also goes once its pull request left the commit to another open one that reports the context there or has a last
+   word held behind it.
+   When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
+   words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
+   when it is the oldest beyond 200).
+   An `error` of a followed pull request that the wait stopped is posted once GitHub took the `failure`, but
+   not after a newer `success` of the check.
+   The link of a last word is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
    The

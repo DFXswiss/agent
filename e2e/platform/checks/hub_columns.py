@@ -1067,6 +1067,8 @@ session_figure: metrics | session_id:uuid wg_id:uuid task_id:uuid started_at:tim
 session_figure_delta: metrics | id:number session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number charged_micro_usd:number ended_ms:number
   operations:number failed_operations:number
+task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
+  memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

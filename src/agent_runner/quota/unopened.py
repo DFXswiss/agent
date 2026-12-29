@@ -5,12 +5,20 @@ not open `AFTER_S` after its first failure is reported once per `AGAIN_S` (`quot
 so the hub can elect a device that opens it (`agent_hub.usage.polling`). Every poller of the task `quota` reports the
 same way, for the subscriptions of either agent program. Nothing towards a hub that does not take it
 (`claims.announced`).
-The first failure is kept while the version stays, also when the duty moves away and comes back: a device that still
+The first failure is kept while the login stays, also when the duty moves away and comes back: a device that still
 fails says so at its first try.
 
 A record the device refuses while it fetches it (an author it does not know, a signature that does not verify) is never
-cached, so no reading fails on it. Each such fetch counts as a failure as well (`refused`), also while an older version
-is cached and still opens.
+cached, so no reading fails on it. Each such fetch counts as a failure as well (`refused`), also while a former login is
+cached and still opens.
+
+The failures belong to one login: the record's ID, its version and its signature (`subscriptions.Login`). A record
+removed and stored again has the same ID and may have the same version, or a lower one, and has not failed yet. The
+signature of a refused record is not proven. It need not be: it is only compared, never trusted. The same one is the
+same record, another one is another record, and a record without any differs from every record that has one. Whoever
+could store such a record at the hub reaches no more with it than a longer wait for the report about that record. While
+the hub's last answer for a record stands refused, that answer is what the hub holds: what is cached under its ID is
+the login before it, and neither its failures nor its opening say anything about the refused one.
 
 The cause `unopened` of `quota.outcome` is another word: it tells the hub at the first failure why a reading is missing,
 and the hub shows it with the record. It names no version and moves no duty.
@@ -23,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_runner.credentials import cache
+from agent_runner.credentials.subscriptions import Login, State
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import claims
 from agent_runner.sessions.records import time_text
@@ -37,7 +46,8 @@ AGAIN_S = 3600.0
 
 @dataclass
 class Failing:
-    version: int
+    state: State
+    """The version and the signature of the login that does not open."""
     since: float
     sent: float = float("-inf")
 
@@ -52,11 +62,17 @@ def _failing(context: Any) -> dict[str, Failing]:
     return made
 
 
-def opened(context: Any, record_id: str, version: int) -> None:
-    """The record opened at `version`: its failures up to that one say nothing any more."""
-    failing = _failing(context)
-    if record_id in failing and failing[record_id].version <= version:
-        del failing[record_id]
+def _former(context: Any, login: Login) -> bool:
+    """The hub's last answer for the record of `login` was refused, and it was another login (module docstring)."""
+    standing = [found for found in cache.refused(context).values() if found.id == login[0]]
+    return any((found.id, found.version, found.sig) != login for found in standing)
+
+
+def opened(context: Any, login: Login) -> None:
+    """The record opened as `login`, and no other login of it stands refused: its failures are over, also those of a
+    higher version, which a record that was removed and stored again had before."""
+    if not _former(context, login):
+        _failing(context).pop(login[0], None)
 
 
 def forget(context: Any, record_id: str) -> None:
@@ -70,19 +86,23 @@ async def refused(context: Any, desired: Mapping[str, Any] | None, owners: Colle
     for (_, kind), found in list(cache.refused(context).items()):
         if kind in SUBSCRIPTION_KINDS and found.owner in owners and not found.counted:
             found.counted = True
-            await failed(context, desired, owner=found.owner, record_id=found.id, version=found.version, now=now)
+            await _count(context, desired, found.owner, (found.id, found.version, found.sig), now)
 
 
-async def failed(
-    context: Any, desired: Mapping[str, Any] | None, *, owner: str, record_id: str, version: int, now: float
-) -> None:
-    """The record did not open at `version`; reported when it is due (module docstring)."""
+async def failed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, login: Login, now: float) -> None:
+    """The cached record did not open as `login`; reported when it is due (module docstring). Nothing of one the hub
+    answered another login after, which is refused here."""
+    if not _former(context, login):
+        await _count(context, desired, owner, login, now)
+
+
+async def _count(context: Any, desired: Mapping[str, Any] | None, owner: str, login: Login, now: float) -> None:
+    """One failure of `login`, the one the hub holds; another one than before has its own first failure."""
+    record_id, version, sig = login
     failing = _failing(context)
     known = failing.get(record_id)
-    if known is not None and known.version > version:
-        return  # the newer one fails already, and the hub counts nothing of an older one
-    if known is None or known.version != version:
-        known = failing[record_id] = Failing(version, now)
+    if known is None or known.state != (version, sig):
+        known = failing[record_id] = Failing((version, sig), now)
     sync = runtime(context)
     if sync is None or not claims.announced(desired) or now - known.since < AFTER_S or now - known.sent < AGAIN_S:
         return
