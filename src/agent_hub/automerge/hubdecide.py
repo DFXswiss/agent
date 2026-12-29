@@ -779,9 +779,12 @@ def wake_writers(events: Collection[str]) -> None:
 
 def _examined_in_full(examined: Examined, remembered: set[Key], now: datetime, generation: int) -> None:
     """Read after the others on its build each pull request of which the pass read every link to decide and decided
-    each without an order (`remembered`; none: it had none), never one with a link the pass did not decide."""
+    each without an order (`remembered`), never one with a link the pass did not decide, and never one without a link to
+    decide: a link that is `merging`, stopped or left alone does not put its pull request behind, so the end of a live
+    attempt is taken at the pull request's place (Review 2 of #4109, finding B). Such a pull request takes no place from
+    another either: the pass goes through it at once, and its statement's cursor moves past it (`_advance_finished`)."""
     for pull, (built, keys) in examined.items():
-        if keys <= remembered:
+        if keys and keys <= remembered:
             _remember_pull(pull, built, now, {key[0] for key in keys}, generation)
 
 

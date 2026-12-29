@@ -182,6 +182,40 @@ def test_an_attempt_whose_request_waits_or_runs_is_not_decided(checkpoints: Chec
     assert state_of(checkpoints)[:4] == ("merging", None, True, True)
 
 
+def test_a_live_attempt_alone_never_puts_its_pull_request_behind(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4109, finding B: while the link's attempt waits in the executor's queue, the pass has no link of the
+    pull request to decide; that alone never reads the pull request after the others (`TRIED_PULLS`), so the end of the
+    attempt is taken at its place among many others. Red on 104dbc05: a pass put it behind every other one."""
+    handed(checkpoints)
+    assert hub_pass(checkpoints) == 0  # the request is queued: nothing to decide
+    assert (repo_of(checkpoints), NUMBER) not in hubdecide.TRIED_PULLS
+    assert hubdecide._pulls_left_alone(checkpoints.outbox.hub.clock()) == []
+
+
+def test_a_window_reads_past_pull_requests_that_are_not_the_hubs(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4109, finding B and the crowding: what the hub may not merge by itself takes no place in
+    `SCAN_LIMIT`, and the statement's cursor reads past it, so the hub's pull request is found within a round however
+    many pull requests wait for a person before it in the order of the keys."""
+    monkeypatch.setattr(hubdecide, "FINISHED_WINDOW", 1)
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "merged", None)
+    repo = repo_of(checkpoints)
+    windows: list[hubdecide.FinishedWindow] = []
+    hubdecide._FINISHED_AFTER["pulls"] = (repo, NUMBER - 1)  # a window right before the pull request
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        found = hubdecide._candidates(connection, checkpoints.outbox.hub.clock(), None, {}, windows)
+    assert [pull for _key, _built, pull in found] == [(repo, NUMBER)]
+    assert windows == [("pulls", [(repo, NUMBER)], {(repo, NUMBER)})]
+    hubdecide._advance_finished(windows, {(repo, NUMBER)})
+    assert hubdecide._FINISHED_AFTER["pulls"] == (repo, NUMBER)  # a full window: the next one begins after it
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        assert hubdecide._candidates(connection, checkpoints.outbox.hub.clock(), None, {}, windows[:0]) == []
+    hubdecide._advance_finished([("pulls", [], set())], set())
+    assert "pulls" not in hubdecide._FINISHED_AFTER  # a short window ends the round
+
+
 def untold(checkpoints: Checkpoints) -> Any:
     """The notice the hub keeps for the next report (`hub.auto_merge_state.untold`)."""
     [(found,)] = checkpoints.outbox.desk.rows("SELECT untold FROM hub.auto_merge_state WHERE tag = %s", TAG)
@@ -278,6 +312,29 @@ def test_a_report_of_a_link_the_device_cannot_open_keeps_the_notice(checkpoints:
         assert untold(checkpoints)["event"] == "refused"
         assert assignment(checkpoints) is not None
     told_once(checkpoints, "refused")
+
+
+def test_a_guard_a_device_cannot_open_the_link_for_is_told_after_the_kept_refusal(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4109, finding A: the hub keeps a refusal, and the guard of the head fails since. A device that cannot
+    open the link hands no tell to the session, so its report marks the guard as told no more than the refusal
+    (`State.told_key`): the next report of a device that opens the link tells the refusal, the one after it the guard,
+    each once. Red on 104dbc05: the report of `unopened` set `told_key`, so the guard was never told."""
+    ident = handed(checkpoints)
+    end(checkpoints, ident, "refused", "github_refused")
+    assert hub_pass(checkpoints) == 0
+    assert untold(checkpoints)["event"] == "refused"
+    finished(checkpoints, facts(guard="failure", guard_source="approval", facts_key=OTHER_FACTS))
+    [unopened] = full(checkpoints, item("checking", reason="unopened", auto_merge={"attempt": None}))
+    assert unopened["tell"] is None or unopened["tell"]["event"] != "refused"
+    [(told_key,)] = checkpoints.outbox.desk.rows("SELECT told_key FROM hub.auto_merge_state WHERE tag = %s", TAG)
+    assert told_key is None or not str(told_key).endswith(" guard")  # nothing was handed to the session
+    first = reported(checkpoints)
+    assert (first["tell"]["event"], first["tell"]["head_key"]) == ("refused", HEAD)
+    second = reported(checkpoints)
+    assert second["tell"] is not None
+    assert (second["tell"]["event"], second["tell"]["reason"]) == ("waiting", "guard")
+    third = reported(checkpoints)
+    assert third["tell"] is None or third["tell"]["reason"] != "guard"
 
 
 def test_a_later_merge_a_report_tells_drops_the_kept_refusal(checkpoints: Checkpoints) -> None:

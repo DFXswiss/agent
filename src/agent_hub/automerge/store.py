@@ -1894,12 +1894,13 @@ def decide(
     # the notice of an outcome the hub took itself: kept by its own pass, handed over by a report (`State.untold`); the
     # link's view and audit read nothing of it, so `link` keeps its state. A device that could not open the link hands
     # no tell to the session: its report is no hand-over and keeps the notice like the hub's own pass
-    tell = _handed_tell(
-        decision, tell, reported=scope.device is not None and not report.unopened, task_open=link.task_open
-    )
-    if tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
+    delivers = scope.device is not None and not report.unopened
+    tell = _handed_tell(decision, tell, reported=delivers, task_open=link.task_open)
+    if delivers and tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
         # what the task was told, so the same head and reason is told only once (`State.told_key`); a reason without
-        # facts is told once per change of the reason instead (`_facts`)
+        # facts is told once per change of the reason instead (`_facts`). Only a device that opens the link hands the
+        # tell to the session: a report of `unopened` and the hub's own pass mark nothing told, so the notice comes
+        # with the next report that delivers it (Review 2 of #4109)
         decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
         link = replace(link, state=decision.state)
     stamp = _write(connection, key, before, decision.state, now)
