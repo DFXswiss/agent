@@ -33,6 +33,7 @@ import {
   SEAT,
 } from '../core/credentials/manage-hub';
 import { A, B, body } from '../core/credentials/sub-hub';
+import { MAILBOX as OWN_MAILBOX } from '../core/credentials/world';
 import { TS } from '../core/log/world';
 import { putVerified } from '../core/records/fixtures';
 import { SUMMARY } from '../core/subscriptions/answer';
@@ -895,15 +896,30 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
   });
 
-  it.each([
-    ['en', 'openai-login', P1, 'another account was confirmed'],
-    ['de', 'openai-login', P1, 'ein anderes Konto bestätigt'],
-    ['en', 'claude', A, 'another account was confirmed'],
-    ['de', 'claude', A, 'ein anderes Konto bestätigt'],
-  ] as const)('says in %s what to do when the device stored nothing (%s)', async (locale, testId, id, words) => {
-    const { d } = await page({}, undefined, fill, locale);
+  // only an automatic login of a stored record is compared with the account it had
+  it.each(
+    [['openai-login', P1] as const, ['claude', A] as const].flatMap(([testId, id]) => [
+      ['en', testId, id, 'automatic', 'another account was confirmed'] as const,
+      ['de', testId, id, 'automatic', 'ein anderes Konto bestätigt'] as const,
+      ['en', testId, id, 'manual', 'the device got no usable login'] as const,
+      ['de', testId, id, 'manual', 'Das Gerät erhielt keine brauchbare Anmeldung'] as const,
+    ]),
+  )('says in %s what to do when the device stored nothing (%s, %s, %s)', async (locale, testId, id, mode, words) => {
+    const extra = { name: 'Main', mailbox: OWN_MAILBOX };
+    const { d } = await page(
+      {},
+      undefined,
+      async (w) => {
+        await fill(w);
+        if (mode === 'manual') return;
+        if (id === P1) await w.put(id, programBody(extra), { program: true, primary: true });
+        else await w.put(id, body(extra));
+      },
+      locale,
+    );
     await act(id, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toHaveProperty('mode', mode);
     await screen.findByTestId(`${testId}.waiting`);
     await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
     const failed = await screen.findByTestId(`${testId}.failed`);

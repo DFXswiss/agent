@@ -58,7 +58,6 @@ from tests.platform.hub.models.test_access import (
     _further,
     _limit,
     _private_org,
-    _record,
     _session,
     _settings,
     _task,
@@ -77,6 +76,7 @@ from tests.platform.hub.models.test_access_urgency import (
     _placed,
     _used,
 )
+from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id

@@ -133,6 +133,11 @@ describe('bodies', () => {
     expect(validBody('claude_subscription', { ...LOGIN_TOKEN, expires_at: 7 })).toBe(false);
     expect(validBody('claude_subscription', { ...LOGIN_TOKEN, extra: 1 })).toBe(false);
     expect(validBody('claude_subscription', { ...SUBSCRIPTION, kind: 'login_token' })).toBe(true);
+    // what a device stored and what its owner wrote, as the contract allows it
+    const device = { refresh_token: 'renewal-not-real', scopes: ['user:profile'], subscription_type: 'max' };
+    const words = { name: 'Seat', note: 'team', use: { pool: false, orgs: [] }, mailbox: MAILBOX };
+    expect(validBody('claude_subscription', { ...LOGIN_TOKEN, ...device, ...words, kind: 'oauth_login' })).toBe(true);
+    expect(validBody('claude_subscription', { ...SUBSCRIPTION, mailbox: { imap_port: 993 } })).toBe(false);
     expect(validBody('github', GITHUB)).toBe(true);
     expect(validBody('github', { ...GITHUB, created_at: 'yesterday' })).toBe(false);
     expect(isCredentialKind('mailbox')).toBe(true);
@@ -178,6 +183,11 @@ describe('bodies', () => {
       origin: 'login_token',
       expiresAt: '2026-11-23T20:00:00.000Z',
       relogin: null,
+    });
+    // logged out: the owner's words stay, the token does not
+    expect(summarize('claude_subscription', { email: null, kind: 'oauth_login', name: 'Seat' })).toMatchObject({
+      origin: 'oauth_login',
+      relogin: 'logged_out',
     });
     const program = { token: 'program-token-not-real', expires_at: '2026-12-31T12:00:00.000Z' };
     expect(summarize('openai_subscription', { ...program, email: 'own@example.com' })).toEqual({

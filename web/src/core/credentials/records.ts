@@ -171,11 +171,23 @@ export interface MailboxBody {
 export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token'] as const;
 export type SubscriptionOrigin = (typeof SUBSCRIPTION_ORIGINS)[number];
 
+/** The subscription login of the first agent program (`contracts/credentials/claude_subscription.json`): a token its
+ *  owner pasted or, as `oauth_login`, the login a device made and renews; no token once it needs a new login. `name`,
+ *  `note`, `use` and `mailbox` are the owner's, as in the second program's body (`ProgramSubscriptionBody`). */
 export interface SubscriptionBody {
-  readonly token: string;
+  readonly token?: string;
   readonly email: string | null;
-  readonly kind: SubscriptionOrigin;
+  readonly kind: SubscriptionOrigin | 'oauth_login';
   readonly expires_at?: string;
+  readonly refresh_token?: string;
+  readonly scopes?: readonly string[];
+  readonly subscription_type?: string;
+  readonly rate_limit_tier?: string;
+  readonly relogin?: 'renewal_refused';
+  readonly name?: string;
+  readonly note?: string;
+  readonly use?: SubscriptionUse;
+  readonly mailbox?: unknown;
 }
 
 /** The user's personal harness rules (ADR-344): Markdown loaded into every new session of the user. */
@@ -339,15 +351,41 @@ export function programSubscriptionBody(token: string, expiresAt: string): Progr
   return isProgramSubscriptionBody(body) ? body : null;
 }
 
+const matches =
+  (pattern: RegExp) =>
+  (found: unknown): boolean =>
+    typeof found === 'string' && pattern.test(found);
+const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SCOPE_RE = /^[a-z_:]{1,64}$/;
+const MAX_SCOPES = 32;
+
+/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
+ *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
+const SUBSCRIPTION_CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
+  token: matches(PRINTABLE_RE),
+  email: (value) => value === null || isEmail(value),
+  kind: (value) => value === 'oauth_login' || (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value),
+  expires_at: isHeaderTime,
+  refresh_token: matches(PRINTABLE_RE),
+  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
+  subscription_type: matches(PLAN_RE),
+  rate_limit_tier: matches(PLAN_RE),
+  relogin: (value) => value === 'renewal_refused',
+  name: isLabelText(64),
+  note: isLabelText(500),
+  use: isContractUse,
+  mailbox: isOwnMailbox,
+};
+
+/** A body of `contracts/credentials/claude_subscription.json`, of the primary and of a further subscription alike: the
+ *  required fields, no field the contract does not name and each field as `SUBSCRIPTION_CONTRACT` checks it. The one
+ *  check of the contract in this client. */
 export const isSubscriptionBody = (value: unknown): value is SubscriptionBody =>
   isRecord(value) &&
-  (Object.hasOwn(value, 'expires_at')
-    ? keysAre(value, ['token', 'email', 'kind', 'expires_at']) && isHeaderTime(value.expires_at)
-    : keysAre(value, ['token', 'email', 'kind'])) &&
-  typeof value.token === 'string' &&
-  PRINTABLE_RE.test(value.token) &&
-  (value.email === null || isEmail(value.email)) &&
-  (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value.kind);
+  ['email', 'kind'].every((key) => Object.hasOwn(value, key)) &&
+  Object.entries(value).every(
+    ([key, found]) => Object.hasOwn(SUBSCRIPTION_CONTRACT, key) && SUBSCRIPTION_CONTRACT[key]!(found),
+  );
 
 /** The DFX debug sign-in (ADR-110 section 2): wallet address, signature, API URL and the release to workgroups. */
 export interface DfxDebugBody {
@@ -544,7 +582,8 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'openai_subscription':
     case 'claude_subscription': {
       const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
-      const relogin = 'relogin' in login ? (login.relogin ?? null) : null;
+      // the first program's record says no reason after a logout: it holds no token
+      const relogin = login.relogin ?? (login.token === undefined ? 'logged_out' : null);
       return {
         kind,
         email: bodyEmail(kind, value),
