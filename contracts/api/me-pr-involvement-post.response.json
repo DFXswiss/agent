@@ -9,11 +9,11 @@
       "type": "array",
       "maxItems": 1000,
       "items": {
-        "$ref": "me-pr-involvement.response.json#/properties/places/items"
+        "$ref": "me-pr-involvement.response.json#/$defs/place"
       }
     },
     "tasks": {
-      "$ref": "me-pr-involvement.response.json#/properties/tasks"
+      "$ref": "me-pr-involvement.response.json#/$defs/tasks"
     },
     "unread": {
       "type": "array",
@@ -24,19 +24,20 @@
       }
     },
     "next_before": {
-      "$ref": "me-pr-involvement.response.json#/properties/next_before"
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the before of the next page, null at the end"
     },
     "total": {
-      "$ref": "me-pr-involvement.response.json#/properties/total"
+      "$ref": "me-pr-involvement.response.json#/$defs/total"
     },
     "first_review_at": {
-      "$ref": "me-pr-involvement.response.json#/properties/first_review_at"
+      "$ref": "me-pr-involvement.response.json#/$defs/first_review_at"
     },
     "made": {
-      "$ref": "me-pr-involvement.response.json#/properties/made"
+      "$ref": "me-pr-involvement.response.json#/$defs/made"
     },
     "made_tasks": {
-      "$ref": "me-pr-involvement.response.json#/properties/made_tasks"
+      "$ref": "me-pr-involvement.response.json#/$defs/made_tasks"
     }
   },
   "required": [
