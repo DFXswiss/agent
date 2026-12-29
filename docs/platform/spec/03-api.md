@@ -4145,7 +4145,9 @@ over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/c
 attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
-A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}` with a request, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
+A login of a person's further subscription, of either agent program (`PUT /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`), continues in the same way, all of them right after the answer, the owner's tasks whose organization the subscription is released to.
+A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}`, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
+A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a renewal, a re-seal, a repeat of the stored bytes and a write that left the login alone (`same_login`) continue nothing.
 The task row of such an orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);

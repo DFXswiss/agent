@@ -456,6 +456,35 @@ def test_a_further_subscription_that_arrived_counts_only_when_it_serves_the_task
     assert [(state, reason) for _, state, _, reason in mains(desk, task)] == expected
 
 
+@pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)
+@pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
+def test_a_login_of_a_further_subscription_continues_only_the_tasks_it_serves(
+    desk: Desk, case: Case, release: str | None
+) -> None:
+    """`model_retry.after_further_credential`: the write only marks its owner, and only while a task waits; the worker
+    continues the task by the release of the record, as the walk takes it (`walked`)."""
+    writer = desk.scene.writer.id
+
+    def login(kind: str) -> list[tuple[Any, ...]]:
+        """The marks right after the write, then the worker's pass."""
+        now, effects = desk.hub.clock.advance(1), Effects()
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            model_retry.after_further_credential(connection, UUID(writer), kind, now, effects)
+        found = desk.rows("SELECT owner_id::text, kinds FROM hub.model_retry_due WHERE done_at IS NULL")
+        scheduler_signals.bind(desk.hub.app.state.hub)
+        effects.flush()
+        scheduler_signals.wait()
+        return [(owner, set(kinds)) for owner, kinds in found]
+
+    assert login(case.kind) == []  # no task waits
+    task, _first = _failed(desk, case)
+    further(desk, case, writer, desk.hub.clock.advance(1), release)
+    assert login("anthropic_api_key") == []
+    assert login(case.kind) == [(writer, {case.kind})]
+    assert len(mains(desk, task)) == (2 if walked(release) else 1)
+    assert desk.rows("SELECT done_at IS NULL, kinds FROM hub.model_retry_due") == [(False, {})]
+
+
 @pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
 def test_a_further_subscription_the_hub_cannot_verify_starts_nothing(desk: Desk, case: Case) -> None:
     """Released to the task's organization, but signed by a stranger: the access decision takes no such record."""

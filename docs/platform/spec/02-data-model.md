@@ -1794,6 +1794,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
   - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed for want of an access for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
     The write (`agent_hub.sessions.model_retry.after_credential`) continues at most two such tasks itself and, under the owner's advisory lock in its own transaction, upserts the row exactly when a further task waits (`written_at` the newest write, `writes` one higher, `done_at` NULL); a write that leaves none marks an open row done.
+    A login of a person's further subscription, written by its ID (`after_further_credential`), and one of an organization's subscription (`after_org_credential`, for each member with a waiting hosted orchestrator) only upsert the row, while such a task waits.
     `kinds` names each credential kind written since the mark opened with the time of its newest write, so a pass continues only the tasks a written kind serves (`agent_hub.sessions.model_kinds`).
     The newest write's kind carries `written_at`, so a `written_at` that is the time of no kind is the write of a hub from before the column and stands for the first program's kinds at that time.
     The object is empty once the row is done.

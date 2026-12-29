@@ -51,8 +51,9 @@ and clears that notice, so the owner leaves `credentials_changed` like after any
 A stored model credential of either agent program (`agent_hub.sessions.model_kinds.MODEL_KINDS`), by the owner or by a
 device answering the owner's request, lets the owner's tasks that failed because they had no access of that kind
 continue (`agent_hub.sessions.model_retry`, ADR-079; the attempts are created waiting in the same transaction, and the
-scheduler's worker places them right after the answer, ADR-2431); a renewal continues no task that already waits, and
-counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
+scheduler's worker places them right after the answer, ADR-2431). A login the platform made itself - a device's write
+without a request that names the account's `address` - does the same; a renewal continues no task that already waits,
+and counts, like every newer record, for a start it landed in (`model_retry.planned`). A stored or removed record
 of a model access keeps, in its transaction, the open decision of the owner's live sessions, which the hub makes right
 after the answer (`agent_hub.models.pending`, ADR-818 section 6, ADR-1191 section 4). A login of an organization's own
 subscription continues the hosted orchestrators of its members that wait for an access
@@ -547,10 +548,11 @@ def _continued(
     login: bool,
 ) -> None:
     """What a device's write of the owner's primary record `record` (the owner with its kind) continues; `login`: a
-    subscription login on a device (ADR-011) stored it. It is also the occasion to decide the access of live sessions
-    again (ADR-818 section 6), right after the answer (`agent_hub.models.pending`), at the time of the write: a
-    person's for the owner's sessions, an organization's for the sessions on it and those that wait where it is
-    released, as every other way to store one (`agent_hub.subscriptions.routes._decide_again`)."""
+    subscription login on a device (ADR-011), or one the platform made itself, stored it. It is also the occasion to
+    decide the access of live sessions again (ADR-818 section 6), right after the answer (`agent_hub.models.pending`),
+    at the time of the write: a person's for the owner's sessions, an organization's for the sessions on it and those
+    that wait where it is released, as every other way to store one
+    (`agent_hub.subscriptions.routes._decide_again`)."""
     owner_id, owner_kind = owner
     if owner_kind == records.USER:
         # the same continuation as after the owner's own write (ADR-079); the renewal of a stored login is no login and
@@ -667,12 +669,12 @@ async def put_device_credential(
             connection, UUID(body.request_id), str(body.record["header"]["id"])
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        # a write without a request that names an address is a login the platform made itself, as at a further record
+        # (`PUT /v1/device/subscriptions/{id}`): the claims on the login before end with it
+        login = body.request_id is not None or body.address is not None
         if kind in ADDRESSED and change.stored:
             # ADR-1892 section 6e: a login may name another account, so it ends the stored addresses and brings its
             # own; a renewal is the same account and keeps them, and an idempotent repeat stores no version
-            # a write without a request that names an address is a login the platform made itself, as at a further
-            # record (`PUT /v1/device/subscriptions/{id}`): the claims on the login before end with it
-            login = body.request_id is not None or body.address is not None
             org, item = owner_kind == records.ORG, UUID(body.record["header"]["id"])
             claims.carry(connection, [] if login else [item], writer=device)
             addresses.with_record(
@@ -694,9 +696,8 @@ async def put_device_credential(
             accounts.login_renewed(
                 connection, renewed.id, version=renewed.version, stored_at=renewed.updated_at, now=written
             )
-        login = body.renewal is None and change.stored
-        stored, owner_of = UUID(str(body.record["header"]["id"])), (owner_id, owner_kind)
-        _continued(connection, effects, owner_of, record=stored, kind=kind, written=written, login=login)
+        stored, owner_of, new = UUID(str(body.record["header"]["id"])), (owner_id, owner_kind), login and change.stored
+        _continued(connection, effects, owner_of, record=stored, kind=kind, written=written, login=new)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

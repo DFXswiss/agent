@@ -76,9 +76,11 @@ for (`claude_subscription` without one) up to the time it read (it shows every r
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
-the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of an organization's
-subscription by a browser or by a device's login continues the hosted orchestrators of its members that wait for an
-access (`agent_hub.sessions.model_retry.after_org_credential`, ADR-079); a device's renewal or re-seal continues none.
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of a subscription by a
+browser, by a device's login or by a login the platform made itself (it names the account's `address` without a
+request) continues the tasks it serves that wait for an access (`_continue_tasks`, `agent_hub.sessions.model_retry`,
+ADR-079): of an organization's the hosted orchestrators of its members, of a person's the owner's tasks. A write that
+left the login alone (`same_login`), a device's renewal and a re-seal continue none.
 """
 
 from __future__ import annotations
@@ -1024,6 +1026,16 @@ def _released(
     return replace(change, devices=tuple(sorted({*change.devices, *devices})))
 
 
+def _continue_tasks(connection: Any, effects: Effects, owner: records.Owner, kind: str, now: datetime) -> None:
+    """A login of the owner's subscription was stored by its ID: the tasks it serves that wait for an access continue
+    right after the answer (`agent_hub.sessions.model_retry`), a person's own ones or the hosted orchestrators of the
+    organization's members."""
+    if owner.kind == records.ORG:
+        model_retry.after_org_credential(connection, owner.id, kind, now, effects)
+    else:
+        model_retry.after_further_credential(connection, owner.id, kind, now, effects)
+
+
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_subscription(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
     user, record_id, now, enabled = user_id(principal), _path(id, write=True), context.clock(), _org_on(context)
@@ -1077,8 +1089,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
-        if owner.kind == records.ORG and change.stored:
-            model_retry.after_org_credential(connection, owner.id, kind, now, effects)
+        if change.stored and body.same_login is None:
+            _continue_tasks(connection, effects, owner, kind, now)
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
@@ -1374,11 +1386,13 @@ async def put_device_subscription(
             connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        # a login the owner asked for, or one the platform made itself, which names the account's address without a
+        # request; renewals and re-seals name none
+        account = body.request_id is not None or body.address is not None
         if change.stored:
             # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
-            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals name none and
-            # keep them, and an idempotent repeat stores no version
-            account = body.request_id is not None or body.address is not None
+            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals keep them, and an
+            # idempotent repeat stores no version
             addresses.with_record(
                 connection,
                 addresses.Record(record_id, change.version, device, now),
@@ -1402,8 +1416,8 @@ async def put_device_subscription(
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
-        if org and body.request_id is not None and change.stored:
-            model_retry.after_org_credential(connection, owner_id, kind, now, effects)
+        if account and change.stored:
+            _continue_tasks(connection, effects, owner, kind, now)
         return change
 
     change = await _in_transaction(context, work)

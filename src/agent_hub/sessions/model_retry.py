@@ -31,6 +31,9 @@ by itself; nobody repeats the instruction.
   marks every active member who has one that failed for want of an access and creates no attempt itself; the worker
   continues them right after the answer as the rest of a member's own write. The mark names the kind as the
   organization's (`ORG_KIND`), so the login continues no other task of the member.
+- `after_further_credential(connection, owner, kind, now, effects)` does the same for a login of a person's further
+  subscription, written by its ID: it marks its owner while a task of the owner waits for an access, and the worker
+  continues those the record serves (`model_kinds.released`).
 - `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
   lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a
@@ -212,6 +215,18 @@ ORG_MARK_SQL = (
 """The marks of a login of the organization's own subscription, each as `MARK_SQL`: one for every active member with a
 hosted orchestrator that failed for want of an access, in the order of the members, so two writes take the rows alike.
 It reads a member's failed tasks alone (`task_access_failed`)."""
+FURTHER_MARK_SQL = (
+    "INSERT INTO hub.model_retry_due (owner_id, written_at, kinds)"
+    " SELECT %(owner)s::uuid, %(now)s::timestamptz,"
+    " pg_catalog.jsonb_build_object(%(kind)s::text, %(now)s::timestamptz)"
+    " WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.owner_id = %(owner)s::uuid AND"
+    + _TASK_WITHOUT_ACCESS
+    + ")"
+    + _MARKS
+    + " RETURNING owner_id"
+)
+"""The mark of a login of a person's further subscription, as `MARK_SQL`, only while a task of the owner failed for
+want of an access (`task_access_failed`)."""
 DONE_SQL = f"UPDATE hub.model_retry_due SET done_at = %s, kinds = {_CLOSED} WHERE owner_id = %s AND done_at IS NULL"
 """A credential write that left nothing continued every task an open mark of its owner named; its kinds go
 (`_CLOSED`)."""
@@ -381,6 +396,19 @@ def after_org_credential(connection: Connection, org: UUID, kind: str, now: date
         return
     marked = connection.execute(ORG_MARK_SQL, {"org": org, "kind": ORG_KIND + kind, "now": now}).fetchall()
     for (owner,) in marked:
+        effects.signal(RETRY_SIGNAL, owner_id=owner)
+
+
+def after_further_credential(connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects) -> None:
+    """Continue the owner's tasks that wait for an access after a login of one of the owner's further subscriptions of
+    `kind` (either agent program), written by its ID, was stored: mark the owner in this transaction
+    (`FURTHER_MARK_SQL`, one statement) and leave the attempts to the scheduler's worker right after the answer
+    (`continue_later`), which continues only the tasks whose organization the record is released to (`_served`). The
+    caller appended the write's audit row before, as for `after_org_credential`."""
+    if kind not in SUBSCRIPTION_KINDS:
+        return
+    marked = connection.execute(FURTHER_MARK_SQL, {"owner": owner, "kind": kind, "now": now}).fetchone()
+    if marked is not None:
         effects.signal(RETRY_SIGNAL, owner_id=owner)
 
 
