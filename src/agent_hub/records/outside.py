@@ -170,6 +170,12 @@ _UNLISTED: LiteralString = (
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = ANY(%(orgs)s) AND r.full_name = %(name)s"
     " AND r.unlisted_at IS NULL) LIMIT %(same)s"
 )
+NOT_LISTED: LiteralString = (
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s"
+    " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL)"
+)
+"""The same rule for one organization, which the start of the checks reads (`agent_hub.cistart.store.PULL_OUTSIDE`): a
+repository it lists, also one only for the overview, is never outside the core list (`core_repo_listed_name`)."""
 SEVERAL_BY_NUMBER: LiteralString = (
     "SELECT p.id, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p WHERE p.org_id = ANY(%(orgs)s)"
     " AND p.repo = %(name)s AND p.number = %(number)s" + _UNLISTED

@@ -213,8 +213,7 @@ PULL_OUTSIDE = {
     records: f"SELECT {OUTSIDE_STATE}, p.head_sha, p.wg_id = %(wg)s, "
     + (f"{outside.BLOCKERS_1} = 0" if records else "false")
     + " FROM hub.pull_record_pull p, LATERAL (SELECT p.state) q WHERE p.org_id = %(org)s AND p.repo = %(repo)s"
-    " AND p.number = %(number)s AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s"
-    " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL)"
+    " AND p.number = %(number)s" + outside.NOT_LISTED
     for records in (False, True)
 }
 """The kept facts of a pull request in a repository the organization does not list (`hub.pull_record_pull`, one row by
