@@ -2,6 +2,7 @@
 // browser user gets the community key once from the suite's keeper (first visit, not measured); the measured visit
 // is a page load with the key held.
 import { expect } from '@playwright/test';
+import { setModerator } from '../helpers/platform.ts';
 import { test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -19,13 +20,19 @@ test('route:/community', async ({ volume }, info) => {
   });
 });
 
-// the full list of the muted users: the browser user is no moderator, so the page says that the hub refuses the list
-test('route:/community/mutes', async ({ volume }, info) => {
-  await openView(volume, info, {
-    id: 'route:/community/mutes',
-    path: '/community/mutes',
-    ready: (page) => page.getByTestId('community.mutes.page.title'),
-    primary: (page) => page.getByTestId('community.mutes.page.back'),
-    also: ['list:community.mutes'],
-  });
+// the full list of the muted users (`community_mutes` of the seed), which the hub gives to a moderator alone: the
+// browser user has the role for this visit only, so every other view stays that of a user without it
+test('route:/community/mutes', async ({ volume, baseURL }, info) => {
+  await setModerator(baseURL!, volume.userId);
+  try {
+    await openView(volume, info, {
+      id: 'route:/community/mutes',
+      path: '/community/mutes',
+      ready: (page) => page.getByTestId('community.mutes.item').first(),
+      primary: (page) => page.getByTestId('community.mutes.page.back'),
+      also: ['list:community.mutes'],
+    });
+  } finally {
+    await setModerator(baseURL!, volume.userId, false);
+  }
 });
