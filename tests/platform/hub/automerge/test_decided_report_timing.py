@@ -9,8 +9,8 @@ rows `pr.auto_merge` in its one transaction (the scene of Review 2 of #1938).
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,
 then `CALLS`, every one below 100 ms (ADR-1191 section 1, no percentile); the hub's own check of every statement
-(`hub.statement`) holds the report's statements, its COMMIT included. Marked `timing`: CI runs it without coverage
-tracing (CONTRIBUTING, "Tests marked `timing`")."""
+(`hub.statement`) holds the report's statements, its COMMIT included. Marked `timing`: it runs only in a measuring
+run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

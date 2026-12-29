@@ -7,8 +7,8 @@ captures a new task.
 
 The organization holds `RELEASED` subscriptions of the first program and `LOGINS` of the second one, each with a
 reading; one record of the program under test has the best figure, so every timed request reads and judges all of them
-and takes that one. The volume is an estimate above production's (77 and 4 on 2026-12-27). Marked `timing`: CI runs it
-without coverage tracing."""
+and takes that one. The volume is an estimate above production's (77 and 4 on 2026-12-27). Marked `timing`: it runs
+only in a measuring run."""
 
 from __future__ import annotations
 

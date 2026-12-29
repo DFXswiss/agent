@@ -47,8 +47,7 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -n 4 -m \"not timing\" --junitxml={out}/results.xml {paths}",
-        "python -m pytest -m timing --junitxml={out}/results-timing.xml {paths}"
+        "python -m pytest -n 4 --junitxml={out}/results.xml {paths}"
       ],
       "needs": [
         "AGENT_TEST_PG",
@@ -63,8 +62,7 @@
       "job": null,
       "directory": "",
       "commands": [
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live and not timing\" --junitxml={out}/results.xml {paths}",
-        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 0 -m \"timing and not linux and not live\" --junitxml={out}/results-timing.xml {paths}"
+        "python -m pytest -c tests/platform/pytest.ini --confcutdir=tests/platform --import-mode=importlib -n 2 -m \"not linux and not live\" --junitxml={out}/results.xml {paths}"
       ],
       "needs": [
         "AGENT_HUB_TEST_POSTGRES",

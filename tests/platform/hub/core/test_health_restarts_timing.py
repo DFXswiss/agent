@@ -7,8 +7,7 @@
   `stop` - stays within the budget at a table of `ROWS` rows (decades of starts at a few a day, and the
   `WINDOW_LIMIT` starts of a crash loop within the last 24 hours), every single run judged and printed.
 
-It runs in the job `timing` of `platform-runner.yml`, one test at a time with its call untraced (CONTRIBUTING, "Tests
-marked `timing`")."""
+It runs only in a measuring run, with its call untraced (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

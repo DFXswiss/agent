@@ -11,7 +11,7 @@ hold the bound - no percentile and no second round (ADR-1191 section 2); one war
 measured. The hub's own recording of every statement of the measured requests (`agent_hub.http.timing`) must hold the
 bound as well, and the test prints the figures a pull request names: the requests, the slowest request and the slowest
 statement with its text. The unfiltered first page is measured beside it, the figure before the change. Marked
-`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+`timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
