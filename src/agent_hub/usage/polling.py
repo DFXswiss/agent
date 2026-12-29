@@ -245,17 +245,19 @@ def eligible(
 
 
 def opened_failed(
-    connection: Connection, *, record: UUID, owner: UUID, device: UUID, version: int, now: datetime
+    connection: Connection, *, record: UUID, owner: UUID, device: UUID, version: int, at: datetime, now: datetime
 ) -> None:
     """Keep that the device could not open the owner's record at `version`; nothing for a record that has another
-    version by now or belongs to another owner."""
+    version by now or belongs to another owner, nor for one stored after the device said it (`at`): that word is about
+    a record removed before, whose ID and first version the stored one has again. A device says it only
+    `agent_runner.quota.unopened.AFTER_S` after its first failure, so its clock may run behind by that much."""
     connection.execute(
         "INSERT INTO hub.quota_unopened (credential_id, device_id, version, failed_at)"
         " SELECT c.id, %s, c.version, %s FROM hub.credential c WHERE c.id = %s AND c.owner_id = %s AND c.version = %s"
-        " AND c.kind = ANY(%s::text[])"
+        " AND c.kind = ANY(%s::text[]) AND c.created_at <= %s"
         " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
         " failed_at = EXCLUDED.failed_at",
-        (device, now, record, owner, version, list(SUBSCRIPTION_KINDS)),
+        (device, now, record, owner, version, list(SUBSCRIPTION_KINDS), at),
     )
 
 

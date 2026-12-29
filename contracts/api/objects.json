@@ -8050,6 +8050,11 @@
             },
             "at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "review": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "only of a row with the role reviewed in the answer to a request with before or limit: the number of its reviewing session within the task, by its first review; absent when more reviews exist than the hub reads (LISTS-TOOK-PART)"
             }
           },
           "required": [
@@ -9618,6 +9623,17 @@
             }
           ],
           "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
+        },
+        "first_review_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "only in the answer of the workgroup route to a request with before or limit: the time of the first review of the pull request, whatever the page, null without one; never inside a place of GET /v1/me/pr-involvement (LISTS-TOOK-PART)"
         }
       },
       "required": [

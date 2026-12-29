@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.central import build_rules, channel
@@ -54,6 +55,38 @@ def test_the_rules_the_root_signed_are_read_and_a_removed_one_is_listed_not_read
     with desk.hub.pool.connection() as connection:
         assert seams.rules(connection) == [removal]  # removed ones included: a running build ends as it runs
         assert store.to_read(connection) == []  # no head of a removed rule is read
+
+
+def test_the_check_for_kept_builds_runs_two_statements_that_both_read_through_an_index(
+    desk: Desk, executor: Actor, records: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`store.unfinished` with no seam replaced: the read of the rules goes once through the primary key of
+    `hub.build_rule`, whose order makes the newest version of each rule, and the read of the builds probes
+    `central_build_rule` with that rule - no other statement, however many rules there are."""
+    assert _store(desk, signed())["result"] == "stored"
+    ran: list[tuple[Any, Any]] = []
+    execute = psycopg.Connection.execute
+
+    def seen(self: psycopg.Connection[Any], query: Any, params: Any = None, **options: Any) -> Any:
+        ran.append((query, params))
+        return execute(self, query, params, **options)
+
+    with records(executor) as connection:
+        build = built._build_in(loop.JUDGE, executor, rule_id=RULE_ID)
+        store.append(connection, build, desk.hub.clock())
+        with monkeypatch.context() as patched:
+            patched.setattr(psycopg.Connection, "execute", seen)
+            assert store.unfinished(connection, ordering=False)
+        assert ran == [(build_rules.NEWEST, None), (store.NEWEST, ([RULE_ID],))]
+        for setting in ("enable_seqscan", "enable_bitmapscan"):  # the tables of this test are small
+            connection.execute(f"SET LOCAL {setting} = off")
+        rules, builds = (
+            "\n".join(row[0] for row in connection.execute(f"EXPLAIN {query}", params).fetchall())
+            for query, params in ran
+        )
+        assert rules.count("Scan") == rules.count("Index Scan using build_rule_pkey on build_rule") == 1, rules
+        assert "Index Scan using central_build_rule on central_build" in builds, builds
+        assert "Sort" not in builds, builds
 
 
 def test_the_orders_carry_the_stored_version_and_the_recorded_channel(

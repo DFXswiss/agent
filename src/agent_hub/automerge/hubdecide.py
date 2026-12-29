@@ -32,7 +32,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   when it took the outcome of the executor's request and carries nothing else a device must carry out
   (`_outcome_only`: the notice of that outcome is no reason to leave the outcome to a device - the decision keeps it
   with the link's state, `store.State.untold`, the link stays assigned, and the device's next report hands it to the
-  session once, `store._handed_tell`; an order on new facts may follow it in the same decision). A refusal keeps its
+  session once, `store._handed_tell`; an order on new facts may follow it in the same decision), but only the outcome
+  of an attempt the state locked for the decision shows handed over before (`_handed_before`). A decision whose order
+  never reached the executor (the hub's queue refused it, `_unhanded_order`) is rolled back whatever else it took, so
+  the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its
   facts and `MAX_REFUSALS` of one head stop the link (`store._against_head`), so the same head is never ordered again
   in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695 section 7). Any
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
@@ -55,9 +58,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
   (`agent_hub.jobs.wake`); the sweep's period stays the safety net.
 - **Bounds**: each statement of the pull requests reads at most `SCAN_LIMIT` of them - one while the switch
   `hub_self_merge` is off, three while it is on (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`), so at most
-  three times `SCAN_LIMIT` rows, among them a pull request the first and the third both name -, those whose links the
-  hub leaves alone on the same build (`TRIED`, `_TRIED_PULL`) after all others, so more than `SCAN_LIMIT` newer ones
-  that wait never hide one that is ready -, then at most
+  three times `SCAN_LIMIT` rows, among them a pull request the first and the third both name -, those a pass examined
+  in full on the same build without an order after all others (`TRIED_PULLS`, `_TRIED_PULL`: every link of it to
+  decide was decided without one, or it had none), so more than `SCAN_LIMIT` newer ones that wait or have nothing to
+  decide never hide one that is ready, and a pull request with a link not decided yet is never put back -, then at most
   `SCAN_LIMIT` links of them - of each pull request its `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
   decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
@@ -119,9 +123,9 @@ TRIED_MAX = 20_000
 """The memory bound of `TRIED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
 decision again."""
 TRIED_PULLS_MAX = 1_000
-"""The most pull requests left alone that one statement names (`_TRIED_PULL`, `_pulls_left_alone`), those of the
-newest builds: the bound `test_hubdecide_timing.py` measures (`LEFT_ALONE`). A pull request beyond it is only no
-longer read after the others; its links are still left alone by `TRIED`."""
+"""The most pull requests read after the others that one statement names (`TRIED_PULLS`, `_TRIED_PULL`,
+`_pulls_left_alone`), those of the newest builds: the bound `test_hubdecide_timing.py` measures (`LEFT_ALONE`). A pull
+request beyond it is only no longer read after the others; its links are still left alone by `TRIED`."""
 TRIED_SECONDS = 60.0
 """How long the sweep leaves a link it decided without an order on the same build of its facts (`TRIED`): what held it
 may pass without a new build; the writes of the hub that let it pass end the wait at once (`again`: a freeze ended, a
@@ -132,10 +136,18 @@ within the two minutes the pull request should take from finished to merged; a b
 Pull = tuple[UUID, int]
 TRIED: dict[Key, tuple[datetime, datetime, Pull | None]] = {}
 """The links of this process the hub decided without an order: the build time of the facts it decided on, until when
-it is left alone (`TRIED_SECONDS`) and the pull request of that build (`_TRIED_PULL`). Memory only; a miss costs one
+it is left alone (`TRIED_SECONDS`) and the pull request of that build (`again` with `repo`; the scan's order follows
+`TRIED_PULLS`). Memory only; a miss costs one
 decision that is rolled back. Read and changed only under `_TRIED_LOCK`: the job `automerge.hub_decide`, the reader's
 pass (`hubfacts.build_due`) and the writers that call `again` run in several threads of the hub (Review 2 of #2083 at
 aa7aca36)."""
+TRIED_PULLS: dict[Pull, tuple[datetime, datetime, frozenset[str]]] = {}
+"""The pull requests of this process a pass examined in full on a build without an order (`Examined`, Review 2 of
+#3843): the build, until when the scan reads them after all others (`TRIED_SECONDS`, `_TRIED_PULL`) and the workgroups
+of the links it decided of them (none: the pull request had no link to decide - its links are stopped, merging, ended
+or left alone). A pull request is never demoted for one remembered link while another link of it was not decided, and
+one without a link to decide is demoted as well, so neither fills `SCAN_LIMIT` before a ready one. Memory only, bounded
+like `TRIED` (`TRIED_MAX`); read and changed only under `_TRIED_LOCK`."""
 _TRIED_LOCK = threading.Lock()
 _GENERATION = [0]
 """Raised by every `again` under `_TRIED_LOCK`: a pass reads it before its candidates (`_generation`) and remembers
@@ -156,9 +168,9 @@ _TRIED_PULL = (
     "(p.repo_id, p.number, f.built_at) IN (SELECT * FROM unnest(%(tried_repos)s::uuid[], %(tried_numbers)s::int[],"
     " %(tried_builts)s::timestamptz[]) t(repo, number, built))"
 )
-"""The pull request's build is one whose links the hub leaves alone (`TRIED`, `_pulls_left_alone`): such pull requests
-come after all others, so more than `SCAN_LIMIT` newer ones that wait never hide one that is ready. One hashed look-up
-per row of at most the pull requests of `TRIED_MAX` links; empty for a build's own pull requests (`pulls`)."""
+"""The pull request's build is one a pass examined in full without an order (`TRIED_PULLS`, `_pulls_left_alone`): such
+pull requests come after all others, so more than `SCAN_LIMIT` newer ones that wait never hide one that is ready. One
+hashed look-up per row of at most `TRIED_PULLS_MAX` pull requests; empty for a build's own pull requests (`pulls`)."""
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, p.built_at FROM ("
     "SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name,"
@@ -297,10 +309,11 @@ _LINKS_OF = (
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
     " CROSS JOIN LATERAL (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = d.repo AND ct.number = d.number"
     f" ORDER BY ct.at DESC LIMIT {ROWS_PER_PULL}) ct"
-    " JOIN hub.pr_involvement i ON i.id = ct.id"
-    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " CROSS JOIN LATERAL (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i WHERE i.id = ct.id OFFSET 0) i"
+    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed FROM hub.pr_link l"
     " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
-    f" WHERE l.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT})"
+    " WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag OFFSET 0) s"
+    f" WHERE s.outcome IS NULL AND (s.state IS NULL OR s.state = 'waiting' OR {_ENDED_ATTEMPT})"
     " AND NOT EXISTS (SELECT 1 FROM unnest(%(left_wgs)s::uuid[], %(left_epochs)s::int[], %(left_tags)s::text[],"
     " %(left_builts)s::timestamptz[]) t(wg, epoch, tag, built)"
     " WHERE t.wg = i.wg_id AND t.epoch = i.epoch AND t.tag = i.tag AND t.built = d.built)"
@@ -313,7 +326,13 @@ task links each: at most three times `SCAN_LIMIT` times `ROWS_PER_PULL` index ro
 requests or of a pull request's task links (a statement of its own, so each stays within 100 ms). A pull request two of
 those statements name is read twice; the grouping by link names each link once, with its newest build and that build's
 pull request. A link the hub leaves alone on the same build (`TRIED`, the `left_*` arrays) is left out before the
-limit, so it takes no place of another."""
+limit, so it takes no place of another.
+Each table is read by its key, one probe per row before it, whatever the statistics say: the task links of a pull
+request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then the link and its state (`pr_link_pkey`,
+`auto_merge_state_pkey`), each a lateral read the planner neither joins the other way round nor gives a condition of the
+outer query (`OFFSET 0`). As one join, on tables without statistics, it crossed every link of the task with every named
+pull request before it compared the task link (217 ms for 2,500 links, #4109), and with `outcome IS NULL` inside it read
+the link by the partial index `pr_link_open`, every open link of the workgroup for each."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
 _KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE NOWAIT"
@@ -349,6 +368,26 @@ def finished_of(built: hubfacts.Built, *, records: bool = False) -> bool:
     return taken and facts.get("review1") == "clean" and facts.get("review2") == "clean"
 
 
+def _unhanded_order(answer: dict[str, Any], events: list[str]) -> bool:
+    """Whether the decision ordered an attempt that never reached the executor: the hub's queue refused it
+    (`store._hand_over`, counted against the head as unclear), so the link is not `merging`. Such a decision is rolled
+    back whatever else it took, as before the outcomes of the pass (Review 2 of #3843): a pass that keeps failing to
+    hand over never counts its refusals and never stops the link."""
+    return "ordered" in events and answer.get("state") != store.MERGING
+
+
+def _handed_before(before: store.State | None) -> bool:
+    """Whether the state the pass locked for the link (`store.Prefetched.locked`) holds an attempt the hub handed to its
+    executor at an earlier decision (`store.State.handed`, `store.Link.handed`): the only attempt whose outcome a pass
+    without a device takes (`store._executed`, `store._stopped`)."""
+    return (
+        before is not None
+        and before.state == store.MERGING
+        and before.attempt is not None
+        and before.handed == before.attempt
+    )
+
+
 def _ordered_only(answer: dict[str, Any], events: list[str]) -> bool:
     """Whether the decision handed an attempt to the executor and carries nothing a device must carry out or say."""
     return (
@@ -379,16 +418,20 @@ OUTCOMES = frozenset({store.MERGED, store.STOPPED, "refused", "outdated"})
 """The events of an outcome of the executor's request that a decision takes (`store._outcome`)."""
 
 
-def _outcome_only(answer: dict[str, Any], events: list[str]) -> bool:
+def _outcome_only(answer: dict[str, Any], events: list[str], before: store.State | None) -> bool:
     """Whether the decision took the outcome of an attempt the hub's executor carried out (`_ENDED_ATTEMPT`) and carries
     nothing else a device must carry out or say: no Ready, no start of the light checks, no notice but the one of that
     outcome - which the decision keeps with the link's state (`store.State.untold`, `store._handed_tell`) until the
     device's next report hands it to the session once, so it is no reason to leave the outcome to a device's report -;
-    an order on new facts may follow it (the order is the hub's own, `_ordered_only`). A notice of a reason to wait
-    (`outdated` has none of its own) stays a device's: its decision is rolled back as before."""
+    an order on new facts may follow it (the order is the hub's own, `_ordered_only`; one that never reached the
+    executor rolls the decision back, `_unhanded_order`). The outcome must be one of an attempt handed over before
+    (`_handed_before`, read from the state the pass locked): an `outdated` the hub's queue answered to a first order is
+    no outcome of the executor. A notice of a reason to wait (`outdated` has none of its own) stays a device's: its
+    decision is rolled back as before."""
     tell = answer.get("tell")
     return (
-        not OUTCOMES.isdisjoint(events)
+        _handed_before(before)
+        and not OUTCOMES.isdisjoint(events)
         and store.READIED not in events
         and store.NOT_READY not in events
         and answer.get("ready") is None
@@ -415,6 +458,20 @@ def _remember(
         TRIED[key] = (built, now + timedelta(seconds=TRIED_SECONDS), pull)
 
 
+def _remember_pull(
+    pull: Pull, built: datetime, now: datetime, wgs: Collection[str] = (), generation: int | None = None
+) -> None:
+    """Read the pull request after all others on this build (`TRIED_PULLS`): a pass examined it in full without an
+    order; `wgs` the workgroups of the links it decided of it. Nothing when `again` ran since the pass read
+    `generation`."""
+    with _TRIED_LOCK:
+        if generation is not None and generation != _GENERATION[0]:
+            return
+        if len(TRIED_PULLS) >= TRIED_MAX and pull not in TRIED_PULLS:
+            TRIED_PULLS.clear()
+        TRIED_PULLS[pull] = (built, now + timedelta(seconds=TRIED_SECONDS), frozenset(wgs))
+
+
 def _forget(key: Key) -> None:
     with _TRIED_LOCK:
         TRIED.pop(key, None)
@@ -430,11 +487,13 @@ def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
 
 
 def _pulls_left_alone(now: datetime) -> list[tuple[UUID, int, datetime]]:
-    """The pull requests with the build whose links the hub leaves alone now (`TRIED`, `_TRIED_PULL`), each once: at
-    most `TRIED_PULLS_MAX` of them, those of the newest builds, so the statement's arrays stay within the bound its
-    timing test covers whatever `TRIED` holds (up to `TRIED_MAX`)."""
+    """The pull requests with the build a pass examined in full without an order (`TRIED_PULLS`, `_TRIED_PULL`), each
+    once; the expired ones are dropped. At most `TRIED_PULLS_MAX` of them, those of the newest builds, so the
+    statement's arrays stay within the bound its timing test covers whatever `TRIED_PULLS` holds (up to `TRIED_MAX`)."""
     with _TRIED_LOCK:
-        found = {(pull[0], pull[1], built) for built, until, pull in TRIED.values() if pull is not None and until > now}
+        for pull in [pull for pull, (_built, until, _wgs) in TRIED_PULLS.items() if until <= now]:
+            del TRIED_PULLS[pull]
+        found = {(pull[0], pull[1], built) for pull, (built, _until, _wgs) in TRIED_PULLS.items()}
     newest = sorted(found, key=lambda each: (each[2], str(each[0]), each[1]), reverse=True)[:TRIED_PULLS_MAX]
     return sorted(newest, key=lambda each: (str(each[0]), each[1], each[2]))
 
@@ -449,22 +508,42 @@ def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool
         _GENERATION[0] += 1  # a pass that read its candidates before this write remembers nothing of them
         if every:
             TRIED.clear()
+            TRIED_PULLS.clear()
         else:
             for key, (_built, _until, pull) in list(TRIED.items()):
                 of_repo = repo is not None and pull is not None and pull[0] == repo
                 if of_repo or (wanted is not None and key[0] == wanted):
                     del TRIED[key]
+            # a pull request of the repository, one with a link of the workgroup, and one without a link to decide
+            # (the write may have made one of its links decidable) come in their order again
+            for pull, (_built, _until, wgs) in list(TRIED_PULLS.items()):
+                of_repo = repo is not None and pull[0] == repo
+                if of_repo or (wanted is not None and (wanted in wgs or not wgs)):
+                    del TRIED_PULLS[pull]
     # the pull requests of `unlinked` are decided in the organization's default workgroup, whichever `wg` is named
     unlinked.forget(repo if wg is None and not every else None)
     wake(JOB)
 
 
+Examined = dict[Pull, tuple[datetime, set[Key]]]
+"""The pull requests a scan read every link to decide of, with their build and those links (`_candidates`,
+`decide_finished`)."""
+
+
 def _candidates(
-    connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
+    connection: Connection,
+    now: datetime,
+    pulls: Collection[tuple[UUID, int]] | None,
+    examined: Examined | None = None,
 ) -> list[tuple[Key, datetime, Pull]]:
     """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`) with the build and the pull request they are decided on,
-    without `pulls` also without those decided without an order on the same build (`TRIED`), whose pull requests come
-    last (`_TRIED_PULL`)."""
+    without `pulls` also without those decided without an order on the same build (`TRIED`), and the pull requests
+    a pass examined in full (`TRIED_PULLS`) last (`_TRIED_PULL`). Into `examined` go the pull requests of which
+    `_LINKS_OF` read every link to decide (possibly none): all it was asked for while it stopped short of its limit,
+    else those of a build newer than its last link (it reads the newest build first). A link of two of the pull
+    requests is named once, with the newer one (`_LINKS_OF`), so the other reads as one without it."""
+    if examined is None:
+        examined = {}
     tried = _pulls_left_alone(now) if pulls is None else []
     params: dict[str, Any] = {
         "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
@@ -496,9 +575,18 @@ def _candidates(
         "limit": SCAN_LIMIT,
     }
     rows = connection.execute(_LINKS_OF, of).fetchall()
-    return [
+    found = [
         ((str(wg), int(epoch), str(tag)), built, (repo, int(number))) for wg, epoch, tag, built, repo, number in rows
-    ][:DECIDE_PER_PASS]
+    ]
+    whole = len(rows) < SCAN_LIMIT
+    last = None if whole else found[-1][1]
+    for repo, number, built in pulled:
+        if last is None or built > last:
+            examined.setdefault((repo, int(number)), (built, set()))
+    for key, _built, pull in found:
+        if pull in examined:
+            examined[pull][1].add(key)
+    return found[:DECIDE_PER_PASS]
 
 
 Window = tuple[str, list[tuple[UUID, int]], set[tuple[UUID, int]]]
@@ -579,12 +667,17 @@ def _decide_one(connection: Connection, key: Key, now: datetime, tried: list[boo
         return REMOVED
     try_audit_lock(connection)
     prefetched = replace(store.prefetch(connection, [key], now), hand_overs=HAND_OVERS_PER_PASS, tried=tried)
+    # the state the prefetch locked for the link, read before the decision takes it (`store.decide`)
+    before = prefetched.locked.get(key)
     try:
         with connection.transaction():
             answer, events = store.decide(
                 connection, key, store.Report(None), store.Scope(None, None), now=now, prefetched=prefetched
             )
-            if not (_ordered_only(answer, events) or _readied_only(answer, events) or _outcome_only(answer, events)):
+            kept = (
+                _ordered_only(answer, events) or _readied_only(answer, events) or _outcome_only(answer, events, before)
+            )
+            if _unhanded_order(answer, events) or not kept:
                 _dropped(key, answer, events)
                 raise _Undo
     except _Undo:
@@ -623,6 +716,14 @@ def wake_writers(events: Collection[str]) -> None:
         wake(EXECUTE_JOB)
 
 
+def _examined_in_full(examined: Examined, remembered: set[Key], now: datetime, generation: int) -> None:
+    """Read after the others on its build each pull request of which the pass read every link to decide and decided
+    each without an order (`remembered`; none: it had none), never one with a link the pass did not decide."""
+    for pull, (built, keys) in examined.items():
+        if keys <= remembered:
+            _remember_pull(pull, built, now, {key[0] for key in keys}, generation)
+
+
 def decide_finished(
     pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]] | None = None, patient: bool = False
 ) -> int:
@@ -638,12 +739,14 @@ def decide_finished(
     now = clock()
     generation = _generation()  # before the candidates: a write after this read is never lost (`_remember`)
     with transaction(pool) as connection:
-        found = _candidates(connection, now, pulls)
+        examined: Examined = {}
+        found = _candidates(connection, now, pulls, examined)
     if pulls is not None:
         for key, _built, _pull in found:  # one another transaction's lock keeps from this pass is the next sweep's
             _forget(key)
     tried: list[bool] = []
     handed = 0
+    remembered: set[Key] = set()
     for key, built, pull in found:
         if len(tried) >= HAND_OVERS_PER_PASS:
             break
@@ -657,6 +760,7 @@ def decide_finished(
             continue
         if events is None:
             _remember(key, built, now, pull, generation)
+            remembered.add(key)
             continue
         for event in events:
             metrics.count(event)
@@ -664,11 +768,13 @@ def decide_finished(
             # a Ready, nothing more to decide until the reader sees it out of draft; or an outcome taken that orders
             # nothing on these facts
             _remember(key, built, now, pull, generation)
+            remembered.add(key)
             if store.READIED in events:
                 wake(READY_JOB)
             continue
         _forget(key)
-        handed += 1
+        handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
+    _examined_in_full(examined, remembered, now, generation)
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)
     seen: list[tuple[UUID, int]] = []

@@ -112,14 +112,23 @@ def runs_of(events: list[dict[str, Any]], *, log: bool) -> list[dict[str, Any]]:
     ]
 
 
-def _opened(account: Account, org: str, wg: str, task: str, items: list[Any]) -> tuple[list[dict[str, Any]], int, int]:
-    """The task's verified `ci.check` events with a valid body, and the numbers left out and locked."""
+def _opened(
+    account: Account, org: str, wg: str, task: str, items: list[Any], *, run: str | None
+) -> tuple[list[dict[str, Any]], int, int]:
+    """The task's verified `ci.check` events with a valid body, and the numbers left out and locked.
+    With `run` only that run's: the signed `ref` decides, never the hub's filter alone."""
     ring = account.keys(org)
     found: list[dict[str, Any]] = []
     left, locked = 0, 0
     for item in items:
         opened = open_item(account, org, (WG, wg), item, ring=ring)
-        if opened is None or opened["task"] != task or opened["kind"] != KIND or not is_uuid7(str(opened["ref"])):
+        if (
+            opened is None
+            or opened["task"] != task
+            or opened["kind"] != KIND
+            or not is_uuid7(str(opened["ref"]))
+            or (run is not None and opened["ref"] != run)
+        ):
             left += 1
         elif opened.get("locked"):
             locked += 1
@@ -161,7 +170,7 @@ def task_ci(
     query = {"kinds": KIND, "task": task} | ({} if run is None else {"ref": run})
     for _ in range(1 if job is None and run is None else JOB_PAGES):
         tail = newest_events(account, wg, query, count, cursor)
-        found, more_left, more_locked = _opened(account, org, wg, task, tail.items)
+        found, more_left, more_locked = _opened(account, org, wg, task, tail.items, run=run)
         events = found + events
         left, locked, cursor = left + more_left, locked + more_locked, tail.next_before
         if cursor is None or (job is not None and any(_matches(job, event["body"]) for event in events)):

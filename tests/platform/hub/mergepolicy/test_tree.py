@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge import check_details
 from agent_hub.automerge.conditions import CHECKS, HAND_OVER, OUTCOMES, REASONS, Conditions
 from agent_hub.automerge.reads import READ_REASONS
 from agent_hub.coordinator import machine
@@ -569,24 +570,33 @@ def test_a_test_run_the_change_ignores_and_may_not_is_an_open_check_with_its_rea
     assert checks["lint"]["state"] == tree.MET
 
 
-def test_a_control_check_the_hub_judged_is_an_open_check_with_its_reason() -> None:
-    """ADR-3826: no run of GitHub is behind the judged database change notice; its reason names what the text lacks."""
-    notice = (("Database change notice", "notice_missing"), ("Another notice", "a later reason"))
+def test_what_the_hub_judged_itself_is_an_open_check_with_its_reason_beside_the_rows() -> None:
+    """ADR-3826, amendment of 2026-12-28: no run of GitHub is behind the judged database change notice or an aggregate
+    of the light checks that does not count; the build keeps each among the rows (`check_details.HELD`), and its
+    reason is a word of the tree."""
+    held = tuple((f"held {reason}", reason) for reason in sorted(check_details.HUB_REASONS))
     found = answer(
         source(
             rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
             checks=(check("lint"),),
-            details=tree.Details(notice=notice),
+            details=tree.Details(ignores=held),
         )
     )
     assert_shape(found)
     checks = named(found)
-    assert {name: (checks[name]["state"], checks[name]["found"]["code"]) for name, _reason in notice} == {
-        "Database change notice": (tree.OPEN, "notice_missing"),
-        "Another notice": (tree.OPEN, "check_failed"),
+    assert {name: (checks[name]["state"], checks[name]["found"]["code"]) for name, _reason in held} == {
+        name: (tree.OPEN, reason) for name, reason in held
     }
-    assert checks["Database change notice"]["link"] == {"kind": "pull"}
     assert checks["lint"]["state"] == tree.MET
+    # each leads where it can be repaired: the notice to the pull request's text, the aggregate to the checks
+    links = {reason: checks[name]["link"] for name, reason in held}
+    assert links == {
+        check_details.NOTICE_MISSING: {"kind": "pull"},
+        check_details.AGGREGATE_FOREIGN: {"kind": "checks"},
+        check_details.AGGREGATE_EARLIER: {"kind": "checks"},
+        check_details.AGGREGATE_UNREAD: {"kind": "checks"},
+    }
+    assert set(tree.HELD_LINKS) == check_details.HUB_REASONS
 
 
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:

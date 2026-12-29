@@ -177,8 +177,10 @@ class MergeRuleRequest(BaseModel):
     """Absent: as it is stored (ADR-3374)."""
     verified_rows: bool | None = None
     """Absent: as it is stored (ADR-3478)."""
+    database_notice: bool | None = None
+    """Absent: as it is stored (ADR-3826, amendment of 2026-12-28)."""
 
-    @field_validator("repair_ignores", "verified_rows")
+    @field_validator("repair_ignores", "verified_rows", "database_notice")
     @classmethod
     def _named(cls, value: bool | None) -> bool:
         if value is None:

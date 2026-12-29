@@ -959,16 +959,25 @@ def write_row(
     )
 
 
-@pytest.mark.parametrize("route", [readwait.ROUTE[1], readwait.MERGE_RULE_ROUTE[1]])
+@pytest.mark.parametrize(
+    "route",
+    [
+        readwait.ROUTE[1],
+        readwait.MERGE_RULE_ROUTE[1],
+        readwait.MERGE_OWNER_ROUTE[1],
+        readwait.RELEASE_BRANCHES_ROUTE[1],
+    ],
+)
 @pytest.mark.parametrize("action", ["request.write", "request.refused"])
 def test_the_write_log_rows_of_the_overview_save_wait_durably_and_are_counted_and_chained(
     hub_pool: Pool, action: str, route: str
 ) -> None:
-    """ADR-1191 V51, for `PUT /v1/orgs/{org}/pull-overview` and the save of a merge rule (ADR-1153, amendment of
-    2026-12-26): while the lock is held the write log's first row of a key of that route is stored to wait and
-    committed before `admit` returns (the answer waits for `admit`); a repeat in its window only counts. A sweep of
-    another process (recovery after a stop) appends the row and then the repeat row with its place; every count exact,
-    the chain verifies."""
+    """ADR-1191 V51, for `PUT /v1/orgs/{org}/pull-overview` and the saves of a merge rule (ADR-1153, amendment of
+    2026-12-26), of a merge owner (ADR-695, addendum of 2026-12-28) and of the release branches (ADR-3800, amendment of
+    2026-12-29), whose migrations each replace the check of the table: while the lock is held the write log's first row
+    of a key of that route is stored to wait and committed before `admit` returns (the answer waits for `admit`); a
+    repeat in its window only counts. A sweep of another process (recovery after a stop) appends the row and then the
+    repeat row with its place; every count exact, the chain verifies."""
     log = ReadLog(hub_pool)
     row = write_row(route=route, action=action)
     with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):

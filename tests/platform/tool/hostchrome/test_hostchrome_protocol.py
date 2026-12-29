@@ -31,6 +31,8 @@ from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh, view
 from .support import BROWSER_PATH, LINK_LOCAL, NAMES, PRIVATE, FakeChrome, Json, Watch, operate, refused
 
 LINK_LOCAL6 = "fe" + "80::1"
+ENDLESS = 3600.0
+"""Seconds of a wait that only the limit per test (`tests/platform/pytest.ini`) would end."""
 
 
 def _version(status: int, body: Any) -> Any:
@@ -346,12 +348,13 @@ def test_off_ends_a_call_that_waits_at_once_and_closes_the_tab(
     home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The off switch is looked at while a call waits for the browser's answer, not only between calls; the bridge's tab
-    is closed after off, so nothing started in it keeps running (Review 1 of #1044 at ff31704, defect 1)."""
+    is closed after off, so nothing started in it keeps running (Review 1 of #1044 at ff31704, defect 1). Neither the
+    call nor the operation ends by its own time here (`ENDLESS`)."""
     monkeypatch.setattr(hostchrome, "STEP", 0.05)
+    monkeypatch.setattr(hostchrome, "CALL_SECONDS", ENDLESS)
+    monkeypatch.setattr(hostchrome, "OPERATION_SECONDS", ENDLESS)
     chrome.hang = {"Runtime.evaluate"}
-    started = time.monotonic()
-    reason = refused(home, user_home, "host.browser.evaluate", {"expression": "1"}, watch=TimedWatch(0.3))
-    assert (reason, time.monotonic() - started < 2.0) == ("off", True)
+    assert refused(home, user_home, "host.browser.evaluate", {"expression": "1"}, watch=TimedWatch(0.3)) == "off"
     closed = [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"]
     assert closed == [{"targetId": "T1"}]
     assert not (home.path / hostchrome.TAB_FILE).exists()
@@ -373,14 +376,15 @@ def test_a_call_past_its_time_closes_the_tab_and_a_browser_that_does_not_close_i
     chrome.hang = {"Runtime.evaluate"}
     assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
     assert [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"] == [{"targetId": "T1"}]
-    # the browser hangs on closing as well, or refuses it: the operation still ends within the closing's own time
+    # the browser hangs on closing as well, or refuses it: the operation still ends, by the closing's own time
+    # alone, since a call may take `ENDLESS`
     monkeypatch.setattr(hostchrome, "CLOSE_SECONDS", 0.3)
+    monkeypatch.setattr(hostchrome, "OPERATION_SECONDS", 1.0)
+    monkeypatch.setattr(hostchrome, "CALL_SECONDS", ENDLESS)
     for failure in ("hang", "errors"):
         chrome.hang = {"Runtime.evaluate", "Target.closeTarget"} if failure == "hang" else {"Runtime.evaluate"}
         chrome.errors = {"Target.closeTarget": {"code": -32602, "message": "No target with given id"}}
-        started = time.monotonic()
         assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
-        assert time.monotonic() - started < 2.0
         assert not (home.path / hostchrome.TAB_FILE).exists()
     # stopped before the bridge kept any tab: nothing to close
     before = chrome.methods().count("Target.closeTarget")
@@ -796,7 +800,7 @@ def test_a_name_is_resolved_apart_and_its_request_waits_without_holding_anything
 
     def resolving(host: str) -> list[str]:
         if host in gates:
-            gates[host].wait(5)
+            gates[host].wait(60)
         return ["203.0.113.9"] if host == "slow.example" else list(NAMES.get(host, []))
 
     monkeypatch.setattr(hostchrome, "resolve", resolving)
@@ -822,9 +826,10 @@ def test_a_name_is_resolved_apart_and_its_request_waits_without_holding_anything
         browser.wait(0.3)
         assert [call["method"] for call in _answers(chrome, "A")] == ["Fetch.continueRequest"]
         pause("C", "https://never.example/c.png")
-        started = time.monotonic()
+        assert [params["requestId"] for params, _ in browser.parked] == ["C"]
+        running = browser.lookups["never.example"][1]
         browser.lookup("https://never.example/")
-        assert 0.9 <= time.monotonic() - started < 2.0  # the bound, counted from the start of the lookup
+        assert not running.done()  # given up by the bridge's own bound while the lookup still runs
         assert browser.resolved["never.example"] == []
         browser.wait(0.1)
         failed = _answers(chrome, "C")
