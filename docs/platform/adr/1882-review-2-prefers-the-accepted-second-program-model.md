@@ -979,7 +979,8 @@ Two people with one subscription each could therefore not lend it, while a secon
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
 The login of the sync service does not find its record by its ID yet.
-Still open of the decision, each to be built on its own (the name, the note, the mailbox and the logout by ID of the first program's primary record are built since 2026-12-29, below): the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+The name, the note, the mailbox and the logout by ID of the first program's primary record are built since 2026-12-29 (below).
+Still open of the decision, each to be built on its own: the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
 

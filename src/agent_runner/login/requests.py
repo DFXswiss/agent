@@ -33,13 +33,14 @@ mailbox, the request's, or a given `email`, never with the owner's general mailb
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
   read the token, store the `claude_subscription` credential `{token, email, kind:"setup_token"}` under the owner's
   `CK` (`credentials.program_records.store_login`: as the record `subscription_id`, a further one or the primary one,
-  without it as the primary one; it keeps the record's name, note, use and mailbox; a read or write lost in transport is sent again after `RESPOND_DELAYS`,
-  KOR-18, so a completed login is not discarded for one lost request), final `{step:"done"}` to the follow-up.
+  without it as the primary one; it keeps the record's name, note, use and mailbox; a read or write lost in transport
+  is sent again after `RESPOND_DELAYS`, KOR-18, so a completed login is not discarded for one lost request), final
+  `{step:"done"}` to the follow-up.
 - `automatic` (section 11.3): needs `LOGIN_AUTOMATION=on` (config default per device kind) and a mailbox: the
   request's, else the record's own - without `subscription_id` the owner's primary record's -, else the owner's
-  `mailbox` credential (`credential_missing` without one). Progress responses, then the code is typed without a follow-up and
-  the final `{step:"done", email}` names the mailbox address the subscription signed in with. When the automation is
-  switched off, the extra is missing or a page is not as expected, the flow falls back to the relay with
+  `mailbox` credential (`credential_missing` without one). Progress responses, then the code is typed without a
+  follow-up and the final `{step:"done", email}` names the mailbox address the subscription signed in with. When the
+  automation is switched off, the extra is missing or a page is not as expected, the flow falls back to the relay with
   `{step:"authorize", url, automation:"failed"}` (the web shows `login_automation_failed`).
 
 Failures end with `{step:"failed", code}`: `timeout`, `login_cli_failed`, `code_invalid`, `token_invalid`,
@@ -538,6 +539,7 @@ async def _store(
     and mailbox stay (`program_records.store_login`)."""
     # a full login knows the address the program reports, unless the automation signed in with its own; `email` of a
     # setup token is the automation's address or the one known before the login (`_address`)
+    body: dict[str, object]
     body = login.body() if isinstance(login, FullLogin) else {"token": login, "email": None, "kind": "setup_token"}
     if email is not None:
         body["email"] = email

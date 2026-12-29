@@ -35,6 +35,7 @@ from .conftest import (
     Run,
     cli_argv,
     code_for,
+    confirm_by_hand,
     full_argv,
     mailbox_body,
     run_request,
@@ -110,9 +111,9 @@ def test_a_login_over_a_stored_login_keeps_its_owners_words(
     provider: str,
 ) -> None:
     """PR-3381: a person logs an own, named and annotated subscription in again on the device, with a request that names
-    neither the name nor the note (as an older client's never does). The request names the record; a person's primary login of
-    either provider is named by its kind alone, the first one's with the address of the setup token. The new login is stored over the old one, and
-    the owner's words and the address of the same account stay."""
+    neither the name nor the note (as an older client's never does). The request names the record; a person's primary
+    login of either provider is named by its kind alone, the first one's with the address of the setup token. The new
+    login is stored over the old one, and the owner's words and the address of the same account stay."""
     words = {"name": "Team 2", "note": "for the reviews"}
     second = provider == "second"
     hubs: list[SubscriptionHub] = []
@@ -383,6 +384,11 @@ def test_an_automatic_login_signs_in_with_the_given_address(
         bodies = await run.wait_bodies(3, seconds=60)
         assert bodies[-1]["automation"] == "failed"
         login.auth.set_scenario(Scenario())
+        if provider.device_code:  # nobody can tell who confirmed it, so it is held to the address the request names
+            await asyncio.to_thread(confirm_by_hand, login, bodies[-1]["url"], bodies[-1]["user_code"])
+            await run.settle()
+            assert (run.bodies()[-1], hub.served) == ({"step": "failed", "code": "token_invalid"}, {})
+            return
         await provider.by_hand(run, login, bodies[-1])
         assert hub.opened(RECORD)["email"] == USER  # the relay finished it: the address the program reports
 

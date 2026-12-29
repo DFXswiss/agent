@@ -14,11 +14,11 @@ the second provider was first stored it names nowhere, so `created_at` is that t
 What that login needs, which such a hub names in its figures alone, is taken from there for the callers that show it
 (`mine` with `figures`).
 
-A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's primary record is the one
-exception, kept in this module: every hub takes a write of it under `/v1/me/credentials/{kind}` alone, whichever its
+A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's primary record is the
+one exception, kept in this module: every hub takes a write of it under `/v1/me/credentials/{kind}` alone, whichever its
 provider. The one of the second provider a hub before this form also serves there alone (`BY_KIND` marks such an
-answer). That route removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so such a
-login is never removed at such a hub (`discard`).
+answer). That route removes whatever login is there at that moment - it takes no ID and no version and names nothing it
+removed -, so such a login is never removed at such a hub (`discard`).
 """
 
 from __future__ import annotations

@@ -1708,11 +1708,11 @@ def change(
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
-    either provider is changed like a further one. `released`: the edit names whom the record serves, which the owner chooses for every record: the
-    primary one of either provider is written by its ID with that use, and the hub ends its mark. Every write names the
-    signature of the record it opened, so one deleted and created again meanwhile is `version_conflict` like a newer
-    version. `only`: the change is made to the record in this state alone, in every attempt; `compared`: and only while
-    that other record is in its state (`sublist.Compared`)."""
+    either provider is changed like a further one. `released`: the edit names whom the record serves, which the owner
+    chooses for every record: the primary one of either provider is written by its ID with that use, and the hub ends
+    its mark. Every write names the signature of the record it opened, so one deleted and created again meanwhile is
+    `version_conflict` like a newer version. `only`: the change is made to the record in this state alone, in every
+    attempt; `compared`: and only while that other record is in its state (`sublist.Compared`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:

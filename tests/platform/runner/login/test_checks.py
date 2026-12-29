@@ -242,8 +242,10 @@ def _failed(code: str) -> dict[str, Any]:
     return {"step": "failed", "code": code}
 
 
-def test_a_check_of_another_kind_is_refused(store_dsn: str, tmp_path: Path) -> None:
-    _check(store_dsn, tmp_path, {"kind": "github"}, _failed("upstream_error"))
+@pytest.mark.parametrize(("kind", "code"), [("mailbox", "upstream_error"), ("github", "forbidden")])
+def test_a_check_of_another_kind_is_refused(store_dsn: str, tmp_path: Path, kind: str, code: str) -> None:
+    """No other kind is checked; `github` only by the central executor (ADR-3819), which this device is not."""
+    _check(store_dsn, tmp_path, {"kind": kind}, _failed(code))
 
 
 @pytest.mark.parametrize("kind", KINDS)
