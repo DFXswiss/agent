@@ -118,6 +118,7 @@ The text of the first refusal said that the hub keeps no row, although it kept o
    The controller writes into its ledger that the release is spent on this key before it asks the runner to start the check, and a ledger that cannot be written starts nothing.
    Afterwards it only asks the runner for the same key again while the answer is missing, also after a restart; the answer, a refusal too, ends the release.
    A new key of the check never has it: the retry of the hub's own schedule, a member's or a session's rerun and every other later start wait for Review 1, or for a new audited start of an admin.
+   Several starts of an admin that wait for the same check are one release.
    A head that ends takes all its releases with it.
    The device reads these starts in a list of their own, so a controller from before this decision takes none, and the start expires.
 

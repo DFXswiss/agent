@@ -1314,7 +1314,7 @@ class Exemption:
     1. `given`: its order still waits in `Controller.pending` (`ALL_HEAVY` until the head's checks name them,
        `Controller._exempt`).
     2. `runs`: the order was applied (`Controller._apply_exempt`); the release belongs to the queued run of exactly this
-       `Run.attempt`.
+       `Run.attempt`. Starts of the admin that wait for the same check are one release: its next start spends them all.
     3. `sent`: it is spent. `Controller._spend` writes this key into the ledger before the start goes to the runner; a
        ledger that cannot be written sends nothing. All that is left is to ask the runner for the same key again while
        its answer is missing (`Run.unsure`), also after a restart; the answer, whatever it is, removes the entry.

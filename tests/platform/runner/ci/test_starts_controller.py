@@ -1869,7 +1869,8 @@ def test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_r
     - The controller dies before the write that spends the release: the release still waits for the first key; the rerun
       gives the check another key, so the release ends and nothing starts.
     - After the write and before the runner has it (`sent`), and after the runner took and ended it (`taken`): the first
-      key alone is asked again, and the rerun's own key waits for the Review 1."""
+      key alone is asked again, and the rerun's own key waits for the Review 1. Where that key runs only after the
+      rerun came, it is the run the rerun asked for, and the next rerun waits."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.fits = dict(NO_ROOM)
     assert _pass_over(control, link, clock, past_start()) == ("taken", None)
@@ -1895,10 +1896,13 @@ def test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_r
     assert link.hub.ended[THIRD][0] == "taken"
     link.fits = {}
     _ticks(control, clock, 5)
-    if when == "sent":  # the first key ran only now; its rerun waits as every later one
+    if when == "sent":
         for check_id in link.keys.values():
             link.finish(check_id, "failed")
         _ticks(control, clock, 3)
+        link.hub.starts[FOURTH] = rerun(FOURTH)
+        _ticks(control, clock, 3)
+        assert link.hub.ended[FOURTH][0] == "taken"
     assert len(set(_lint_keys(link))) == (0 if when == "before the write" else 1)
     assert control.past_review == {}
     (run,) = [run for run in control.heads[KEY].runs if run.check.name == "lint"]
@@ -2061,10 +2065,11 @@ def test_an_admins_start_waits_while_nobody_bears_the_run(tmp_path: Path) -> Non
     assert control.past_review == {KEY: _release("lint")}
 
 
-def test_a_new_start_of_the_admin_runs_a_check_whose_released_run_the_runner_refused(
+def test_the_admin_s_starts_that_wait_for_one_check_are_one_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The refused start spent its release; the admin's other start, which waited for the next poll, has its own."""
+    """The second start waited for the next poll when the check started: that start, which the runner refused, spent the
+    release of both. Only a start the admin gives afterwards runs the check."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     github.open = [Pull(8, NEW, "develop"), Pull(7, SHA, "develop")]
     link.fits = dict(NO_ROOM)
@@ -2075,8 +2080,10 @@ def test_a_new_start_of_the_admin_runs_a_check_whose_released_run_the_runner_ref
     _tick_between(monkeypatch, control, link)
     _ticks(control, clock, 5)
     assert link.hub.ended[THIRD][0] == "taken"
-    assert len(_lint_keys(link)) == 2  # the refused one and the one that runs
-    assert KEY not in control.past_review
+    assert (len(_lint_keys(link)), control.past_review) == (1, {})
+    assert _pass_over(control, link, clock, past_start(FOURTH)) == ("taken", None)
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == 2  # the refused one and the one that runs
+    assert control.past_review == {}
 
 
 def test_a_start_the_runner_refuses_spends_its_release(tmp_path: Path) -> None:

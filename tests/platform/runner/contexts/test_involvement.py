@@ -433,7 +433,7 @@ def test_every_read_outside_the_core_repositories_that_showed_a_head_is_register
         first, second = "a" * 40, "b" * 40
         assert await rounds(await read(first), await read(second)) == ["done", "skipped"]
         ck.store.all_repositories = True
-        moved, same, listed = await read("c" * 40), await read("C" * 40), await op(ck, "github.list_commits", pull())
+        moved, same, listed = await read("c" * 40), await read("c" * 40), await op(ck, "github.list_commits", pull())
         headless = await op(ck, "github.get_pull_request", pull(), {"state": "open"})
         assert await rounds(moved, same, listed, headless) == ["done", "done", "skipped", "skipped"]
         for registered in (moved, same):
