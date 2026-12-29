@@ -620,6 +620,49 @@ def test_remembering_with_a_stale_generation_stores_nothing() -> None:
     assert set(hubdecide.TRIED) == {("wg", 1, "current")}
 
 
+@pytest.mark.usefixtures("woken")
+@pytest.mark.parametrize(
+    ("scope", "left"),
+    [
+        ({"repo": "repo"}, {"of another repository", "of another workgroup"}),
+        ({"wg": "wg"}, {"of the repository", "of another workgroup"}),
+        ({"wg": "other"}, {"of the repository", "of the workgroup and another repository"}),
+        ({"every": True}, set()),
+        ({}, {"of the repository", "of the workgroup and another repository", "of another workgroup"}),
+    ],
+)
+def test_again_frees_the_pull_requests_of_its_scope(scope: dict[str, Any], left: set[str]) -> None:
+    """Review 1 of #4109: what `again` does to the pull requests read after the others (`TRIED_PULLS`) for each scope - a
+    repository frees its pull requests, a workgroup those with a link it decided there, `every` all of them, and a call
+    without a scope none (it only wakes the sweep)."""
+    repo, other_repo, wg, other_wg = uuid4(), uuid4(), str(uuid4()), str(uuid4())
+    now = parse_time("2026-12-28T10:00:00.000Z")
+    pulls = {
+        "of the repository": ((repo, 1), {other_wg}),
+        "of the workgroup and another repository": ((other_repo, 2), {wg}),
+        "of another workgroup": ((other_repo, 3), {other_wg}),
+    }
+    for pull, wgs in pulls.values():
+        hubdecide._remember_pull(pull, now, now, wgs)
+    named: dict[Any, Any] = {"repo": repo, "wg": wg, "other": other_wg, True: True}
+    hubdecide.again(**{key: named[value] for key, value in scope.items()})
+    assert {name for name, (pull, _wgs) in pulls.items() if pull in hubdecide.TRIED_PULLS} == left
+
+
+def test_the_memory_of_pull_requests_read_after_the_others_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`TRIED_PULLS` holds at most `TRIED_MAX` pull requests: at the bound it is emptied, which costs only a decision
+    again, and a pull request it holds already is renewed in place."""
+    monkeypatch.setattr(hubdecide, "TRIED_MAX", 3)
+    now = parse_time("2026-12-28T10:00:00.000Z")
+    pulls = [(uuid4(), number) for number in range(4)]
+    for pull in pulls[:3]:
+        hubdecide._remember_pull(pull, now, now, {"wg"})
+    hubdecide._remember_pull(pulls[0], now, now, {"wg"})
+    assert set(hubdecide.TRIED_PULLS) == set(pulls[:3])
+    hubdecide._remember_pull(pulls[3], now, now, {"wg"})
+    assert set(hubdecide.TRIED_PULLS) == {pulls[3]}
+
+
 def test_a_closed_pull_request_lets_the_links_of_its_repository_be_decided_again(woken: list[str]) -> None:
     """An earlier pull request of the repository is closed or merged (`holds.earlier_open`): the delivery's hand-off
     drops the links of the repository's pull requests from `TRIED` and wakes the sweep after its commit."""
