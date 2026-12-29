@@ -56,7 +56,8 @@ every function takes the record `kind` (the first program's by default) and sees
 one program ever meets a record of the other. What differs:
 
 - The owner's **primary** record of the kind stays where it is, in `runner.credential_cache` under its owner
-  and kind (`cache.py`): it is never cached here (`fetch` answers it uncached, `sync_owner` skips it). A row whose
+  and kind (`cache.py`): it is never cached here (`sync_owner` skips it). One `fetch` reads by its ID is cached there
+  (`_as_primary`), so no former version the hub answers for the owner afterwards takes its place. A row whose
   record became the primary one goes without a purge: the record still exists.
 - A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
   from the sessions that hold exactly it (the first program's further records are released by the pool,
@@ -328,7 +329,9 @@ def _answer(answer: Mapping[str, object]) -> tuple[str, bool, object]:
 
 async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription | None:
     """Fetch, verify and cache one record; None after a `404` (purged). A primary record of the second program is
-    answered uncached (module docstring)."""
+    cached under its owner (module docstring)."""
+    found: Subscription | None = None
+    owner: str | None = None
     async with cache._fetch_lock(context, record_id, kind):
         asked = cache.asking(context)
         try:
@@ -339,10 +342,10 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
             owner = await _delete(context, record_id, kind)
             cache.refused(context).pop((record_id, kind), None)
         else:
-            return await _fetched(context, record_id, kind, answer, asked)
+            found = await _fetched(context, record_id, kind, answer, asked)
     if owner is not None:
         await _purged(context, owner, record_id, kind)
-    return None
+    return await _told(context, found, kind)
 
 
 async def present(context: Any, record_id: str, kind: str) -> Subscription | None:
@@ -383,7 +386,16 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
         named = header.get("kind") if isinstance(header, Mapping) else None
         # a header of any other kind is refused with every registered one (`verify`)
         kind = next((entry.kind for entry in SUBSCRIPTIONS if entry.kind == named), SUBSCRIPTIONS[0].kind)
-        return await _fetched(context, record_id, kind, answer, asked)
+        found = await _fetched(context, record_id, kind, answer, asked)
+    return await _told(context, found, kind)
+
+
+async def _told(context: Any, found: Subscription | None, kind: str) -> Subscription | None:
+    """`found`, once the listeners of a stored record heard of a primary one of the second program, as after
+    `cache.fetch`; not under the lock of the fetch."""
+    if found is not None and found.primary and kind != KIND:
+        await cache._stored(context, found.owner, kind)
+    return found
 
 
 async def _fetched(
@@ -397,7 +409,7 @@ async def _fetched(
         cache.answered(context, record_id, record_id, kind, asked)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
         async with session(context.pool) as conn, conn.transaction():
-            stored = await cache.taken(conn, found.record, functools.partial(_take, context, conn, found, kind))
+            stored = await cache.taken(conn, found.record, functools.partial(_take, context, conn, found, kind, asked))
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict", primary_of=owner if primary else None)
     except RecordRefused as refused:
@@ -418,15 +430,33 @@ async def _fetched(
     return found
 
 
-async def _take(context: Any, conn: AsyncConnection[Any], found: Subscription, kind: str) -> bool:
+async def _as_primary(
+    context: Any, conn: AsyncConnection[Any], found: Subscription, kind: str, asked: cache.Asked
+) -> bool:
+    """Cache the owner's primary record of the second program where a read of the owner would (`cache.fetch`), in the
+    caller's transaction: the hub said now that it is the primary one, and a version it withdrew something with must not
+    be forgotten before the owner is read. False when a newer version of it is cached there. Another record stays there
+    when a later read of the owner found it; else it gives way, and the owner is read again."""
+    current = await cache.cached(conn, found.owner, kind)
+    held = None if current is None else str(current[1]["header"]["id"])
+    if held not in (None, found.id):
+        if cache._verified(context).get((str(held), kind), 0) > asked.order:
+            return True
+        cache.unread(context).add(found.owner)
+    return await cache._take_fetched(context, conn, found.owner, kind, found.record)
+
+
+async def _take(context: Any, conn: AsyncConnection[Any], found: Subscription, kind: str, asked: cache.Asked) -> bool:
     """Cache the verified login that is no former one (`cache.former`) in the caller's transaction, a primary record of
-    the second program nowhere (module docstring); False when the cached copy is a newer version of it. That copy stays
-    also when the record is the primary one now: it is what tells that the hub served a former version."""
+    the second program under its owner (`_as_primary`); False when the cached copy is a newer version of it. That copy
+    stays also when the record is the primary one now: it is what tells that the hub served a former version."""
     current = await cached(conn, found.id, kind)
     lower = current is not None and current.version > found.version
     if current is not None and lower and not cache.stored_again(current.record, found.record):
         return False
     if found.primary and kind != KIND:
+        if not await _as_primary(context, conn, found, kind, asked):
+            return False
         await _dropped(conn, found.id, kind)  # no purge: the record exists, as the primary one
         return True
     if current is not None and lower:
@@ -686,10 +716,18 @@ async def opened(context: Any, found: Subscription) -> AsyncIterator[dict[str, A
 
 
 async def seal(
-    context: Any, owner: str, record_id: str, version: int, body: Mapping[str, object], *, kind: str = KIND
+    context: Any,
+    owner: str,
+    record_id: str,
+    replaced: State,
+    body: Mapping[str, object],
+    *,
+    kind: str = KIND,
 ) -> dict[str, Any]:
-    """`body` sealed as version `version + 1` under the newest `CK` epoch this device holds (author this device)."""
-    return await cache.seal(context, owner, kind, record_id, version=version, body=body)
+    """`body` sealed as the version after `replaced` under the newest `CK` epoch this device holds (author this
+    device)."""
+    version, sig = replaced
+    return await cache.seal(context, owner, kind, record_id, version=version, body=body, over=sig)
 
 
 async def put_sealed(
@@ -704,13 +742,16 @@ async def put_sealed(
     request_id: str | None = None,
     sealed: Mapping[str, object] | None = None,
     renewed: bool = False,
+    words: Mapping[str, Any] | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
     """Write `record`, sealed as version `version + 1`, and cache it: the stored version, None after a
     `version_conflict`; any other refusal is `CredentialUnavailable("refused", code)`, transport errors propagate.
     `sig`: the signature of the record it replaces, None for a new one (`cache.send_expecting`). `sealed`: the address
-    fields of a login (`addresses.sealed`). `renewed`: the login a renewal brought (`cache.send_expecting`)."""
+    fields of a login (`addresses.sealed`). `renewed`: the login a renewal brought (`cache.send_expecting`). `words`:
+    the sealed login whose words it keeps (`cache.checked`); None as well when a newer login or a reset overtook the
+    sealed record."""
     out: dict[str, Any] = {
         "owner_id": owner,
         "record": dict(record),
@@ -719,7 +760,9 @@ async def put_sealed(
     }
     if request_id is not None:
         out["request_id"] = request_id
-    send = functools.partial(cache._sync(context).client.request, "PUT", _target(record_id))
+    send = cache.checked(
+        context, functools.partial(cache._sync(context).client.request, "PUT", _target(record_id)), record, sig, words
+    )
     write = functools.partial(addresses.write, send, owner=owner)
     call = functools.partial(cache.send_expecting, write, out, sig, renewed=renewed)
     # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
@@ -727,6 +770,8 @@ async def put_sealed(
         before = await cache.before_write(context, record)
         try:
             answer = await cache._transient(context, call, delays, sleep, "write")
+        except cache._Overtaken:
+            return None
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
                 return None
@@ -754,6 +799,7 @@ async def _put(
     kind: str = KIND,
     login: bool = False,
     renewed: bool = False,
+    words: Mapping[str, Any] | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
@@ -761,7 +807,7 @@ async def _put(
     that record alone, a `login` with its address sealed beside it (`addresses.sealed`); None after a
     `version_conflict`."""
     version, sig = replaced
-    record = await seal(context, owner, record_id, version, body, kind=kind)
+    record = await seal(context, owner, record_id, replaced, body, kind=kind)
     sealed = await addresses.sealed(context, record, str(body["email"]), body) if login else None
     return await put_sealed(
         context,
@@ -774,6 +820,7 @@ async def _put(
         request_id=request_id,
         sealed=sealed,
         renewed=renewed,
+        words=words,
         delays=delays,
         sleep=sleep,
     )
@@ -801,12 +848,19 @@ def check_started(started: State | None, current: State) -> None:
 
 
 async def _kept(
-    context: Any, current: Subscription, fields: Mapping[str, object], *, manual: bool, same_account: bool
+    context: Any,
+    current: Subscription,
+    fields: Mapping[str, object],
+    *,
+    manual: bool,
+    same_account: bool,
+    first: cache.ReadFirst,
 ) -> dict[str, object]:
     """What a login or an edit with `fields` keeps of the stored record `current` (`kept_fields`). The hub may answer a
     former login this device took, because only the owner's copy or one that left knows the newer one (`_behind`): a
     login a person asked for (`manual`) then keeps the words of the newer one as at the primary record
-    (`program_records._previous`), those of a new record without one, and every other login is refused."""
+    (`program_records._previous`), those of a new record without one, and every other login is refused. `first` keeps
+    which login they are of."""
     from agent_runner.credentials import program_records  # noqa: PLC0415 - it imports this module
 
     login, kind = "token" in fields, current.kind
@@ -815,14 +869,16 @@ async def _kept(
             raise RecordRefused("version_conflict")
         try:
             words = await program_records._previous(
-                context, current.owner, kind, current.record, former=True, primary=current.primary
+                context, current.owner, kind, current.record, former=True, primary=current.primary, first=first
             )
         except CredentialUnavailable:
+            first.words = None
             return await new_fields(context, current.owner, kind)
         try:
             return kept_fields(kind, words, fields)
         finally:
             words.clear()
+    first.words = current.record
     async with opened(context, current) as previous:
         if same_account:
             check_account(previous, fields)
@@ -864,13 +920,14 @@ async def store_login(
             if not manual or former.primary_of != owner:
                 raise
             raise CredentialUnavailable("refused", "primary") from None
+        first = cache.ReadFirst()
         kept: dict[str, object] = {}
         replaced = NO_RECORD if current is None else current.state
         if current is not None and (current.primary or current.owner != owner):
             raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
         check_started(started, replaced)
         if current is not None:
-            kept = await _kept(context, current, fields, manual=manual, same_account=same_account)
+            kept = await _kept(context, current, fields, manual=manual, same_account=same_account, first=first)
         elif not login:
             return 0
         else:
@@ -888,6 +945,7 @@ async def store_login(
                 request_id=request_id,
                 kind=kind,
                 login=login,
+                words=first.words,
                 delays=delays,
                 sleep=sleep,
             )

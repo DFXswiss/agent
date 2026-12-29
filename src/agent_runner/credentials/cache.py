@@ -396,8 +396,10 @@ class Known:
     def superseded(self, header: Mapping[str, Any]) -> bool:
         """The rule of the function `superseded`."""
         others = [*self.held, *([] if self.gone is None else [self.gone])]
-        return self.ended(header) or any(
-            other["version"] >= header["version"] and later(other, header) for other in others
+        return (
+            self.ended(header)
+            or any(held["version"] > header["version"] and not self.ended(held) for held in self.held)
+            or any(other["version"] >= header["version"] and later(other, header) for other in others)
         )
 
     def above(self, version: int, *, but: Mapping[str, Any] | None = None) -> list[Mapping[str, Any]]:
@@ -408,31 +410,40 @@ class Known:
         found = [one for one in logins if one["version"] >= version and not self.ended(one) and one not in (but, own)]
         return sorted(found, key=lambda one: (one["ts"], one["version"]), reverse=True)
 
-    def replaced(self, one: Mapping[str, Any], version: int) -> bool:
-        """The login that is written over as `version` was itself signed later than `one`, which had a higher version:
-        it was written over a former version the hub served, by one who knew `one` or after it. So `one` says nothing
-        about this write any more."""
-        return any(held["version"] == version - 1 and later(held, one) for held in self.held)
+    def replaced(self, one: Mapping[str, Any], version: int, over: str | None) -> bool:
+        """The login that is written over as `version`, the held one with the signature `over`, was itself signed later
+        than `one`, which had a higher version: it was written over a former version the hub served, by one who knew
+        `one` or after it. So `one` says nothing about this write any more. Another login of that version proves
+        nothing: a renewal that waited may be of one from before `one`."""
+        return over is not None and any(
+            signature(held) == over and held["header"]["version"] == version - 1 and later(held["header"], one)
+            for held in self.records
+        )
 
-    def binding(self, version: int) -> list[Mapping[str, Any]]:
-        """The logins of `above` a write of `version` must not go beyond: not the one that left a cache once the login
-        written over was signed later (`replaced`), since that one stays in mind for good (`_stands_in`)."""
-        return [one for one in self.above(version) if one is not self.gone or not self.replaced(one, version)]
+    def binding(
+        self, version: int, over: str | None, *, but: Mapping[str, Any] | None = None
+    ) -> list[Mapping[str, Any]]:
+        """The logins of `above` a write of `version` over the login with the signature `over` must not go beyond: not
+        the one that left a cache once the login written over was signed later (`replaced`), since that one stays in
+        mind for good (`_stands_in`)."""
+        found = self.above(version, but=but)
+        return [one for one in found if one is not self.gone or not self.replaced(one, version, over)]
 
     @property
     def left(self) -> Mapping[str, Any] | None:
         """The login that left a cache last, None when a cache holds a later one."""
         return None if self.gone is None or any(later(held, self.gone) for held in self.held) else self.gone
 
-    def signed_at(self, now: str, version: int) -> str:
-        """The time this device signs `version` of the record at: never before the latest login of it or the start of
-        its generation, so no login it replaced looks like one stored again (`former`). Version 1 stores a deleted
+    def signed_at(self, now: str, version: int, over: str | None) -> str:
+        """The time this device signs `version` of the record over the login `over` (its signature) at: never before the
+        latest login of it or the start of its generation, so no login it replaced looks like one stored again
+        (`former`). Version 1 stores a deleted
         record again, and a version over a former one the hub serves takes the place of a login with the same or a
         higher number (`binding`): both are signed a millisecond after the logins this device knows at least, also when
         its clock is behind, so that the present login is told from the one it replaced."""
         times = [str(one["ts"]) for one in (*self.held, *([] if self.gone is None else [self.gone]))]
         last = max([*times, *([] if self.began is None else [self.began])], default=now)
-        if self.above(1) if version == 1 else self.binding(version):
+        if self.above(1) if version == 1 else self.binding(version, over):
             last = format_time(parse_time(last) + timedelta(milliseconds=1))
         return max(now, last)
 
@@ -463,9 +474,13 @@ async def generation_ended(conn: AsyncConnection[Any], record: Mapping[str, Any]
 
 async def superseded(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
     """`record` is no longer the present login of its subscription record, whichever cache held the newer one: the
-    present generation began after it was signed, or a login of its version or a higher one, in a cache or gone from
-    one, is the later one (`later`). A lower version says nothing before a generation began with it: the author of
-    `record` may have a clock that is behind."""
+    present generation began after it was signed, a cache holds a higher version of the present generation, or a login
+    of its version or a higher one, in a cache or gone from one, is the later one (`later`). A lower version says
+    nothing before a generation began with it: the author of `record` may have a clock that is behind.
+
+    A higher version that is held counts whatever clock signed it, as within one cache: a withdrawal that arrived while
+    a write of this device ran stays in the other cache (`_stands_in`), and until the owner is read again the written
+    login serves nobody. One that left counts by its time alone, since a write may have taken its place."""
     header = record["header"]
     return (await _known(conn, str(header["id"]), str(header["kind"]))).superseded(header)
 
@@ -487,6 +502,56 @@ async def before_write(context: Any, record: Mapping[str, Any]) -> frozenset[Log
     async with session(context.pool) as conn:
         known = await _known(conn, record_id, str(record["header"]["kind"]))
     return frozenset(_login(one) for one in (*known.held, *([] if known.gone is None else [known.gone])))
+
+
+class _Overtaken(Exception):
+    """What a sealed write rests on has changed since it was sealed (`_still_holds`): it is not sent."""
+
+
+async def _still_holds(
+    context: Any, record: Mapping[str, Any], over: str | None, words: Mapping[str, Any] | None
+) -> bool:
+    """The sealed `record`, a write over the login with the signature `over`, still says what this device would seal
+    now: no generation began after it was signed or after the login `words`, the sealed record whose release and name it
+    keeps, and it releases no more than every newer login known by now (`_narrowing`). A withdrawal or a reset may have
+    been read since the record was sealed, for example by another way or while the write waited."""
+    record_id = _generation_id(record)
+    if record_id is None:
+        return True
+    header = record["header"]
+    owner, kind, version = str(header["owner"]), str(header["kind"]), int(header["version"])
+    async with session(context.pool) as conn:
+        known = await _known(conn, record_id, kind)
+    if known.ended(header) or (words is not None and known.ended(words["header"])):
+        return False
+    binding = known.binding(version, over, but=header) if version > 1 else []
+    narrow = await _narrowing(context, owner, kind, known, binding)
+    if narrow is None:
+        return True
+    body = await _open(context, owner, kind, record)
+    try:
+        return narrow(body) == body
+    finally:
+        body.clear()
+
+
+Sent = Callable[[dict[str, Any]], Awaitable[Mapping[str, Any]]]
+
+
+def checked(
+    context: Any, send: Sent, record: Mapping[str, Any], over: str | None, words: Mapping[str, Any] | None
+) -> Sent:
+    """`send` that asks `_still_holds` before every request of the write, a repeated one as well, and raises
+    `_Overtaken` instead of sending: the writer reads the record again and builds the write anew, as after a
+    `version_conflict`."""
+
+    async def sent(body: dict[str, Any]) -> Mapping[str, Any]:
+        if not await _still_holds(context, record, over, words):
+            _line(context, f"write_overtaken id={record['header']['id']} version={record['header']['version']}")
+            raise _Overtaken
+        return await send(body)
+
+    return sent
 
 
 async def _stands_in(
@@ -512,7 +577,8 @@ async def _stands_in(
     again is a former one, signed before that login, for example one from before the release was withdrawn.
 
     Only what this device knew `before` the write leaves: a login that came while the write ran, read by its ID for
-    example, may be one another device stored right after it, and stays whatever its clock says. The owner is read again
+    example, may be one another device stored right after it, and stays whatever its clock says. While it is held, the
+    lower version of this write is not the present login (`superseded`), so it serves nobody. The owner is read again
     with the next reconcile, which brings such a login to both caches."""
     record_id, header = _generation_id(record), record["header"]
     if record_id is None or header["version"] == 1:
@@ -1133,15 +1199,26 @@ async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tu
 
 @asynccontextmanager
 async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
-    """`opened_header` with the whole sealed record, `(record, body)`."""
+    """`opened_header` with the whole sealed record, `(record, body)`. A subscription this device knows a newer login of
+    (`superseded`), whose release may be withdrawn, is read anew; `CredentialUnavailable("invalid")` while the hub still
+    answers a former login, or no answer comes."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
+        behind = found is not None and kind in SUBSCRIPTION_KINDS and await superseded(conn, found[1])
     try:
-        record = found[1] if found is not None else await fetch(context, owner, kind)
+        record = found[1] if found is not None and not behind else await fetch(context, owner, kind)
     except RecordRefused:
+        raise CredentialUnavailable("invalid") from None
+    except (HubRefusal, HubTransportError):
+        if not behind:
+            raise
         raise CredentialUnavailable("invalid") from None
     if record is None:
         raise CredentialUnavailable("missing")
+    if behind:
+        async with session(context.pool) as conn:
+            if await superseded(conn, record):
+                raise CredentialUnavailable("invalid")
     body = await _open(context, owner, kind, record)
     try:
         yield record, body
@@ -1181,6 +1258,7 @@ async def put_renewal(
     sig: str | None,
     sealed: Mapping[str, object] | None = None,
     renewed: bool = False,
+    words: Mapping[str, Any] | None = None,
 ) -> int | None:
     """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
     subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
@@ -1192,11 +1270,14 @@ async def put_renewal(
     `CredentialUnavailable("refused", code)`, transport errors propagate. `sig`: the signature of the record it replaces
     (`send_expecting`). `sealed`: the address fields (`addresses.sealed`) of a login the platform made itself
     (`login.unattended`), by which the hub tells it from a renewal, as at a further record. `renewed`: the provider
-    gave this login (`send_expecting`); a mark of a refused renewal goes without it."""
+    gave this login (`send_expecting`); a mark of a refused renewal goes without it. `words`: the sealed login whose
+    words it keeps (`checked`); None as well when a newer login or a reset overtook the sealed record."""
     from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
 
     body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True, **(sealed or {})}
-    send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
+    send = checked(
+        context, functools.partial(_sync(context).client.request, "PUT", _target(owner, kind)), record, sig, words
+    )
     # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the hub
     # before this write never caches its answer after it
     async with _fetch_lock(context, owner, kind):
@@ -1204,6 +1285,8 @@ async def put_renewal(
         try:
             write = functools.partial(addresses.write, send, owner=owner)
             answer = await send_expecting(write, body_out, sig, renewed=renewed)
+        except _Overtaken:
+            return None
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
                 return None
@@ -1225,15 +1308,22 @@ async def newest_epoch(context: Any, owner: str) -> int | None:
 
 
 async def seal(
-    context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Mapping[str, object]
+    context: Any,
+    owner: str,
+    kind: str,
+    record_id: str,
+    *,
+    version: int,
+    body: Mapping[str, object],
+    over: str | None = None,
 ) -> dict[str, Any]:
     """`body` sealed as version `version + 1` of the record `record_id` of `kind` under the newest `CK` epoch this
     device holds (author this device); `CredentialUnavailable("key_missing")` without one. Used by the writers that
-    address a record by its ID (`subscriptions.seal`, `mail.oauth`)."""
-    return (await sealer(context, owner, kind, record_id, version=version))(body)
+    address a record by its ID (`subscriptions.seal`, `mail.oauth`). `over`: `sealer`."""
+    return (await sealer(context, owner, kind, record_id, version=version, over=over))(body)
 
 
-async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version: int) -> Seal:
+async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version: int, over: str | None = None) -> Seal:
     """What seals a body as `seal` does, with the key and the identity read now: a renewal asks for it before its
     request to the provider, so nothing it needs can be missing once the answer holds the only copy of a new login.
     A subscription is never signed at a time before a login of it this device knows (`Known.signed_at`): the clock of
@@ -1241,7 +1331,9 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     (`former`).
     No subscription releases more than the newest login this device knows of it at the written version or above, in
     either cache or gone from one (`narrowed`): the hub had served a former version then, whose release its owner may
-    have withdrawn. That holds for every writer, a login as well as a renewal, a mark or a new seal of the same body."""
+    have withdrawn. That holds for every writer, a login as well as a renewal, a mark or a new seal of the same body.
+    `over`: the signature of the very login the write replaces. Only that one, signed after a login that left, proves
+    that its author knew of it (`Known.replaced`); without it every login in mind binds."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
@@ -1252,13 +1344,9 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     if kind in SUBSCRIPTION_KINDS:
         async with session(context.pool) as conn:
             known = await _known(conn, record_id, kind)
-        signed = known.signed_at(signed, version + 1)
-        binding = known.binding(version + 1) if version > 0 else []
-        if binding:
-            copies = zip(known.records, known.primary, strict=True)
-            newest, primary = next((copy for copy in copies if copy[0]["header"] == binding[0]), (None, False))
-            words = await _words_of(context, owner, kind, newest)
-            narrow = functools.partial(narrowed, owner, kind, words, primary=primary)
+        signed = known.signed_at(signed, version + 1, over)
+        binding = known.binding(version + 1, over) if version > 0 else []
+        narrow = await _narrowing(context, owner, kind, known, binding) or _as_it_is
     header = credential_format.new_header(
         id=record_id,
         owner=owner,
@@ -1279,6 +1367,17 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
 
 def _as_it_is(body: Mapping[str, object]) -> dict[str, object]:
     return dict(body)
+
+
+async def _narrowing(
+    context: Any, owner: str, kind: str, known: Known, binding: Sequence[Mapping[str, Any]]
+) -> Callable[[Mapping[str, object]], dict[str, object]] | None:
+    """What takes from a body the release the newest login of `binding` does not name (`narrowed`); None without one."""
+    if not binding:
+        return None
+    copies = zip(known.records, known.primary, strict=True)
+    newest, primary = next((copy for copy in copies if copy[0]["header"] == binding[0]), (None, False))
+    return functools.partial(narrowed, owner, kind, await _words_of(context, owner, kind, newest), primary=primary)
 
 
 async def _words_of(context: Any, owner: str, kind: str, record: Mapping[str, Any] | None) -> dict[str, object] | None:
@@ -1349,6 +1448,8 @@ class ReadFirst:
 
     read: bool = False
     id: str | None = None
+    words: Mapping[str, Any] | None = None
+    """The sealed login whose words this attempt keeps (`checked`), None when it keeps none."""
 
     def hold(self, version: int, record_id: str) -> None:
         """`version`, `record_id`: what this attempt read; version 0 without a record."""
@@ -1435,7 +1536,15 @@ async def _transient[T](
 
 
 async def _request(
-    context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Mapping[str, object], request_id: str
+    context: Any,
+    owner: str,
+    kind: str,
+    record_id: str,
+    *,
+    version: int,
+    body: Mapping[str, object],
+    request_id: str,
+    over: str | None,
 ) -> dict[str, Any]:
     """The request of `put` that writes `body` as version `version + 1`: a login of an agent program carries its
     account's address in the record and sealed beside it (`addresses.named`, `addresses.sealed`)."""
@@ -1444,7 +1553,7 @@ async def _request(
     login = kind in addresses.KINDS
     if login:
         body = await addresses.named(context, kind, body)
-    record = await seal(context, owner, kind, record_id, version=version, body=body)
+    record = await seal(context, owner, kind, record_id, version=version, body=body, over=over)
     out: dict[str, Any] = {"record": record, "expected_version": version, "request_id": request_id}
     if login:
         out |= await addresses.sealed(context, record, str(body["email"]), body)
@@ -1482,7 +1591,10 @@ async def put(
         else:
             version, record_id, sig, built = await _transient(context, slot, delays, sleep, "read")
         first.hold(version, record_id)
-        body_out = await _request(context, owner, kind, record_id, version=version, body=built, request_id=request_id)
+        body_out = await _request(
+            context, owner, kind, record_id, version=version, body=built, request_id=request_id, over=sig
+        )
+        held_send = checked(context, send, body_out["record"], sig, first.words)
         # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no
         # re-entrant one, and `slot` may fetch)
@@ -1493,10 +1605,12 @@ async def put(
         async with _fetch_lock(context, owner, kind):
             before = await before_write(context, body_out["record"])
             try:
-                write = functools.partial(addresses.write, send, owner=owner)
+                write = functools.partial(addresses.write, held_send, owner=owner)
                 answer = await _transient(
                     context, functools.partial(send_expecting, write, body_out, sig), delays, sleep, "write"
                 )
+            except _Overtaken:
+                answer = None
             except HubRefusal as refusal:
                 if refusal.code != "version_conflict":
                     raise CredentialUnavailable("refused", refusal.code) from None

@@ -821,6 +821,50 @@ def test_a_login_of_a_further_record_never_undoes_a_withdrawal_only_the_owners_c
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("other", [True, False], ids=["another-record", "none"])
+def test_a_withdrawal_read_by_the_id_of_a_primary_record_is_kept_in_mind(store_dsn: str, other: bool) -> None:
+    """The organization's cache holds another record, or none. The ordered one is its primary one now, at version 6
+    without the release; the hub then answers version 4 for the organization, which has it. That one is opened neither
+    now nor later: version 6 stays what this device knows."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        if other:
+            hub.add(login("other"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+            assert await cache.fetch(env.context, ORG_A, PROGRAM_KIND) is not None
+        former = hub.add(login("former", **RELEASED), owner=ORG_A, kind=PROGRAM_KIND, version=4, ts=WALL + 10)
+        answered = hub.served[former].record
+        withdrawn = login("present", **WITHDRAWN)
+        hub.add(withdrawn, owner=ORG_A, kind=PROGRAM_KIND, primary=True, record_id=former, version=6, ts=WALL + 20)
+        present = hub.served[former].record
+        env.hub.records[(ORG_A, PROGRAM_KIND)] = answered
+        assert await subscriptions.fetch(env.context, former, PROGRAM_KIND) is not None
+        with pytest.raises(RecordRefused, match="version_conflict"):
+            await cache.fetch(env.context, ORG_A, PROGRAM_KIND)
+        assert await token_of(env, former) == "present"
+        async with env.pool.connection() as conn:
+            assert await cache.cached(conn, ORG_A, PROGRAM_KIND) == (6, present)
+        assert (ORG_A in cache.unread(env.context)) is other
+
+    run(store_dsn, body)
+
+
+def test_no_former_version_is_opened_after_the_primary_record_was_read_by_its_id(store_dsn: str) -> None:
+    """The same within one opening: the read by the ID, then the read of the organization."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.add(login("other"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+        assert await cache.fetch(env.context, ORG_A, PROGRAM_KIND) is not None
+        record = hub.add(login("former", **RELEASED), owner=ORG_A, kind=PROGRAM_KIND, version=4, ts=WALL + 10)
+        answered = hub.served[record].record
+        withdrawn = login("present", **WITHDRAWN)
+        hub.add(withdrawn, owner=ORG_A, kind=PROGRAM_KIND, primary=True, record_id=record, version=6, ts=WALL + 20)
+        env.hub.records[(ORG_A, PROGRAM_KIND)] = answered
+        with pytest.raises(CredentialUnavailable):
+            await token_of(env, record)
+
+    run(store_dsn, body)
+
+
 @EVERY_KIND
 def test_a_release_is_judged_on_no_copy_this_device_knows_a_newer_login_of(store_dsn: str, kind: str) -> None:
     """The copy by ID has the release the owner's copy saw withdrawn. While the hub answers a former login the record
