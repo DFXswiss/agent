@@ -289,22 +289,60 @@ describe('platform log', () => {
     expect(orgEntry(setup.store.getState().orgs, hub.world.org).log).not.toBeNull();
   });
 
-  it('appends new platform entries to the verified platform log', async () => {
+  /** The platform log grows by one entry. */
+  async function grow(): Promise<void> {
     const { buildPlatformEntries } = await import('../../../src/core/log/entries');
     const { ed25519KeyPair } = await import('../../../src/core/crypto/keys');
     const { seed, EXPIRES, TS, inviteFor } = await import('../log/world');
-    const setup = await signedIn(hub, alice);
-    const first = (await refreshPlatform(setup.context))!;
     const root = await ed25519KeyPair(await seed('platform root'));
     const invite = await inviteFor('platform user');
-    const head = { seq: first.state.seq, hash: first.state.head };
     const more = await buildPlatformEntries(
-      head,
+      (await hub.served('platform')).head!,
       root.privateKey,
       [{ type: 'user_invite', invite_id: invite.inviteId, pk_inv: invite.pkInv, expires: EXPIRES }],
       TS,
     );
     hub.platform.entries.push(...more);
+  }
+
+  it('takes a head another tab stored during the read for no rollback and keeps it', async () => {
+    const factory = new IDBFactory();
+    const slow = await signedIn(hub, alice, factory);
+    const other = await signedIn(hub, alice, factory);
+    hub.serve.platform = async (served) => {
+      // the slow tab's answer is made; before it arrives the log grows and the other tab verifies it
+      delete hub.serve.platform;
+      await grow();
+      await refreshPlatform(other.context);
+      return served;
+    };
+    await verifyOrgLog(slow.context, hub.world.org);
+    expect(orgEntry(slow.store.getState().orgs, hub.world.org).blocked).toBeNull();
+    expect(slow.store.getState().orgs.platform!.state.seq).toBe(0);
+    const newest = (await hub.served('platform')).head!;
+    expect(newest.seq).toBe(1);
+    expect(await slow.persist.loadPlatformHead()).toEqual(newest);
+    // a log that lacks what was stored before the read is a rollback as before
+    const first = { seq: 0, hash: await entryHash(hub.platform.entries[0]) };
+    hub.serve.platform = (served) => ({ entries: served.entries.slice(0, 1), head: first });
+    const reload = await signedIn(hub, alice, factory);
+    expect(await rejection(() => refreshPlatform(reload.context))).toBe('log_rollback');
+  });
+
+  it('refuses a platform log off the head another tab stored during the read', async () => {
+    const setup = await signedIn(hub, alice);
+    hub.serve.platform = async (served) => {
+      await setup.persist.savePlatformHead({ seq: 0, hash: 'off-chain' });
+      return served;
+    };
+    expect(await rejection(() => refreshPlatform(setup.context))).toBe('log_rollback');
+    expect(setup.store.getState().orgs.platform).toBeNull();
+  });
+
+  it('appends new platform entries to the verified platform log', async () => {
+    const setup = await signedIn(hub, alice);
+    await refreshPlatform(setup.context);
+    await grow();
     const next = (await refreshPlatform(setup.context))!;
     expect(next.state.seq).toBe(1);
     expect(await setup.persist.loadPlatformHead()).toEqual({ seq: 1, hash: next.state.head });
