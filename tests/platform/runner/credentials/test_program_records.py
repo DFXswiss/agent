@@ -760,8 +760,8 @@ def test_a_login_stored_right_after_a_refused_version_keeps_its_words(store_dsn:
         route = env.hub.route
         reads: list[str] = []
 
-        def stored_since(method: str, target: str, sent: Any) -> tuple[int, dict[str, Any]]:
-            answer: tuple[int, dict[str, Any]] = route(method, target, sent)
+        def stored_since(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            answer: tuple[int, dict[str, Any]] = route(method, target, body)
             if method == "GET" and target.endswith(f"/{kind}"):
                 reads.append(answer[1]["record"]["header"]["ts"])
                 if len(reads) == 1:

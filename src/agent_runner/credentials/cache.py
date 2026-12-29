@@ -369,9 +369,9 @@ async def outlived(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> boo
     began, gone_version, gone_ts = await cur.fetchone() or (None, None, None)
     if began is not None and header["ts"] < began:
         return True
-    return gone_ts is not None and (header["ts"], header["version"]) < (gone_ts, gone_version) and (
-        header["version"] <= gone_version
-    )
+    if gone_ts is None or header["version"] > gone_version:
+        return False
+    return bool((header["ts"], header["version"]) < (gone_ts, gone_version))
 
 
 async def signed_last(conn: AsyncConnection[Any], record_id: str, kind: str) -> tuple[str, int] | None:
