@@ -167,14 +167,11 @@ async def _known_elsewhere(conn: AsyncConnection[Any], org: str, kind: str, reco
 
 async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened | None:
     """The organization's primary record when it is `record_id`, None when it is another one;
-    `CredentialUnavailable("invalid")` for a login this device knows a newer one of (`cache.superseded`), whose release
+    `CredentialUnavailable("invalid")` for a login this device knows a newer one of (`cache.opened_copy`), whose release
     may be withdrawn."""
     async with cache.opened_copy(context, org, kind) as (record, body):
         if _id(record) != record_id:
             return None
-        async with session(context.pool) as conn:
-            if await cache.superseded(conn, record):
-                raise CredentialUnavailable("invalid")
         return cast(dict[str, Any], record["header"]), dict(body)
 
 
@@ -259,7 +256,14 @@ async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id:
 
 
 async def _previous(
-    context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool, primary: bool
+    context: Any,
+    owner: str,
+    kind: str,
+    record: Mapping[str, Any],
+    *,
+    former: bool,
+    primary: bool,
+    first: cache.ReadFirst,
 ) -> dict[str, Any]:
     """The opened body whose words a login over the hub's `record` keeps. A `former` one (`cache.replaceable`) is no
     word of the owner any more: a login that kept its words would sign a release its owner withdrew anew. So the words
@@ -267,13 +271,16 @@ async def _previous(
     (`CredentialUnavailable`). The former one may be the owner's last word all the same, signed by a slower clock, so
     only the use both logins name is kept. Below the version of the login this device holds no release is kept at all,
     only the permission for the owner's own sessions both name (`cache.own_use`). Where only one of the two names no
-    use, that one says what it allows without it as the owner's `primary` record or a further one (`cache.allowed`)."""
+    use, that one says what it allows without it as the owner's `primary` record or a further one (`cache.allowed`).
+    `first` keeps which login the words are of."""
     if not former:
+        first.words = record
         return await cache.open_record(context, owner, kind, record)
     async with session(context.pool) as conn:
         present = await _present(conn, owner, kind, str(_id(record)))
     if present is None:
         raise CredentialUnavailable("missing")
+    first.words = present
     refused = await cache.open_record(context, owner, kind, record)
     named = "use" in refused  # a null use denies the own sessions, an absent one does not
     use = cache.allowed(owner, kind, refused, primary=primary)
@@ -302,8 +309,10 @@ async def _store_primary(
     """The login of an owner's primary record of `kind`; with `record_id` only while the primary record is that one,
     with `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and
     with `started` only over that record (`subscriptions.check_started`)."""
+    first = cache.ReadFirst()
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
+        first.words = None
         kept: dict[str, object] = {}
         other = False
         record, former = await cache.replaceable(context, owner, kind)
@@ -315,7 +324,7 @@ async def _store_primary(
             version, current = int(record["header"]["version"]), str(record["header"]["id"])
             sig = cache.signature(record)
             try:
-                previous = await _previous(context, owner, kind, record, former=former, primary=True)
+                previous = await _previous(context, owner, kind, record, former=former, primary=True, first=first)
             except CredentialUnavailable:
                 if same_account:
                     raise CredentialUnavailable("invalid") from None
@@ -335,15 +344,18 @@ async def _store_primary(
         return version, current, sig, {**kept, **fields, **subscriptions.own_permission(owner, kept, fields)}
 
     if request_id is not None:
-        return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
-    first = cache.ReadFirst()
+        return await cache.put(
+            context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot, first=first
+        )
     for _attempt in range(cache.PUT_ATTEMPTS):
         version, current, sig, body = await slot()
         first.hold(version, current)
         body = await addresses.named(context, kind, body)
-        record = await cache.seal(context, owner, kind, current, version=version, body=body)
+        record = await cache.seal(context, owner, kind, current, version=version, body=body, over=sig)
         sealed = await addresses.sealed(context, record, str(body["email"]), body)
-        stored = await cache.put_renewal(context, owner, kind, record, version, sig=sig, sealed=sealed)
+        stored = await cache.put_renewal(
+            context, owner, kind, record, version, sig=sig, sealed=sealed, words=first.words
+        )
         if stored is not None:
             return stored
     raise CredentialUnavailable("refused", "version_conflict")
