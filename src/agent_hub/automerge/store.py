@@ -2346,9 +2346,9 @@ _TAKE_BACK = (
 """A person's `on` or `inherit` of a link takes back every `off` of the other links of the same pull request in the same
 workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
-held. An `off` of a link of another workgroup stays: the person has no say there. The other links are found by the
-pull request their setting row keeps (`merging.requests.off_at`), one probe of the partial index
-`pr_link_auto_merge_off`."""
+held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
+one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
+probe of the partial index `pr_link_auto_merge_off`."""
 
 
 def _take_back_offs(

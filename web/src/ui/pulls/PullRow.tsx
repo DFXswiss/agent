@@ -24,9 +24,9 @@
 // (ADR-1088, `AutoFix.tsx`).
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
-// account or a company account, ADR-113, ADR-636), the responsible person by hand for writers, the auto-merge settings
-// for writers and the organization's admins, a blocked conflict auto-fix's reason and step and its switch for writers,
-// and "Who worked on it" (ADR-650, `Involved`).
+// account or a company account, ADR-113, ADR-636), the responsible person by hand for writers, a blocked conflict
+// auto-fix's reason and step, for writers and the organization's admins the auto-merge settings and the switch of
+// auto-fix, and "Who worked on it" (ADR-650, `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
 // sentence for a fork, "Connect GitHub" right in the row for a read refused with `github_not_connected` (E-05, then it
@@ -306,7 +306,8 @@ export function PullRow({
   // the details of the row, in the one dialog
   const [detail, setDetail] = useState(false);
   const busy = action.kind === 'busy';
-  // whom the hub lets set auto-merge: a writer, or an admin while the workgroup is not archived (`grants.may_ask`)
+  // whom the hub lets set auto-merge and auto-fix: a writer, or an admin while the workgroup is not archived
+  // (`grants.may_ask`)
   const { state: log, userId } = useOrgView(org);
   const setter = writer || (log !== null && userId !== null && log.isAdmin(userId) && log.writable(wg));
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
@@ -416,7 +417,7 @@ export function PullRow({
       )}
       {writer && <PersonChange org={org} link={link} />}
       <AutoMergeBlock link={link} writer={setter} part="settings" />
-      <AutoFixBlock org={org} link={link} writer={writer} part="details" />
+      <AutoFixBlock org={org} link={link} writer={setter} part="details" />
       <Involved org={org} link={link} />
     </div>
   );

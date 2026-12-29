@@ -365,14 +365,18 @@ This amends sections 1, 2, 4 and 6 and the amendment of 2026-12-18; every other 
   A merge owner (ADR-695) is always an active admin, so this covers them in every repository the hub keeps for the organization.
 - **The workgroup** (section 2): an active admin asks for and cancels a merge in every workgroup of the organization that is not archived, without write access of their own (`merging.grants.may_ask`).
   Otherwise two admins would still differ by the workgroups each had joined, and an admin can give themself write access at any time.
-  The same rule holds for the auto-merge setting of a linked pull request (`automerge.store.set_link`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10).
+  The same rule holds for the auto-merge setting of a linked pull request (`automerge.store.set_link`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10) and for its conflict auto-fix (`autofix.setting.set_setting`, [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 7).
+  Two settings stay with write access, because an admin loses nothing by it.
+  The merge constraints of a workgroup only copy a settings event a person with write access signed, so the route alone would give an admin nothing.
+  The working mode `auto_merge` changes the task itself, and the setting of its pull request has the same effect on the merge.
   The hub's workflow starts take an admin by the role as well, there without a look at the workgroup (`workflowruns.target`).
   Everybody else still needs `wg:write`; reading the workgroup's requests and grants stays `wg:read`, which every admin has in every workgroup of the organization ([ADR-058](058-admins-read-every-workgroup.md)).
 - **Before the write** (section 4): the executor asks the same again, for a request with or without a grant.
   An admin who lost the role or a workgroup archived meanwhile ends it `rights_lost`; an admin who lost the role but has write access and a pinned grant goes on under both.
   A base that became a release branch ends only a request without a grant, because a pinned grant names its base.
 - **Unchanged**: every check of the head, the freeze, the link to a task and the release route, whose approval still needs `wg:write`.
-  A request of a session (`github.merge`, [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)) still needs a grant of its task owner, also of an admin, so no agent gains a right.
+  A request of a session (`github.merge`, [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)) still needs a grant of its task owner, also of an admin.
+  What an agent may do for its person follows that person in the settings above: the session of an admin can set auto-merge `off`, and nothing else, in every workgroup that is not archived, and the admin's other agents set what the admin sets.
 - **Why this gives nobody more power**: an admin could already appoint themself and then grant themself every base.
   The two steps protected nothing and made equal admins differ by what each had clicked.
 - **Alternative rejected**: a row for every admin written by a migration and with every new admin.

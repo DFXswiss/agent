@@ -59,6 +59,7 @@ def end(connection: Any, *, wg: UUID, epoch: int, tag: str, user: UUID, now: dat
     nothing there, but the situation of a task names it (`agent_hub.attention.pulls`), so a person can end it.
 
     The wait belongs to the pull request and not to a link. So a link of any workgroup of the organization that names
-    the pull request ends it, on purpose: the caller has checked that the person may write in the link's workgroup."""
+    the pull request ends it, on purpose: the caller has checked that the person may set auto-merge in the link's
+    workgroup (`agent_hub.merging.grants.may_ask`)."""
     found = connection.execute(_END, {"wg": wg, "epoch": epoch, "tag": tag, "user": user, "now": now})
     return bool(found.rowcount)

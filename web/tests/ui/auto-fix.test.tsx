@@ -2,8 +2,8 @@
 // pull requests from the hub by repository and number with every load (one request for the rows); on the row's second
 // line only the one-line state "Conflict auto-fix: <state>" as the hub decided it and when it last fired; in the row's
 // "Details" a blocked state's reason and the step that unblocks it with the hub's install link (https only), and the
-// switch of a writer, sent by owner, name and number (none for a reader, an ended link or a pull request the hub does
-// not hold); nothing while the hub has the feature `auto_fix_conflicts` off, and every reason and state in both
+// switch of a writer or an admin, sent by owner, name and number (none for a reader, an ended link or a pull request
+// the hub does not hold); nothing while the hub has the feature `auto_fix_conflicts` off, and every reason and state in both
 // languages.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -322,6 +322,31 @@ describe('the conflict auto-fix of a linked pull request', () => {
     const panel = details(reader);
     expect(within((openAll(), panel)).getByTestId('pulls.auto-fix.step.link')).toHaveAttribute('href', INSTALL);
     expect(within((openAll(), panel)).queryByTestId('pulls.auto-fix.switch')).toBeNull();
+  });
+
+  it('offers an admin the switch without write access of their own, until the workgroup is archived', async () => {
+    const t = await taskWorld({ member: true });
+    feature(t, true);
+    const one = await idOf('wg auto-fix admin');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    await t.world.batch(t.ada, [{ type: 'grant', subject: t.me.id, wg: one, access: 'read' }]);
+    await t.world.batch(t.ada, [{ type: 'role', subject: t.me.id, role: 'admin' }]);
+    act(() => {
+      setLog(t.store, t.org, t.world.log!);
+      addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    });
+    expect(t.world.state.canWriteWg(t.me.id, one)).toBe(false);
+    const row = await sealedRow(t, { task: TASK, ref: REF, linkedBy: t.ada.id, wg: one });
+    hub(t, { 'org/app#7': BLOCKED });
+    await tab(t, [row], one);
+    await waitFor(() => opened().getByTestId('pulls.auto-fix'));
+    const panel = details();
+    expect(within((openAll(), panel)).getByTestId('pulls.auto-fix.switch')).toBeVisible();
+    await t.world.batch(t.ada, [{ type: 'wg_archive', wg: one }]);
+    act(() => setLog(t.store, t.org, t.world.log!));
+    await waitFor(() => expect(opened().queryByTestId('pulls.auto-fix.switch')).toBeNull());
+    // the step stays in sight: the archive alone took the switch away
+    expect(opened().getByTestId('pulls.auto-fix.step.link')).toHaveAttribute('href', INSTALL);
   });
 
   it('has a text for every reason, step and state in both languages', () => {

@@ -1525,7 +1525,7 @@ The groups in short; the numbers in brackets are the notes below the table:
 | the other reads of a device (6) | device right | RA-06: the session's workgroup; without a session the workgroups of the device |
 | `/v1/device/github-events` | platform devices, sealed | the same devices, with the filter Device |
 | `/v1/tasks/{task}/glance` and other task views | `task:read` | the task's workgroup; links to repositories not released any more keep number and state "not released" |
-| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
+| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write`, for the auto-merge also `org:admin` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
 | `PUT /v1/workgroups/{wg}/merge-constraints` | `wg:write` | no filter; decides nothing from RA-05 on, removed by RA-10 |
 | writes of a to-do, `POST /v1/tasks/{task}/todos` and below it `/done`, `/drop`, `/reopen` | `task:write` | the task's workgroup; without the assignment `404` as for an unknown pull request |
 | task lists, boards, backlog, session starts, attention, milestones, main agents and their counts (8) | as today | filter Task and Count; a milestone's state and figures are those of the reach (section 2.17) |
