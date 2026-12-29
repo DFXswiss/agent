@@ -75,7 +75,9 @@ never logged out, so every naming is of its login, also one by a device whose cl
 
 # a subscription of the kind naming the account that the one rule releases for an organization of the user (module
 # docstring): its mirrored use lists an organization the user and its owner are both active members of. A primary record
-# is an organization's here (`RELEASABLE`)
+# is an organization's here (`RELEASABLE`).
+# The owner's own ID in the use of a person's record is the use for the own sessions (`shared.own_used`), no
+# organization
 _HOLDING = (
     " FROM hub.subscription_account h"
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = %(kind)s AND "
@@ -84,6 +86,7 @@ _HOLDING = (
     " WHERE h.account_ref = {ref} AND "
     + NAMED_NOW
     + " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
+    "NOT (hc.owner_kind = 'user' AND o.value = hc.owner_id::text) AND "
     + OWNER_IN_ORG.format(owner="{user}", org="o.value")
     + " AND "
     + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")

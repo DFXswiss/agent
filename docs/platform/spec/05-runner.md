@@ -3967,6 +3967,9 @@ Otherwise the runner provisions the direct form:
   The elected device also logs a record in again by itself (§11.7), an organization's and a person's, the primary one too.
   A person's records are listed towards a hub with `subscriptions.api >= 11`.
   **The sealed use, for both programs** (`model.operator`): a record serves a session only for an organization its use names or its pool reaches; without a `use` a person's record serves nobody else and an organization's that organization, and an empty use serves nobody.
+  A use that names the person who owns the record serves every session of that person as well, in whatever organization and nobody else's (`operator.own`, ADR-1882 as amended on 2026-12-28): the row of `subscriptions.shared` must name the person, and without a stated `use` a record never serves so.
+  The relay of a central executor checks the same (`relay.resolver`).
+  A runner that does this announces `subscriptions.own`, and only then the hub lists and orders such a record there.
   A login that creates an organization's record of the first program seals the use that names the organization, because a runner from before 2026-12-27 refuses one without a use (`credentials.subscriptions.new_fields`).
   A runner that does this for the second program announces `model.program_personal`, and only then the hub lists such releases to it (`kind` of `subscriptions.shared`).
   Towards a hub with `subscriptions.api >= 9` (for a person's records `>= 11`) the device lists the owner's records on its change notice.

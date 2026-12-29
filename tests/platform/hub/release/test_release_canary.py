@@ -24,15 +24,16 @@ from agent_hub import cli as hub_cli
 from agent_hub.agents import combinations
 from agent_hub.billing import credit
 from agent_hub.deploy import sshsig
-from agent_hub.device.features import PROGRAM_PERSONAL
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL
 from agent_hub.features import FEATURES, MULTI_AGENT, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
+from agent_hub.models import limits
 from agent_hub.release import approvals, canary, cli, facts, gate, jobs, review, rollout, trust
 from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.subscriptions import opening
+from agent_hub.subscriptions import opening, verdict
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
@@ -46,6 +47,7 @@ from tests.platform.hub.scheduler.test_reach import (
     by_default,
     crossing,
     features,
+    limited,
     needs_login,
     own_record,
     program_record,
@@ -416,6 +418,37 @@ def test_a_refused_own_subscription_bars_the_paid_access_until_the_person_may_cr
     else:
         crossing(desk)
     assert there()
+
+
+@BOTH
+def test_a_refused_record_of_the_own_sessions_bars_the_paid_access_as_the_marked_one(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, program: str, family: str
+) -> None:
+    """A record the person uses for the own sessions (ADR-1882) is an own access of the walk while a device of the
+    organization takes it, without a marked record too: refused, it serves nobody and bars DFX access until the person
+    may cross."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.outbox.desk.scene.writer.id
+    walk = reach.Walk(reach.AUTO, _walk(program, family, "subscription").program)
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: False)
+    monkeypatch.setattr(reach, "walked", lambda *_arguments: walk)
+    monkeypatch.setattr(verdict, "of_records", _all_verified)  # the records here hold no signed contents
+    config = dataclasses.replace(desk.hub.config, features=Switches("local", frozenset(FEATURES) - {MULTI_AGENT}))
+
+    def there() -> bool:
+        with desk.hub.pool.connection() as connection:
+            now, org, wg = desk.hub.clock(), UUID(str(desk.org)), UUID(str(desk.wg))
+            return canary.access(connection, config, UUID(writer), org=org, wg=wg, now=now)
+
+    limited(desk, released(desk, writer, RECORDS[program, "subscription"]), limits.BLOCKED)
+    assert there()
+    features(desk, OWN_RECORDS, desk.scene.device.id)
+    assert not there()
+    crossing(desk)
+    assert there()
+
+
+def _all_verified(_connection: Any, records: Any, _platform: Any, **_kinds: Any) -> dict[UUID, str]:
+    return {record: verdict.VERIFIED for record, _owner in records}
 
 
 def test_the_page_learns_which_request_has_its_canary(checkpoints: Checkpoints) -> None:

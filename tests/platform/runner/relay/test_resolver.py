@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -176,6 +177,19 @@ def test_a_further_subscription_with_its_sealed_use(
     assert found.record == SEALED
 
 
+@both_programs
+def test_a_further_subscription_of_the_own_sessions(
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
+) -> None:
+    """ADR-1882, "Built: the own sessions as a use": the sealed use names the record's owner, who owns the session; the
+    session of another person is refused."""
+    owner = "01a269d0-0000-7000-8000-00000000000b"
+    shared_record(monkeypatch, {"token": "OWNTOKEN", "use": {"pool": False, "orgs": [owner]}, **account})
+    found = make(context, sealed=sealing(monkeypatch, context, granted=True))
+    assert run(found, replace(listed(SHARED), owner_id=owner), injection).value == "OWNTOKEN"
+    assert run(found, listed(SHARED), injection) == orders.SEALED_USE
+
+
 @pytest.mark.parametrize(
     ("body", "pool", "reason"),
     [
@@ -233,7 +247,8 @@ def test_a_pool_use_of_an_owner_without_the_operator_role_is_refused(
         return False
 
     run(make(context, sealed=recording), listed(SHARED), injection)
-    assert seen == ["01a269d0-0000-7000-8000-00000000000b"]  # the record's owner, not the session's
+    # the record's owner, not the session's: for the organization and for the own sessions
+    assert seen == ["01a269d0-0000-7000-8000-00000000000b"] * 2
 
 
 def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
