@@ -23,7 +23,8 @@ the login before it, and neither its failures nor its opening say anything about
 A refused fetch counts with the time it began, not with the later time of counting: the hub compares a report with the
 time the record was stored, and a login stored in between has not failed. A report goes only while what it says stands
 (`_count`): the refusal was not superseded by a later fetch of the record, under its owner or by its ID
-(`cache.answered`), and the login that did not open is still the cached one.
+(`cache.answered`), and the login that did not open is still the one in the copy that was read, with no newer one in the
+other copy of the record (`subscriptions.stands`).
 
 The cause `unopened` of `quota.outcome` is another word: it tells the hub at the first failure why a reading is missing,
 and the hub shows it with the record. It names no version and moves no duty.
@@ -95,7 +96,7 @@ async def refused(context: Any, desired: Mapping[str, Any] | None, owners: Colle
         if not _refused(context, login):
             continue  # superseded while the ones before it were reported
         found.counted = True
-        await _count(context, desired, found.owner, login, at=_began(context, found, now), fetched=True)
+        await _count(context, desired, found.owner, login, at=_began(context, found, now), primary=None)
 
 
 def _began(context: Any, found: cache.Refusal, now: float) -> float:
@@ -109,19 +110,22 @@ def _refused(context: Any, login: Login) -> bool:
     return any((found.id, found.version, found.sig) == login for found in cache.refused(context).values())
 
 
-async def failed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, login: Login, now: float) -> None:
-    """The cached record did not open as `login`; reported when it is due (module docstring). Nothing of one the hub
-    answered another login after, which is refused here."""
+async def failed(
+    context: Any, desired: Mapping[str, Any] | None, *, owner: str, login: Login, primary: bool, now: float
+) -> None:
+    """The cached record did not open as `login`, read under its owner (`primary`) or by its ID; reported when it is due
+    (module docstring). Nothing of one the hub answered another login after, which is refused here."""
     if not _former(context, login):
-        await _count(context, desired, owner, login, at=now, fetched=False)
+        await _count(context, desired, owner, login, at=now, primary=primary)
 
 
 async def _count(
-    context: Any, desired: Mapping[str, Any] | None, owner: str, login: Login, *, at: float, fetched: bool
+    context: Any, desired: Mapping[str, Any] | None, owner: str, login: Login, *, at: float, primary: bool | None
 ) -> None:
-    """One failure of `login`, the one the hub holds, at the time `at`: of its fetch (`fetched`) or of its opening.
-    Another login than before has its own first failure. Nothing is reported, and the failure is forgotten, once it
-    does not stand any more when its report is stored (module docstring)."""
+    """One failure of `login`, the one the hub holds, at the time `at`: of the opening of the copy under its owner
+    (`primary`) or by its ID, None: of its fetch. Another login than before has its own first failure. Nothing is
+    reported, and the failure is forgotten, once it does not stand any more when its report is stored (module
+    docstring)."""
     record_id, version, sig = login
     failing = _failing(context)
     known = failing.get(record_id)
@@ -132,9 +136,11 @@ async def _count(
         return
     item = {"owner_id": owner, "subscription_id": record_id, "unopened": version, "fetched_at": time_text(at)}
     async with store_session(context.pool) as conn, conn.transaction():
-        # the cached row stays as it is until the end of the transaction (`subscriptions.stands`)
-        cached = fetched or await subscriptions.stands(conn, owner, login)
-        stands = _refused(context, login) if fetched else cached and not _former(context, login)
+        if primary is None:
+            stands = _refused(context, login)
+        else:  # the cached rows stay as they are until the end of the transaction (`subscriptions.stands`)
+            cached = await subscriptions.stands(conn, owner, login, primary=primary)
+            stands = cached and not _former(context, login)
         if stands:
             await sync.enqueue(conn, "quota", item)
     if not stands:

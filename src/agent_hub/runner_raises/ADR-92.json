@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner does not tell the hub that the provider gave it the login of a renewal it writes, so the hub keeps the older claims of other devices and a move of the subscription waits for them for up to 7 days."}

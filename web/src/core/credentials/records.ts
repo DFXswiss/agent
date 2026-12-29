@@ -68,7 +68,7 @@ import {
 } from '../subscriptions/replaced';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { hasWords, isContractUse, soleUse, type SubscriptionUse } from './use';
+import { hasWords, isContractUse, servesOwn, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -570,6 +570,8 @@ export type Summary =
       readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
       /** The record holds its own mailbox; absent without one. */
       readonly mailbox?: true;
+      /** No device gives it to its person's own sessions (`leavesOwnOut`); else absent. */
+      readonly ownSessions?: false;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
@@ -583,9 +585,30 @@ export type Summary =
   | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
   | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
 
-/** The non-secret part of a checked body (`validBody`). */
-export function summarize(kind: CredentialKind, body: unknown): Summary {
+/** Whether no device gives the owner's primary record to the owner's own sessions: its stored use does not name the
+ *  owner, or a record of the first provider has a name or a note and no use (`operator.serves_owner` of the runner). */
+function leavesOwnOut(kind: SubscriptionKind, body: Readonly<Record<string, unknown>>, owner: string): boolean {
+  if (body.use !== undefined) return !servesOwn(body.use as SubscriptionUse, owner);
+  return kind === 'claude_subscription' && hasWords(body);
+}
+
+/** The non-secret part of a checked body (`validBody`) of a record of `owner`. */
+export function summarize(kind: CredentialKind, body: unknown, owner: string | null = null): Summary {
   const value = body as Record<string, unknown>;
+  if (isSubscriptionKind(kind)) {
+    const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
+    // the first program's record says no reason after a logout: it holds no token
+    const relogin = login.relogin ?? (login.token === undefined ? 'logged_out' : null);
+    return {
+      kind,
+      email: bodyEmail(kind, value),
+      origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
+      expiresAt: login.expires_at ?? null,
+      relogin,
+      ...(value.mailbox !== undefined && { mailbox: true }),
+      ...(owner !== null && leavesOwnOut(kind, value, owner) && { ownSessions: false }),
+    };
+  }
   switch (kind) {
     case 'github':
       return { kind, login: value.login as string };
@@ -593,20 +616,6 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'openai_api_key':
     case 'telegram_bot':
       return { kind };
-    case 'openai_subscription':
-    case 'claude_subscription': {
-      const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
-      // the first program's record says no reason after a logout: it holds no token
-      const relogin = login.relogin ?? (login.token === undefined ? 'logged_out' : null);
-      return {
-        kind,
-        email: bodyEmail(kind, value),
-        origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
-        expiresAt: login.expires_at ?? null,
-        relogin,
-        ...(value.mailbox !== undefined && { mailbox: true }),
-      };
-    }
     case 'mailbox':
       return { kind, email: value.email as string, host: value.imap_host as string };
     case 'dfx_debug':
@@ -788,7 +797,7 @@ export async function openRecord(
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
   if (!validBody(kind, body)) refuse('params_invalid');
-  return { header: checked, body, summary: summarize(kind, body) };
+  return { header: checked, body, summary: summarize(kind, body, userId) };
 }
 
 /** An item of `GET /v1/me/credentials`. */
@@ -882,14 +891,13 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
  *  names, never the replaced record's. */
 const KEPT: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 
-/** `body` with the words of the stored record it replaces (`KEPT`), and with the permission of its `owner` for the own
- *  sessions when it then has a name or a note and no use: the user stores this login for them. A record that
- *  does not open is replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is
- *  stored, so no word is lost. */
+/** `body` with the words of the stored record it replaces (`KEPT`) and with nothing else: one with a name and no use
+ *  may be measured only, so a new token never releases it to the own sessions. A record that does not open is
+ *  replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no
+ *  word is lost. */
 async function withKept(
   context: RequestsContext,
   kind: CredentialKind,
-  owner: string,
   body: unknown,
   stored: unknown,
   keys: readonly OwnKey[],
@@ -905,8 +913,7 @@ async function withKept(
     return body;
   }
   const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => KEPT.includes(name));
-  const whole: Record<string, unknown> = { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
-  return hasWords(whole) && !('use' in whole) ? { ...whole, use: soleUse(owner) } : whole;
+  return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
 }
 
 /** The record a write read first, over all its attempts: a later attempt that finds another record in its place is
@@ -1020,7 +1027,7 @@ async function putOver(
     author: userId,
     ts: signedAt(kind, context.now(), await signedTime(context, kind, stored)),
     key: key.key,
-    body: await withKept(context, kind, userId, body, stored, owned.opening),
+    body: await withKept(context, kind, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
   // only over the record that was read: one deleted and created again may have its ID and its version; a hub that does

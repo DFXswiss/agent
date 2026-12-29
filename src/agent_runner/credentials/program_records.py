@@ -236,6 +236,52 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
         body.clear()
 
 
+async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> Mapping[str, Any] | None:
+    """The newest login of the owner's record `record_id` this device holds, under the owner or by the ID
+    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.outlived`) is none: only
+    one of the two caches may have seen that one, and it may have left it again."""
+    own, copy = await cache.cached(conn, owner, kind), await subscriptions.cached(conn, record_id, kind)
+    if own is not None and (_id(own[1]) != record_id or await cache.outlived(conn, own[1])):
+        own = None
+    if copy is not None and (copy.owner != owner or await cache.outlived(conn, copy.record)):
+        copy = None
+    if own is None or (copy is not None and subscriptions.newer(copy, *own)):
+        return None if copy is None else copy.record
+    return own[1]
+
+
+async def _previous(context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool) -> dict[str, Any]:
+    """The opened body whose words a login over the hub's `record` keeps. This device refused a `former` one, as a
+    rollback for example: a login that kept its words would sign a release its owner withdrew anew. So the words come
+    from the login of the same record this device holds (`_present`), and none are kept without one
+    (`CredentialUnavailable`). The refused one may be the owner's last word all the same, signed by a slower clock, so
+    only the use both logins name is kept."""
+    if not former:
+        return await cache.open_record(context, owner, kind, record)
+    async with session(context.pool) as conn:
+        present = await _present(conn, owner, kind, str(_id(record)))
+    if present is None:
+        raise CredentialUnavailable("missing")
+    refused = await cache.open_record(context, owner, kind, record)
+    use = refused.get("use")
+    refused.clear()
+    previous = await cache.open_record(context, owner, kind, present)
+    if use is not None or "use" in previous:
+        previous["use"] = _common_use(previous.get("use"), use)
+    return previous
+
+
+def _common_use(first: object, second: object) -> dict[str, object]:
+    """What both sealed uses release; nothing where one of the two is missing or out of the form of its contract, which
+    releases nothing by itself either (`operator.in_form`)."""
+    from agent_runner.model import operator  # noqa: PLC0415 - it imports the credentials
+
+    if not operator.in_form(first) or not operator.in_form(second):
+        return {"pool": False, "orgs": []}
+    one, other = cast(Mapping[str, Any], first), cast(Mapping[str, Any], second)
+    return {"pool": one["pool"] and other["pool"], "orgs": [org for org in one["orgs"] if org in other["orgs"]]}
+
+
 async def _store_primary(
     context: Any,
     owner: str,
@@ -256,19 +302,16 @@ async def _store_primary(
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         kept: dict[str, object] = {}
         other = False
-        try:
-            record = await cache.fetch(context, owner, kind)
-        except RecordRefused:
-            if same_account:
-                raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
-            record = await cache.current_record(context, owner, kind)
+        record, former = await cache.replaceable(context, owner, kind)
+        if former and same_account:
+            raise CredentialUnavailable("invalid")  # whose login it is stays unknown
         if record is None:
             version, current, sig = 0, uuid7(), None
         else:
             version, current = int(record["header"]["version"]), str(record["header"]["id"])
             sig = cache.signature(record)
             try:
-                previous = await cache.open_record(context, owner, kind, record)
+                previous = await _previous(context, owner, kind, record, former=former)
             except CredentialUnavailable:
                 if same_account:
                     raise CredentialUnavailable("invalid") from None

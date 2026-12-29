@@ -646,7 +646,7 @@ class ProgramRenewer(OwnLogins):
             item |= reading.copy_of(self.desired, record.record)
             if wanted is not None:
                 item["need"] = wanted.body()
-            if not await self._enqueue(item, self._login_judged(record, version)):
+            if not await self._enqueue(item, self._login_judged(record, version), primary=record.primary):
                 continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
             self.sent[record_id] = (version, wanted, now)
             if wanted is not None:
@@ -702,7 +702,7 @@ class ProgramRenewer(OwnLogins):
     async def _stands(self, item: subscriptions.Subscription) -> bool:
         """The record still holds the very login `item` (`subscriptions.stands`)."""
         async with store_session(self.context.pool) as conn:
-            return await subscriptions.stands(conn, item.owner, item.login)
+            return await subscriptions.stands(conn, item.owner, item.login, primary=item.primary)
 
     async def _pending(self, item: subscriptions.Subscription) -> Pending | None:
         """The pending renewal of the record."""
@@ -739,13 +739,13 @@ class ProgramRenewer(OwnLogins):
             return await self._renew(slot, now, refused=item.login)
         return item.primary and await self._flush(waiting, now)
 
-    async def _enqueue(self, item: dict[str, Any], login: Login) -> bool:
+    async def _enqueue(self, item: dict[str, Any], login: Login, *, primary: bool) -> bool:
         """One `quota` outbox item; False when it was judged of another `login` than the cached one: an older hub counts
         it for the record it names, so for the login that took the place of the judged one."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, str(item["owner_id"]), login):
+            if not await subscriptions.stands(conn, str(item["owner_id"]), login, primary=primary):
                 _line(self.context, f"program_need_dropped id={login[0]}")
                 return False
             await sync.enqueue(conn, "quota", item)
@@ -763,13 +763,16 @@ class ProgramRenewer(OwnLogins):
             raise cache.CredentialUnavailable("refused", "primary")  # never written by its ID: the row is kept
         return found.record
 
-    async def _write(self, slot: Slot, sealed: Mapping[str, Any], replaced: subscriptions.State) -> int | None:
-        """Write `sealed` as the renewal of exactly the record `replaced`; None after a `version_conflict`."""
+    async def _write(
+        self, slot: Slot, sealed: Mapping[str, Any], replaced: subscriptions.State, *, renewed: bool = False
+    ) -> int | None:
+        """Write `sealed` as the renewal of exactly the record `replaced`; None after a `version_conflict`. `renewed`:
+        it holds the login the provider gave (`cache.send_expecting`), no mark of a refused renewal."""
         version, sig = replaced
         if slot.record is None:
-            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version, sig=sig)
+            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version, sig=sig, renewed=renewed)
         return await subscriptions.put_sealed(
-            self.context, slot.owner, slot.record, version, sealed, sig=sig, kind=KIND
+            self.context, slot.owner, slot.record, version, sealed, sig=sig, kind=KIND, renewed=renewed
         )
 
     async def _renew(self, slot: Slot, now: float, *, force: bool = False, refused: Login | None = None) -> bool:
@@ -886,7 +889,7 @@ class ProgramRenewer(OwnLogins):
             try:
                 sealed = await self._resealed(item)
                 try:
-                    stored = await self._write(slot, sealed, item.replaces)
+                    stored = await self._write(slot, sealed, item.replaces, renewed=True)
                 except cache.CredentialUnavailable as refused:
                     if refused.code != "epoch_stale":
                         raise

@@ -52,10 +52,11 @@ all of them however many there are (`agent_hub.audit.walk.Entries.newest`), and 
 window only, as a target window does (`task_window_statement`): at most that many random reads on a cold cache, named to
 the system ahead, whatever the length of the task's history and however rare the rows the filters keep. `total` is
 bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is right: not when the window is full and
-holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. A member of more than
-`walk.RANGES` workgroups gets a page without it when the window is not found within the time of a page. Neither the
-window's size nor its oldest `seq` says anything of a row the reader may not read, and a task of which the reader may
-read no row answers like an unknown one.
+holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. For a member of more than
+`walk.RANGES` workgroups the window may not be found within the time of a page: then the page goes down the rows asked
+for themselves (`_plain`), and names `total` only when it got to their end or found more than `TASK_MAX`, which settles
+it whatever a window would hold. With `wg` one step may do so. Neither the window's size nor its oldest `seq` says
+anything of a row the reader may not read, and a task of which the reader may read no row answers like an unknown one.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -103,7 +104,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit import agents, period, walk
+from agent_hub.audit import agents, bound, period, walk
 from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
@@ -328,6 +329,9 @@ def list_audit(
     if role not in ("admin", "member"):
         raise HubError("not_found")
     cursor, searched = (None, None) if before is None else decode_place(before)
+    # whatever the user may read by now, few workgroups or as an admin every row: the list goes on as of its start
+    newest = None if searched is None else bound.opened(key, org, user, searched.bound)
+    below = cursor if newest is None else newest + 1
     if window.empty:
         return {"rows": [], "next_before": None, "actors": {}, **({"total": 0} if counted or counted_task else {})}
     clauses, params = ["org_id = %s", HIDDEN], list[Any]([org])
@@ -336,9 +340,9 @@ def list_audit(
         readable, values = _readable(org, member)
         clauses.append(readable)
         params.extend(values)
-    if cursor is not None:
+    if below is not None:
         clauses.append("seq < %s::bigint")
-        params.append(cursor)
+        params.append(below)
     for name, value in filters.items():
         if name == "action":
             clauses.append("(action = %s OR left(action, %s) = %s)")
@@ -350,7 +354,7 @@ def list_audit(
     total: dict[str, int] = {}
     if member is None and "target" in filters:
         statement, values = target_window_statement(
-            org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
+            org, filters=filters, cursor=below, clauses=clauses, params=params, limit=limit
         )
         count = history_count(org, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
@@ -360,7 +364,7 @@ def list_audit(
         reader = None if member is None else (member, _workgroups(connection, org, member))
         asked = walk.Asked(org, filters, window.since, window.before, clauses, params, reader)
         page, total = _plain(
-            connection, asked, cursor, searched, limit, key=key, counted_task=counted_task, begun=begun
+            connection, asked, cursor, searched, limit, newest=newest, key=key, counted_task=counted_task, begun=begun
         )
         found, full_window_low, searched = page.records, page.reached, page.searched
         if counted:
@@ -446,13 +450,15 @@ def _plain(
     searched: Search | None,
     limit: int,
     *,
+    newest: int | None,
     key: bytes,
     counted_task: bool,
     begun: float,
 ) -> tuple[walk.Page, dict[str, int]]:
     """The page of every list but an admin's with `target` and the `total` of a `counted_task`: from the window of the
     task (`_task_records`), else by the steps of `agent_hub.audit.walk`, whose total is named when they reached the
-    end. `begun`: when the request began (`walk.clock`)."""
+    end or found more than it counts. `newest`: the opened bound of `searched` (`agent_hub.audit.bound`). `begun`: when
+    the request began (`walk.clock`)."""
     records = _task_records(connection, asked, limit, until=begun + walk.PAGE_SECONDS) if counted_task else None
     if records is not None:
         found, reached, total = _task_window(records)
@@ -465,6 +471,7 @@ def _plain(
         columns=COLUMNS,
         key=key,
         searched=searched,
+        newest=newest,
         begun=begun,
     )
     if counted_task:  # the list ends at `limit`, maybe above the place a later search of the page began at

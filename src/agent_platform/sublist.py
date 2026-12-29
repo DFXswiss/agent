@@ -24,6 +24,7 @@ removed -, so such a login is never removed at such a hub (`discard`).
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -32,6 +33,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
+from agent_runner.crypto.encoding import format_time
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 LIST = {"list": "one"}
 """The query that asks for the one list."""
@@ -127,6 +130,17 @@ def _own_second(account: Account) -> dict[str, Any] | None:
         if _hub_error(error) != "not_found":
             raise
         return None
+
+
+def holds_primary(account: Account, kind: str) -> bool:
+    """The user has a primary record of `kind`, also one no list names yet (before its first measurement)."""
+    try:
+        account.call("GET", f"{CREDENTIALS}/{kind}")
+    except PlatformError as error:
+        if _hub_error(error) != "not_found":
+            raise
+        return False
+    return True
 
 
 def _own_changed(account: Account) -> dict[str, Any]:
@@ -235,18 +249,27 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def store(
-    account: Account, record_id: str, put: dict[str, Any], *, own_kind: str | None = None, same_login: bool = False
+    account: Account,
+    record_id: str,
+    put: dict[str, Any],
+    *,
+    own_kind: str | None = None,
+    same_login: bool = False,
+    logout: bool = False,
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
     cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
-    the use changed. `put_over` leaves out what an older hub does not know, never the signature."""
+    the use changed. By the kind, where every other version is a new login, it says `logout` when the login ended; by
+    the ID a logout has no such word. `put_over` leaves out what an older hub does not know, never the signature."""
     said = {**put, "same_login": True} if same_login and "address" not in put else put
+    if logout and own_kind is not None and not same_login:
+        said = {**put, "logout": True}
     if own_kind is not None:
         return put_over(account, f"{CREDENTIALS}/{segment(own_kind)}", said)
     return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
 
 
-NEWER = ("compared", "same_login")
+NEWER = ("logout", "compared", "same_login")
 """The fields of a write by the record's kind an older hub may not know, the newest one first. `expected_sig` is none of
 them (`put_over`)."""
 NEWER_BY_ID = ("same_login", "compared")
@@ -279,6 +302,17 @@ def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str,
             raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
         without = left_out.pop(0)
         put = {field: value for field, value in put.items() if field != without}
+
+
+def signed_at(kind: str, replaced: object) -> str:
+    """The `ts` a version of a record of `kind` is signed with: the own time, and for a subscription never one before
+    `replaced`, the `ts` of the verified header it replaces (None for a new record). A device refuses every version
+    signed before the login that was stored again (05-runner.md section 10.6), so after a version of a clock that ran
+    ahead the own time alone would keep this one, for example a withdrawn release, from the devices."""
+    now = format_time(datetime.now(UTC))
+    if kind not in SUBSCRIPTION_KINDS or not isinstance(replaced, str):
+        return now
+    return max(now, replaced)  # one fixed form in UTC: the order of the texts is the order of the times
 
 
 Seen = tuple[int, str]

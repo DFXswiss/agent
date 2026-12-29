@@ -439,8 +439,9 @@ Size limits from `04-crypto.md` E8.
   - Six indexes, one per order of the task list: `wg_id`, the figure descending (one never measured as -1), `task_id` descending.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
   - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
-    A statement takes at most 25 tasks with together at most 250 sessions (a task with more is alone) and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
-    A task with more than 25 of them is read in parts of 25, all in one snapshot, and written afterwards.
+    It looks for the tasks at work in portions of 100 sessions.
+    A statement of the figures takes at most 25 tasks with together at most 100 sessions, counted at the start of the pass, and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    A task with more than 25 of them or more than 100 sessions is read in parts of 25 of them, of 100 sessions (their IDs too) and of 300 folded totals, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
@@ -670,10 +671,11 @@ Size limits from `04-crypto.md` E8.
     for a session whose task is pinned to a further program's family (`hub.task_combination`, ADR-1027) its own subscription is `own:<family>:<owner>`, for example `own:openai:<owner>`, and `own:<owner>` stays the first program's (`agent_hub.models.limits.own_key`, `ACCESS_KEY`);
     NULL: none), `effect` what the hub made of it (`deferred`, `counted`, `blocked`, `exhausted`, `refused_model`, `grace`, `limited`, `none`, `success`); append-only by its grants and never deleted (E-66); exported with the org
 - Table: `access_limit`
-  - Columns: `id` PK, `access_key`, `kind` CHECK in (`exhausted`,`blocked`,`deferred`,`refused_model`,`runner_refused`), `model` NULL (set exactly for `refused_model`), `identity` NULL (the record version the limit was found for), `at`, `until` NULL, `ended_at` NULL, `org_id`, `session_id`, `device_id` (no FK), `created_at`, `reason` NULL (for `runner_refused` the reason the runner gave,
+  - Columns: `id` PK, `access_key`, `kind` CHECK in (`exhausted`,`blocked`,`deferred`,`refused_model`,`runner_refused`), `model` NULL (set exactly for `refused_model`), `identity` NULL (the record version the limit was found for), `at`, `until` NULL, `ended_at` NULL, `org_id`, `session_id` NULL, `device_id` (no FK), `created_at`, `reason` NULL (for `runner_refused` the reason the runner gave,
     outbox item `access_refused`, hub migration 20261210100511_access_orders; for `exhausted` only `retry_after`, a mark from a provider's `Retry-After` of at most 8 days that a free reading ends, hub migration 20261210235036_retry_wait),
     `ended_by` NULL (the newer fact that set `ended_at`: `reading`, `success` or `version`, hub migration 20261214163844_access_limit_ended_by); indexes (`access_key`,`at`), (`org_id`,`created_at`) (hub migration 20261210100510_access_limits)
   - Partial index `access_limit_open` (`access_key`) WHERE `ended_at` IS NULL AND `kind` <> `deferred` (rule E-87, hub migration `20261215134311_session_live`): the limits that can still hold, which `agent_hub.models.limits._UNDECIDED` probes for each live session, not every limit ever kept under a key.
+  - `session_id` is null only for an `exhausted` mark made from a limit an older runner reported of an own subscription (`quota_limit`), which no session observed (`limits.carry_reported`, hub migration `20261229033535_access_limit_without_session`).
   - Notes: the limits the hub keeps centrally (ADR-818 §6, `agent_hub.models.limits`): a limit holds from `at` until `until`, a new version of its record or `ended_at` (set by a newer reading, or for the block of a record by an answered request after it);
     an `exhausted` mark of an own subscription also ends by a new version of it that is no login of the same account (a device's renewal, or an upload naming the account the current version's upload named), with `ended_at` set, never before the mark's `at`, and `ended_by` `version` (ADR-818 §6 amendment 2026-12-17);
     a `blocked` limit of a record carries in `identity` the version the observation named (`record_version`, ADR-818 §6 amendment 2026-12-14), else the record's version when the hub made the limit;
@@ -3025,7 +3027,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
-    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer).
+    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer); the claim of a device that may not write for the owner any more holds no move.
+    A write that says `renewed` leaves the older claims of the other devices behind as well.
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
     The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer
@@ -3080,6 +3083,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)
+    When the primary record it is about becomes a further one or leaves its owner, a limit that holds goes with it as an `exhausted` mark of `access_limit` under the record's ID, and the row ends (`until`).
+    It ends as well when another record comes back as the primary one (`subscriptions.store.carry`, `carry_back`).
 - Table: `operator_quota`
   - Columns: `device_id` PK, `at`, `snapshot` jsonb (array), `received_at`
   - Notes: empty since the hub migration `20261227165119_no_token_files`: a token file is no subscription any more, and the hub drops the item `operator_quota` (ADR-538 §5a); its last rows are in `row_history`, and the table stays for a rollback to the hub code before
@@ -3819,7 +3824,7 @@ wipe never changes the identity (legacy rule).
 - Table: `credential_cache`
   - Columns: (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub)
   - Notes: decrypted only in memory; for `github` the owner's primary record.
-    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_generation`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
     `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
     `orchestrator_state`, `central_kept_copy`, `central_kept_params`, `central_ended`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
     The rows below describe the state built today
@@ -3831,6 +3836,13 @@ wipe never changes the identity (legacy rule).
   - Columns: Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version), and the further `openai_subscription` records of an organization and of a person alike (ADR-1882 as amended on 2026-12-24 and 2026-12-27)
   - Notes: the further subscriptions this device logs in, measures and re-seals (ADR-090).
     The kind stands in the record's header, and every reader names the kind it reads; an owner's primary `openai_subscription` record stays in `credential_cache`.
+- Table: `subscription_generation` (runner migration `20261229053100_subscription_generation`)
+  - Columns: `id` uuid PK (the record), `began` text NULL, `gone_version` and `gone_ts` (both NULL or none), `changed_at`
+  - Notes: for a subscription record of either program that was removed and stored again under its ID: the signed time (`ts`) of the login that began its present generation; no version signed before it is taken again (§10.6 of [05-runner.md](05-runner.md)).
+    One row serves `credential_cache` and `subscription_cache`; `gone_version` and `gone_ts` name the latest signed login that left one of them.
+    The row stays when the record is deleted, because the ID may come back; it holds only an ID, a version and times.
+    The task `retention` deletes it 90 days after `changed_at` (the last write, or the last former version the hub served and the device refused), and never while either cache holds the record.
+    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6 of 05-runner.md), so none ever caches a record past the boundary.
 - Table: `central_kept_copy` (ADR-538 §4b point 3, runner migrations `20261216230556_central_kept`, `20261219180336_central_ended`)
   - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL, `version` bigint (from 1)
   - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.

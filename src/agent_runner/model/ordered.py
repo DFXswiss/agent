@@ -270,8 +270,10 @@ def _program_resolved(
     body = access.own_body(env, desired, "subscription", found, family)
     # the stamp names the record's owner and the record: a move between the session owner's own record and a released
     # one is a new provisioning, whatever their versions, and so is another record of the same owner at the same
-    # version (a login moved back and another one moved in before this device renewed)
-    stamp = Stamp(access="subscription", owner_id=owner, version=version, record=record)
+    # version (a login moved back and another one moved in before this device renewed), and another login of the same
+    # record at the same version (`access.unchanged`)
+    login = access.key_digest(secret)
+    stamp = Stamp(access="subscription", owner_id=owner, version=version, record=record, login=login)
     return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
 
 

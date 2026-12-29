@@ -97,8 +97,12 @@ class Hub:
         """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
         self.further: dict[str, Json] = {}
         """The user's further records of that kind, which only a hub with the one list names."""
-        self.knows_signature = True
-        """False: a hub from before `expected_sig`, which refuses that field of an item."""
+        self.knows_words = self.knows_signature = True
+        """False: a hub from before `own_words`, or from before `expected_sig`, which refuses that field of an item."""
+        self.first_primary = self.older_device = False
+        """The user holds a primary record of the first program's kind; the user's one device has not announced
+        `subscriptions.own_words`."""
+        self.said: list[object] = []  # the `own_words` of each stored item, None for one without
         self.address_puts: list[tuple[str, Json]] = []
         """The addresses stored beside a record on their own (`PUT /v1/subscriptions/{id}/addresses`), by its ID."""
         self.uses: dict[str, Json | None] = {}
@@ -213,6 +217,13 @@ class Hub:
             if self.own_program is None:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"record": self.own_program}
+        if (method, path) == ("GET", f"/v1/me/credentials/{KIND}"):
+            if not self.first_primary:
+                raise PlatformError("hub_refused", hub_error="not_found")
+            return {"record": {}}
+        if (method, path) == ("GET", "/v1/me/devices"):
+            features = [] if self.older_device else ["subscriptions.own_words"]
+            return {"devices": [{"device_id": v.pid("device"), "features": features}]}
         if (method, path) == ("GET", "/v1/me/subscriptions"):
             return {"subscriptions": [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]}
         if method == "GET" and path in (f"{base}/subscriptions", f"{base}/subscriptions?records=sealed"):
@@ -310,11 +321,16 @@ class Hub:
             return {"state": "failed"}
         header = body["record"]["header"]
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
-        if "expected_sig" in body and not self.knows_signature:
+        to_org = item["to_owner"] == self.org
+        known = self.knows_signature and self.knows_words
+        assert to_org or not known or isinstance(body.get("own_words"), bool)
+        unknown = {"expected_sig": not self.knows_signature, "own_words": not self.knows_words}
+        if any(refuses and field in body for field, refuses in unknown.items()):
             refused = PlatformError("hub_refused", hub_error="request_invalid", status=400)
             refused.detail = {"pointers": _older_pointers(body)}
             raise refused
         self.uses[rid] = body.get("use")
+        self.said.append(body.get("own_words"))
         # a transfer names the account for the new owner and its members (ADR-1892 section 6e), else the hub refuses it
         assert body["address"]["epoch"] == header["epoch"]
         assert [address["org_id"] for address in body["addresses"]] == [self.org]
@@ -326,7 +342,10 @@ class Hub:
             raise PlatformError("hub_refused", hub_error="version_conflict")
         self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
         item["state"] = "done"
-        return {"state": "done", "version": header["version"]}
+        done = {"state": "done", "version": header["version"]}
+        # a device with an older runner misreads a record of the first program with words of its owner
+        misread = not to_org and self.older_device and body.get("own_words") is not False
+        return {**done, "own_sessions": False} if misread else done
 
     def _program_item(self, item: Json, body: Json) -> Json:
         """The item of the program login (`orgowned.put_item`): one record, moved in place; a renewal stored meanwhile
@@ -420,8 +439,9 @@ class Account:
 
     def own(self, email: str | None, kind: str = "claude_subscription", **words: Any) -> str:
         """An own further subscription of `kind` with `email` (None: its record names no address; of the first program
-        with its own mailbox), sealed under the user's `CK`; with `login=False` as a logout leaves it."""
-        login = words.pop("login", True)
+        with its own mailbox), sealed under the user's `CK` at `ts`; with `login=False` as a logout leaves it, with
+        `name=None` without a name."""
+        login, ts = words.pop("login", True), words.pop("ts", TS)
         rid = uuid7()
         address = email or "none@example.com"
         body: Json = {"email": email, "kind": "oauth_login", "name": address.split("@", maxsplit=1)[0], "token": "t"}
@@ -438,7 +458,9 @@ class Account:
             if kind == PROGRAM:
                 body["relogin"] = "logged_out"
         body.update(words)
-        fields = new_header(id=rid, owner=self.user_id, kind=kind, version=1, epoch=1, author=self.actor, ts=TS)
+        if body["name"] is None:
+            del body["name"]
+        fields = new_header(id=rid, owner=self.user_id, kind=kind, version=1, epoch=1, author=self.actor, ts=ts)
         record = seal_credential(self.ck[1], fields, body_json(body), self.signer.sig)
         if kind == PROGRAM:
             self.hub.further[rid] = record
@@ -659,7 +681,7 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
         return
     _with_key(account)
     words = {} if use is None else {"use": use}
-    rid, other = account.own("seat@example.com", kind, **words), account.own("other@example.com", kind)
+    rid, other = account.own("seat@example.com", kind, name=None, **words), account.own("other@example.com", kind)
     account.hub.own_program = _own_program(account, _login())
     planned = orgsubs.transfer(account, _one_args(account, rid, dry_run=True), None)  # type: ignore[arg-type]
     assert ([row["id"] for row in planned["subscriptions"]], account.hub.jobs) == ([rid], {})
@@ -676,27 +698,34 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     # no job is left behind
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
-    # the record has a name, so back at the person it holds the permission for the own sessions where it held no use
-    assert _opened(account, rid, account.ck[1]).get("use") == (use or {"pool": False, "orgs": [account.user_id]})
+    # without a name or a note the record holds no permission for the own sessions of the person
+    assert _opened(account, rid, account.ck[1]).get("use") == use
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("pool", [True, False])
 def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Account, kind: str, pool: bool) -> None:
-    """A sealed use that names the organization alone is the organization's, for either program: back at the person the
-    named record holds the permission for the own sessions alone. Any other use is the person's choice and stays."""
+    """A sealed use that names the organization alone is the organization's, for either program: back at the person a
+    record without a name or a note names nobody. Any other use is the person's choice and stays."""
     if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
     account.hub.own_program = _own_program(account, _login())
     use = {"pool": pool, "orgs": [account.org]}
-    rid = account.own("seat@example.com", kind, use=use)
+    rid = account.own("seat@example.com", kind, name=None, use=use)
     orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use}
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
-    own = {"pool": False, "orgs": [account.user_id]}
-    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else own)
+    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
+
+
+def _back_at_the_person(account: Account, rid: str) -> Json:
+    """The body of the record at the person, where the second program's may be the login of the own sessions again."""
+    own = account.hub.own_program
+    if own is None or own["header"]["id"] != rid:
+        return _opened(account, rid, account.ck[1])
+    return dict(json.loads(open_credential(account.ck[1], own, account.signer.sig_public())))
 
 
 def _beyond(account: Account, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -714,8 +743,10 @@ def test_a_refused_address_does_not_stop_a_move_back(
     account: Account, monkeypatch: pytest.MonkeyPatch, *, stopped: bool
 ) -> None:
     """Review 1 of #4243: the other subscriptions move first, then the refusal names the one whose address is still due
-    and the command that stores it. A failure that stops the job names it as well."""
+    and the command that stores it. A failure that stops the job names it as well. A record that moved still says that
+    it left the person's own sessions without a login, also when its address is due (Review 1 of #4261)."""
     other = _beyond(account, monkeypatch)
+    account.hub.older_device = True
     first, second = sorted([account.own("a@example.com"), account.own("b@example.com")])
     moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
     call = account.hub.call
@@ -733,6 +764,9 @@ def test_a_refused_address_does_not_stop_a_move_back(
     fields = refused.value.fields
     assert fields["addresses_incomplete"] == [{"id": first, "orgs": [other], "cause": "forbidden"}]
     assert not {"orgs", "cause", "failed"} & set(fields)
+    named = [(item["id"], item["state"]) for item in cast(Any, fields["moved"])]
+    assert named == [(record_id, "done") for record_id in ([first] if stopped else [first, second])]
+    assert all(item["own_sessions"] is False for item in cast(Any, fields["moved"]))
     assert _own_ids(account) == ({first} if stopped else {first, second})
     assert [rid for rid, _body in account.hub.address_puts] == ([] if stopped else [second])
     if stopped:
@@ -790,9 +824,67 @@ def test_a_move_back_names_every_incomplete_record_with_its_cause_and_the_failed
     ]
     assert named["failed"] == [{"id": gone, "provider": None, "state": "failed", "reason": "subscription_replaced"}]
     assert not {"orgs", "cause"} & set(named)
+    done = [forbidden, stale, *([] if ending == "stopped" else [last])]
+    assert [item["id"] for item in cast(Any, named["moved"])] == done
     assert named.get("reason") == (None if ending == "stopped" else "addresses_incomplete")
     assert (hub.records[gone], hub.owners[gone]) == (again, account.org)
     assert _own_ids(account) == {forbidden, stale, *([] if ending == "stopped" else [last])}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("failing", ["organizations", "addresses", "job"])
+def test_a_failure_after_a_stored_move_never_hides_that_it_is_stored(
+    account: Account, monkeypatch: pytest.MonkeyPatch, *, kind: str, failing: str
+) -> None:
+    """Review 2 of #4258: the organizations are read before the item is stored and not asked for again. A request that
+    fails afterwards names the record that moved, and one whose address misses two organizations for two causes names
+    each organization with its own."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    other = _beyond(account, monkeypatch)
+    keyless = "0193002d-0000-7000-8000-0000000000d3"
+    hub, held = account.hub, account.member_key
+    _with_key(account)
+    hub.own_program = _own_program(account, _login())
+    rid = account.own("seat@example.com", kind)
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    call = hub.call
+
+    def moved_back() -> bool:
+        return [item["state"] for item in list(hub.jobs.values())[-1]["items"]] == ["done"] and len(hub.jobs) == 2
+
+    def organizations(_account: Any) -> list[str]:
+        if moved_back():
+            raise PlatformError("hub_unreachable")
+        return [account.org, other, keyless] if failing == "addresses" else [account.org, other]
+
+    def refusing(method: str, path: str, body: Any = None) -> Json:
+        if failing == "addresses" and path == f"/v1/subscriptions/{rid}/addresses":
+            raise PlatformError("hub_refused", hub_error="forbidden")
+        if failing == "job" and method == "GET" and "/subscription-transfers/" in path and moved_back():
+            raise PlatformError("hub_unreachable")
+        return call(method, path, body)
+
+    monkeypatch.setattr(subaddresses, "own_orgs", organizations)
+    monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, org, _epoch: None if org == keyless else held)
+    monkeypatch.setattr(hub, "call", refusing)
+    if failing == "organizations":
+        back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+        assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
+        assert [[item["org_id"] for item in sent["addresses"]] for _id, sent in hub.address_puts] == [[other]]
+    else:
+        with pytest.raises(PlatformError) as refused:
+            orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+        fields = refused.value.fields
+        assert [(item["id"], item["state"]) for item in cast(Any, fields["moved"])] == [(rid, "done")]
+        assert fields["transfer_id"] == list(hub.jobs)[-1]
+        due = [
+            {"id": rid, "orgs": [other], "cause": "forbidden"},
+            {"id": rid, "orgs": [keyless], "cause": "no_key"},
+        ]
+        expected = ("addresses_incomplete", due) if failing == "addresses" else (None, None)
+        assert (fields.get("reason"), fields.get("addresses_incomplete")) == expected
+    assert rid in _own_ids(account)
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
@@ -807,16 +899,71 @@ def test_a_named_record_comes_back_with_its_owners_permission(
     if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
-    account.hub.own_program = _own_program(account, _login())
     own, theirs = ({"pool": False, "orgs": [owner]} for owner in (account.user_id, account.org))
-    rid = account.own("seat@example.com", kind, **words, **({"use": own} if sealed else {}))
+    content: Json = {"name": None, **words, **({"use": own} if sealed else {})}
+    rid = account.own("seat@example.com", kind, **content)
     orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
     served = theirs if sealed or kind == KIND else None
     assert (_open_org(account, held).get("use"), account.hub.uses) == (served, {rid: served})
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
-    assert _opened(account, rid, account.ck[1])["use"] == own
+    assert _back_at_the_person(account, rid)["use"] == own
     assert account.hub.uses == {rid: {"pool": False, "orgs": []}}
+
+
+@pytest.mark.parametrize(
+    ("kind", "beside"),
+    [(KIND, "primary"), (PROGRAM, "primary"), (KIND, "older device")],
+)
+def test_a_named_record_that_comes_back_as_a_further_one_names_nobody(account: Account, kind: str, beside: str) -> None:
+    """Review 1 of #4174: beside the person's primary record, and for the first program while a device of the person is
+    older, a named record stays a further one. Its sealed body names nobody: with the person's permission there, the
+    next name of it would release it to the own sessions. Its item names no use, so the hub keeps it a further one
+    also when the primary record is gone by then (Review 2 of #4261)."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.older_device = beside == "older device"
+    if beside == "primary":
+        if kind == PROGRAM:
+            account.hub.own_program = _own_program(account, _login())
+        else:
+            account.hub.first_primary = True
+    rid = account.own("seat@example.com", kind, use={"pool": False, "orgs": [account.user_id]})
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    body = _opened(account, rid, account.ck[1])
+    assert (body["name"], "use" in body) == ("seat", False)
+    assert account.hub.uses == {rid: None}
+    assert rid in _own_ids(account)
+
+
+@pytest.mark.parametrize("words", [{}, {"name": "Mine"}, {"note": "seat"}, {"use": {"pool": True, "orgs": []}}])
+def test_the_way_back_says_whether_the_record_holds_words_of_its_owner(account: Account, words: Json) -> None:
+    """The hub cannot read the sealed body: the item of the way back says whether it holds a name, a note or a use, the
+    one to the organization says nothing. What the hub answers for the own sessions is in the entry."""
+    _with_key(account)
+    account.hub.older_device = True
+    content: Json = {"name": None, **words}
+    rid = account.own("seat@example.com", **content)
+    moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert account.hub.said == [None, bool(words)]
+    assert "own_sessions" not in moved["moved"][0]
+    assert back["moved"][0].get("own_sessions") is (False if words else None)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_hub_from_before_the_word_of_the_way_back_still_moves_the_record(account: Account, kind: str) -> None:
+    """`own_words` is left out for it, the signature never (`sublist.put_over`)."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    rid = account.own("seat@example.com", kind)
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    account.hub.knows_words = False
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert (back["moved"][0]["state"], account.hub.said) == ("done", [None, None])
 
 
 def test_a_move_back_stores_the_address_for_every_organization_of_the_person(
@@ -890,8 +1037,8 @@ def test_a_further_record_is_opened_by_its_own_kind_where_it_lies(account: Accou
         return  # it holds no further record of the second program
     rid = account.own("seat@example.com", kind)
     caller: Any = account
-    found, version, body, _sig = orgsubs._open(caller, rid, None)
-    assert (found, version, body["email"]) == (kind, 1, "seat@example.com")
+    found, version, body, (_sig, ts) = orgsubs._open(caller, rid, None)
+    assert (found, version, body["email"], ts) == (kind, 1, "seat@example.com", TS)
     for record_id, org in ((uuid7(), None), (rid, account.org)):
         with pytest.raises(subscriptions.Unverifiable) as refused:
             orgsubs._open(caller, record_id, org)
@@ -1036,6 +1183,39 @@ def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) 
     sealed = account.hub.company[company]
     assert (sealed["header"]["epoch"], sealed["header"]["version"]) == (2, 2)
     assert json.loads(open_credential(account.ok[2], sealed, account.signer.sig_public())) == {"login": "acme"}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("before", ["2999-01-01T00:00:00.000Z", TS], ids=["ahead", "past"])
+def test_a_move_and_a_rotation_sign_no_subscription_before_the_version_they_replace(
+    account: Account, kind: str, before: str
+) -> None:
+    """Review 1 of #4265: a subscription of a clock that ran ahead keeps its time on the way to the organization, back
+    and with a new key; one of the past, and a record of another kind, has the own time."""
+    hub = account.hub
+    if hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    rid = account.own("seat@example.com", kind, ts=before)
+    company = uuid7()
+    fields = new_header(
+        id=company, owner=account.org, kind="github", version=1, epoch=1, author=account.actor, ts=before
+    )
+    hub.company[company] = seal_credential(account.ok[1], fields, body_json({"login": "acme"}), account.signer.sig)
+
+    def signed(version: int) -> None:
+        held = [found.get(rid) for found in (hub.further, hub.program, hub.records)]
+        [record] = [found for found in (*held, hub.own_program) if found is not None]
+        header = record["header"]
+        assert header["version"] == version
+        assert header["ts"] == before if before != TS else header["ts"] > TS
+
+    for version, back in ((2, False), (3, True), (4, False)):
+        orgsubs.transfer(account, _one_args(account, rid, back=back), None)  # type: ignore[arg-type]
+        signed(version)
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 2}
+    signed(5)
+    assert TS < hub.company[company]["header"]["ts"] < "2999"
 
 
 def _program(

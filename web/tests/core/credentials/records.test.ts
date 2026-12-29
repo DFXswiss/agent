@@ -510,23 +510,20 @@ describe('putCredential', () => {
     expect(sigs().slice(3)).toEqual([undefined]);
   });
 
-  it('keeps the name of the login it replaces with the permission for the own sessions', async () => {
+  it.each(SUBSCRIPTION_KINDS)('gives the new login no permission the old one lacked (%s)', async (kind) => {
     const t = await credWorld();
-    const kind = 'openai_subscription';
     t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
     t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
-    const login = { token: 'program-token', email: 'program@example.com' };
+    const login = NEW_LOGIN[kind];
     const nobody = { pool: false, orgs: [] };
-    for (const [former, use] of [
-      [{ name: 'Seat' }, { use: { pool: false, orgs: [t.me.id] } }],
-      [{ name: 'Seat', use: nobody }, { use: nobody }],
-      [{}, {}],
-    ] as const) {
+    const own = { pool: false, orgs: [t.me.id] };
+    // one with a name and no use may be measured only: a new token does not release it to the own sessions
+    for (const former of [{ name: 'Seat' }, { name: 'Seat', use: nobody }, { name: 'Seat', use: own }, {}]) {
       await seed(t, kind, { ...login, ...former });
       await putCredential(t.context, kind, login);
       const keys = await ownKeys(t.context, t.me.id, t.me.identity);
       const { body } = await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
-      expect(body).toEqual({ ...login, ...former, ...use });
+      expect(body).toEqual({ ...login, ...former });
     }
     // the request itself names none: it would end the mark of the primary record
     const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
@@ -544,7 +541,7 @@ describe('putCredential', () => {
       const next = { ...NEW_LOGIN[kind], token: 'another-token', email: 'new@example.com' };
       expect(await putCredential(t.context, kind, next)).toBe(2);
       const stored = await openCredential(t.credKey, t.hub.records.get(kind)!.record, t.me.identity.sigPublic());
-      expect(parseJson(stored)).toEqual({ ...next, ...words, use: { pool: false, orgs: [t.me.id] } });
+      expect(parseJson(stored)).toEqual({ ...next, ...words });
     },
   );
 

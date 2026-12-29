@@ -30,7 +30,8 @@ instead:
   place must be that of a row of the window for this: where the newest entry of a range does not fit, the search looks
   further down it, unless enough other workgroups have a newer place. All pages of the search a list begins with read
   down from the newest row there was when it began (`agent_hub.audit.bound`), so a row written meanwhile is left out in
-  every workgroup alike, searched already or not, until the list is loaded again.
+  every workgroup alike, searched already or not, until the list is loaded again. A right given or withdrawn meanwhile
+  begins the search again below the same row, also when at most `RANGES` workgroups are left to search.
 - **Time window.** A row's `at` does not follow from its `seq`: a row that waited for its place keeps its old `at`
   (`agent_hub.audit.readwait`). So a page looks where the newest row of the window lies and goes on there: an admin's
   before its first step when the window has an end, unless it goes down a task or a session, whose entries hold their
@@ -973,19 +974,21 @@ def _down_to(step: Stepping, floor: int) -> Stepping:
     return bounded
 
 
-def _begun(connection: Connection, asked: Asked, at: int, searched: Search | None, key: bytes) -> tuple[int, Search]:
+def _begun(
+    connection: Connection, asked: Asked, at: int, searched: Search | None, *, newest: int | None, key: bytes
+) -> tuple[int, Search]:
     """The place a page of many workgroups reads down from and its search: `searched` when it goes on, else a new one.
     While the list has not reached a row the place is the bound of the search (`agent_hub.audit.bound`), which only
-    says from where on nothing is read: the cursor goes on naming `at`, and every place found is one of a row."""
+    says from where on nothing is read: the cursor goes on naming `at`, and every place found is one of a row. The
+    bound is that of the list, not of its workgroups: a search begun again after a right changed keeps it (`newest`)."""
     assert asked.reader is not None  # a member's workgroups alone are many
     member, wgs = asked.reader[0], asked.workgroups or []
     of = digest(wgs)
-    if searched is not None and (searched.of != of or searched.searched > len(wgs)):
-        searched = None
+    if searched is None or searched.of != of or searched.searched > len(wgs):
+        searched = Search(of, bound=b"" if searched is None else searched.bound)
     if at < LARGEST:
-        return at, searched or Search(of)
-    newest = None if searched is None else bound.opened(key, asked.org, member, searched.bound)
-    if searched is None or newest is None:
+        return at, searched
+    if newest is None:
         row = connection.execute("SELECT seq FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         newest = 0 if row is None else int(row[0])
         searched = Search(of, bound=bound.sealed(key, asked.org, member, newest))
@@ -998,6 +1001,7 @@ def _searched(
     at: int,
     searched: Search | None,
     *,
+    newest: int | None,
     key: bytes,
     limit: int,
     columns: str,
@@ -1009,7 +1013,7 @@ def _searched(
     assert asked.reader is not None  # a member's workgroups alone are many
     member, records, wgs = asked.reader[0], list[tuple[Any, ...]](), asked.workgroups or []
     while True:
-        start, searched = _begun(connection, asked, at, searched, key)
+        start, searched = _begun(connection, asked, at, searched, newest=newest, key=key)
         first = searched.searched
         if first < len(wgs):
             entries = Entries(connection, asked)
@@ -1041,11 +1045,13 @@ def page(
     columns: str,
     key: bytes,
     searched: Search | None = None,
+    newest: int | None = None,
     begun: float | None = None,
 ) -> Page:
     """The rows below `at` that meet every condition, newest first, `limit` + 1 at most (module docstring). `columns`
-    begins with `seq`; `searched` is that of the page before (`Page`), `begun` (`clock`) when the request began, `key`
-    the one of `agent_hub.audit.bound`."""
+    begins with `seq`; `searched` is that of the page before (`Page`) and `newest` its opened bound, above which no page
+    of the list reads, whatever the reader may read by now; `begun` (`clock`) is when the request began, `key` the one
+    of `agent_hub.audit.bound`."""
     until = (clock() if begun is None else begun) + PAGE_SECONDS
     with connection.transaction():
         connection.execute(PINNED)
@@ -1053,10 +1059,14 @@ def page(
         # it bounds no place an answer names (`_begun`); the request's one snapshot holds no row of an action or a
         # workgroup the runs do not name
         if asked.many:
-            found = _searched(connection, asked, at, searched, key=key, limit=limit, columns=columns, until=until)
+            found = _searched(
+                connection, asked, at, searched, newest=newest, key=key, limit=limit, columns=columns, until=until
+            )
         else:
+            # a page always gets below the place it begins at, so the cursor behind it needs no bound any more
+            start = at if newest is None else min(at, newest + 1)
             steps = Runs(connection, asked, _page_runs(connection, asked), until)
-            found = _walk(connection, asked, steps.step, at, limit=limit, columns=columns, until=until)
+            found = _walk(connection, asked, steps.step, start, limit=limit, columns=columns, until=until)
         connection.execute(RELEASED)
     return found
 

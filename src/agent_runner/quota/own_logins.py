@@ -162,9 +162,11 @@ class OwnLogins:
         """The endpoint refused the token of this version. Right after an own login that is the failure of that login:
         the next one waits for its time (`RETRY_S`) instead of starting with every refusal. An own login is stored as
         the version after the one it started for (`unattended._store`), and the renewal after its first `401` as the
-        next one, which is `renewed` (`refusals.Known.renewed`, read before the refusal settled). Any later version is
-        another login, whose refusal is no failure of the own one, also when it was stored before the outcome of that
-        one was taken (`ended`)."""
+        next one, which is `renewed` (`refusals.Known.renewed`, read before the refusal settled). Any later version
+        counts as another login, whose refusal is no failure of the own one, also when it was stored before the outcome
+        of that one was taken (`ended`). That includes the owner's edit of the record (name, note, use) right after the
+        own login: the refusal is then not counted as that login's failure, so the next own login may start without the
+        wait."""
         started = self.relogged.pop(item.id, None)
         if started is None or item.version > started + (2 if renewed == item.version else 1):
             return

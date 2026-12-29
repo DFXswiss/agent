@@ -15,7 +15,7 @@ const unknownField = (error: unknown): boolean =>
 
 /** The fields of a write by its kind an older hub may not know and that may be left out, the newest one first (`NEWER`
  *  of `agent_platform.sublist`). */
-const NEWER: readonly string[] = ['compared', 'same_login'];
+const NEWER: readonly string[] = ['logout', 'compared', 'same_login'];
 
 /** `PUT` with every field of `newer` the hub knows: one that does not know a field refuses the write and is asked once
  *  more without it, the newest field first. `expected_version` holds in every case. A write over a stored record names

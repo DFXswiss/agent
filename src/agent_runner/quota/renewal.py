@@ -340,12 +340,14 @@ async def _current(context: Any, record_id: str, owner: str, *, primary: bool) -
     return Subscription(str(header["id"]), owner, True, int(header["version"]), record)
 
 
-async def _write(context: Any, item: Subscription, body: Mapping[str, object]) -> int | None:
-    """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`."""
+async def _write(context: Any, item: Subscription, body: Mapping[str, object], *, renewed: bool = False) -> int | None:
+    """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`. `renewed`:
+    it holds the login the provider gave for the refresh token of `item` (`cache.send_expecting`), no mark."""
+    owner, (version, sig) = item.owner, item.state
     if not item.primary:
-        return await subscriptions._put(context, item.owner, item.id, item.state, body, request_id=None)
-    sealed = await subscriptions.seal(context, item.owner, item.id, item.version, body)
-    return await cache.put_renewal(context, item.owner, subscriptions.KIND, sealed, item.version, sig=item.state[1])
+        return await subscriptions._put(context, owner, item.id, item.state, body, request_id=None, renewed=renewed)
+    sealed = await subscriptions.seal(context, owner, item.id, version, body)
+    return await cache.put_renewal(context, owner, subscriptions.KIND, sealed, version, sig=sig, renewed=renewed)
 
 
 async def _body(context: Any, found: Subscription) -> dict[str, Any]:
@@ -365,7 +367,7 @@ async def flush(context: Any, item: Pending) -> bool:
         body: dict[str, Any] = {}
         try:
             body = await _body(context, _record(item, base=False))
-            stored = await _write(context, _record(item, base=True), body)
+            stored = await _write(context, _record(item, base=True), body, renewed=True)
             if stored is not None:
                 await _end(context, item, WRITTEN)
                 _line(context, f"renewed id={item.id} version={stored}")
@@ -619,7 +621,8 @@ class Renewer:
         (`expires_at`), so the pool hands out no token within its margin (`model.operator.renewed`); a failure only
         logs: the pool takes the record once the hub has it."""
         try:
-            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at)
+            signed = (current.record.get("header") or {}).get("ts")
+            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at, at=signed)
         except Exception as exc:
             _line(self.context, f"hand_over_failed id={current.id} error={type(exc).__name__}")
 
