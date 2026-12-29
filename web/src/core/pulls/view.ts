@@ -2,9 +2,9 @@
 // pull request (`hubState.readStatuses`, queued by `status.ts`; ADR-1316 P2):
 //
 // - a link the hub knows as merged or closed (its `outcome`, contracts/changes/PR-LINKS.md, or its stored state `ended`)
-//   shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself. A read of the hub's row
-//   shows instead only while it runs ("Check again") or when it found the pull request merged or closed as well; an
-//   earlier read that still saw it open, or a failed one, never hides the hub's outcome;
+//   shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself.
+//   A read of the hub's row shows instead only while it runs ("Check again") or when it found the pull request merged or
+//   closed as well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
 //   `current`) until the read of the hub's row answers, which then replaces it (a failed read leaves it, with the
 //   failure's code); a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again
