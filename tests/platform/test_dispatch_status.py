@@ -56,10 +56,10 @@ def load(name: str) -> dict[Any, Any]:
 
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
-    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py), the light result of a
-    head of develop has steps of its own (`DEVELOP_STEPS`), and the release source check shows a replaced head as
+    lists of the release gate posts verdicts (`LISTS_POST_STEP`, tests/platform/test_list_checks.py), the light result
+    of a head of develop has steps of its own (`DEVELOP_STEPS`), and the release source check shows a replaced head as
     not judged (`RELEASE_SOURCE_OUTDATED_STEP`)."""
-    others = {ds.LISTS_STEP, *ds.DEVELOP_STEPS, ds.RELEASE_SOURCE_OUTDATED_STEP}
+    others = {ds.LISTS_POST_STEP, *ds.DEVELOP_STEPS, ds.RELEASE_SOURCE_OUTDATED_STEP}
     return [
         step
         for step in job.get("steps") or []
@@ -96,15 +96,15 @@ def test_the_light_result_of_a_head_of_develop_has_exactly_these_steps() -> None
         assert ds.DEVELOP_CONTEXT not in path.read_text(encoding="utf-8"), path.name
 
 
-def test_only_the_part_platform_has_the_step_of_the_two_lists() -> None:
+def test_only_the_part_platform_has_the_steps_of_the_two_lists() -> None:
     found = [
-        (path.name, job_name)
+        (path.name, job_name, step["name"])
         for path in WORKFLOWS.glob("*.y*ml")
         for job_name, job in (load(path.name).get("jobs") or {}).items()
         for step in job.get("steps") or []
-        if step.get("name") == ds.LISTS_STEP
+        if step.get("name") in (ds.LISTS_STEP, ds.LISTS_POST_STEP)
     ]
-    assert found == [("platform-pr-check.yml", "platform")]
+    assert found == [("platform-pr-check.yml", "platform", name) for name in (ds.LISTS_STEP, ds.LISTS_POST_STEP)]
     # neither context is a check run's name, a required check or one of a dispatched run
     names = _check_run_names() | _required_contexts() | ds.all_contexts()
     assert not {*ds.LISTS_CONTEXTS, ds.ROWS_CONTEXT} & names

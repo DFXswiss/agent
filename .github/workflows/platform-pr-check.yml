@@ -389,13 +389,12 @@ jobs:
       # no later run its cache. Staging and main have the release gate itself. It runs after a failed consistency test
       # as well, so that both statuses show then too; the failure stays. The static checks must have passed, so it
       # never runs after a failed head check (ADR-902); the guards of the consistency step fetched develop's history
-      # before the tests.
+      # before the tests. This step runs the branch's own script, so it gets no token; the next one posts.
       - name: The two lists of the release gate
+        id: lists
         if: ${{ !cancelled() && steps.static.outcome == 'success' }}
         env:
-          GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}
-          COMMIT: ${{ github.sha }}
         run: |
           # values come through env; bash compares the ref with case, as the first step does
           case "$REF" in
@@ -424,39 +423,75 @@ jobs:
             echo "::error title=lists of the release gate::the entries of the lists do not read"
             exit 1
           fi
-          rows=missing
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          judged=""
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
             if [ -n "$soon" ]; then echo "::warning title=$context::$soon"; fi
+            judged+="$context"$'\t'"$state"$'\t'"${description:0:140}"$'\n'
+          done < "$out.tsv"
+          printf 'judged<<LISTS\n%sLISTS\n' "$judged" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      # The statuses of the two lists, apart from the step that judges: code of the branch gets no token that writes.
+      # This step runs no file of the checkout and no command of the environment the branch installs into (it sets its
+      # own PATH), and what was judged is untrusted data: the ref says which verdicts are owed, the contexts are fixed,
+      # a state counts only out of the known words, and a description is one line of at most 140 characters.
+      - name: Post the verdicts on the two lists of the release gate
+        if: ${{ !cancelled() && steps.static.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASH_ENV: ""
+          LD_PRELOAD: ""
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+          JUDGED: ${{ steps.lists.outputs.judged }}
+        run: |
+          PATH=/usr/bin:/bin
+          contexts=("heavy results check" "response times check")
+          case "$REF" in
+            refs/heads/staging | refs/heads/main) exit 0 ;;
+            refs/heads/develop | refs/heads/gh-readonly-queue/*) ;;
+            # the branch of a pull request owes the verdict on its rows as well (ADR-3478)
+            *) contexts+=("heavy test rows") ;;
+          esac
+          code=0
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for context in "${contexts[@]}"; do
+            state="" description=""
+            while IFS=$'\t' read -r name word text; do
+              if [ "$name" = "$context" ]; then state="$word" description="$text"; break; fi
+            done <<< "$JUDGED"
             # a heavy run has no row yet: the check has no result, so it gets no status, neither red nor pending
-            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then
-              rows=open
-              continue
-            fi
+            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then continue; fi
+            case "$state" in
+              success | failure | error) ;;
+              *)
+                # none, or a state nobody knows; green without the verdict on the rows would say that none is missing
+                if [ "$context" = "heavy test rows" ]; then
+                  echo "::error::the lists have no verdict ${context}"
+                  code=1
+                else
+                  echo "::warning::the lists have no verdict ${context}"
+                fi
+                continue
+                ;;
+            esac
+            description="${description//[[:cntrl:]]/ }"
             for try in 1 2 3; do
               if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
-                -f description="$description" -f target_url="$url" > /dev/null; then
-                if [ "$context" = "heavy test rows" ]; then rows=posted; fi
+                -f description="${description:0:140}" -f target_url="$url" > /dev/null; then
                 break
               fi
               if [ "$try" = 3 ] && [ "$context" = "heavy test rows" ]; then
                 # nothing on the page of the pull request says that the rows are missing, so the part fails without it
-                rows=refused
                 echo "::error::the commit status ${context} (${state}) was not posted"
-                if [ "$code" = 0 ]; then code=1; fi
+                code=1
               elif [ "$try" = 3 ]; then
                 echo "::warning::the commit status ${context} (${state}) was not posted"
               else
                 sleep 2
               fi
             done
-          done < "$out.tsv"
-          # the branch of a pull request owes the verdict on its rows: green without it would say that none is missing
-          if [ "${hold[*]}" = "own --rows" ] && [ "$rows" = missing ]; then
-            echo "::error::the lists have no verdict heavy test rows"
-            if [ "$code" = 0 ]; then code=1; fi
-          fi
+          done
           exit "$code"
       - name: The time of this part
         env:

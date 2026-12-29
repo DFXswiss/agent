@@ -1533,14 +1533,14 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
 
 
 def _lists_step(where: str, steps: list[dict[str, Any]], index: int) -> bool:
-    """Whether this is the step of the two lists (ADR-2559, amendment of 2026-12-27) in its one place, with exactly its
-    condition. That condition needs the static checks to have passed, and they have no condition of their own, so none
-    of this runs after a failed head check."""
+    """Whether this is one of the two steps of the two lists (ADR-2559, amendment of 2026-12-27), the one that judges
+    or the one that posts, in its one place, with exactly their condition. That condition needs the static checks to
+    have passed, and they have no condition of their own, so none of this runs after a failed head check."""
     step, static = steps[index], [step for step in steps[:index] if step.get("id") == "static"]
     return (
         where == "platform-pr-check.yml/platform"
-        and index == len(steps) - 3
-        and step.get("name") == dispatch_status.LISTS_STEP
+        and {4: dispatch_status.LISTS_STEP, 3: dispatch_status.LISTS_POST_STEP}.get(len(steps) - index, "")
+        == step.get("name")
         and step.get("if") == dispatch_status.LISTS_CONDITION
         and [set(checks) for checks in static] == [{"name", "id", "run"}]
     )
@@ -1575,20 +1575,26 @@ def _of(steps: list[dict[str, Any]], key: str, value: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "edit",
     [
+        lambda steps: steps[-4].update({"if": "${{ !cancelled() }}"}),
+        lambda steps: steps[-4].update({"name": "other"}),
+        lambda steps: steps.insert(1, steps.pop(-4)),
         lambda steps: steps[-3].update({"if": "${{ !cancelled() }}"}),
-        lambda steps: steps[-3].update({"name": "other"}),
         lambda steps: steps.insert(1, steps.pop(-3)),
         lambda steps: _of(steps, "id", "static").update({"if": "always()"}),
         lambda steps: _of(steps, "id", "static").update({"continue-on-error": True}),
         lambda steps: steps.insert(1, {"id": "static", "run": "true"}),
     ],
-    ids=["any-failure", "other-step", "before-the-checks", "static-always", "static-may-fail", "two-static"],
+    ids=[
+        *("any-failure", "other-step", "before-the-checks", "post-any-failure", "post-before-the-checks"),
+        *("static-always", "static-may-fail", "two-static"),
+    ],
 )
 def test_the_step_of_the_two_lists_runs_after_a_failed_test_only_exactly_as_pinned(edit: Any) -> None:
     workflows = committed()
     where = "platform-pr-check.yml/platform"
     job = workflows["platform-pr-check.yml"]["jobs"]["platform"]
-    assert job["steps"][-3]["name"] == dispatch_status.LISTS_STEP
+    names = [step["name"] for step in job["steps"][-4:-2]]
+    assert names == [dispatch_status.LISTS_STEP, dispatch_status.LISTS_POST_STEP]
     assert _light_job_breaches(where, job, light_condition(where)) == []
     edit(job["steps"])
     assert any("runs after a failure" in line for line in _light_job_breaches(where, job, light_condition(where)))
@@ -7645,7 +7651,8 @@ def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> 
     assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
     # after the saves, so that an old row on develop costs no later run its cache
     assert platform[at + 4]["name"] == dispatch_status.LISTS_STEP
-    assert at + 5 == len(platform) - 2
+    assert platform[at + 5]["name"] == dispatch_status.LISTS_POST_STEP
+    assert at + 6 == len(platform) - 2
     assert platform[-2]["name"] == "The time of this part"
     assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
     assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []

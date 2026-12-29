@@ -1,12 +1,13 @@
 """`scripts/list_checks.py`: the two list checks of the release gate on a pull request and on develop (ADR-2559,
-amendment of 2026-12-27), the check `heavy test rows` of a pull request (ADR-3478), and the step of platform-pr-check
-that runs it and posts the commit statuses."""
+amendment of 2026-12-27), the check `heavy test rows` of a pull request (ADR-3478), and the two steps of
+platform-pr-check: the one that runs it, without a token, and the one that posts the commit statuses."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -480,17 +481,23 @@ def test_the_rows_are_judged_on_a_pull_request_alone(capsys: pytest.CaptureFixtu
     assert "--rows needs --hold own" in capsys.readouterr().err
 
 
-# --- the step of platform-pr-check ----------------------------------------------------------------------------------
+# --- the steps of platform-pr-check ---------------------------------------------------------------------------------
 
 
-def step() -> dict[str, Any]:
-    steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["platform"]["steps"]
-    [found] = [step for step in steps if step.get("name") == dispatch_status.LISTS_STEP]
+def platform_steps() -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["platform"]["steps"]
+    return steps
+
+
+def step(name: str = dispatch_status.LISTS_STEP) -> dict[str, Any]:
+    [found] = [step for step in platform_steps() if step.get("name") == name]
     return dict(found)
 
 
+TOKEN = "invented-token"
 FAKE_PYTHON = """#!/bin/sh
 echo "$*" >> "$CALLS"
+env >> "$RUNNER_TEMP/seen"; tr '\\0' '\\n' < "/proc/$PPID/environ" >> "$RUNNER_TEMP/seen"
 echo "# a report"
 if [ -n "$ENTRIES" ]; then printf '%s' "$ENTRIES" > "$RUNNER_TEMP/lists.json"; fi
 exit "$CODE"
@@ -509,9 +516,26 @@ ROWS = {
 OPEN_ROWS = {**ROWS, "state": "open", "description": "2 heavy runs still open: a, b", "level": "warning"}
 
 
+SYSTEM_PATH = "PATH=/usr/bin:/bin\n"
+
+
+def judged_of(output: str) -> str:
+    """The output `judged` as the runner reads it from the file of the step."""
+    if not output:
+        return ""
+    head, _, rest = output.partition("\n")
+    name, _, end = head.partition("<<")
+    assert name == "judged"
+    value, _, after = f"\n{rest}".partition(f"\n{end}\n")
+    assert after == ""
+    return value.removeprefix("\n")
+
+
 def run_step(
     tmp_path: Path, ref: str, code: int, *, entries: Any = ENTRIES, gh: int = 0, more: Mapping[str, str] | None = None
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Both steps, the second one also after a red first one, as its condition says: what both said, and the code the
+    part ends with, that of the first step that failed."""
     folder = tmp_path / "bin"
     folder.mkdir()
     for name, text in (("python3", FAKE_PYTHON), ("gh", FAKE_GH), ("sleep", "#!/bin/sh\n"), *(more or {}).items()):
@@ -525,27 +549,120 @@ def run_step(
         "CODE": str(code),
         "GH_CODE": str(gh),
         "ENTRIES": json.dumps(entries) if entries else "",
-        "REF": ref,
-        "COMMIT": "a" * 40,
         "RUNNER_TEMP": str(tmp_path),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "o/r",
         "GITHUB_RUN_ID": "7",
     }
-    done = subprocess.run(["bash", "-e", "-c", step()["run"]], env=env, capture_output=True, text=True, check=False)
+    (tmp_path / "output").touch()
+    values = {
+        "${{ github.token }}": TOKEN,
+        "${{ github.ref }}": ref,
+        "${{ github.sha }}": "a" * 40,
+    }
+
+    def run(name: str, script: str) -> subprocess.CompletedProcess[str]:
+        own = {key: values.get(value, value) for key, value in step(name)["env"].items()}
+        return subprocess.run(
+            ["bash", "-e", "-c", script], env={**env, **own}, capture_output=True, text=True, check=False
+        )
+
+    first = run(dispatch_status.LISTS_STEP, step()["run"])
+    values["${{ steps.lists.outputs.judged }}"] = judged_of((tmp_path / "output").read_text(encoding="utf-8"))
+    script = step(dispatch_status.LISTS_POST_STEP)["run"]
+    assert script.startswith(SYSTEM_PATH)
+    second = run(dispatch_status.LISTS_POST_STEP, script.replace(SYSTEM_PATH, f"PATH={folder}:/usr/bin:/bin\n", 1))
+    done = subprocess.CompletedProcess(
+        [], first.returncode or second.returncode, first.stdout + second.stdout, first.stderr + second.stderr
+    )
     return done, calls.read_text(encoding="utf-8").splitlines()
 
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the step reads its entries with jq")
 
 
-def test_the_step_takes_its_values_through_env_and_runs_after_a_failed_consistency_test() -> None:
-    """Its condition needs the static checks, not the consistency tests, so both statuses show when a test is red; no
+def test_the_steps_take_their_values_through_env_and_run_after_a_failed_consistency_test() -> None:
+    """Their condition needs the static checks, not the consistency tests, so both statuses show when a test is red; no
     `continue-on-error` hides a failure."""
-    assert set(step()) == {"name", "if", "env", "run"}
-    assert step()["if"] == dispatch_status.LISTS_CONDITION
-    assert "${{" not in step()["run"]
+    judges, posts = step(), step(dispatch_status.LISTS_POST_STEP)
+    assert set(judges) == {"name", "id", "if", "env", "run"}
+    assert set(posts) == {"name", "if", "env", "run"}
+    for one in (judges, posts):
+        assert one["if"] == dispatch_status.LISTS_CONDITION
+        assert "${{" not in one["run"]
+    assert judges["env"] == {"REF": "${{ github.ref }}"}
+    assert posts["env"]["JUDGED"] == f"${{{{ steps.{judges['id']}.outputs.judged }}}}"
+
+
+def test_no_step_of_the_part_that_has_the_token_runs_code_of_the_branch() -> None:
+    """Security: the token of the part writes commit statuses. Red before: the script of the branch ran with it."""
+    with_token = [one for one in platform_steps() if "github.token" in json.dumps(one) or "secrets." in json.dumps(one)]
+    assert dispatch_status.LISTS_POST_STEP in [one["name"] for one in with_token]
+    for one in with_token:
+        assert "uses" not in one, one
+        assert not re.search(r"scripts/|python|make |npm |\bsource |\./|GITHUB_WORKSPACE", one["run"]), one["name"]
+    posts = step(dispatch_status.LISTS_POST_STEP)
+    # not the `gh` or start file an earlier step may have put into the environment of the job
+    assert posts["run"].startswith(SYSTEM_PATH)
+    assert {key: posts["env"][key] for key in ("BASH_ENV", "LD_PRELOAD")} == {"BASH_ENV": "", "LD_PRELOAD": ""}
+
+
+@needs_jq
+def test_the_script_of_the_branch_sees_no_token_not_even_that_of_its_parent(tmp_path: Path) -> None:
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES, ROWS])
+    assert (done.returncode, len(calls)) == (0, 4), done.stderr
+    seen = (tmp_path / "seen").read_text(encoding="utf-8")
+    assert seen.count("REF=refs/heads/feature\n") == 2  # its own environment and that of the shell
+    assert TOKEN not in seen
+    assert "GH_TOKEN" not in seen
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "forged",
+    [
+        {"context": "agent/approval"},
+        {"context": "check"},
+        {"context": "heavy results check "},
+        {"state": "pending"},
+        {"state": "success -f context=check"},
+        {"state": "open"},
+    ],
+)
+def test_only_the_known_contexts_and_states_are_posted(tmp_path: Path, forged: dict[str, str]) -> None:
+    """What the script of the branch judged is data: an entry of another name or state is no status."""
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[{**ENTRIES[0], **forged}, ENTRIES[1], ROWS])
+    assert done.returncode == 0
+    contexts = [call.partition("-f context=")[2].partition(" -f ")[0] for call in calls[1:]]
+    assert contexts == ["response times check", "heavy test rows"]
+    assert "::warning::the lists have no verdict heavy results check\n" in done.stdout
+
+
+@needs_jq
+@pytest.mark.parametrize("state", ["pending", "OPEN"])
+def test_a_verdict_on_the_rows_in_no_known_state_fails_the_part(tmp_path: Path, state: str) -> None:
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES, {**ROWS, "state": state}])
+    assert (done.returncode, len(calls)) == (1, 3)
+    assert "::error::the lists have no verdict heavy test rows\n" in done.stdout
+
+
+@needs_jq
+def test_a_verdict_on_the_rows_is_posted_only_where_it_is_owed(tmp_path: Path) -> None:
+    done, calls = run_step(tmp_path, "refs/heads/develop", 0, entries=[*ENTRIES, ROWS])
+    assert (done.returncode, len(calls)) == (0, 3)
+    assert not [call for call in calls if "heavy test rows" in call]
+
+
+@needs_jq
+def test_a_description_is_one_line_of_at_most_140_characters(tmp_path: Path) -> None:
+    long = "a\nLISTS\njudged<<X\n" + "b" * 200
+    _done, calls = run_step(tmp_path, "refs/heads/develop", 0, entries=[{**ENTRIES[0], "description": long}])
+    [_judge, post] = calls
+    description = post.partition("-f description=")[2].partition(" -f target_url=")[0]
+    assert len(description) == 140
+    assert description.endswith("bbb")
 
 
 @needs_jq

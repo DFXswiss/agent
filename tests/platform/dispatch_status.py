@@ -486,16 +486,19 @@ RELEASE_SOURCE_OUTDATED_STEP = "Show the replaced head as not judged"
 
 
 LISTS_STEP = "The two lists of the release gate"
-"""The step of the part `platform` that posts the verdicts of the two list checks (ADR-2559, amendment of 2026-12-27) as
-commit statuses of their own, on a push to develop as well: a verdict, not the result of a run, so it is none of
-`STEPS`; tests/platform/test_list_checks.py runs its script."""
+"""The step of the part `platform` that judges the two lists (ADR-2559, amendment of 2026-12-27). It runs a script of
+the branch, so it has no token; tests/platform/test_list_checks.py runs its script and the one of `LISTS_POST_STEP`."""
+
+LISTS_POST_STEP = "Post the verdicts on the two lists of the release gate"
+"""The step right after it, with the token and without any file of the branch: it posts the verdicts as commit statuses
+of their own, on a push to develop as well. A verdict is not the result of a run, so it is none of `STEPS`."""
 
 LISTS_CONDITION = "${{ !cancelled() && steps.static.outcome == 'success' }}"
-"""Its condition: also after a failed consistency test, and never unless the static checks passed, which run only after
-the fail-closed head check (ADR-902)."""
+"""The condition of both: also after a failed consistency test, and never unless the static checks passed, which run
+only after the fail-closed head check (ADR-902)."""
 
 LISTS_CONTEXTS = ("heavy results check", "response times check")
-"""The contexts it posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
+"""The contexts the second one posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
 
 ROWS_CONTEXT = "heavy test rows"
 """The context the same step posts on the head of a pull request (`ROWS` of scripts/list_checks.py, ADR-3478): the check
