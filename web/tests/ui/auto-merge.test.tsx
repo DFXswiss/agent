@@ -207,6 +207,23 @@ describe('the auto-merge of a linked pull request', () => {
     expect(opened().queryByTestId('pulls.auto-merge.settings')).toBeNull();
   });
 
+  it('offers an admin the settings without write access of their own, until the workgroup is archived', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg auto-merge admin');
+    await t.world.batch(t.me, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    await t.world.batch(t.me, [{ type: 'grant', subject: t.me.id, wg: one, access: 'read' }]);
+    act(() => setLog(t.store, t.org, t.world.log!));
+    expect(t.world.state.canWriteWg(t.me.id, one)).toBe(false);
+    const row = await sealedRow(t, { task: TASK, ref: REF, wg: one });
+    await tab(t, [{ ...row, auto_merge: MERGE }], one);
+    expect(opened().getByTestId('pulls.auto-merge.settings')).toBeVisible();
+    // what else a writer does in the row stays with writers
+    expect(opened().queryByTestId('pulls.person.change')).toBeNull();
+    await t.world.batch(t.me, [{ type: 'wg_archive', wg: one }]);
+    act(() => setLog(t.store, t.org, t.world.log!));
+    await waitFor(() => expect(opened().queryByTestId('pulls.auto-merge.settings')).toBeNull());
+  });
+
   it('says why a head is in no class (ADR-1276), and the rule itself when the hub names no reason', async () => {
     const t = await taskWorld();
     const why = await sealedRow(t, { task: TASK, ref: REF });

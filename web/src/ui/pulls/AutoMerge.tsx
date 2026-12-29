@@ -8,7 +8,8 @@
 //   production, or a bug fix). It is shown once the link is set (`on`/`off`), in effect or has a state; a link with
 //   the default setting (`inherit`) that the hub has not in effect and gives no state shows nothing. The browser
 //   computes no state (KONZEPT E-58).
-// - for a person with write access to the workgroup, "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
+// - for a person with write access to the workgroup, and for an admin of the organization while the workgroup is not
+//   archived (`PullRow`), "Auto-merge settings" (closed until asked for, ADR-796 C6): on,
 //   off or by default, and the optional extra conditions (GitHub approvals, named checks, a quiet time after the last
 //   push; decision D1). When the platform merges and what a person merges stands behind the i symbol beside the label.
 //   Saving sends `PUT .../auto-merge` (`core/pulls/autoMerge.ts`) and shows the hub's answer.

@@ -275,7 +275,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    pull request is `hub.pr_link_auto_merge` per link (`on`, `off`, `inherit`; the extra conditions of D1:
    `github_approvals` 0-10, `checks` up to 20 check or status names, `quiet_minutes` 0-1440), set by a person with
    `wg:write` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`; the agent tool's `pr auto-merge`; the web's
-   pull request view).
+   pull request view); since 2026-12-29 also by an admin of the organization while the workgroup is not archived
+   ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md), amendment of that day).
    The workgroup switch is `hub.auto_merge_release` (`enabled`, false without a row) together with
    the merge account of D4 (`identity_id`: the record of a company account of the organization, ADR-681), set by an
    admin of the organization (`GET`/`PUT /v1/workgroups/{wg}/auto-merge`).
