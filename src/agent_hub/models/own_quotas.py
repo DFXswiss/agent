@@ -41,12 +41,18 @@ refusal: of a row whose refusal names none (`agent_hub.subscriptions.store`) the
 
 def quota_rows(connection: Connection, user_id: UUID) -> list[dict[str, Any]]:
     """The quota windows of the user that are kept with their owner, in the caller's connection."""
+    return kept_rows(connection, user_id)[0]
+
+
+def kept_rows(connection: Connection, user_id: UUID) -> tuple[list[dict[str, Any]], datetime | None]:
+    """`quota_rows`, and the time of the newest complete reading or refusal (`agent_hub.subscriptions.order`), None
+    where none is known: no window yet, only partial readings, or the rows of a hub before the column."""
     rows = connection.execute(
-        'SELECT "window", used_percent, resets_at, severity, fetched_at, device_id FROM hub.quota_snapshot'
+        'SELECT "window", used_percent, resets_at, severity, fetched_at, device_id, whole_at FROM hub.quota_snapshot'
         ' WHERE owner_id = %s ORDER BY fetched_at DESC, "window"',
         (user_id,),
     ).fetchall()
-    return [
+    found = [
         {
             "window": window,
             "used_percent": used,
@@ -55,8 +61,9 @@ def quota_rows(connection: Connection, user_id: UUID) -> list[dict[str, Any]]:
             "fetched_at": format_time(fetched),
             "device_id": str(device),
         }
-        for window, used, resets, severity, fetched, device in rows
+        for window, used, resets, severity, fetched, device, _whole in rows
     ]
+    return found, max((row[6] for row in rows if row[6] is not None), default=None)
 
 
 def unreadable_since(connection: Connection, user: UUID) -> dict[str, str] | None:

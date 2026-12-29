@@ -24,7 +24,7 @@ the states below.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
 subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's
-reading shows, for the own subscription those of the newest measuring device with its latest limit):
+reading shows, for the own subscription with its latest limit):
 
 - `binding_window(windows, now)`: the window that binds a subscription now - of its whole windows the one with the
   highest use, a window whose reset has passed counting 0 (it is free again), the week on a tie.
@@ -186,8 +186,8 @@ def own_usage(
 ) -> dict[str, Any]:
     """The same `state` (with `fable` `fable_state`) of the caller's own (primary) subscription, by the same rule
     (with its latest limit), over `windows`: those its reading in `GET /v1/me/subscriptions`
-    shows (the newest measuring device's, `agent_hub.subscriptions.store`), so that its binding window and release
-    never come from a stale row of another device. `held`: as in `own_release`."""
+    shows (`agent_hub.subscriptions.store`), so that its binding window and release never come from a window the newest
+    complete reading left out. `held`: as in `own_release`."""
     release = own_release(connection, user, windows, now, fable=fable, held=held)
     return _usage(windows, release, now, fable)
 

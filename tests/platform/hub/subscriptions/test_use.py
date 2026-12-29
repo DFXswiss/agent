@@ -17,7 +17,7 @@ from agent_hub.credentials import records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL
-from agent_hub.models import limits
+from agent_hub.models import limits, quotas
 from agent_hub.models.own_quotas import own_quotas
 from agent_hub.requests.store import expire_due
 from agent_hub.sessions import model_retry
@@ -361,24 +361,38 @@ def test_the_reading_and_the_used_up_marks_of_a_primary_record_move_with_it(desk
         assert (after["primary"], after["reading"]) == (True, before["reading"])
 
 
-def _read(studio: Studio, kind: str, record_id: str, owner: str, at: datetime, *, worked: bool = False) -> None:
-    """A reading of the record at `at`, refused or one that `worked`, kept where the hub keeps it: with the person
-    (`by_owner`) or with the record."""
+def _read(
+    studio: Studio,
+    kind: str,
+    record_id: str,
+    owner: str,
+    at: datetime,
+    *,
+    worked: bool = False,
+    windows: Json | None = None,
+    whole: bool = True,
+) -> None:
+    """A reading of the record at `at`, refused or one that `worked` with the use of its `windows`, a complete one or
+    not (`whole`), kept where the hub keeps it: with the person (`by_owner`) or with the record."""
+    used = windows or {}
     device, own = UUID(studio.scene.device.id), owner == studio.scene.admin.id
     if by_owner(kind, own):
         if worked:
             with storing(studio.hub.pool) as connection:
-                order.worked(connection, owner, at, device, [])
+                order.worked(connection, owner, at, device, [(*item, None, None) for item in used.items()], whole=whole)
         else:
             with storing(studio.hub.pool) as connection:
                 order.refused(connection, owner, at, device)
         return
-    kept: Json = {"owner": UUID(owner), "windows": [] if worked else None, "fetched_at": at, "device": device}
+    named = [{"window": name, "used_percent": value, **RESET} for name, value in used.items()] if worked else None
+    kept: Json = {"owner": UUID(owner), "windows": named, "fetched_at": at, "device": device}
+    whole = whole and worked
     with storing(studio.hub.pool) as connection:
         if kind in store.KIND_FAMILIES:
-            store.store_family_reading(connection, family=BY_KIND[kind].family, record=UUID(record_id), **kept)
+            family = BY_KIND[kind].family
+            store.store_family_reading(connection, family=family, record=UUID(record_id), whole=whole, **kept)
         else:
-            store.store_reading(connection, subscription=UUID(record_id), **kept)
+            store.store_reading(connection, subscription=UUID(record_id), whole_at=at if whole else None, **kept)
 
 
 @each_kind()
@@ -472,6 +486,49 @@ def test_a_late_reading_counts_the_same_after_its_record_moved(desk: Any, subscr
     with storing(studio.hub.pool) as connection:
         entries, _older = own_quotas(connection, UUID(admin.id), now)
     assert all(entry["unreadable"] is None for entry in entries)
+
+
+@each_kind()
+def test_the_windows_count_the_same_after_their_record_moved(desk: Any, subscription_kind: str) -> None:
+    """A move carries the time of each window and of the newest complete reading in both directions, so a report that
+    arrives after it changes the same windows as before it."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, record_id, now, kind = studio.scene.admin, str(uuid7()), studio.hub.clock(), subscription_kind
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+
+    def read(owner: str, minutes: int, whole: bool, **windows: float) -> None:
+        used = {name.replace("__", ":"): value for name, value in windows.items()}
+        at = now - timedelta(minutes=minutes)
+        _read(studio, kind, record_id, owner, at, worked=True, windows=used, whole=whole)
+
+    def shown() -> tuple[Json, bool]:
+        """The windows of the record's reading and whether they leave the subscription usable."""
+        with storing(studio.hub.pool) as connection:
+            primary = bool(store.owner_records(connection, UUID(admin.id), kind))
+            owner = UUID(admin.id if primary else studio.org)
+            found = store.reading_of(connection, UUID(record_id), owner, by_owner(kind, primary))
+        assert found is not None
+        used = {item["window"]: item["used_percent"] for item in found["windows"]}
+        return used, quotas.subscription_state(found["windows"], now) is None
+
+    read(admin.id, 50, whole=True, five_hour=10, seven_day=100)
+    read(admin.id, 30, whole=False, five_hour=20)
+    before = ({"five_hour": 20, "seven_day": 100}, False)
+    assert shown() == before
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, {"pool": False, "orgs": [studio.org]})
+    assert shown() == before
+    # a late complete reading between the two: the week, which it left out, was older, the 5 hours are newer
+    read(studio.org, 40, whole=True, five_hour=12, weekly__Fable=50)
+    after = ({"five_hour": 20, "weekly:Fable": 50}, True)
+    assert shown() == after
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3, {"pool": False, "orgs": []})
+    assert shown() == after
+    read(admin.id, 45, whole=False, seven_day=100)  # older than the complete reading that left it out
+    assert shown() == after
+    read(admin.id, 20, whole=True, five_hour=5)
+    assert shown() == ({"five_hour": 5}, True)
 
 
 _REPORTED = (

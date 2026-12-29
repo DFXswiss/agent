@@ -14,30 +14,28 @@ readings are kept with the record (`subscription_quota`), those of its primary o
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
 - `rows_for(connection, user, now)`: `GET /v1/me/subscriptions` - every record of the user, newest change first (then ID
-  descending), each with its newest reading: the primary record's from the owner's `quota_snapshot` (the newest
-  fetch and its device, every window of that device's newest report) or `quota_unreadable`; a further record's from
+  descending), each with its newest reading: the primary record's from the owner's `quota_snapshot` (the newest fetch
+  and its device, every window that stands, `_owner_windows`) or `quota_unreadable`; a further record's from
   `subscription_quota`; `null` before the first reading. With a reading, `state` names whether the subscription is
   usable now, the window that binds it and the release of an exhausted one - the rule of the summary of `GET
-  /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`, ADR-081 section 6), always over the windows the reading shows
-  (for the primary record those of the newest measuring device, never a stale row of another device, plus its latest
-  limit); `null` without a reading. `fable_state` is the same state for using Fable only (the 5 hours, the week and
-  the week of Fable count, `agent_hub.models.quotas`). `duplicate` marks the primary record whose account is already a
-  subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other
-  record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
-  `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
-  refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the primary record's by
-  `limits.own_key`) or for a reading the provider refused and that came without a need (the hub's own cause
-  `unreadable`); null when it needs nothing.
-  `reading_of(...)`: that reading of one record (also
-  of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
-  one read (the subscriptions of other owners of the list and the summary, ADR-703); `readings_for(...)` those of any
-  records, primary ones too (the usage overview).
+  /v1/orgs/{org}/quotas` (`agent_hub.models.quotas`, ADR-081 section 6), always over the windows the reading shows (for
+  the primary record plus its latest limit); `null` without a reading. `fable_state` is the same state for using Fable
+  only (the 5 hours, the week and the week of Fable count, `agent_hub.models.quotas`). `duplicate` marks the primary
+  record whose account is already a subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`,
+  HOT-39), false for every other record. `need` is what the record needs before it can be measured or used again
+  (`{cause, blocker, since}`, `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its
+  owner while the provider refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the
+  primary record's by `limits.own_key`) or for a reading the provider refused and that came without a need (the hub's
+  own cause `unreadable`); null when it needs nothing.
+  `reading_of(...)`: that reading of one record (also of another owner's record, for the usage overview of ADR-103);
+  `readings_of(...)` those of many further records in one read (the subscriptions of other owners of the list and the
+  summary, ADR-703); `readings_for(...)` those of any records, primary ones too (the usage overview).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`), by the one rule of
   `agent_hub.subscriptions.shared.released_in` (ADR-788), each with the organizations it is released for.
 - `store_reading(connection, ...)`: the `quota` item of a further subscription (`agent_hub.usage.outbox`): kept when
   the record is a non-primary subscription of the owner (anything else is dropped without an error: the record may
-  have been deleted or marked meanwhile), the newer `fetched_at` wins.
+  have been deleted or marked meanwhile), by the rule of `agent_hub.subscriptions.order`.
 - `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (a subscription login
   of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with the record it names -
   without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
@@ -74,7 +72,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.own_quotas import quota_rows
+from agent_hub.models.own_quotas import kept_rows
 from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, order, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
@@ -170,16 +168,26 @@ def _refusal(connection: Connection, user: UUID) -> tuple[datetime, datetime, UU
     ).fetchone()
 
 
+def _owner_windows(connection: Connection, user: UUID) -> tuple[list[dict[str, Any]], datetime | None]:
+    """The windows that are kept with their owner, the newest first, and the time of the newest complete reading or
+    refusal. Without such a time (a row of the hub before it, `20261229114500_quota_whole_at`) nothing says whether the
+    newest device still found what another one reported before: then only the windows of the newest device count, as
+    under that hub."""
+    windows, whole = kept_rows(connection, user)
+    if whole is None:
+        windows = [item for item in windows if item["device_id"] == windows[0]["device_id"]]
+    return windows, whole
+
+
 def _primary_reading(connection: Connection, user: UUID) -> Reading | None:
     refusal = _refusal(connection, user)
     if refusal is not None:
         since, newest_refusal, device = refusal
         return further_reading(None, True, newest_refusal, device, since)
-    windows = quota_rows(connection, user)
+    windows, _whole = _owner_windows(connection, user)
     if not windows:
         return None
     newest = windows[0]  # newest fetch first
-    found = [item for item in windows if item["device_id"] == newest["device_id"]]
     return Reading(
         {
             "fetched_at": newest["fetched_at"],
@@ -187,7 +195,7 @@ def _primary_reading(connection: Connection, user: UUID) -> Reading | None:
             "unreadable": False,
             "windows": [
                 {key: item[key] for key in ("window", "used_percent", "resets_at", "severity")}
-                for item in sorted(found, key=lambda item: str(item["window"]))
+                for item in sorted(windows, key=lambda item: str(item["window"]))
             ],
         }
     )
@@ -371,8 +379,9 @@ def rows_for(
 
 _INSERT_READING = (
     "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id,"
-    " unreadable_since) SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s,"
-    " CASE WHEN %(unreadable)s THEN {start} END FROM hub.credential c"
+    " unreadable_since, whole_at, windows_at) SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s,"
+    " %(device)s, CASE WHEN %(unreadable)s THEN {start} END, %(whole_at)s::timestamptz, %(windows_at)s::jsonb"
+    " FROM hub.credential c"
 )
 _REPORTED = _INSERT_READING.format(start="%(fetched)s::timestamptz")
 _START = "COALESCE(hub.subscription_quota.unreadable_since, hub.subscription_quota.fetched_at)"
@@ -387,21 +396,34 @@ _INTERRUPTS = (
     + order.interrupts("EXCLUDED.fetched_at", start=_START, newest="hub.subscription_quota.fetched_at")
     + ")"
 )
+_BESIDE = f"(NOT hub.subscription_quota.unreadable AND NOT (EXCLUDED.unreadable AND {_NEWER}))"
+"""The stored windows and those of the report stand beside each other; those of a late refusal are none."""
+_WHOLE = (
+    "GREATEST(hub.subscription_quota.whole_at, EXCLUDED.whole_at,"
+    " CASE WHEN hub.subscription_quota.unreadable THEN hub.subscription_quota.fetched_at END)"
+)
+"""The newest complete reading or refusal of both; a refused row from before the column names its own time."""
+_COUNTS = order.counts("EXCLUDED.fetched_at", whole="hub.subscription_quota.whole_at")
+
+
+def _of_newer(name: str) -> str:
+    return f"WHEN {_NEWER} THEN EXCLUDED.{name} ELSE hub.subscription_quota.{name} END"
 
 
 def _by_order(further: str) -> str:
     """The end of a statement that keeps a reading by the rule of `agent_hub.subscriptions.order`: a newer one replaces
-    the stored one, and one that worked during the stored refusal moves only its start. `further`: the start after a
-    newer refusal of a refused reading."""
-    kept = ", ".join(
-        f"{name} = CASE WHEN {_NEWER} THEN EXCLUDED.{name} ELSE hub.subscription_quota.{name} END"
-        for name in ("windows", "unreadable", "fetched_at", "device_id")
-    )
+    the stored one, but the windows of a stored one that worked stay as far as `order.merged` says; one that worked
+    during the stored refusal moves only its start. `further`: the start after a newer refusal of a refused reading."""
+    kept = ", ".join(f"{name} = CASE {_of_newer(name)}" for name in ("unreadable", "fetched_at", "device_id"))
+    windows = "COALESCE(jsonb_agg(k.item ORDER BY (k.item ->> 'window') COLLATE \"C\"), '[]'::jsonb)"
     return (
-        f" ON CONFLICT (credential_id) DO UPDATE SET {kept}, unreadable_since ="
-        f" CASE WHEN NOT {_NEWER} THEN hub.subscription_quota.fetched_at"
-        f" WHEN EXCLUDED.unreadable AND hub.subscription_quota.unreadable THEN {further}"
-        f" ELSE EXCLUDED.unreadable_since END WHERE {_NEWER} OR {_INTERRUPTS}"
+        f" ON CONFLICT (credential_id) DO UPDATE SET {kept}, (windows, windows_at) ="
+        f" (SELECT CASE WHEN {_BESIDE} THEN {windows} {_of_newer('windows')},"
+        f" CASE WHEN {_BESIDE} THEN jsonb_object_agg(k.item ->> 'window', k.at) {_of_newer('windows_at')}"
+        f" FROM ({order.merged('hub.subscription_quota')}) k),"
+        f" whole_at = {_WHOLE}, unreadable_since = CASE WHEN {_INTERRUPTS} THEN hub.subscription_quota.fetched_at"
+        f" WHEN {_NEWER} AND EXCLUDED.unreadable AND hub.subscription_quota.unreadable THEN {further}"
+        f" {_of_newer('unreadable_since')} WHERE {_NEWER} OR {_INTERRUPTS} OR ({_BESIDE} AND {_COUNTS})"
     )
 
 
@@ -427,14 +449,20 @@ def store_reading(
     windows: list[dict[str, Any]] | None,
     fetched_at: datetime,
     device: UUID,
+    whole_at: datetime | None,
+    windows_at: dict[str, str] | None = None,
     since: datetime | None = None,
 ) -> None:
-    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `since` the start of
-    a refusal its owner kept until now (`CARRIED_READING`)."""
+    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `whole_at` the time
+    of the newest complete reading among them, `fetched_at` for a complete one, None for a partial one
+    (`order.complete`); a refusal always counts with its own. `windows_at` the time of each window and `since` the start
+    of a refusal its owner kept until now (`CARRIED_READING`)."""
     connection.execute(
         UPSERT_READING if since is None else CARRIED_READING,
         {
             "since": since,
+            "whole_at": fetched_at if windows is None else whole_at,
+            "windows_at": None if windows_at is None else Jsonb(windows_at),
             "id": subscription,
             "owner": owner,
             "kind": kind_of(None),
@@ -461,6 +489,7 @@ def carry(
     reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
     if reading is not None:
         refusal = _refusal(connection, owner) if reading["unreadable"] else None
+        kept, whole = ([], None) if reading["unreadable"] else _owner_windows(connection, owner)
         store_reading(
             connection,
             subscription=record_id,
@@ -468,14 +497,18 @@ def carry(
             windows=None if reading["unreadable"] else reading["windows"],
             fetched_at=datetime.fromisoformat(reading["fetched_at"]),
             device=UUID(reading["device_id"]),
+            whole_at=whole,
+            windows_at={str(item["window"]): str(item["fetched_at"]) for item in kept} or None,
             since=None if refusal is None else refusal[0],
         )
 
 
 _READ_BACK = (
-    'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-    " SELECT %(owner)s, w.value->>'window', (w.value->>'used_percent')::real, (w.value->>'resets_at')::timestamptz,"
-    " w.value->>'severity', q.fetched_at, q.device_id FROM hub.subscription_quota q"
+    'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id,'
+    " whole_at) SELECT %(owner)s, w.value->>'window', (w.value->>'used_percent')::real,"
+    " (w.value->>'resets_at')::timestamptz, w.value->>'severity',"
+    " COALESCE((q.windows_at->>(w.value->>'window'))::timestamptz, q.fetched_at), q.device_id, q.whole_at"
+    " FROM hub.subscription_quota q"
     " CROSS JOIN LATERAL jsonb_array_elements(q.windows) w WHERE q.credential_id = %(id)s AND NOT q.unreadable"
     " ON CONFLICT DO NOTHING"
 )
@@ -529,12 +562,13 @@ def store_family_reading(
     windows: list[dict[str, Any]] | None,
     fetched_at: datetime,
     device: UUID,
+    whole: bool,
     record: UUID | None = None,
 ) -> None:
     """Keep the reading of a subscription login of `family` of the owner: of exactly `record` (`UPSERT_RECORD_READING`),
     or without one - an item of an older runner - of the one record it reads (`UPSERT_FAMILY_READING`); `windows` None =
-    unreadable. Dropped without an error while the owner holds no such record (it may have been deleted meanwhile);
-    the newer `fetched_at` wins."""
+    unreadable, `whole`: a complete reading (`order.complete`). Dropped without an error while the owner holds no such
+    record (it may have been deleted meanwhile); kept by the rule of `agent_hub.subscriptions.order`."""
     connection.execute(
         UPSERT_FAMILY_READING if record is None else UPSERT_RECORD_READING,
         {
@@ -545,6 +579,8 @@ def store_family_reading(
             "unreadable": windows is None,
             "fetched": fetched_at,
             "device": device,
+            "whole_at": fetched_at if whole or windows is None else None,
+            "windows_at": None,
         },
     )
 
