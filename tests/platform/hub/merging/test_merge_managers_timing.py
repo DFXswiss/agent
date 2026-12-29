@@ -532,6 +532,7 @@ def member_first_call(connect: Connect, org: str, member: str) -> float:
             before=None,
             limit=200,
             window=query.Window(),
+            key=bytes(32),
         )
         took = time.perf_counter() - started
     assert (page["rows"], page["next_before"]) == ([], None), page
