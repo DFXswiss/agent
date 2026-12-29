@@ -1415,6 +1415,7 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    Without this check the hub could give the own sessions a subscription its owner only measures or released to an organization.
    The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
    The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
+   *Amended 2026-12-29:* taking the last name and note from such a record of the first program gives no permission either: the agent tool and the web then seal that it serves nobody, which only the owner's choice of a use changes.
    A token of either program entered by hand keeps the use of the record it replaces and never widens it; where a name or a note stands without a use and the own sessions run on the record, it seals the use that names the owner ("Built: a token entered by hand seals whom it serves" below).
    A choice of the use ends that permission together with the mark.
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.

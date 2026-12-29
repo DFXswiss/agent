@@ -2073,6 +2073,14 @@ def _first_words(account: Account, kind: str, before: set[str], body: dict[str, 
     body["use"] = own_use(account.user_id)
 
 
+def _last_words(account: Account, kind: str, body: dict[str, Any], *, left_out: bool) -> None:
+    """An edit took the last name and note from the user's primary record that `left_out` the own sessions only because
+    it had one without a use (`serves_own`): without words it would give them to the own sessions, which nobody chose.
+    So the use it had is sealed with it, nobody."""
+    if left_out and "use" not in body and serves_own(kind, account.user_id, body):
+        body["use"] = {"pool": False, "orgs": []}
+
+
 def _comparing(compared: sublist.Compared | None) -> dict[str, Any]:
     """The field `compared` of a write that holds only while another record is in its state (`change`)."""
     if compared is None:
@@ -2164,6 +2172,7 @@ def change(
         if marked and body.get("use") == own_use(account.user_id):
             del body["use"]  # sealed with a name for the mark a chosen use ends, no choice of the owner
         before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
+        left_out = not serves_own(kind, account.user_id, body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
         _mark_as_use(account, body, marked=marked)
         (edit if kind == KIND or program_edit is None else program_edit)(body)
@@ -2173,6 +2182,7 @@ def change(
             own = _gives_own(account, body, before, org)
             if primary and org is None:
                 _first_words(account, kind, fields, body)
+                _last_words(account, kind, body, left_out=left_out)
             said = Addressed(email, _released(account, header, body, before, org), [])
             if org is None:
                 new_login = primary and not same

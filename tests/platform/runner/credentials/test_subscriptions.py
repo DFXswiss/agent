@@ -1742,12 +1742,13 @@ def test_a_new_record_that_cannot_be_read_again_stays_away_until_the_owner_is_re
 
 @EVERY_KIND
 @EITHER_CACHE
+@pytest.mark.parametrize("marked", [False, True], ids=["further", "marked"])
 def test_a_withdrawal_that_leaves_with_a_cancelled_read_lets_no_older_release_serve(
-    store_dsn: str, *, kind: str, primary: bool
+    store_dsn: str, *, kind: str, primary: bool, marked: bool
 ) -> None:
     """Version 6 withdrew the release, signed by a clock that is behind; the other cache holds version 5 with it. The
     read of version 6 is cancelled while an empty list waits for its proof, so version 6 leaves: version 5, which only
-    its presence kept from serving, leaves too."""
+    its presence kept from serving, leaves too, also when the cache by the ID holds it as the primary record."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -1761,6 +1762,9 @@ def test_a_withdrawal_that_leaves_with_a_cancelled_read_lets_no_older_release_se
                 raise asyncio.CancelledError
 
         await _take_login(env, hub, record, kind, RELEASED, at=(5, 10, not primary))
+        if marked:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.subscription_cache SET is_primary = true WHERE id = %s", (record,))
         with pytest.raises(asyncio.CancelledError):
             await cut_short()
         for own in (True, False):

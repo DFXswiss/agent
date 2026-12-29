@@ -1253,6 +1253,11 @@ async function changeOnce(
     // in the body alone: a use in the request would end the mark of the own sessions
     body.use = soleUse(userId);
   }
+  // without its last name and note a record that left the own sessions out for them alone would serve them, which nobody
+  // chose: the use it had is sealed with it, nobody. The twin of `agent_platform.subscriptions._last_words`
+  const leftOut = (held: Readonly<Record<string, unknown>>) => leavesOwnOut(kindOfProvider(provider), held, userId);
+  if (org === undefined && primary && body.use === undefined && leftOut(opened.body) && !leftOut(body))
+    body.use = { pool: false, orgs: [] };
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const served = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address

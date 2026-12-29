@@ -832,6 +832,16 @@ describe('changes', () => {
     expect(await hub.opened(A)).toEqual(one.login({ name: 'New', note: 'for reviews' }));
   });
 
+  it.each(KINDS)('of a $kind without their last note give the own sessions nothing new', async (one) => {
+    // the note alone, without a use, keeps the first provider's record from them; the second's serves them either way
+    const { t, hub } = await world();
+    await hub.add(A, one.login({ note: 'measured only' }), { kind: one.kind, primary: true });
+    await labelSubscription(t.context, A, { note: '' });
+    const nobody = one.kind === 'claude_subscription' ? { use: NOBODY } : {};
+    expect(await hub.opened(A)).toEqual({ ...one.login({}), ...nobody });
+    expect('use' in hub.puts.at(-1)!.body).toBe(false);
+  });
+
   it.each(KINDS)('of a $kind lose the own sessions they serve only when the person ends them', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;

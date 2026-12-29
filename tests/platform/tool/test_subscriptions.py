@@ -1020,6 +1020,20 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     assert (again["status"], "revoke_at" in again) == ("removed", False)
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_marked_login_without_its_last_note_gives_the_own_sessions_nothing_new(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """Review 2 of #4447: without a use the note alone keeps the first provider's record from the own sessions. Taking
+    it away seals that nobody uses it; the second provider's serves them with the note and without it."""
+    rid = own_login(hub, account, kind, note="measured only")
+    login = {name: value for name, value in held(hub, account, kind).items() if name != "note"}
+    assert tool.run("subscriptions", "note", "--id", rid, "--clear")[1]["version"] == 2
+    nobody = {"use": {"pool": False, "orgs": []}} if kind == KIND else {}
+    assert held(hub, account, kind) == {**login, **nobody}
+    assert not any("use" in put for put in state_of(hub).kind_puts)
+
+
 @pytest.mark.parametrize("command", [("rename", "--name", "Seat"), ("note", "--note", "reviews"), ("logout",)])
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_older_hub_changes_no_own_login_of_either_provider(

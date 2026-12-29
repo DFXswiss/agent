@@ -432,7 +432,7 @@ class Known:
     records: Sequence[Mapping[str, Any]] = ()
     """The sealed records of `held`, in the same order."""
     primary: Sequence[bool] = ()
-    """Whether each of them is held as its owner's primary record, in the same order."""
+    """Whether each of them is held as its owner's primary record, in the same order; either cache may hold one."""
 
     def ended(self, header: Mapping[str, Any]) -> bool:
         """The login is of a generation before the present one."""
@@ -1332,15 +1332,18 @@ async def _purge_login(context: Any, header: Mapping[str, Any], sig: str, *, pri
 
 
 async def _purge_outranked(context: Any, record: Mapping[str, Any]) -> None:
-    """The copies of the subscription `record` leave both caches that it supersedes while a cache holds it."""
+    """The copies of the subscription `record` leave both caches that it supersedes while a cache holds it. Each is
+    looked for in both: a primary record of the first program may lie in the cache by the ID (`Known.primary` names the
+    record, not its cache)."""
     header = record["header"]
     async with session(context.pool) as conn:
         known = await _known(conn, str(header["id"]), str(header["kind"]))
     with_it = replace_fields(known, held=[*known.held, header])
-    for one, primary in zip(known.records, known.primary, strict=True):
+    for one in known.records:
         sig = signature(one)
         if sig is not None and sig != signature(record) and with_it.superseded(one["header"]):
-            await _purge_login(context, one["header"], sig, primary=primary)
+            for primary in (True, False):
+                await _purge_login(context, one["header"], sig, primary=primary)
 
 
 def _gone_since(context: Any, record: Mapping[str, Any], asked: Asked) -> bool:
