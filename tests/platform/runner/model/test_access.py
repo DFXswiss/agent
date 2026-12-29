@@ -233,7 +233,15 @@ def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(
         ({"pool": True, "orgs": []}, False),
         ({"pool": False, "orgs": "everybody"}, False),
         (None, False),
+        # the owner named in a use out of the form of its contract is no permission
+        ({"pool": False, "orgs": [OWNER, OWNER]}, False),
+        ({"pool": False, "orgs": [OWNER], "wgs": []}, False),
+        ({"orgs": [OWNER]}, False),
+        ({"pool": 0, "orgs": [OWNER]}, False),
+        ({"pool": False, "orgs": [OWNER, "01930001-0000-4000-8000-000000000001"]}, False),
+        ({"pool": False, "orgs": [OWNER, *(f"01930001-0000-7000-8000-{n:012x}" for n in range(50))]}, False),
         ({"pool": False, "orgs": [ANOTHER, OWNER]}, True),
+        ({"pool": False, "orgs": [OWNER, *(f"01930001-0000-7000-8000-{n:012x}" for n in range(49))]}, True),
     ],
 )
 def test_the_sealed_use_of_a_primary_record_holds_for_the_own_sessions(

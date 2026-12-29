@@ -55,7 +55,7 @@ import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kind
 import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { hasWords, isContractUse, type SubscriptionUse, useOf } from './use';
+import { hasWords, isContractUse, soleUse, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -882,7 +882,7 @@ async function withKept(
   }
   const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => names.includes(name));
   const whole: Record<string, unknown> = { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
-  return hasWords(whole) && !('use' in whole) ? { ...whole, use: useOf(owner) } : whole;
+  return hasWords(whole) && !('use' in whole) ? { ...whole, use: soleUse(owner) } : whole;
 }
 
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {

@@ -16,9 +16,9 @@ export const servesOwn = (use: Pick<SubscriptionUse, 'orgs'>, owner: string | nu
   owner !== null && use.orgs.includes(owner);
 
 /** The use that serves `owner` alone: an organization's own, or the permission for a person's own sessions. */
-export const useOf = (owner: string): SubscriptionUse => ({ pool: false, orgs: [owner] });
+export const soleUse = (owner: string): SubscriptionUse => ({ pool: false, orgs: [owner] });
 
-/** Whether a sealed use is the one that serves `owner` alone (`useOf`). */
+/** Whether a sealed use is the one that serves `owner` alone (`soleUse`). */
 export const isUseOf = (use: unknown, owner: string): boolean =>
   isContractUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === owner;
 

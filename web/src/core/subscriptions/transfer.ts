@@ -42,7 +42,7 @@ import {
   openSubscription,
   type Program,
 } from '../credentials/subscriptions';
-import { hasWords, isUseOf, useOf } from '../credentials/use';
+import { hasWords, isUseOf, soleUse } from '../credentials/use';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -207,11 +207,11 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
 function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
   if (move.direction === 'to_org') {
     const unnamed = move.provider === 'claude' && body.use === undefined;
-    return unnamed || isUseOf(body.use, move.userId) ? { ...body, use: useOf(move.org) } : body;
+    return unnamed || isUseOf(body.use, move.userId) ? { ...body, use: soleUse(move.org) } : body;
   }
   const { use, ...rest } = body;
   if (use !== undefined && !isUseOf(use, move.org)) return body;
-  return hasWords(rest) ? { ...rest, use: useOf(move.userId) } : rest;
+  return hasWords(rest) ? { ...rest, use: soleUse(move.userId) } : rest;
 }
 
 /** Seals the opened record for its new owner and stores it as the job's item: whether the hub took whom it serves

@@ -78,7 +78,7 @@ import {
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { hasWords, isUseOf, MAX_ORGS, type SubscriptionUse, useOf } from './use';
+import { hasWords, isUseOf, MAX_ORGS, soleUse, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -1117,7 +1117,7 @@ async function changeOnce(
   if (org === undefined && primary && firstWords(opened.body, body)) {
     if (provider === 'claude') await checkOwnWords(context);
     // in the body alone: a use in the request would end the mark of the own sessions
-    body.use = useOf(userId);
+    body.use = soleUse(userId);
   }
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];

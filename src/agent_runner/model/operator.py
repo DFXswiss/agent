@@ -65,6 +65,7 @@ from typing import Any
 
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.platform import PlatformState
 from agent_runner.model import limits, orders, provision
 from agent_runner.orgs.book import book_for
@@ -87,6 +88,8 @@ FETCH_RETRY_S = 60.0
 EXPIRY_MARGIN_S = 60.0
 """A shared token this close to its `expires_at` counts as expired (a request takes a while)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+USE_ORGS_MAX = 50
+"""The most organizations a sealed use names (its contract's `maxItems`)."""
 
 
 @dataclass(frozen=True)
@@ -300,17 +303,30 @@ def serves_owner(owner: str, kind: str, body: Mapping[str, Any]) -> bool:
     token to them (`model.access.owner_opened`, `relay.resolver`). The hub alone says which record is the primary one,
     so without this check it could give the own sessions a subscription its owner only measures or released to others.
 
-    A sealed use decides alone: it has to name the owner. The pool, which serves organizations, a use out of form and
-    a null one name nobody. Without a use a record serves its owner, but not one of the first program with a name or a
-    note (`provision.unchosen`): that is the body of a further subscription without a chosen use, which is
-    measured only. The clients seal the owner's permission with the first name or note of a primary record. One of the
+    A sealed use decides alone: it has to name the owner. The pool, which serves organizations, a use out of the form
+    of its contract (`_in_form`) and a null one name nobody. Without a use a record serves its owner, but not one of
+    the first program with a name or a note (`provision.unchosen`): that is the body of a further subscription without
+    a chosen use, which is measured only. The clients seal the owner's permission with the first name or note of a primary record. One of the
     second program with a name and without a use still serves, because such primary records are in use from before the
     clients sealed it."""
     if "use" not in body:
         return not provision.unchosen(kind, body)
-    value = body["use"]
-    use = None if value is None else _use(owner, 0, value)
-    return use is not None and owner in use.orgs
+    use = body["use"]
+    return _in_form(use) and owner in use["orgs"]
+
+
+def _in_form(use: Any) -> bool:
+    """The sealed use has exactly the form of its contract (`contracts/credentials/claude_subscription.json`, the same
+    for the second program): `pool` and at most `USE_ORGS_MAX` different IDs in `orgs`."""
+    if not isinstance(use, Mapping) or set(use) != {"pool", "orgs"} or not isinstance(use["pool"], bool):
+        return False
+    orgs = use["orgs"]
+    return (
+        isinstance(orgs, list)
+        and len(orgs) <= USE_ORGS_MAX
+        and all(is_uuid7(org) for org in orgs)
+        and len(set(orgs)) == len(orgs)
+    )
 
 
 def pool_for(context: Any) -> Pool | None:

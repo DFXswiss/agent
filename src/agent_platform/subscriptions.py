@@ -1701,12 +1701,23 @@ WORDS = frozenset({"name", "note"})
 OWN_WORDS_OUTDATED = "own_words_device_outdated"
 
 
-def _first_words(before: set[str], body: dict[str, Any]) -> bool:
+def _first_words(account: Account, kind: str, before: set[str], body: dict[str, Any]) -> None:
     """An edit gave the user's primary record its first name or note: the fields it had `before` hold no name, note or
     use. Then, and only then, the owner's permission for the own sessions is sealed with it (`own_use`), because a
     runner refuses them a named record of the first program without one. One that had a name without a use is not
     given it: it may be a further one its owner only measures."""
-    return not before & {*WORDS, "use"} and bool(WORDS & set(body))
+    if before & {*WORDS, "use"} or not WORDS & set(body):
+        return
+    if kind == KIND:
+        _own_words(account)
+    body["use"] = own_use(account.user_id)
+
+
+def _comparing(compared: sublist.Compared | None) -> dict[str, Any]:
+    """The field `compared` of a write that holds only while another record is in its state (`change`)."""
+    if compared is None:
+        return {}
+    return {"compared": {"id": compared[0], "version": compared[1][0], "sig": compared[1][1]}}
 
 
 def _own_words(account: Account) -> None:
@@ -1767,17 +1778,13 @@ def change(
         login_before.clear()
         version = int(str(header["version"]))
         try:
-            if primary and org is None and _first_words(fields, body):
-                if kind == KIND:
-                    _own_words(account)
-                body["use"] = own_use(account.user_id)
+            if primary and org is None:
+                _first_words(account, kind, fields, body)
             named = _released(account, header, body, before, org)
             given = subaddresses.body_address(kind, body) if email is None else None
             if org is None and (given is not None or (primary and not same)):
                 named = _new_login(account, header, email or given, keys)
-            named = {**named, "expected_sig": answer["record"]["sig"]}
-            if compared is not None:
-                named["compared"] = {"id": compared[0], "version": compared[1][0], "sig": compared[1][1]}
+            named = {**named, "expected_sig": answer["record"]["sig"], **_comparing(compared)}
             stored = _seal_put(
                 account,
                 record_id,

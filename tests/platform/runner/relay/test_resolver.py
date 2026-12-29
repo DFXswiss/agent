@@ -135,7 +135,9 @@ def test_the_owners_own_record_with_a_sealed_use_for_others_gives_no_token(
 ) -> None:
     """The hub orders the record as the owner's own; its sealed use decides, for either program."""
     own = listed({"seq": 1, "kind": "subscription", "source": "own"})
-    for use in ({"pool": False, "orgs": []}, {"pool": False, "orgs": [ORG]}, {"pool": True, "orgs": []}, "all", None):
+    others: tuple[Any, ...] = ({"pool": False, "orgs": []}, {"pool": False, "orgs": [ORG]}, {"pool": True, "orgs": []})
+    malformed: tuple[Any, ...] = ("all", None, {"pool": False, "orgs": [OWNER, OWNER]}, {"orgs": [OWNER]})
+    for use in (*others, *malformed):
         opened(monkeypatch, {"token": "T", "use": use, **account})
         assert run(make(context), own, injection) == orders.SEALED_USE
     opened(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG, OWNER]}, **account})
