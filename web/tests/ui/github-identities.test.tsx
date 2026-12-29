@@ -192,12 +192,13 @@ describe('own accounts in the settings', () => {
     settings(t);
     await screen.findAllByTestId('github.accounts.item');
     const lists = () => t.client.of('GET /v1/me/github-identities').map(({ target }) => target);
-    const whole = () => lists().filter((target) => !target.includes('?')).length;
-    const [before, read] = [whole(), lists().length];
+    const read = lists().length;
     fireEvent.click(screen.getByTestId('github.accounts.make-primary'));
     await waitFor(() => expect(lists().length).toBeGreaterThan(read));
     expect(t.store.getState().githubIdentities).toMatchObject({ status: 'unknown', changes: 1 });
-    expect(whole()).toBe(before);
+    // each one the first ten of the person's own accounts, never another bound
+    const shown = `/v1/me/github-identities?owner=${t.me.id}&limit=10`;
+    expect(new Set(lists().slice(read))).toEqual(new Set([shown]));
   });
 
   it('keeps a sign-in opened while "make primary" of another account runs, with its draft', async () => {
