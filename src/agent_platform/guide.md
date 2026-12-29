@@ -1932,6 +1932,8 @@ printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
 printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family claude --email me@example.com  # the long-lived token of `claude setup-token`; it names no address, so --email is required
+                                             # `own_sessions` false in the answer of either: the use kept in it leaves your
+                                             # user's own sessions out; `next` says what your user does
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox

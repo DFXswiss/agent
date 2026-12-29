@@ -14,6 +14,10 @@
     "base_version": {
       "$ref": "../common.json#/$defs/count"
     },
+    "generation": {
+      "$ref": "../common.json#/$defs/sha256_hex",
+      "description": "the generation of the renewal: SHA-256 over the signature of the record it replaces (04-crypto.md section 4.15c), so the renewals of two logins that had the same record ID and version are told apart; with generation_sig in every item, both absent from a runner of an older release"
+    },
     "items": {
       "type": "array",
       "minItems": 1,
@@ -37,6 +41,10 @@
           },
           "sig": {
             "$ref": "../common.json#/$defs/b64u_64"
+          },
+          "generation_sig": {
+            "$ref": "../common.json#/$defs/b64u_64",
+            "description": "the sender's signature over the fields, the generation and the sealed copy; exactly with generation"
           }
         },
         "required": [

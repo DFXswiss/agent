@@ -201,6 +201,15 @@ def test_a_runner_device_hands_its_renewal_over_and_deletes_it_when_confirmed(st
         # sealed to the executor's device key and signed by this device; the tokens stay sealed under the owner's key
         named = fields(DEVICE, OTHER, record)
         crypto.verify_renewal(v.identity(DEVICE).sig_public(), named, sealed=item["sealed"], sig=item["sig"])
+        # it names the login it belongs to, signed as well
+        assert post["generation"] == crypto.renewal_generation(rig.records.served[record].record)
+        crypto.verify_generation(
+            v.identity(DEVICE).sig_public(),
+            named,
+            post["generation"],
+            sealed=item["sealed"],
+            sig=item["generation_sig"],
+        )
         opened = crypto.open_renewal(v.identity(OTHER).kem, named, sealed=item["sealed"])
         assert opened["base_record"] == rig.records.served[record].record
         assert opened["record"]["header"]["version"] == 2  # type: ignore[index]
@@ -214,6 +223,64 @@ def test_a_runner_device_hands_its_renewal_over_and_deletes_it_when_confirmed(st
         assert rig.records.puts == []
         assert rig.dropped(record, "handed_over_written")
         assert handed.memory_for(rig.env.context).said == set()
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_an_older_hub_ends_no_renewal(store_dsn: str, kind: str) -> None:
+    """A hub below `central.api` 4 may answer with the end of a former login of the same ID: it gets the hand-over in
+    the older form, and the row stays until the updated hub ended this generation."""
+
+    async def body(rig: Rig) -> None:
+        record = await rig.pending()
+        polls = rig.poller()
+        older = central(rig.env, OTHER, api=3)
+        await polls.tick(older, DUE + renewal.RETRY_S)
+        [item] = rig.hub.posts[0]["items"]
+        assert "generation" not in rig.hub.posts[0]
+        assert "generation_sig" not in item
+        rig.hub.answer = {"handed": True, "confirmed": True, "outcome": "written"}
+        for step in (2, 3):
+            await polls.tick(older, DUE + step * renewal.RETRY_S)
+        assert await rig.rows() == [(record, 1)]
+        assert rig.lines() == [
+            f"runner.central handed_over id={record} base=1 executors=1",
+            f"runner.central handover_unproven id={record} base=1 reason=hub_api",  # said once
+        ]
+        await polls.tick(central(rig.env, OTHER), DUE + 4 * renewal.RETRY_S)
+        assert await rig.rows() == []
+        memory = handed.memory_for(rig.env.context)
+        assert (memory.said, memory.unproven) == (set(), set())
+        # the level is a number the hub sent, nothing else
+        for level in (None, True, "4", 4.0):
+            assert handed.tells_generations({"central": {"api": level}}) is False
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_two_generations_of_a_record_are_told_apart(store_dsn: str, kind: str) -> None:
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        rows = []
+        for token in ("former", "present"):
+            base = make_record(login(token), owner=ALICE, kind=rig.kind, record_id=record)
+            rows.append(renewal.Pending(record, ALICE, 1, base, renewed(rig, record)))
+        ended: list[object] = []
+
+        async def end(_context: object, item: object, _reason: str, **_options: object) -> None:
+            ended.append(item)
+
+        context, desired = rig.env.context, central(rig.env, OTHER)
+        for row in rows:
+            for _again in range(2):
+                assert await handed.hand(context, desired, row, end) is True
+        assert rig.lines() == [f"runner.central handed_over id={record} base=1 executors=1"] * 2  # once for each
+        rig.hub.answer = {"handed": True, "confirmed": True, "outcome": "gone"}
+        assert await handed.hand(context, desired, rows[0], end) is True
+        assert ended == [rows[0]]
+        assert handed.memory_for(context).said == {(record, 1, crypto.renewal_generation(rows[1].base_record))}
 
     run(store_dsn, body, kind)
 
@@ -339,7 +406,7 @@ def renewed(
 
 
 def entry(rig: Rig, record: str, new: Json, *, handover: str | None = None, **changes: Any) -> Json:
-    """One entry of `central.renewals`: the hand-over of `sdev` for this device."""
+    """One entry of `central.renewals`: the hand-over of `sdev` for this device; `legacy`, of an older runner."""
     base_version = changes.get("base_version", 1)
     named = fields(changes.get("sender", OTHER), changes.get("recipient", DEVICE), record, base_version)
     base = changes.get("base", rig.records.served[record].record)
@@ -350,6 +417,11 @@ def entry(rig: Rig, record: str, new: Json, *, handover: str | None = None, **ch
         base_record=base,
         record=new,
     )
+    if not changes.get("legacy"):
+        generation = changes.get("generation", crypto.renewal_generation(base))
+        by = v.identity(changes.get("generation_signer", changes.get("signer", OTHER))).sig
+        signed = crypto.sign_generation(by, named, generation, sealed=made["sealed"])
+        made = {**made, "generation": generation, "generation_sig": signed}
     return {
         "handover_id": handover or "01930000-0000-7000-8000-0000000000a1",
         "device_id": pid(changes.get("sender", OTHER)),
@@ -402,10 +474,11 @@ def test_only_an_installation_a_valid_certificate_names_takes(store_dsn: str, ki
         await handed.take(rig.env.context, central(rig.env, OTHER, renewals=[item]))
         assert (await rig.rows(), rig.records.puts, rig.hub.confirms) == ([], [], [])
         # entries out of form are passed over, and a list out of form is no list
-        for broken in ({**item, "sealed": 7}, {**item, "handover_id": "x"}, "text"):
+        half = {name: value for name, value in item.items() if name != "generation_sig"}
+        for broken in ({**item, "sealed": 7}, {**item, "handover_id": "x"}, "text", half, {**item, "generation": 7}):
             await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[broken]))
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals="x"))
-        assert rig.lines() == ["runner.central take_failed error=response_invalid"] * 3
+        assert rig.lines() == ["runner.central take_failed error=response_invalid"] * 5
         assert await rig.rows() == []
 
     run(store_dsn, body, kind)
@@ -428,9 +501,12 @@ def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str, k
             "records out of form": entry(rig, record, {"no": "header"}),
             "a renewal of another kind": entry(rig, record, renewed(rig, record, kind=other_kind)),
             "records of no subscription": entry(rig, record, foreign[1], base=foreign[0]),
+            "the generation of another login": entry(rig, record, new, generation="0" * 64),
+            "a generation signed by another key": entry(rig, record, new, generation_signer="alice"),
+            "a generation out of form": {**entry(rig, record, new), "generation": "x"},
         }
         for number, (why, item) in enumerate(refused.items()):
-            item["handover_id"] = f"01930000-0000-7000-8000-00000000010{number}"
+            item["handover_id"] = f"01930000-0000-7000-8000-0000000001{number:02x}"
             await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[item]))
             assert rig.hub.confirms[-1] == {"handover_id": item["handover_id"], "outcome": "refused"}, why
         assert len(rig.hub.confirms) == len(refused)
@@ -460,6 +536,89 @@ def test_a_hand_over_that_does_not_verify_is_confirmed_refused(store_dsn: str, k
         gone = entry(rig, record, new)
         await handed.take(rig.env.context, central(rig.env, DEVICE, renewals=[gone]))
         assert rig.hub.confirms[-1] == {"handover_id": gone["handover_id"], "outcome": "refused"}
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_a_hand_over_of_an_older_runner_is_taken_as_before(store_dsn: str, kind: str) -> None:
+    async def body(rig: Rig) -> None:
+        record = rig.add(login())
+        item = entry(rig, record, renewed(rig, record), legacy=True)
+        assert "generation" not in item
+        polls, desired = rig.poller(), central(rig.env, DEVICE, renewals=[item])
+        await polls.tick(desired, NOW)
+        await polls.tick(desired, NOW + 30)
+        assert rig.records.opened(record)["token"] == codes.access_token(SEED, 7)
+        assert rig.hub.confirms == [{"handover_id": item["handover_id"], "outcome": "written"}]
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("value", [[KIND], {KIND: 1}, 1, None], ids=["list", "object", "number", "none"])
+@pytest.mark.parametrize("where", ["both", "record"])
+def test_a_kind_that_is_no_text_is_refused_and_the_next_renewal_is_taken(
+    store_dsn: str, kind: str, value: object, where: str
+) -> None:
+    """The sender signs the headers inside the seal, so their `kind` may be anything. One such hand-over must not stop
+    the ones after it in the same tick, nor in any later one."""
+
+    async def body(rig: Rig) -> None:
+        bad, good = rig.add(login()), rig.add(login())
+
+        def odd(record: Json) -> Json:
+            return {**record, "header": {**record["header"], "kind": value}}
+
+        base = rig.records.served[bad].record
+        broken = entry(
+            rig,
+            bad,
+            odd(renewed(rig, bad)),
+            base=odd(base) if where == "both" else base,
+            handover="01930000-0000-7000-8000-0000000003a1",
+        )
+        valid = entry(rig, good, renewed(rig, good), handover="01930000-0000-7000-8000-0000000003a2")
+        polls, desired = rig.poller(), central(rig.env, DEVICE, renewals=[broken, valid])
+        await polls.tick(desired, NOW)
+        assert rig.hub.confirms == [{"handover_id": broken["handover_id"], "outcome": "refused"}]
+        assert rig.records.opened(good)["token"] == codes.access_token(SEED, 7)  # taken and written in the same tick
+        await polls.tick(desired, NOW + 30)
+        assert rig.hub.confirms[1:] == [{"handover_id": valid["handover_id"], "outcome": "written"}]
+        assert await rig.rows() == []
+
+    run(store_dsn, body, kind)
+
+
+@EVERY_KIND
+def test_one_hand_over_that_fails_stops_no_other(store_dsn: str, kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(rig: Rig) -> None:
+        bad, good = rig.add(login()), rig.add(login())
+        first = entry(rig, bad, renewed(rig, bad), handover="01930000-0000-7000-8000-0000000003b1")
+        second = entry(rig, good, renewed(rig, good), handover="01930000-0000-7000-8000-0000000003b2")
+        context, desired = rig.env.context, central(rig.env, DEVICE, renewals=[first, second])
+        keep = renewal._keep
+
+        async def failing(found: Any, row: renewal.Pending) -> None:
+            if row.id == bad:
+                raise RuntimeError(codes.refresh_token(SEED, 7))
+            await keep(found, row)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(renewal, "_keep", failing)
+            await handed.take(context, desired)
+        memory = handed.memory_for(context)
+        assert memory.taken == {second["handover_id"]: good}
+        assert renewal.watched(context) == {good: None}
+        assert f"runner.central take_failed handover={first['handover_id']} error=RuntimeError" in rig.lines()
+        assert codes.refresh_token(SEED, 7) not in rig.env.log()  # the name of the error only
+        assert rig.hub.confirms == []  # nothing is refused: the next state tries it again
+        await handed.take(context, desired)
+        assert memory.taken == {second["handover_id"]: good, first["handover_id"]: bad}
+        # why a row went is noted once: a later row of the record is a renewal of its own
+        renewal.went(context, good, "gone")
+        renewal.went(context, good, "written")
+        assert renewal.watched(context) == {good: "gone", bad: None}
 
     run(store_dsn, body, kind)
 

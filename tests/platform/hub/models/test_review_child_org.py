@@ -979,10 +979,11 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
     asked: list[Any] = []
 
     def decide(_connection: Any, **kwargs: Any) -> None:
-        asked.append(kwargs["org"])
+        asked.append((kwargs["org"], kwargs["wg"]))
 
     monkeypatch.setattr(review_child, "decide", decide)
-    task = SimpleNamespace(id=new_id(), owner_id=new_id(), org_id=UUID(_desk(keys).org))
+    desk = _desk(keys)
+    task = SimpleNamespace(id=new_id(), owner_id=new_id(), org_id=UUID(desk.org), wg_id=UUID(desk.wg))
     request = SimpleNamespace(type="subagent.request", operation_id=new_id(), child_profile="review", child_model=ASTRA)
     features = keys.hub.config.features
     with keys.hub.pool.connection() as connection:
@@ -991,7 +992,7 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
         assert asked == []
         for _ in range(2):
             assert register._review_decision(connection, request, task, None, features) is None  # type: ignore[arg-type]
-    assert asked == [task.org_id, task.org_id]
+    assert asked == [(task.org_id, task.wg_id)] * 2
 
 
 def test_the_organizations_subscription_serves_a_task_that_read_production_logs(
