@@ -18,7 +18,8 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
 - **Total:** the tasks of all named places, whatever the page. The parts (a task under one place) are read by one
   probe of `pr_involvement_part (wg_id, epoch, tag, task_id, at)` each, so neither the number of rows a task has nor
   the size of the table counts, and at most `PARTS_MAX` of them. With more, `total` is null, never a number, and the
-  list holds the tasks of the parts that were read; the tasks a link names are always among them.
+  list holds the tasks of the parts that were read; the tasks a link names are always among them, for the links are
+  read apart and count toward no part.
 - **Page:** `involved` holds rows of the page's tasks only, oldest first: of each task at most `ROWS_MAX`, those that
   changed or judged the pull request before the mere reads (`read`), newest first, chosen from its `ROWS_READ` newest
   under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of

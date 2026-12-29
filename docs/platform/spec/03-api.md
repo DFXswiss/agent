@@ -738,7 +738,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `vm_per_task`: a test workgroup whose every task runs in a fresh VM of its own, ADR-112;
     `session_vm_cpus`: the size of the workgroup's session VM in packages of 1 CPU core and 2 GiB RAM, `13-work-vm.md` §2) – `members` and `my_access` (of `GET /v1/orgs/{org}`) carry the effective access, so every admin appears with `read` unless it has explicit access (ADR-058); no marker, a client derives the source from the verified log
     `outdated` (1 to 50, `400 request_invalid` at `/outdated` otherwise) gives what a row of the list of workgroups shows (contracts/changes/LISTS-ADMIN.md): `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first ones with these VMs alone, and no `members`;
-    each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`, with `holds_total`, `sessions_total` and `without_state_total`.
+    each `upgrade` then holds at most as many `holds`, `sessions` and `without_state`; `holds_total`, `sessions_total` and `without_state_total` count all of them.
 - Endpoint: `GET /v1/workgroups/{wg}/placement` / `PUT …/placement`
   - Right: wg:read / wg:write
   - Request → Response: → / `{device_id:uuid|null,vm_id:string|null,vm_per_task?:bool,session_vm_cpus?:int}` → `{placement:{device_id,vm_id}|null,effective_placement:null,default_stale:bool,vm_per_task:bool,session_vm_cpus:int}`: a workgroup has no default device (rule E-78, ADR-075 §6 as changed):
@@ -1031,7 +1031,9 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The device applies its own rules (ADR-093 §§1, 5): a request moves a session held `checkpoint_impossible` (it continues without the state of the old VM, from `checkpoint_at` or fresh) only when the device had reported that hold before `requested_at` (ADR-093 addendum HOT-24).
     `vms[].upgrade` of `GET /v1/workgroups/{wg}` is the same status.
     Both serve the status as the device reported it with what the hub derives from it (KONZEPT E-58, clients compute neither): `status` `switching`, `moves` (waiting without holds:
-    it moves at the next pass) or `held`, and `without_state:[{session_id,checkpoint_at|null}]`, the sessions a switch by hand continues without the state of the old VM (the `checkpoint_impossible` holds that name a session)
+    it moves at the next pass) or `held`, `without_state:[{session_id,checkpoint_at|null}]`, the sessions a switch by hand continues without the state of the old VM (the `checkpoint_impossible` holds that name a session),
+    and `holds_total`, `sessions_total` and `without_state_total`, the numbers of all of each list (contracts/changes/VM-UPGRADE-SHOWN.md);
+    the hub stores what it derives with the report (`hub.vm.upgrade_shown`, KONZEPT E-101) and computes none of it while it answers
 - Endpoint: `GET /v1/workgroups/{wg}/device-candidates`
   - Right: wg:write
   - Request → Response: `?before=&limit=&search=` (all optional) → platform devices `{device_id,platform_seq,pub,online,capacity}` ordered by free capacity: online first, then the stored free figure while every online device has one, then the free RAM, then the smallest ID; without paging at most 10 000 (the newest enrolments, `truncated`); a page keeps the order `enrolled_at DESC, id DESC`;
@@ -1167,7 +1169,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     with `&before=&limit=` one page of the tasks of all named tags together as on the workgroup route, a task under several tags once, with `next_before`, `total` and `first_review_at` beside `places` (LISTS-TOOK-PART);
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
     and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
-    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total` (at most 1000 pairs of a task and a tag; with more `total` is null; anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
+    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total` (the tasks of at most 1000 pairs of a task and a tag with involvement rows, and the tasks of the links, which are read apart and count toward no such pair; with more pairs `total` is null; anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
@@ -4719,6 +4721,7 @@ row a reader does not see.
   - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives the first devices, by ID descending, and at most as many VMs of each, with `devices_total` and `vms_total` and `vms_total` of each device; every figure stays the one of the whole answer.
     `?part=devices` gives one page of the devices, by ID descending without `sort`, `?part=vms` one page of the VMs by kind and ID, each with `before`, `limit`, `next_before` and `total`; `orgs`, `images` and `ci_pulls` then hold only what the listed rows name, and the numbers count the entries of the stored answer under the filters.
     A request reads the rows it needs by the index the build stores with the answer (`hub.fleet_answer.pages`, `agent_hub.platform.fleet_pages`).
+    The build stores the numbers of the answer there as well (KONZEPT E-101): a request moves them only by the devices an operator changed since, and counts itself only what a search `q` finds.
     `devices` takes `device`, `presence` (`online`, `offline`, or `paused` for a closed one, online or not), `kind`, `attention=1` (the host needs attention, `08-monitoring.md` §1.2), `q` and `sort` (`name`, `state`, `memory`, `cpu`, `disk_use`, `active`, `vms`) with `dir` (`asc` without it).
     `sort=name` and `q` know the host name, the hardware name and the ID: a label is sealed.
     `vms` takes `device`, `group`, `state` and `q` (the ID of the VM, its session or its task).

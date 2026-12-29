@@ -10,8 +10,9 @@ A request without the new parameter and with a `limit` above 0 gets exactly the 
 ## Hub
 - `newest` is the order without the parameter: the task that took part last first.
 - `oldest` is that order the other way round, so `next_before` of one order belongs to requests with the same order.
-- Both orders are over every task the hub reads for the total, not only over a page: the tasks of at most 1000 parts, a part being a task under one tag.
-  With more parts `total` is null, and the list and its order hold only the tasks that were read.
+- Both orders are over every task the hub reads for the total, not only over a page: the tasks of at most 1000 parts, a part being a task with involvement rows under one tag, and the tasks of the links.
+  The links are read apart and count toward no part.
+  With more parts `total` is null, and the list and its order hold only the tasks that were read; those of the links are always among them.
 - With `oldest` a task that takes part again between two pages moves to the end and stands once more on a later page; a client keeps the later one.
 - The order comes from the tasks the hub reads for the total, so it costs no index and no further statement.
 - There is no order by title or by person: the hub holds both only sealed.

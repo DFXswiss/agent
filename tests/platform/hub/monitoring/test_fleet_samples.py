@@ -6,6 +6,7 @@ and shows the newest samples; the response time at a large fleet is measured by 
 
 from __future__ import annotations
 
+import itertools
 import json
 import queue
 import threading
@@ -590,6 +591,82 @@ def test_the_devices_that_starts_wait_for_come_by_their_oldest_wait() -> None:
     assert wanted is not None
     found = json.loads(fleet_pages.cut(fleet_pages.View(index, {}), wanted, set(), {}))
     assert ([item["device_id"][-1] for item in found["waiting"]], found["waiting_total"]) == (["2"], 2)
+
+
+def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Twelve invented devices of every state, kind and need, and the VMs of five of them."""
+    since = {"waiting": 1, "oldest_since": "2026-12-27T10:00:01.000Z"}
+    devices = [
+        {
+            **{"device_id": f"0190f000-0000-7000-8000-0000000000{number:02d}", "state": "active", "vm_class": None},
+            **{"kind": ("org", "platform")[number % 2], "online": number % 3 > 0, "latest": None, "cpu_share": None},
+            **{"pause": {"reason": "x"} if number % 5 == 0 else None, "capacity_low": number % 4 == 0},
+            **{"group_counts": {}, "active": {"sessions": 0, "vms": 0}, "load_use": None},
+            **{"status": {"state": fleet_state.STATES[number % 4], "reasons": []}},
+            **{"work_starts": since if number % 6 == 0 else None, "owner_org": None, "org_ids": []},
+        }
+        for number in range(12)
+    ]
+    vms = [
+        {
+            **{"vm_id": f"wvm-{number:08d}", "device_id": devices[number % 5]["device_id"], "kind": "work"},
+            **{"group": ("work", "stopped", "ci")[number % 3], "state": ("running", "stopped")[number % 2]},
+            **{"latest": None, "broken": number % 7 == 0, "org_id": None},
+        }
+        for number in range(17)
+    ]
+    return devices, vms
+
+
+def test_the_numbers_of_the_pages_are_those_of_their_lists() -> None:
+    """KONZEPT E-101: the build stores the number of every list a page shows, for every choice of the filters
+    (`fleet_pages.prepared`), and a request reads it. Each is the number of the rows its pages list, also after an
+    operator closed one device and retired another since the build; a retired one names no VM any more."""
+    devices, vms = _estate()
+    body: dict[str, Any] = {"devices": devices, "vms": vms, "orgs": [], "images": []}
+    answer, places = fleet.encoded(body)
+    index = fleet_pages.Index(answer, fleet_pages.prepared(body, places, []))
+    closed, retired = devices[1]["device_id"], devices[0]["device_id"]
+    marks: fleet.Marks = {closed: ("active", {"reason": "y"}, None), retired: ("removed", None, None)}
+
+    def listed(view: fleet_pages.View, page: Callable[..., Any], **wanted: Any) -> tuple[int, int]:
+        """The number of the rows of all pages, and the total of the first."""
+        found = page(view, fleet_pages.Asked(ordered.Wanted(None, 1000), **wanted))
+        return len(found.rows), found.total
+
+    totals = set()
+    for view in (fleet_pages.View(index, {}), fleet_pages.View(index, marks)):
+        left = [view.device(number) for number in range(12) if number not in view.dropped]
+        ids = {device["device_id"] for device in left}
+        own = [vm for vm in vms if vm["device_id"] in ids]
+        assert view.totals == (len(left), len(own))
+        assert view.low_total == sum(1 for device in left if device["capacity_low"])
+        assert view.waiting_total == sum(1 for device in left if device["work_starts"])
+        choices = itertools.product(
+            (None, *fleet_pages.PRESENCES),
+            (None, *fleet_pages.DEVICE_KINDS),
+            (False, True),
+            (None, *fleet_state.STATES),
+        )
+        for presence, kind, attention, state in choices:
+            wanted = {"presence": presence, "kind": kind, "attention": attention, "state": state}
+            rows, total = listed(view, fleet_pages._devices, **wanted)
+            assert rows == total, wanted
+            totals.add(total)
+        assert listed(view, fleet_pages._devices, device=closed, presence="paused") == (len(view._changed),) * 2
+        for device in (None, closed, retired, "0190f000-0000-7000-8000-000000000099"):
+            for group in (None, "work", "stopped", "pool"):
+                for state in (None, "running", "stopped", "starting"):
+                    kept = [
+                        vm
+                        for vm in own
+                        if device in (None, vm["device_id"])
+                        and group in (None, vm["group"])
+                        and state in (None, vm["state"])
+                    ]
+                    wanted = {"device": device, "group": group, "state": state}
+                    assert listed(view, fleet_pages._vms, **wanted) == (len(kept),) * 2, wanted
+    assert len(totals) > 5
 
 
 def test_the_page_of_one_device_reads_the_first_vms_of_each_group(watch: Watch) -> None:

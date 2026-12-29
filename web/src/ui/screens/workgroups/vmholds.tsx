@@ -98,6 +98,7 @@ export function VmSwitchList(props: {
               {status === 'held' && (
                 <Overview
                   total={total}
+                  more={holds.length > OVERVIEW_LIMIT}
                   allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id, [KIND_KEY]: 'held' })}
                   testId="workgroups.vm-switch.holds"
                 >
@@ -132,20 +133,21 @@ export function MovingSessions(props: { readonly org: string; readonly wg: strin
   const { org, wg, vm } = props;
   const { t } = useI18n();
   const { sessions, sessions_total: total } = vm.upgrade;
-  const ids = sessions.slice(0, OVERVIEW_LIMIT).map(shortId).join(', ');
+  const first = sessions.slice(0, OVERVIEW_LIMIT).map(shortId).join(', ');
+  const ids = sessions.length > OVERVIEW_LIMIT || (total ?? 0) > OVERVIEW_LIMIT ? `${first}, …` : first;
   return (
     <Overview
       total={total}
+      more={sessions.length > OVERVIEW_LIMIT}
       allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id, [KIND_KEY]: 'moves' })}
       testId="workgroups.vm-switch.dialog.sessions.all"
     >
       <p data-testid="workgroups.vm-switch.dialog.sessions">
-        {total === 0
+        {sessions.length === 0
           ? t('workgroups.vm-switch.sessions.none')
-          : t('workgroups.vm-switch.sessions', {
-              count: total,
-              ids: total > OVERVIEW_LIMIT ? `${ids}, …` : ids,
-            })}
+          : total === null
+            ? t('workgroups.vm-switch.sessions.unnumbered', { ids })
+            : t('workgroups.vm-switch.sessions', { count: total, ids })}
       </p>
     </Overview>
   );
@@ -162,6 +164,7 @@ export function WithoutStateList(props: { readonly org: string; readonly wg: str
       <p>{t('workgroups.vm-switch.without')}</p>
       <Overview
         total={total}
+        more={items.length > OVERVIEW_LIMIT}
         allTo={outdatedVmsPath(org, wg, { [VM_KEY]: vm.vm_id, [KIND_KEY]: 'without' })}
         testId="workgroups.vm-switch.dialog.without.all"
       >
