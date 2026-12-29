@@ -1749,6 +1749,6 @@ def test_an_admins_start_past_the_review_rule_runs_the_checks_of_a_head_without_
     again.link = link  # the hub and the checks of before the restart
     _ticks(again, ticker, 1)  # the ledger is loaded at the first poll
     assert again.past_review == {(key, 7): SHA}
-    github.open = [replace(github.open[0], sha=NEW)]
+    github.open = [replace(github.open[0], head_sha=NEW)]
     _ticks(control, clock, 3)
     assert [found for found in _started(link) if found[1] == NEW] == []
