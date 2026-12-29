@@ -22,6 +22,7 @@ TOOL = Tool(
     description="Return a task of this session's workgroup (a session reads no other workgroup), with its sessions "
     "and operations; with ci true also the newest events of the platform's own CI checks of its pull requests (run, "
     "check, state, exit code, job and the last 8 KiB of the output of each red check, secrets masked), ci_check keeps "
-    "one check, ci_run one run, ci_before reads older ones.",
+    "one check, ci_run one run, ci_before reads older ones, and ci_log (a job_id of ci) "
+    "returns the full log of that check page by page, from ci_log_offset on.",
     handler=get_task,
 )

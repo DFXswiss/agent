@@ -77,6 +77,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from agent_runner.ci import logs as check_logs
 from agent_runner.crypto import aead
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
@@ -595,7 +596,9 @@ async def device_step(run: Any) -> None:
         workvms, service = workvms_for(context), service_for(context)
         if workvms is None or service is None:
             return
-        kept.area = Area(workvms, _no_audit, lambda text: _line(context, text))
+        kept.area = Area(
+            workvms, _no_audit, lambda text: _line(context, text), logs=check_logs.root_of(context.config.home)
+        )
         kept.keys = keys_of(service.env.db, service.env.storage_key)
     await step(cache._sync(context).client, kept.keys, [dict(order) for order in orders], kept)
 

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-log-post.response.json",
+  "title": "POST /v1/device/ci-logs response",
+  "description": "Response of POST /v1/device/ci-logs: the state of the page after the answer.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "asked",
+        "ready",
+        "not_kept",
+        "no_answer"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

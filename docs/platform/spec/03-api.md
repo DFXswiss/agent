@@ -836,6 +836,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     An open start no controller can take any more reads `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour) at once, from the kept pull request.
     The job `cistart.ended` ends it with that state, every minute for at most 100 starts (`ended_at` set, `device_id` null, audited `ended` with the actor kind `hub`).
     Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
+- Endpoint: `GET /v1/workgroups/{wg}/ci-logs/{job}?offset=` **(ADR-080, addendum of 2026-12-29)**
+  - Right: wg:read
+  - Request → Response: → `{id, state, org_id, sealed}`: one page of the full log of a check of the platform's own CI, `job` the `job_id` of its `ci.check` event, `offset` the byte the page begins at (0 without it).
+    The hub stores no log: the first request asks the online devices of the workgroup (`ci_log_reads` of their desired state) and answers `asked` at once; the reader asks again.
+    `ready`: `sealed` is the page, an envelope of the kind `ci.log` (`04-crypto.md` section 4.3) whose `ref` is `id`, whose `task` is the check's and whose body is `{job_id, offset, next_offset, size, missing, text}`, at most 40 KiB of text.
+    `not_kept`: no device of the workgroup keeps the log; `no_answer`: no page came within a minute, or a device that may keep it is offline.
+    A page stays a minute in the hub's memory; `429 rate_limited` with `Retry-After` while 20 pages of the workgroup are open; read audit `read.workgroup.ci_log`
 - Endpoint: `POST /v1/orgs/{org}/workflow-run-requests` **(contracts/changes/WORKFLOW-RUNS.md)**
   - Right: org:member, and the target's: org:admin for develop, staging and main (`403 forbidden` reason `org_admin`); for the branch of an open pull request org:admin, or wg:write in a workgroup of a task it is linked to (reason `wg_write`); in a repository the hub does not coordinate org:admin (reason `org_admin`)
   - Request → Response: `{action:"start", repo, workflow, branch, idempotency_key}` / `{action:"rerun", repo, run_id, all?, idempotency_key}` → the request `{id, repo, action, workflow, branch, number, head_sha, run_id, failed_only, actor_id, state, reason, created_at, ended_at, run, outside}`, `state` `queued`.
@@ -6351,6 +6358,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `?before&ref&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`;
     `ref` names one run and answers its events alone (ADR-889);
     a page holds at most 1 MiB of stored event bytes beyond its first event and ends once it has read for 30 ms, `more` true while older events are left (ADR-1191)
+- Endpoint: `GET /v1/device/workgroups/{wg}/ci-logs/{job}?offset=` **(ADR-080, addendum of 2026-12-29)**
+  - Right: device:wg
+  - Request → Response: as `GET /v1/workgroups/{wg}/ci-logs/{job}` (§4.5), for the device of a session that asks `get_task` with `ci_log`; read-logged `read.device.ci_log`
+- Endpoint: `POST /v1/device/ci-logs` **(ADR-080, addendum of 2026-12-29)**
+  - Right: device:wg
+  - Request → Response: `{id, sealed}` → `{state}`: a device's answer to a page of `ci_log_reads`, the sealed page or null when it keeps no log of the job.
+    The hub checks the envelope's form and header, holds it in memory only and never stores it; the first page wins.
+    A page the device was not asked for, or that is gone, is `404 not_found`; an envelope of another read `400 request_invalid` at `/sealed`
 - Endpoint: `GET /v1/device/workgroups/{wg}/usage` **(KOR-53)**
   - Right: device:wg
   - Request → Response: `?since&until&by=task|session&before&limit` → `{workgroup_id,since,until,by,total,rows,next_before}`: the sessions of the workgroup started in the period (or their tasks) with their whole usage counters, charged amount, runtime and operation counts; `total` on the first page only (ADR-097 §4)
@@ -7974,10 +7989,12 @@ Integers reject booleans.
   - Arguments: `{state?,limit?≤100,before?,workgroup_id?}`
   - Result: tasks of the own workgroup (`workgroup_id` may name only it; another one is `forbidden`, ADR-636) `[{id,title,state,owner_id,created_at,last_activity_at}]`
 - Tool: `get_task`
-  - Arguments: `{task_id,ci?,ci_check?,ci_run?,ci_before?}`
-  - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`
+  - Arguments: `{task_id,ci?,ci_check?,ci_run?,ci_before?,ci_log?,ci_log_offset?}`
+  - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?,ci_log?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`
   - With one of the `ci` arguments the result also holds `ci`, `{events,next_before,unverified}`: the task's `ci.check` events newest first with the masked failure tail of a red check (`agent_runner.queries.ci`).
     `ci_run` (the `run` of an entry) reads the events of that run alone, however many newer ones the task has.
+  - `ci_log` (the `job_id` of an entry) adds `ci_log`, `{state,job_id,offset,next_offset,size,missing,text}`: one page of the full log of that check from the byte `ci_log_offset` (`agent_runner.queries.cilog`).
+    `state` is `ready`, `asked` (the same call again reads the page), `not_kept` or `no_answer`.
 - Tool: `get_task_messages`
   - Arguments: `{task_id,after?,limit?≤200}`
   - Result: chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup

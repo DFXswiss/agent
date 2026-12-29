@@ -4,6 +4,8 @@
   another device's controller (`ci_placements` of the device state, ML-20, `agent_runner.ci.placed`).
 - `ci_measuring` (order 78): it hosts the VMs of the measuring runs the hub placed on it (`measuring` of the device
   state, ADR-2852, `agent_runner.ci.measuring`).
+- `ci_log_reads` (order 79): it answers the pages of CI logs it kept that readers wait for (`ci_log_reads` of the device
+  state, ADR-889, `agent_runner.ci.logreads`).
 
 Without a desired state, or while the hub names no work for a step, that step does nothing. `ci_measuring` still ends
 the VMs of the jobs the hub names no more.
@@ -15,10 +17,11 @@ this device may hand a check to the hub is `ci_place`, which the CI area reads (
 
 from __future__ import annotations
 
-from agent_runner.ci import measuring, placed
+from agent_runner.ci import logreads, measuring, placed
 from agent_runner.registry import ReconcileStep
 
 STEPS = [
     ReconcileStep(77, "ci_placed_checks", placed.device_step),
     ReconcileStep(78, "ci_measuring", measuring.device_step),
+    ReconcileStep(79, "ci_log_reads", logreads.device_step),
 ]

@@ -27,6 +27,7 @@ from agent_runner.admission import CI
 from agent_runner.central import buildseams
 from agent_runner.ci import area as area_module
 from agent_runner.ci import central_build
+from agent_runner.ci import logs as check_logs
 from agent_runner.ci.area import (
     NOT_READY,
     TIME,
@@ -45,6 +46,7 @@ from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.tail import TAIL_BYTES
+from agent_runner.contexts import offload
 from agent_runner.crypto.encoding import b64u_encode, body_json, format_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -422,6 +424,39 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     assert started["env"] == {}  # a controller that names no head (before ADR-817)
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
+
+
+def test_the_device_that_ran_a_check_keeps_its_whole_log(
+    world: World, spool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log is read out of the VM before it goes and kept under the check's job, workgroup and task (`ci.logs`); a
+    log that cannot be kept is logged and changes nothing of the check."""
+    root, output = tmp_path / "ci-logs", b"line of the log\n" * 5000 + TAIL
+    world.scripts[PASSING] = (output, "exited", 1)
+
+    async def call(work: Any, *args: Any) -> Any:
+        await asyncio.sleep(0)
+        return work(*args)
+
+    monkeypatch.setattr(offload, "call", call)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    answer = _run(world, body, spool=spool, logs=root)
+    assert (answer["state"], answer["log"]) == ("failed", {"bytes": len(output), "kept": "nowhere"})
+    found = check_logs.page(root, WG, answer["job_id"], len(output) - len(TAIL))
+    assert found is not None
+    assert (found.task_id, found.size, found.text) == (PR_TASK, len(output), TAIL.decode())
+
+    def full(*_args: Any) -> int:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(check_logs, "write", full)
+    again = _run(world, body, spool=spool, logs=root)
+    assert (again["state"], again["exit_code"]) == ("failed", 1)
+    assert check_logs.page(root, WG, again["job_id"], 0) is None
+    assert any("log_not_kept" in line and "error=OSError" in line for line in world.logs)
 
 
 def test_the_check_s_timeline_is_the_job_s_own_window(world: World, spool: Path) -> None:

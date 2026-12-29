@@ -158,6 +158,12 @@ async def _run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
         raise
 
 
+async def call[T](work: Callable[..., T], *args: Any) -> T:
+    """`work(*args)` in a worker process, for another area's work that would hold the interpreter lock for seconds (the
+    masking of a CI log, `ci.logs`); `work` and its arguments must pickle."""
+    return await _run(work, *args)
+
+
 async def inspect(path: Path, limits: Any, *, seal: sealfile.Seal | None = None) -> archive.Context:
     """The checked context of the archive at `path` (module docstring); `seal` the seal of its directory."""
     return await _run(check_file, path, limits, seal)

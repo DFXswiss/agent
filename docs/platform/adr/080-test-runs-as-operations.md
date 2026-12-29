@@ -257,3 +257,21 @@ Before this clarification a red check of the platform's own CI could be diagnose
 - **The audit names it.**
   The `ended` row of `ci.job` carries `check_id`, the check whose event holds the tail (its log reference), and its `job_id`.
 
+## Addendum (2026-12-29): the device keeps the log of a CI check, and the hub hands its pages on
+
+The owner's rule [E-102](../KONZEPT.md#e-102) asks that a run of the platform's CI is read like a run on github.com, where a person reads the whole log.
+The tail of 8 KiB does not show it: a command that prints its cause before a long summary ends red without its cause in the event.
+
+- **The hub still stores no full log**, sealed or not; both owner decisions above stay as they are.
+- **The device that ran the check keeps its output** (`agent_runner.ci.logs`): the last 16 MiB, masked as a whole like the tail, sealed with the key of the check's task.
+  A log goes after 14 days, or earlier when all logs of the device together exceed 1 GiB, the oldest first.
+  The wipe of the task destroys its key and with it the log ([ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md)).
+  The log reference of the event stays `{bytes, kept: "nowhere"}`: the unmasked, complete output is nowhere.
+- **A reader gets it page by page through the hub's memory** (`agent_hub.cilogs`), as the laptop bridge's answer passes ([ADR-904](904-hosted-session-with-the-owners-full-capabilities.md)).
+  The first read asks the online devices of the workgroup and answers at once; the reader asks again until the page is there.
+  The device seals a page of at most 40 KiB under the workgroup key and signs it; the hub holds it for a minute and cannot read it.
+- **Who reads it.**
+  The people and sessions that read the tail: `agent-platform task ci-log`, and `get_task` with `ci_log` for a session.
+  The reader refuses a page whose signed header names another task.
+- **What it does not give.**
+  A log of a check that ended before this addendum, of a device that is offline or gone, or beyond the bounds above cannot be read; the answer says which.

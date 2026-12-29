@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-ci-log.response.json",
+  "title": "GET /v1/workgroups/{wg}/ci-logs/{job} response",
+  "description": "Response of GET /v1/workgroups/{wg}/ci-logs/{job} (ADR-889, contracts/changes/CI-LOG.md): the state of the page and, once a device sent it, the page sealed for the workgroup.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the read: the ref of the sealed page"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "asked",
+        "ready",
+        "not_kept",
+        "no_answer"
+      ],
+      "description": "asked: the devices of the workgroup were asked, ask again; ready: sealed holds the page; not_kept: no device of the workgroup keeps the log; no_answer: no page came within a minute or a device that may keep the log is offline"
+    },
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "sealed": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "one page of the log as an envelope in the event format of 04-crypto.md section 4.3 (kind ci.log, workgroup scope, the check's task, no session, the read as ref) under the workgroup key, signed by the device that ran the check; its body is {job_id, offset, next_offset, size, missing, text}; held only in the hub's memory, never stored (ADR-080, ADR-889)",
+          "properties": {
+            "header": {
+              "type": "object",
+              "description": "header of the device's sealed page (the event header of 04-crypto.md section 4.3)",
+              "properties": {
+                "v": {
+                  "type": "integer",
+                  "const": 1
+                },
+                "alg": {
+                  "type": "string",
+                  "const": "A256GCM-HKDF"
+                },
+                "id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "org": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "scope": {
+                  "type": "string",
+                  "const": "wg"
+                },
+                "scope_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "wg": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "task": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session": {
+                  "type": "string",
+                  "const": ""
+                },
+                "author": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "ci.log"
+                },
+                "ref": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "ts": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "lh": {
+                  "$ref": "../common.json#/$defs/seq"
+                },
+                "salt": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "nonce": {
+                  "$ref": "../common.json#/$defs/b64u_12"
+                }
+              },
+              "required": [
+                "v",
+                "alg",
+                "id",
+                "org",
+                "scope",
+                "scope_id",
+                "epoch",
+                "wg",
+                "task",
+                "session",
+                "author",
+                "kind",
+                "ref",
+                "ts",
+                "lh",
+                "salt",
+                "nonce"
+              ],
+              "additionalProperties": false
+            },
+            "ct": {
+              "$ref": "../events/objects.json#/$defs/ct"
+            },
+            "sig": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "header",
+            "ct",
+            "sig"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "state",
+    "org_id",
+    "sealed"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-workgroup-ci-log.request.json",
+  "title": "GET /v1/device/workgroups/{wg}/ci-logs/{job} request",
+  "description": "Query of GET /v1/device/workgroups/{wg}/ci-logs/{job} (ADR-889, contracts/changes/CI-LOG.md): a session's device assigned to the workgroup reads one page of the full log of a platform CI check; job is the job_id of its ci.check event (j-<12 hex>). The hub stores no log: the first request asks the devices of the workgroup, and the reader asks again until the state is no longer asked.",
+  "type": "object",
+  "properties": {
+    "offset": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,12})$",
+      "description": "query parameter text: the byte of the kept text the page begins at, 0 without it"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

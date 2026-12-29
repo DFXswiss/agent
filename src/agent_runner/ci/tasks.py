@@ -38,6 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner.ci import logs as check_logs
 from agent_runner.ci.area import REPORT_KIND, Area, Owner, bearer
 from agent_runner.ci.link import serve
 from agent_runner.ci.links import HubPulls
@@ -207,6 +208,7 @@ async def run_ci(context: Any) -> None:
         emit=emit,
         budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
+        logs=check_logs.root_of(context.config.home),  # the logs readers page through (ADR-889)
         starts=starts_for(context),  # the hub's starts of heavy checks (agent_hub.cistart)
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)

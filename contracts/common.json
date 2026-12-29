@@ -288,6 +288,11 @@
       "pattern": "^[A-Z][A-Z0-9]{0,15}$",
       "description": "the class of a device (ADR-1085 D15, D16): the name of a class of the catalogue vm/packages.json, which alone says which classes exist and what each offers (today M6, sold to every organization, and M5, an operator's own workspace device, never sold or charged); a new class is an entry of the catalogue, no change of this contract. The hub stores it per device, derived once from the device's chip and set by a platform operator (PUT /v1/platform/devices/{device}/vm-class)"
     },
+    "job_id": {
+      "type": "string",
+      "description": "a job of a work VM: the letter j and 12 hexadecimal digits (13-work-vm.md section 5)",
+      "pattern": "^j-[0-9a-f]{12}$"
+    },
     "workvm_id": {
       "type": "string",
       "description": "ID of a work VM (13-work-vm.md section 1, KOR-29)",

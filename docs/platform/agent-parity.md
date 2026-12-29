@@ -1097,6 +1097,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: – (agent only: the failed or aborted checks of a platform CI run again on the same head, ADR-889, amendment of 2026-12-29; `--rerun` of `pr ci-start` asks the same by name)
   - Command: `task ci-rerun --task --run --check --all`
   - State: done
+- Action: ci-log
+  - Screen: – (agent only: the full log of a platform CI check, page by page, from the device that ran it; ADR-080, addendum of 2026-12-29)
+  - Command: `task ci-log --task --job --offset --all`
+  - State: done
 - Action: ci-start-view
   - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
   - Command: `pr ci-starts --wg --before`

@@ -499,6 +499,11 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Author: device
   - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`).
     A session the hub moved off the author device still counts as running there (`LATE_KINDS`).
+- Kind: `ci.log` (`task` set, `ref` = the read the hub asked the device for; one page of a CI log, contracts/changes/CI-LOG.md)
+  - Scope: wg
+  - Author: device
+  - Right required at `lh` and by the reader now: assigned to wg.
+    It is no event: the hub never stores it, refuses it as one, and holds it in memory only until the reader took it.
 
 ### 4.4 Credential record **(new)**
 

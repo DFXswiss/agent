@@ -429,8 +429,9 @@ Who may read the task reads the page; nobody else.
   `agent-platform task ci --task <task> --log` prints it, `--job <check_id|job_id>` prints one check, and a session of
   the task reads it with `get_task` and `ci` (or `ci_check`).
   The `ended` row of `ci.job` in the audit names the check (`check_id`) and its job (`job_id`).
-  To see more than the tail, run the command of the check again as a `test.run`, whose tail the
-  result keeps.
+  To see more than the tail, read the log from the device that ran the check: `agent-platform task ci-log --task <task> --job <check_id>`, or `get_task` with `ci_log` in a session (ADR-080, addendum of 2026-12-29).
+  `not_kept`: the log is older than 14 days, was pushed out by newer ones (1 GiB on a device), or its task was wiped; `no_answer`: a device of the workgroup that may keep it is offline.
+  The device logs `runner.ci log_not_kept check_id=...` when it could not keep one.
 - **Every check in the audit:** each check that ended has an `ended` row of `ci.job` (`result` its state, `check_id`,
   `job_id`, duration, cores), also one a person's `/agent-ci run` ordered again or the hub's retry schedule repeated;
   each accepted head an `accepted` row and each refused one a `refused` row.

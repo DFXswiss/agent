@@ -478,6 +478,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.ci_log",  # contracts/changes/CI-LOG.md
         "read.device.ci_starts",  # pull-request-records.md "The comments end"
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.release_update",  # ADR-1821 section 14
@@ -637,6 +638,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
+        "read.workgroup.ci_log",  # contracts/changes/CI-LOG.md
         "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
         "read.org.workflow_runs",  # contracts/changes/WORKFLOW-RUNS.md
         "read.org.workflow_run_request",  # contracts/changes/WORKFLOW-RUNS.md

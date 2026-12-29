@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 93 | 24 | 93 | 210 |
 | total | 425 | 69 | 111 | 605 |
 
-605 items in 1063 modules; 544 modules decide nothing (their line in the module table names why).
+605 items in 1067 modules; 548 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -117,6 +117,7 @@ On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act
 On 2026-12-28 the item CR-60 (the account check of an automatic login, which #3379, 32aeedb0e, added and the inventory had missed) was added with the verdict "moves" to WP-25, and the module lines of `program_records.py` and `program_account.py` name it now.
 The figures were counted again with it, MQ-56 of #3714 and the module lines no count above included: 605 items, 1062 module lines, of which 543 name no item.
 On 2026-12-29 the module line of `src/agent_runner/operations/ci_rerun.py`, which names no item, was added (ADR-889): 605 items, 1063 module lines, of which 544 name no item.
+On 2026-12-29 the module lines of the full CI log (`src/agent_runner/ci/logs.py`, `logreads.py` and `logpage.py`, `src/agent_runner/queries/cilog.py`), which name no item, were added (ADR-889): 605 items, 1067 module lines, of which 548 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5353,6 +5354,12 @@ covers that.
   - Items: none - local socket transport
 - Module: `src/agent_runner/ci/links.py`
   - Items: MQ-04
+- Module: `src/agent_runner/ci/logpage.py`
+  - Items: none - verifies and opens one sealed page of a CI log for its reader (crypto, format)
+- Module: `src/agent_runner/ci/logreads.py`
+  - Items: none - answers the pages of CI logs the hub names (`ci_log_reads`) with what this device kept, or that it kept none; the hub decides who may read (`agent_hub.cilogs`)
+- Module: `src/agent_runner/ci/logs.py`
+  - Items: none - keeps the masked output of the checks this device ran, sealed; `KEEP_S` and `TOTAL_MAX` bound its disk (`not-decisions.json`)
 - Module: `src/agent_runner/ci/measuring.py`
   - Items: none - runs the VM of a measuring run the hub placed here and reports its end (ADR-2852); what, where and whether it comes back are the hub's, and so are the links its VM downloads; `RETRY_S` is transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/measuring_program.py`
@@ -6352,6 +6359,8 @@ covers that.
   - Items: CT-41
 - Module: `src/agent_runner/queries/ci.py`
   - Items: none - verifies and opens the task's `ci.check` events the hub answers and passes them on in the hub's order, without grouping or ranking (format, transport)
+- Module: `src/agent_runner/queries/cilog.py`
+  - Items: none - asks the hub for one page of a CI log until it is there and opens it (transport, crypto)
 - Module: `src/agent_runner/queries/common.py`
   - Items: CT-38, CT-41
 - Module: `src/agent_runner/queries/consumers.py`

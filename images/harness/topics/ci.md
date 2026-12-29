@@ -36,7 +36,8 @@
 <!-- for end -->
 <!-- for: op:github.rerun -->
 - Fix what your change caused, and re-run a check with `github.rerun` only when your change is not the cause.
-  A check of the platform's own CI (`agent/<check>`) you read with `get_task` and `ci`, and run again with `ci.rerun`.
+  A check of the platform's own CI (`agent/<check>`) you read with `get_task` and `ci`, its full log by page with
+  `ci_log` and its `job_id`, and run it again with `ci.rerun`.
   The repository's `CONTRIBUTING.md` may set its own rule for re-runs; it wins.
 <!-- for end -->
 <!-- for: op:github.workflow_dispatch -->

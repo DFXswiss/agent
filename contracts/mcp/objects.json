@@ -77,6 +77,15 @@
         "ci_before": {
           "$ref": "../common.json#/$defs/positive",
           "description": "next_before of ci: the older ci.check events of the task"
+        },
+        "ci_log": {
+          "type": "string",
+          "description": "the job_id (j-<12 hex>) of one entry of ci: add ci_log, one page of the full log of that check, from the device that ran it",
+          "pattern": "^j-[0-9a-f]{12}$"
+        },
+        "ci_log_offset": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "only with ci_log: the byte the page begins at, next_offset of the page before; 0 without it"
         }
       },
       "required": [
@@ -848,6 +857,10 @@
         "ci": {
           "description": "only with the input ci, ci_check or ci_before: one page of the task's ci.check events of the platform's own CI, newest first (agent_runner.queries.ci; ADR-080 clarification of 2026-12-16)",
           "$ref": "#/$defs/task_ci"
+        },
+        "ci_log": {
+          "description": "only with the input ci_log: one page of the full log of that check (agent_runner.queries.cilog; ADR-889)",
+          "$ref": "#/$defs/task_ci_log"
         }
       },
       "required": [
@@ -858,6 +871,85 @@
         "created_at",
         "sessions",
         "operations"
+      ],
+      "additionalProperties": false
+    },
+    "task_ci_log": {
+      "type": "object",
+      "description": "one page of the full log of a check of the platform's own CI, secrets masked, sealed by the device that ran it; the hub stores no log (ADR-080, ADR-889)",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "asked",
+            "not_kept",
+            "no_answer"
+          ],
+          "description": "ready: the page is here; asked: the device has not answered yet, the same call again reads it; not_kept: no device keeps this log; no_answer: a device that may keep it is offline"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^j-[0-9a-f]{12}$"
+        },
+        "offset": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the byte of the log's kept text the page begins at"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ci_log_offset of the next page; null on the last one and without a page"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the bytes of the kept text; null without a page"
+        },
+        "missing": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the bytes of the output before the kept text, which holds its last 16 MiB; null without a page"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 40960
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the page; null in every state but ready"
+        }
+      },
+      "required": [
+        "state",
+        "job_id",
+        "offset",
+        "next_offset",
+        "size",
+        "missing",
+        "text"
       ],
       "additionalProperties": false
     },

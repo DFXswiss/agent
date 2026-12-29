@@ -11425,6 +11425,63 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/ci-logs/{job}",
+      "name": "workgroup-ci-log",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "job": "job_id"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-ci-log.request.json",
+      "response": "api/workgroup-ci-log.response.json",
+      "read_resource": "workgroup.ci_log",
+      "streaming": false,
+      "owner": "CI-LOG"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/workgroups/{wg}/ci-logs/{job}",
+      "name": "device-workgroup-ci-log",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "job": "job_id"
+      },
+      "request_kind": "query",
+      "request": "api/device-workgroup-ci-log.request.json",
+      "response": "api/device-workgroup-ci-log.response.json",
+      "read_resource": "device.ci_log",
+      "streaming": false,
+      "owner": "CI-LOG"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-logs",
+      "name": "device-ci-log-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-log-post.request.json",
+      "response": "api/device-ci-log-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "CI-LOG"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/ci-starts",
       "name": "workgroup-ci-starts",
       "section": "4.5",

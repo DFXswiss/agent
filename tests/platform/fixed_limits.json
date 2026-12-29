@@ -3415,6 +3415,23 @@
   },
   "src/agent_hub/personacts/rights.py": {
    "MAX_AGE": "time"
+  },
+  "src/agent_hub/cilogs/routes.py": {
+   "MAX_BODY": "size"
+  },
+  "src/agent_hub/cilogs/store.py": {
+   "OFFSET_MAX": "integer"
+  },
+  "src/agent_runner/ci/logpage.py": {
+   "TEXT_MAX": "size"
+  },
+  "src/agent_runner/ci/logs.py": {
+   "LOG_MAX": "size",
+   "TOTAL_MAX": "size",
+   "_HEAD_MAX": "size"
+  },
+  "src/agent_runner/queries/cilog.py": {
+   "OFFSET_MAX": "integer"
   }
  },
  "slices": {
@@ -4125,7 +4142,8 @@
    "/oneOf/1/properties/early_stop_rule_version/maximum": "integer",
    "/oneOf/1/properties/vm_images/properties/builds/maxItems": "answer",
    "/oneOf/1/properties/vm_images/properties/images/maxItems": "answer",
-   "/oneOf/1/properties/vm_images/properties/stores/maxItems": "answer"
+   "/oneOf/1/properties/vm_images/properties/stores/maxItems": "answer",
+   "/oneOf/1/properties/ci_log_reads/maxItems": "rate"
   },
   "contracts/api/device-work-start.response.json": {
    "/oneOf/3/properties/poll_after_ms/maximum": "time",

@@ -177,6 +177,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
         "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
+        "CI-LOG",  # a device reads a page of a check's full log and answers the pages the hub asks it for
         "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
         "ADR-3726",  # a central executor asks whether it may write an act of a person on GitHub

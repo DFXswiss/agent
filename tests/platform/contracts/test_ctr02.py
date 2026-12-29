@@ -319,7 +319,10 @@ SPEC_TOOLS = {
         "state limit before workgroup_id",
         "tasks=id,title,state,owner_id,created_at,last_activity_at next_before",
     ),
-    "get_task": ("task_id ci ci_check ci_run ci_before", "id title state owner_id created_at sessions operations ci"),
+    "get_task": (
+        "task_id ci ci_check ci_run ci_before ci_log ci_log_offset",
+        "id title state owner_id created_at sessions operations ci ci_log",
+    ),
     "get_task_messages": ("task_id after limit", "messages=seq,kind,author_id,ts,text next_after"),
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),

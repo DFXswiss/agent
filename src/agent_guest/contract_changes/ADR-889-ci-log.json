@@ -1,0 +1,6 @@
+{
+  "summary": "The optional inputs ci_log and ci_log_offset of get_task and ci_log of its answer: one page of the full log of a check of the platform's CI (ADR-889).",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

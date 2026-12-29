@@ -17,6 +17,7 @@ from agent_platform import (
     billing,
     boards,
     browser,
+    cilog,
     cistart,
     community,
     connector,
@@ -149,6 +150,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
     workflowruns.register,
+    cilog.register,
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,

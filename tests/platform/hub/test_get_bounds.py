@@ -141,6 +141,9 @@ BOUNDS: dict[str, str] = {
     "/v1/device/ci-starts": "capped:20",
     # the starts of checks of one pull request, `before` and `limit` (at most `cistart.store.SHOWN_MAX`, 50)
     "/v1/workgroups/{wg}/ci-starts": "paged",
+    # one page of a CI log a device sealed, at most `crypto.event.MAX_CT_BYTES`; the next one by `offset`
+    "/v1/workgroups/{wg}/ci-logs/{job}": ONE,
+    "/v1/device/workgroups/{wg}/ci-logs/{job}": ONE,
     # the newest `workflowruns.store.SHOWN` (30) kept runs of one repository, `cut` when older ones are left out
     "/v1/orgs/{org}/workflow-runs": "capped:30",
     "/v1/orgs/{org}/workflow-run-requests/{request}": ONE,

@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-log-post.request.json",
+  "title": "POST /v1/device/ci-logs request",
+  "description": "Body of POST /v1/device/ci-logs (ADR-889, contracts/changes/CI-LOG.md): a device's answer to a page named in ci_log_reads of its desired state; sealed null: it keeps no log of the job, or holds no key of the workgroup.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "sealed": {
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "one page of the log as an envelope in the event format of 04-crypto.md section 4.3 (kind ci.log, workgroup scope, the check's task, no session, the read as ref) under the workgroup key, signed by the device that ran the check; its body is {job_id, offset, next_offset, size, missing, text}; held only in the hub's memory, never stored (ADR-080, ADR-889)",
+          "properties": {
+            "header": {
+              "type": "object",
+              "description": "header of the device's sealed page (the event header of 04-crypto.md section 4.3)",
+              "properties": {
+                "v": {
+                  "type": "integer",
+                  "const": 1
+                },
+                "alg": {
+                  "type": "string",
+                  "const": "A256GCM-HKDF"
+                },
+                "id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "org": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "scope": {
+                  "type": "string",
+                  "const": "wg"
+                },
+                "scope_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "wg": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "task": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "session": {
+                  "type": "string",
+                  "const": ""
+                },
+                "author": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "ci.log"
+                },
+                "ref": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "ts": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "lh": {
+                  "$ref": "../common.json#/$defs/seq"
+                },
+                "salt": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "nonce": {
+                  "$ref": "../common.json#/$defs/b64u_12"
+                }
+              },
+              "required": [
+                "v",
+                "alg",
+                "id",
+                "org",
+                "scope",
+                "scope_id",
+                "epoch",
+                "wg",
+                "task",
+                "session",
+                "author",
+                "kind",
+                "ref",
+                "ts",
+                "lh",
+                "salt",
+                "nonce"
+              ],
+              "additionalProperties": false
+            },
+            "ct": {
+              "$ref": "../events/objects.json#/$defs/ct"
+            },
+            "sig": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "header",
+            "ct",
+            "sig"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "sealed"
+  ],
+  "additionalProperties": false
+}

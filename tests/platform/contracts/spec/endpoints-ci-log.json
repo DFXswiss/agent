@@ -1,0 +1,37 @@
+{
+  "description": "Endpoints added by the pages of the full log of a platform CI check (ADR-889, amendment of 2026-12-29; contracts/changes/CI-LOG.md): the reads of a person (03-api.md section 4.5) and of a session's device, and a device's answer (section 6.1).",
+  "rights": [
+    "wg:read",
+    "device:wg"
+  ],
+  "auth": [
+    "browser",
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/ci-logs/{job}",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/workgroups/{wg}/ci-logs/{job}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-logs",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

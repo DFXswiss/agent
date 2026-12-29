@@ -161,6 +161,7 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -170,6 +171,7 @@ from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI, REASONS
+from agent_runner.ci import logs as check_logs
 from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
@@ -181,6 +183,7 @@ from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, org
 from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
+from agent_runner.errors import RunnerError
 from agent_runner.github import budgets as budget_reports
 from agent_runner.github import review_records
 from agent_runner.operations import settings as workgroup_settings
@@ -683,6 +686,8 @@ class Area:
     placer: Any = None
     """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
     every check runs on this device."""
+    logs: Path | None = None
+    """Where this device keeps the logs of ended checks (`agent_runner.ci.logs`); None: none are kept."""
     starts: Any = None
     """The hub's starts of heavy checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
     (`starts` and `start_end` are `unknown_op`)."""
@@ -1530,9 +1535,22 @@ class Area:
     async def _collect(
         self, vm: WorkVm, found: Check, job_id: str, ended: datetime, until: float | None = None
     ) -> None:
-        """The summary, log reference and failure tail of the check's job, then its memory timeline."""
+        """The summary, log reference and failure tail of the check's job, then its memory timeline, then its log for
+        the readers (`ci.logs`), which a cut finalization or a silent VM leaves out."""
         answered = await self._keep(vm, found, job_id)
         await self._remember(vm, found, job_id, ended, silent=not answered, until=until)
+        if answered and self.logs is not None and found.output_bytes > 0:
+            await self._keep_log(self.logs, vm, found, job_id)
+
+    async def _keep_log(self, root: Path, vm: WorkVm, found: Check, job_id: str) -> None:
+        """The check's whole log on this device (`ci.logs`). A failure is logged and changes nothing of the check."""
+        owner = found.owner
+        try:
+            await check_logs.keep(
+                root, self.workvms.deps.shell_for(vm), wg_id=owner.wg_id, task_id=owner.task_id, job_id=job_id
+            )
+        except (WorkVmError, RunnerError, BrokenProcessPool, OSError, ValueError) as error:
+            self.log(f"runner.ci log_not_kept check_id={found.check_id} error={type(error).__name__}")
 
     async def _finish(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         """Take the summary and the memory timeline, delete the VM (runs on every path, module docstring step 4); a

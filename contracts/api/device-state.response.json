@@ -2369,6 +2369,40 @@
           "type": "boolean",
           "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"
         },
+        "ci_log_reads": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "description": "contracts/changes/CI-LOG.md (agent_hub.cilogs): the pages of logs of platform CI checks readers wait for and the device has not answered, only while there are any; the device answers each with POST /v1/device/ci-logs, null when it keeps no log of the job",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "job_id": {
+                "$ref": "../common.json#/$defs/job_id"
+              },
+              "offset": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "id",
+              "org_id",
+              "wg_id",
+              "job_id",
+              "offset"
+            ],
+            "additionalProperties": false
+          }
+        },
         "measuring": {
           "type": "array",
           "maxItems": 1000,

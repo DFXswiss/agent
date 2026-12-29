@@ -105,6 +105,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `central_channel` | `central/reconcile.py` (a central executor reports its archive channel's address, ADR-538 step P4) | credential |
 | `central_device_builds` | `central/reconcile.py` (a runner device's builds the hub placed on it, ADR-538 section 4c) | execution:CI |
 | `central_images` | `central/reconcile.py` (the central executor takes, reports and serves the images of the VMs, ML-05 part 2 step 2) | credential |
+| `ci_log_reads` | `ci/logreads.py` (the device that ran a CI check answers the pages of its log the hub asks for, ADR-889) | execution:CI |
 | `ci_placed_checks` | `ci/reconcile.py` (a runner device's CI checks the hub placed on it from another device's controller, ML-20) | execution:CI |
 | `ci_measuring` | `ci/reconcile.py` (the VMs of the measuring runs the hub placed on a runner device, ADR-2852) | execution:CI |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |

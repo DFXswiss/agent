@@ -440,3 +440,4 @@ Until now a check that failed or passed never ran again on its head: only an `er
    The device reads a session's rerun in a list of its own (`session_reruns`), so a controller from before that rule takes none.
    A light check has no result of its own where the repository's `statuses` are `aggregate`, so only a member runs it again there.
 6. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.
+7. The full log of a check is read page by page from the device that ran it ([ADR-080](080-test-runs-as-operations.md), addendum of 2026-12-29).

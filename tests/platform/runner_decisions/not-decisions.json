@@ -185,6 +185,9 @@
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
     },
+    "agent_runner.ci.logs": {
+      "KEEP_S": "bound"
+    },
     "agent_runner.ci.measuring": {
       "RETRY_S": "transport"
     },
@@ -406,6 +409,10 @@
     },
     "agent_runner.profiling.host": {
       "STOP_SECONDS": "transport"
+    },
+    "agent_runner.queries.cilog": {
+      "STEP_S": "transport",
+      "WAIT_S": "transport"
     },
     "agent_runner.queries.refetch": {
       "latest_name": "format"

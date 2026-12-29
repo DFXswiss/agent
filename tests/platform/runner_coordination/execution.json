@@ -65,6 +65,7 @@
     "central_images": "credential",
     "central_minted": "credential",
     "central_operations": "credential",
+    "ci_log_reads": "execution:CI",
     "ci_measuring": "execution:CI",
     "ci_placed_checks": "execution:CI",
     "credentials": "credential",
@@ -155,6 +156,9 @@
     },
     "agent_runner.ci.measuring": {
       "/v1/device/measuring-jobs": "execution:CI"
+    },
+    "agent_runner.ci.logreads": {
+      "/v1/device/ci-logs": "execution:CI"
     },
     "agent_runner.ci.starts": {
       "/v1/device/ci-starts": "execution:CI",
@@ -296,6 +300,9 @@
     },
     "agent_runner.queries.ci": {
       "/v1/device/tasks/{}/ci?{}": "execution:session"
+    },
+    "agent_runner.queries.cilog": {
+      "/v1/device/workgroups/{}/ci-logs/{}?offset={}": "execution:session"
     },
     "agent_runner.queries.device_api": {
       "/v1/device/tasks/{}": "execution:session",
