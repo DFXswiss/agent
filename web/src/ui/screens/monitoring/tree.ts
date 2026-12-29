@@ -73,10 +73,11 @@ export interface AllRow extends Base {
 export type TreeRow = VmRow | SessionRow | WorkvmRow | NoneRow | AllRow;
 
 /** At most `most` entries per opened level, for a tree on a page that shows anything else as well (06-web.md section
- *  12.3c C3). `to` is the list page of the VMs of the device (null), or of the sessions of one VM. */
+ *  12.3c C3). `to` is the list page of the VMs of the device (null), of the sessions of one VM, or of the work VMs of
+ *  one session. */
 export interface Cut {
   readonly most: number;
-  readonly to: (vm: string | null) => string;
+  readonly to: (vm: string | null, session?: string) => string;
 }
 
 export interface TreeInput {
@@ -111,17 +112,19 @@ export interface Builder {
 const firstOf = <T>(items: readonly T[], cut: Cut | null): readonly T[] =>
   cut === null ? items : items.slice(0, cut.most);
 
-/** The link below a level of a `cut` tree that has more entries than it shows; `vm` is the VM the level belongs to. */
+/** The link below a level of a `cut` tree that has more entries than it shows; `vm` and `session` say what the level
+ *  belongs to. */
 function linkAll(
   build: Pick<Builder, 'rows' | 'cut'>,
   count: number,
   vm: string | null,
   key: string,
   level: number,
+  session?: string,
 ): void {
   const { rows, cut } = build;
   if (cut === null || count <= cut.most) return;
-  rows.push({ kind: 'all', key, level, total: count, to: cut.to(vm) });
+  rows.push({ kind: 'all', key, level, total: count, to: cut.to(vm, session) });
 }
 
 /** A builder of rows over `input`; the work VMs are grouped once per builder, in the overview's order (never a scan
@@ -136,7 +139,7 @@ export function treeBuilder(input: TreeInput, cut: Cut | null = null): Builder {
     if (list === undefined) workvms.set(item.session_id, [item]);
     else list.push(item);
   }
-  const session = (item: MonitoredSession, level: number, vm: string | null = null) => {
+  const session = (item: MonitoredSession, level: number) => {
     const children = workvms.get(item.session_id) ?? [];
     const count = item.workvms_total ?? children.length;
     rows.push({
@@ -158,7 +161,7 @@ export function treeBuilder(input: TreeInput, cut: Cut | null = null): Builder {
         charts: opened.has(chartsKey('workvm', child.workvm_id)),
         stale: stale(child),
       });
-    linkAll({ rows, cut }, count, vm, `aw ${item.session_id}`, level + 1);
+    linkAll({ rows, cut }, count, item.vm_id, `aw ${item.session_id}`, level + 1, item.session_id);
   };
   const vm = (node: VmNode, level: number) => {
     const item = node.vm;
@@ -178,7 +181,7 @@ export function treeBuilder(input: TreeInput, cut: Cut | null = null): Builder {
     if (!open) return;
     // a VM whose sessions are not read yet says nothing: the hub's number stands in its row
     if (count === 0) rows.push({ kind: 'none', key: `ns ${item.vm_id}`, level: level + 1, of: 'vm', id: item.vm_id });
-    for (const child of firstOf(node.sessions, cut)) session(child, level + 1, item.vm_id);
+    for (const child of firstOf(node.sessions, cut)) session(child, level + 1);
     linkAll({ rows, cut }, count, item.vm_id, `as ${item.vm_id}`, level + 1);
   };
   return { rows, cut, vm, session };
