@@ -362,7 +362,7 @@ def _belongs(connection: Any, found: Sequence[Shown]) -> list[Shown]:
 
 
 def _late(pool: Any, now: datetime) -> list[Shown]:
-    """The late ends of the next `LATE_SCAN` check runs, each under the name of its check run, so it takes its place."""
+    """The late ends of the next `LATE_SCAN` check runs, each under the name of its check run, whose place it takes."""
     params: dict[str, Any] = {"repo": _LATE_AFTER[0][0], "run": _LATE_AFTER[0][1], "limit": LATE_SCAN, "now": now}
     with transaction(pool) as connection:
         last = connection.execute(_WINDOW, params).fetchone()
