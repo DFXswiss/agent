@@ -422,9 +422,9 @@ async def held_at_hub(
 
 
 def _drop_refused(context: Any, owner: str, kind: str, listed: Mapping[str, int], by_id: set[str]) -> None:
-    """Forget the refused answers for records read by ID that the owner's list no longer names, or names outside `by_id`:
-    the primary one of the second program, which is read under its owner. Nobody asks by that ID again, so no answer
-    would end the refusal, and it would say of every later login of the record that it is a former one
+    """Forget the refused answers for records read by ID that the owner's list no longer names, or names outside
+    `by_id`: the primary one of the second program, which is read under its owner. Nobody asks by that ID again, so no
+    answer would end the refusal, and it would say of every later login of the record that it is a former one
     (`quota.unopened`)."""
     for key, found in list(cache.refused(context).items()):
         if key == (found.id, kind) and found.id not in by_id and (found.owner == owner or found.id in listed):
