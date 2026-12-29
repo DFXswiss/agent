@@ -214,7 +214,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "model.program_records,model.program_personal,ready.hub,review.ended,github.release_review,"
                 "github.person_act,wait.self_pull,mac.refusal,loki.pending,subscriptions.addresses,program.sessions,"
                 "start.confirmed,subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
-                "central.requests,central.measurement,central.revocation"
+                "login.primary_options,central.requests,central.measurement,central.program_renewal,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -970,7 +970,7 @@ def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_t
 
     assert ws_module.RELAY_FEATURES == ("central.relay", "central.secrets")
     present = announced(relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
-    assert present[-5:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
+    assert present[-6:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
     for absent in (
         {"relay_url": "https://relay.example/relay/v1"},
         {"relay_listen": ("127.0.0.1", 8443)},
@@ -979,7 +979,7 @@ def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_t
     ):
         found = announced(**absent)
         assert not set(ws_module.RELAY_FEATURES) & set(found)
-        assert found[-3:] == ws_module.CENTRAL_FEATURES
+        assert found[-4:] == ws_module.CENTRAL_FEATURES
     assert not set(ws_module.RELAY_FEATURES) & set(ws_module.features(None))
 
 
@@ -990,7 +990,7 @@ def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tm
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     missing = ws_module.features(SimpleNamespace(config=LOGINS, host=host))
-    assert missing[-4:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
+    assert missing[-5:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
     (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     (tmp_path / "claude").rmdir()

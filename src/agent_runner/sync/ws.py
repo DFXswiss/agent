@@ -210,6 +210,7 @@ FEATURES = (
     "child.program",
     "work.placed",
     "login.program_options",
+    "login.primary_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -314,6 +315,12 @@ option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `m
 `relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
 `credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
 check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
+`login.primary_options` - a login of a person's primary subscription (a login without `subscription_id`) keeps the
+name, the note and the mailbox of the stored record for both kinds and reads its mailbox for the automatic login
+(`credentials.program_records.store_primary`), and a name or a note never makes a record a further one
+(`model.provision.FURTHER_FIELDS`), so the clients write a name or a note into the primary record of either kind, and
+send its login with these options, only where every device that opens it announced this
+(`agent_hub.device.features.PRIMARY_OPTIONS`);
 `child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
 agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
 of another program than the first one with its parent only on such a device;
@@ -352,11 +359,13 @@ PLACED_CHECK = "ci.placed_check"
 MEASURING = "ci.measuring"
 """Announced by a device with a CI area: it hosts the VMs of the measuring runs the hub places on it (ADR-2852,
 `features`; `agent_runner.ci.measuring.FEATURE`)."""
-CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
+CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.program_renewal", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
-`mailbox.check`), the measurement and renewal of subscriptions, and the revocation of the GitHub tokens the runner
-devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
+`mailbox.check`), the measurement and renewal of subscriptions, the pending renewals of either kind a runner device
+hands over (`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
+first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), and the revocation of the GitHub
+tokens the runner devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
 gives a device those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so
 the announcement alone makes no device a central executor (ADR-820 section 3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
