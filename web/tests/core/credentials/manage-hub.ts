@@ -137,11 +137,15 @@ export async function manageWorld(options: ManageOptions = {}) {
   };
   const byId: typeof hub.handle = (method, id, sent) => {
     const known = hub.rows.get(id);
-    if (method === 'PUT' && 'expected_sig' in sent) {
+    if (method === 'PUT' && ('expected_sig' in sent || 'compared' in sent)) {
       // a field an older hub does not know: it points at the body
       if (older) throw new HubError('request_invalid', 400, { pointers: [''] });
       if (known !== undefined && (known.record as Sealed).sig !== sent.expected_sig)
         throw new HubError('version_conflict', 409);
+    }
+    if (method === 'PUT' && 'compared' in sent) {
+      if (hub.alone) throw new HubError('request_invalid', 400, { pointers: [''] });
+      hub.checkCompared(sent.compared as Parameters<typeof hub.checkCompared>[0]);
     }
     if (method === 'PUT' && hub.failPut.length === 0 && (known?.version ?? 0) !== sent.expected_version)
       throw new HubError('version_conflict', 409);
@@ -293,6 +297,9 @@ export async function manageWorld(options: ManageOptions = {}) {
       filter: string;
       subscriptions: string[];
     };
+    // a primary record of the first provider never moves (`orgowned.movable`)
+    if (subscriptions.map((item) => hub.rows.get(item)).some((row) => row?.primary === true && !isProgram(row)))
+      throw new HubError('request_invalid', 400, { pointers: ['/subscriptions'] });
     for (const job of jobs.values())
       if (subscriptions.some((item) => job.items.get(item) === 'pending'))
         throw new HubError('conflict', 409, { reason: 'duplicate', transfer_id: job.id });
@@ -323,9 +330,12 @@ export async function manageWorld(options: ManageOptions = {}) {
     const failure = fail.item.shift();
     if (failure !== undefined) throw failure;
     const { record, expected_version: expected } = sent.body as { record: Sealed; expected_version: number };
+    const { expected_sig: sig } = sent.body as { expected_sig?: string };
+    if (older && sig !== undefined) throw new HubError('request_invalid', 400, { pointers: [''] });
     checkAddresses(sent.body as AddressedWrite, true, job.direction === 'to_org' ? [t.org] : []);
     const row = hub.rows.get(subscription!)!;
-    if (row.version !== expected) throw new HubError('version_conflict', 409);
+    if (row.version !== expected || (sig !== undefined && (row.record as Sealed).sig !== sig))
+      throw new HubError('version_conflict', 409);
     const header = record.header as Record<string, unknown>;
     const target_ = job.direction === 'to_org' ? t.org : me;
     if (header.owner !== target_ || header.id !== subscription || header.version !== expected + 1)
@@ -373,7 +383,12 @@ export async function fill(w: ManageWorld): Promise<void> {
 /** `GET /v1/me/devices` for a login of the organization's subscription of either program; `can` of the one device. */
 export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscription_login', 'program_login']) {
   const { t } = w;
-  t.client.on('GET /v1/me/devices', () => ({
+  // the hub prefers no device that cannot serve the purpose it is asked for
+  const serves = (target: string) => {
+    const purpose = new URLSearchParams(target.split('?')[1]).get('purpose');
+    return purpose === null ? can.length > 0 : can.includes(purpose);
+  };
+  t.client.on('GET /v1/me/devices', (_body, target) => ({
     devices: [
       {
         device_id: t.device.id,
@@ -385,6 +400,6 @@ export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscri
         can,
       },
     ],
-    preferred: can.length > 0 ? t.device.id : null,
+    preferred: serves(target) ? t.device.id : null,
   }));
 }

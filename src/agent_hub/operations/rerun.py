@@ -16,8 +16,9 @@ head branch and the workflow's file. The device refuses nothing by them. `decide
 - the event `release`, `deployment` or `deployment_status` (`RELEASE_EVENTS`): refused `release_event`;
 - the event or the branch is null, or the workflow file of a run of any event but `push`: refused `unknown` (fail
   closed);
-- the branch is `main`, `master` or `staging` in any case (`RELEASE_BRANCHES`), or its name holds a word of the hard
-  deny (`workflowruns.catalog.denied`: `production`, `prod`, `release/1.2`): refused `release_branch`;
+- the branch's name holds a word of the hard deny (`workflowruns.catalog.denied`: `production`, `prod`, `release/1.2`),
+  or it is one of the release branches of the task's organization in any case, a setting an admin changes
+  (`workflowruns.releasebranches`; every branch is one while the organization has none): refused `release_branch`;
 - a run of any event but `push` whose workflow file the hard deny holds: refused `release_workflow`. The branch of such
   a run does not tell what it releases: of a `workflow_run`, a `schedule` or a `repository_dispatch` run GitHub names
   the default branch. A push run is judged by its branch alone;
@@ -30,8 +31,9 @@ head branch and the workflow's file. The device refuses nothing by them. `decide
 A refusal is `rejected` with `CODE` before anything is forwarded, and answers its reason (`rerun_target: {refused}`,
 `answered`), whose sentence the session reads (`agent_runner.github.rerun_facts`). A repetition decides again; when the
 run would pass now (the repository left the hub's list, or a delivery arrived in between) it names no reason, and the
-stored refusal stands. At most five statements, each by an index (ADR-1191): the probe of `hub.core_repo`
-(`pullpage.coordinated`) and the four of `origin`, only for a run every rule on the facts lets pass.
+stored refusal stands. At most six statements, each by an index (ADR-1191): the release branches of the organization, by
+the primary key, for a run every rule on the facts alone lets pass; then the probe of `hub.core_repo`
+(`pullpage.coordinated`) and the four of `origin`.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
 from agent_hub.operations import pullpage
-from agent_hub.workflowruns import catalog, origin
+from agent_hub.workflowruns import catalog, origin, releasebranches
 from agent_hub.workflowruns.models import RUN_ID_MAX
 
 Connection = psycopg.Connection[Any]
@@ -52,7 +54,6 @@ FIELD = "rerun_target"
 """The field of the registration and of a refusal's answer."""
 CODE = "rights_denied"
 RELEASE_EVENTS = frozenset({"release", "deployment", "deployment_status"})
-RELEASE_BRANCHES = frozenset({"main", "master", "staging"})
 FORK = "fork"
 RELEASE_EVENT = "release_event"
 TAG = "tag"
@@ -78,17 +79,22 @@ class RerunFacts(Strict):
 
 def _by_facts(facts: RerunFacts) -> str | None:
     """The reason the facts alone refuse a run that is not the task's own, None when they refuse nothing."""
-    by_file = facts.event != origin.PUSH
-    branch = facts.branch or ""
     unnamed = facts.event is None or facts.branch is None
     checks = (
         (facts.fork, FORK),
         (facts.event in RELEASE_EVENTS, RELEASE_EVENT),
-        (unnamed or (by_file and facts.workflow is None), UNKNOWN),
-        (branch.lower() in RELEASE_BRANCHES or catalog.denied(branch), RELEASE_BRANCH),
-        (by_file and catalog.denied(facts.workflow or ""), RELEASE_WORKFLOW),
+        (unnamed or (facts.event != origin.PUSH and facts.workflow is None), UNKNOWN),
     )
     return next((reason for held, reason in checks if held), None)
+
+
+def _by_place(connection: Connection, facts: RerunFacts, branch: str, *, org: object) -> str | None:
+    """The reason the branch, the workflow file or the repository refuses the run, None when none does."""
+    if catalog.denied(branch) or releasebranches.held(connection, org, branch):
+        return RELEASE_BRANCH
+    if facts.event != origin.PUSH and catalog.denied(facts.workflow or ""):
+        return RELEASE_WORKFLOW
+    return None if pullpage.coordinated(connection, org, facts.repo) is None else COORDINATED
 
 
 def decide(connection: Connection, operation_type: str, facts: RerunFacts | None, *, org: object) -> str | None:
@@ -98,8 +104,9 @@ def decide(connection: Connection, operation_type: str, facts: RerunFacts | None
     reason = _by_facts(facts)
     if reason is not None or facts.event is None or facts.branch is None:
         return reason or UNKNOWN
-    if pullpage.coordinated(connection, org, facts.repo) is not None:
-        return COORDINATED
+    reason = _by_place(connection, facts, facts.branch, org=org)
+    if reason is not None:
+        return reason
     kind = origin.kind(connection, repo=facts.repo, run_id=facts.run_id, event=facts.event, branch=facts.branch)
     if kind == origin.BRANCH:
         return None

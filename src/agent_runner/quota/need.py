@@ -189,6 +189,12 @@ def _rereads(context: Any) -> dict[str, tuple[int, int, float]]:
     return found
 
 
+def again_at(context: Any, record_id: str, version: int, now: float) -> float | None:
+    """When a failed `reread` of this version is tried again, None without one that waits."""
+    kept = _rereads(context).get(record_id)
+    return kept[2] if kept is not None and kept[0] == version and kept[2] > now else None
+
+
 async def reread(
     context: Any, item: subscriptions.Subscription, now: float
 ) -> tuple[subscriptions.Subscription, Facts] | None:
@@ -360,6 +366,15 @@ def watch_for(context: Any, name: str) -> Watch:
         setattr(context, WATCH, found)
     watch: Watch = found.setdefault(name, Watch({}))
     return watch
+
+
+def forget(context: Any, record_id: str) -> None:
+    """Another login was stored under the ID of a removed record (`replaced`): no reread of it failed yet, and every
+    poller's `Watch` begins anew."""
+    _rereads(context).pop(record_id, None)
+    watches = getattr(context, WATCH, None)
+    for watch in watches.values() if isinstance(watches, dict) else ():
+        watch.since.pop(record_id, None)
 
 
 def unmeasurable(context: Any) -> list[tuple[str, float, Need]]:

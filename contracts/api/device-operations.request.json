@@ -836,7 +836,7 @@
               "$ref": "../ops/objects.json#/$defs/sha"
             },
             "checks": {
-              "$ref": "../ops/objects.json#/$defs/params_ci_rerun/properties/checks"
+              "$ref": "../ops/objects.json#/$defs/ci_rerun_checks"
             }
           },
           "required": [

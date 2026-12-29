@@ -153,7 +153,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 ### Decision
 
 1. **`no_device` means that no other device of the workgroup could ever start the reviewer.**
-   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
+   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, opens that access (`Combination.devices`), and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
    The parent's device does not count ("the reviewer never starts on its parent's device").
    A reviewer that already waits may be placed there all the same once that runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): it starts the child from its entry of the device state, which names its program.
 2. **Closed for new sessions, offline, updating and full are states of the moment and no reason to fall back.**
@@ -357,7 +357,6 @@ This amendment follows that rule for the organization's record of the second pro
 
 ### Not covered
 
-- After the device stores the organization's record, the open decisions of the organization's waiting sessions are made again by the periodic job (`agent_hub.models.occasions`), not at once in the write's transaction as for an owner's own record.
 - A deleted organization record is withdrawn from a running session by the hub's next order, not by the runner's purge listener, which names the owner's sessions only.
 - There is no logout or removal route of the organization's record yet; a new login over it replaces the login.
 
@@ -546,6 +545,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
+   Whatever record is usable, a new child goes only to a device that opens one of them (`Combination.devices`, `opening.serving`): by the key of the record's owner, that feature and, for a record of the operator's pool alone, a platform device.
+   Its next attempt and the sweep ask for these devices anew; while no device holds the key yet, the feature and the kind of the device decide alone.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
    When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.
    So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
@@ -805,6 +806,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    The primary record is logged in without its ID as long as it holds no name, no note and no mailbox, because every device takes that login.
    One that holds a mailbox, or does not open at the client, goes only to a device of `program_parallel`: an older runner stores the login without the mailbox.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
+   Amended 2026-12-28: every login without an ID goes only to a device of `program_parallel` ("A write replaces exactly the record it read", point 4).
    Amended 2026-12-28: both clients add every new subscription of an organization by a new ID, also the first one without a name and a note, because their list can be out of date and a login without an ID would then replace a login that is stored.
 6. **The list of shared subscriptions.**
    A row of `shared` of `GET /v1/me/subscriptions` names its provider family (`provider`), so a page never shows a record of the second program under the first one's name.
@@ -1120,9 +1122,11 @@ The order supersedes every older sentence that states a difference; this section
    For the second program it is the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address: the members of a team share the account ID, each with a quota of their own.
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
-   An own login of an account that an organization of its owner holds is skipped for both programs by the access decision, the model picker and the request of a Review 2 reviewer (`accounts.own_duplicate`).
-   A record of the second program counts there only where a device opens it: an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
-   Elsewhere the own login would be skipped for a record that serves nobody.
+   An own login of an account that an organization of its owner holds is skipped for both programs only for another record that serves in its place (`agent_hub.subscriptions.opening`): one the hub's verdict verifies, on a device that opens it.
+   A device opens it when it holds the credential key of the record's owner and its runner takes the kind of record: every one of the first program and an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
+   The access decision, the choice of a program and the placement ask it per device (`yields_on`).
+   The model picker and the request of a Review 2 reviewer know no device, so the own login is gone there only when every device of the organization that opens it opens the other record as well (`yields_in`).
+   Elsewhere the own login would be skipped for a record that serves nobody there, and its owner's session would have no access.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
@@ -1242,6 +1246,27 @@ Review 1 of #3379 found two paths on which the platform could store another acco
 6. **The web says before closing that the chosen use is not saved**, while a login of either program still runs, as `then` of the agent tool does (decision 3 of "one login for both programs").
 
 No contract, table or feature token changes.
+
+### A write replaces exactly the record it read
+
+The review of #3783 found that a record deleted and created again under its ID has the version of the former one, so a write compared by the version alone could store a login over it.
+It also found that a login was taken back although the record it was compared with had changed meanwhile, and that a login without its ID could go to an older runner although the primary record held a mailbox the client did not know of.
+
+1. **Every write names the signature of the record it read** (`expected_sig`): the logins, renewals and re-seals of a runner, and the changes, uploads and moves of the agent tool and of the web, for a primary record as for every other one.
+   The hub compares it with the version, under the lock of the owner's records.
+   A signature named where no record is stored is `version_conflict` as well.
+2. **A login is taken back only while both records are the compared ones.**
+   The write and the removal name the other record too (`compared`), and the hub compares both under the same lock.
+   After `version_conflict` the client compares again, as before three times at most.
+3. **Of two logins written in the same millisecond the one with the smaller ID is the earlier one**, in the agent tool and in the web alike, so two clients never take back both.
+4. **A login that can replace a stored record goes only to a device that takes the options** (`program_parallel`, and `subscription_parallel` for the first program).
+   That is every login by the ID of a stored record, for both programs, and every login of the second program without an ID, whatever the client read of the record: another client can store a mailbox after that read, and an older runner stores its login without it.
+   A new ID replaces nothing, and its login goes to every device as before.
+   The first program's login without an ID stays as it is: its record holds a setup token and no mailbox.
+   This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
+5. **An older hub** refuses a field it does not know and changes nothing.
+   The caller then writes again without it, held by the version alone as before.
+   Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 
 ## What remains before the preferred model applies
 

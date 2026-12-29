@@ -30,7 +30,19 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   `--pulls` `all` or `admins`; the hub's next decision follows it. For `--base main` the value is `release_gate`: a
   release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
   `--repair-ignores on` lets the hub merge a pull request that ignores a test run only when its entry names the repair
-  or the overrun (ADR-3374), never for `main`; without the option that value stays.
+  or the overrun (ADR-3374), never for `main`. `--verified-rows on` holds every head of the repository, whatever its
+  base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`. Without
+  its option each value stays.
+- `repo release-branches show|set --org ORG` (ADR-3800, amendment of 2026-12-29): the organization's release branches,
+  whose workflow runs a session never re-runs outside the pull requests of its own task (`GET` and `PUT
+  /v1/orgs/{org}/release-branches`). `show` names them in lower case; `branches` null says that the organization has no
+  setting, and every branch counts as one. `set` writes the whole list (org admins, never a session): each `--branch`
+  one name, at most 10, or `--none` for an empty list; a branch whose name holds a word of the hard deny (deploy,
+  release, prd, prod, publish) stays one with every list.
+- `repo merge-owner list|set --org ORG` (ADR-695, addendum of 2026-12-28): whose finished pull requests the hub merges
+  at once (`GET` and `PUT /v1/orgs/{org}/merge-owners`): for such a person neither a protected path, nor the class,
+  nor the author's role holds the merge; every other condition stays. `list` names the persons and whether each counts
+  now (an active admin); `set --person ID --merges on|off` names one or ends it (org admins, never a session).
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -495,7 +507,54 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
     rule = {"repo": args.repo, "base": args.base, "merge_after": args.merge_after, "pulls": args.pulls}
     if args.repair_ignores is not None:
         rule["repair_ignores"] = args.repair_ignores == "on"
+    if args.verified_rows is not None:
+        rule["verified_rows"] = args.verified_rows == "on"
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
+
+
+def _releases_of(answer: dict[str, Any]) -> dict[str, Any]:
+    names, by, at = (answer.get(field, 0) for field in ("branches", "set_by", "set_at"))
+    listed = isinstance(names, list) and all(isinstance(name, str) for name in names) and isinstance(at, str)
+    if not (listed or (names is None and at is None)) or not (by is None or isinstance(by, str)):
+        raise unverified("response_invalid")
+    return {"branches": names, "set_by": by, "set_at": at}
+
+
+def release_branches(account: Account, org: str) -> dict[str, Any]:
+    """`repo release-branches show` (module docstring)."""
+    org = member_org(account, org)
+    return _releases_of(account.call("GET", f"/v1/orgs/{segment(org)}/release-branches"))
+
+
+def release_branches_set(account: Account, args: Any) -> dict[str, Any]:
+    """`repo release-branches set` (module docstring); the hub checks the names and the right."""
+    if bool(args.branch) == args.none:  # neither, or both: an empty list is only ever said
+        raise PlatformError("invalid_argument", argument="branch")
+    org = member_org(account, args.org)
+    body = {"branches": args.branch or []}
+    return _releases_of(account.call("PUT", f"/v1/orgs/{segment(org)}/release-branches", body))
+
+
+def _owners_of(answer: dict[str, Any]) -> dict[str, Any]:
+    owners, total = answer.get("owners"), answer.get("total")
+    if not isinstance(owners, list) or not all(isinstance(row, dict) for row in owners) or type(total) is not int:
+        raise unverified("response_invalid")
+    return {"owners": owners, "total": total}
+
+
+def merge_owners(account: Account, org: str) -> dict[str, Any]:
+    """`repo merge-owner list` (module docstring)."""
+    org = member_org(account, org)
+    return _owners_of(account.call("GET", f"/v1/orgs/{segment(org)}/merge-owners"))
+
+
+def merge_owner_set(account: Account, args: Any) -> dict[str, Any]:
+    """`repo merge-owner set` (module docstring); the hub checks the person and the right."""
+    org = member_org(account, args.org)
+    if not is_uuid7(args.person):
+        raise PlatformError("invalid_argument", argument="person")
+    body = {"person_id": args.person, "merges": args.merges == "on"}
+    return _owners_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-owners", body))
 
 
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -635,3 +694,66 @@ def register(tree: Tree) -> None:
         choices=("on", "off"),
         help="whether an ignored test run must name its repair task or overrun (without: as stored)",
     )
+    sub.add_argument(
+        "--verified-rows",
+        choices=("on", "off"),
+        help="whether every head of the repository needs its light checks' own verdict on its test rows (as stored)",
+    )
+    _register_release_branches(tree, group)
+    owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)
+    sub = tree.command(
+        owners,
+        "list",
+        lambda account, args, context: merge_owners(account, args.org),
+        "the persons whose finished pull requests the hub merges at once, and whether each counts now",
+        example="agent-platform repo merge-owner list --org <org_id>",
+        words="merge owner sofort mergen eigentümer schutzpfade protected path admin owner at once",
+        then="agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges on|off",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        owners,
+        "set",
+        lambda account, args, context: merge_owner_set(account, args),
+        "name a person whose finished pull requests the hub merges at once, or end it (org admins, never a session)",
+        writes=True,
+        example="agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges on|off",
+        words="merge owner setzen sofort mergen eigentümer owner set at once",
+        then="agent-platform repo merge-owner list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--person", required=True, help="the person's ID; only an active admin of the organization")
+    sub.add_argument(
+        "--merges",
+        required=True,
+        choices=("on", "off"),
+        help="on: no hold for a protected path, the class or the author's role; every other condition stays",
+    )
+
+
+def _register_release_branches(tree: Tree, group: Any) -> None:
+    """`repo release-branches show|set` (module docstring)."""
+    releases = tree.group("release-branches", "the branches whose runs a session never re-runs", parent=group)
+    sub = tree.command(
+        releases,
+        "show",
+        lambda account, args, context: release_branches(account, args.org),
+        "the organization's release branches, whose runs a session never re-runs outside its own pull requests",
+        example="agent-platform repo release-branches show --org <org_id>",
+        words="release branch branches main master staging re-run rerun setting regel sitzung wiederholen",
+        then="agent-platform repo release-branches set --org <org_id> --branch <name>...",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        releases,
+        "set",
+        lambda account, args, context: release_branches_set(account, args),
+        "set the whole list of the organization's release branches (org admins); it counts with the next re-run",
+        writes=True,
+        example="agent-platform repo release-branches set --org <org_id> --branch main --branch staging",
+        words="release branch branches setzen ändern hinzufügen entfernen rerun set change add remove",
+        then="agent-platform repo release-branches show --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--branch", action="append", metavar="NAME", help="a branch, in any case (repeatable, at most 10)")
+    sub.add_argument("--none", action="store_true", help="an empty list: only names with a word of the hard deny stay")

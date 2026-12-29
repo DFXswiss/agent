@@ -88,4 +88,5 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner or controller does not read it, so a rerun stays open for a newer one of the workgroup or expires after an hour.
 - `hub.ci_start.rerun` (boolean, default false; migration `20261228231658_ci_start_rerun`).
 - A rerun needs write rights and the current head of the open pull request.
-  It is never refused `review1_missing`, needs no linked task for a release pull request of the repository's own branches that no task leads (one that only tasks of other workgroups lead is `404 not_found`), and is a `duplicate` only of an open rerun that names one of its checks.
+  It is never refused `review1_missing`, needs no linked task for a release pull request of the repository's own branches that no task leads (one that only tasks of other workgroups lead is `404 not_found`), and is a `duplicate` only of an open rerun of the same workgroup that names one of its checks.
+  The controller takes it only for the workgroup that bears the head's run and refuses every other one `unknown_check`.

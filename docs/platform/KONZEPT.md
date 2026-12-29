@@ -2345,7 +2345,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
   Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
   No start by hand goes around it.
-  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there; it shows a result only once every due run has its row.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 
@@ -2396,6 +2396,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
   Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
   Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
+- **Nachtrag (Entscheid des Owners vom 2026-12-28):** Der Hub merged jeden fertigen Pull Request sofort, der die Bedingungen des Merges erfüllt.
+  Den Pull Request des Owners, aus seinem eigenen Task oder von ihm selbst erstellt, merged er ohne weitere Sperre, solange der Owner nichts anderes anordnet; Workflows, CI-Regeln und die Guard-Konfiguration halten ihn dann nicht auf.
+  Wessen Pull Requests der Hub so merged, ist eine Einstellung der Organisation (Merge-Owner, `agent-platform repo merge-owner`); ein Eintrag gilt nur, solange seine Person aktiver Admin ist.
+  Die Migration nennt den Gründer jeder Organisation; ausgenommen sind private Organisationen und ein Gründer, der nicht mehr aktiver Admin ist.
+  Diese Einträge haben kein `set_by` und keine Audit-Zeile.
+  Für den Pull Request eines Merge-Owners – aus seinem Task oder, ohne Task, von seinem bestätigten GitHub-Konto – entfallen `not_admin`, `not_eligible` und `protected_path`, auch für `.github/`, den Guard und den Auto-Merge-Code; in einem Kern-Repository auch ohne Link zu einem Task.
+  Hat ein Task einer anderen Person auf ihn gepusht, ihn rebased oder seine Konflikte gelöst, ist er niemandes, und es gilt alles wie bisher; einen Push direkt auf GitHub, ausserhalb der Plattform, sieht der Hub nicht.
+  Ausserhalb der Kern-Repositories zählt nur ein Pull Request, den ein Task der Plattform erstellt hat: von jedem anderen hat der Hub dort keine Zeile und kann ihn nicht entscheiden.
+  Es bleiben die Reviews nach Einstellung, grüne Prüfungen, kein Konflikt, „Aus“, der Draft-Hold, `waits_for`, `earlier_open`, der Freeze, der Schalter der Arbeitsgruppe, ein Fork, jede Release-Basis und jede Basis ausserhalb von `auto_merge.bases`.
+  Für jede andere Person, auch einen anderen Admin, gilt alles wie bisher ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-28).
 - **Supplement of 2026-12-27:** An agent has the hub merge the finished release pull request `develop` -> `staging`, under a release grant of the person it acts for.
   The sentences above that leave every release to a person no longer hold for that merge.
   Only a person merges into a production branch: `staging` -> `main`, or the default branch of a repository without `develop`.

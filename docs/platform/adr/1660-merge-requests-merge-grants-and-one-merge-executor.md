@@ -142,6 +142,10 @@ What existed before this decision:
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
   Amended on 2026-12-28: a refusal for the missing permission `workflows`, and a token of `merge.workflows` the installation does not grant for good for a head whose facts name a workflow change, end it `refused` with `workflows_permission_missing` instead ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
+  That token refused for good where the second write is sent, also after a `401`, ends it the same way; a refused token sent nothing, so it never counts as unwritten or as enqueued.
+  The ended request stays.
+  Only a request auto-merge ordered (origin `auto_merge` or `merge_order`) is ordered again by itself once the installation grants `workflows`, and only while its link is still a candidate and not stopped and its attempts go to this executor with the shared provider (ADR-1759 section 3).
+  A request a person made (origin `api`) has to be made again; the merge coordinator (origin `coordinator`) plans its request once per head, so only a new head orders it again.
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
 - After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).
@@ -224,6 +228,7 @@ It amends sections 1 and 6; every other section stays as it is.
   The window orders by `(- seq)`, an order only the expression indexes `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) and `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) return (migration `20261218203702_audit_target_action`, built concurrently), so no custom or generic plan walks `audit_pkey` over other organizations' rows (Review 2 of #1709).
   Each index holds a predicate only its own window proves (`seq > 0`, `action IS NOT NULL`), and a cursor above 2^53 - 1 is `400 request_invalid`, so every bound is a bigint of the index.
   An `action` that names one action without dotted children narrows the window through the second index, so such a page fills; the index `audit_org_target` of migration `20261218190123_audit_target` serves no read any more and is dropped; every combination holds 100 ms per request and statement (hub-call inventory M52).
+  Since migration `20261228204042_audit_target_ranges` this window is an admin's alone: where it ended told a member of rows this member may not read, so a member's list with `target` goes down ranges of readable rows (`agent_hub.audit.walk`).
 - The new routes and the filter exist only while the switch `merge_requests` is on.
 - Measured in `tests/platform/hub/merging/test_merge_managers_timing.py` (ADR-1191).
 

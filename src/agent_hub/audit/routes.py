@@ -59,10 +59,9 @@ def _list(
             counted_task=counted_task,
         )
 
-    if counted_task:  # one snapshot for the right, the window of the task and its page
-        return snapshot.read(context.pool, work)
-    with context.pool.connection() as connection:
-        return work(connection)
+    # one snapshot for the right, the page and its total: with a workgroup's right withdrawn between two statements, the
+    # cursor could name a row written after that
+    return snapshot.read(context.pool, work)
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:

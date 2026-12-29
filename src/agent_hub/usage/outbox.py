@@ -72,8 +72,8 @@ the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-
 
 A windows report of either program may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured
 token, kept for the named subscription or, without `subscription_id`, for the owner's primary record of the program
-(`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
-the next measurement.
+(`agent_hub.subscriptions.accounts.measured`), so a duplicate own subscription is recognised at the next measurement.
+With `read_copy` it is named only while the record is still that copy; without one the newer naming wins.
 A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
 
 With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outcomes`) the measurement gave no reading:
@@ -82,7 +82,8 @@ the next reading, or `unavailable: true`, ends it.
 
 A report of a measurement from before the stored record was created changes nothing at all when there was a record
 before it (`agent_hub.subscriptions.outcomes.of_former`; ADR-1892 section 6d): a reading, a refusal or a failure that
-waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores.
+waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores. `read_copy` names the
+very record the device measured, which decides that whatever the device's clock says.
 
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
@@ -107,6 +108,7 @@ from uuid import UUID
 from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
@@ -282,6 +284,19 @@ def _queue_frames(pending: dict[UUID, tuple[UUID, UUID]]) -> None:
     frames.queue(pending)
 
 
+def _read_copy(body: QuotaBody) -> tuple[UUID, bytes] | None:
+    """The ID and the signature of the record the device read, None for an older runner."""
+    return None if body.read_copy is None else (UUID(body.read_copy.id), b64u_decode(body.read_copy.sig))
+
+
+def _name_account(item: ItemContext, body: QuotaBody, record: UUID | None, fetched: datetime, *, kind: str) -> None:
+    """The account the reading names, for the very record it read (`agent_hub.subscriptions.accounts.NAME`)."""
+    assert body.account_ref is not None
+    owner, copy = UUID(body.owner_id), _read_copy(body)
+    sig = None if copy is None else copy[1]
+    accounts.measured(item.connection, owner, record, body.account_ref, fetched, kind=kind, read=sig)
+
+
 def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
     """Keep the cause of a measurement that gave no reading, or end the kept one with this report (module
     docstring); True for a failure, whose item changes nothing else."""
@@ -293,6 +308,19 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     elif record is not None:
         outcomes.ended(item.connection, record=record, owner=owner, kind=kind, at=fetched)
     return body.failure is not None
+
+
+def _of_former(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
+    """A report about the record before the stored one (module docstring)."""
+    return outcomes.of_former(
+        item.connection,
+        owner=UUID(body.owner_id),
+        kind=kind_of(body.family),
+        record=subscription,
+        at=fetched,
+        read=_read_copy(body),
+        account=body.account_ref,
+    )
 
 
 def _counts(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
@@ -397,6 +425,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             owner=UUID(body.owner_id),
             device=item.device,
             version=body.unopened,
+            at=moment(body.fetched_at),
             now=item.now,
         )
         return
@@ -405,20 +434,20 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
-    owner, kind = UUID(body.owner_id), kind_of(body.family)
     if (
-        outcomes.of_former(item.connection, owner=owner, kind=kind, record=subscription, at=fetched)
+        _of_former(item, body, subscription, fetched)
         or not _counts(item, body, subscription, fetched)
         or _gave_none(item, body, subscription, fetched)
     ):
-        return  # the stored reading, limit and need stay as they are
+        item.dropped = True  # the stored reading, limit and need stay as they are, for the next handler too
+        return
     if body.family is not None:
         if body.account_ref is not None:
-            accounts.measured(item.connection, owner, subscription, body.account_ref, fetched, kind=kind)
+            _name_account(item, body, subscription, fetched, kind=kind_of(body.family))
         _program_reading(item, body, body.family, subscription)
         return
     if body.account_ref is not None:
-        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
+        _name_account(item, body, subscription, fetched, kind=accounts.FIRST)
     _need(item, body, subscription, fetched)
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]

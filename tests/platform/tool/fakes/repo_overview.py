@@ -23,6 +23,14 @@
   repair of ignored test runs for `main`, a repository that is not listed and a new rule beyond `RULES_MAX` are
   `400 params_invalid`, whose pointer `repos(hub).refused` keeps. As in the hub
   (`agent_hub.automerge.mergerules`), the default without a stored rule and an unchanged rule write nothing.
+- `GET /v1/orgs/{org}/release-branches` (members) and `PUT` (admins, else `403`): the release branches
+  (`repos(hub).releases`; ADR-3800, amendment of 2026-12-29), stored in lower case and by name; a name that stands
+  there twice is `400 params_invalid`.
+- `GET /v1/orgs/{org}/merge-owners` (members): the persons whose pull requests the hub merges at once
+  (`repos(hub).owners`; ADR-695, addendum of 2026-12-28).
+- `PUT /v1/orgs/{org}/merge-owners` (admins, else `403`): one person on or off; a person `repos(hub).admins` does not
+  name is `400 params_invalid` at `/person_id` when named on. As in the hub (`agent_hub.automerge.owners`), an
+  unchanged save writes nothing.
 """
 
 from __future__ import annotations
@@ -58,10 +66,22 @@ class Repos:
     """The active rows of the ignore list: {id, org, user, pull_id, repo, alias, number, title, state, created_at}."""
     listed: list[str] = field(default_factory=list)
     """The repositories a merge rule may name, in lower case."""
+    releases: Json = field(
+        default_factory=lambda: {
+            "branches": ["main", "master", "staging"],
+            "set_by": None,
+            "set_at": "2026-12-29T12:00:00.000Z",
+        }
+    )
+    """The release branches as `GET /v1/orgs/{org}/release-branches` answers them."""
     rules: list[Json] = field(default_factory=list)
     """The merge rules as `GET /v1/orgs/{org}/merge-rules` answers them."""
     refused: list[str] = field(default_factory=list)
     """The pointer of every merge rule refused with `400`, in order: the tool prints the refusal without it."""
+    owners: list[Json] = field(default_factory=list)
+    """The merge owners as `GET /v1/orgs/{org}/merge-owners` answers them."""
+    admins: list[str] = field(default_factory=list)
+    """The persons the fake takes as admins of the organization for a merge owner."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -128,6 +148,62 @@ def install(hub: HubFake) -> None:
     _install_pulls(hub, role)
     _install_ignores(hub, role)
     _install_merge_rules(hub, role)
+    _install_merge_owners(hub, role)
+    _install_release_branches(hub, role)
+
+
+def _install_release_branches(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The routes of the release branches (module docstring)."""
+
+    def show(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        return (404, {"error": "not_found"}) if role(request, org) is None else (200, repos(hub).releases)
+
+    def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) != "admin":
+            return 403, {"error": "forbidden"}
+        names = [name.lower() for name in body["branches"]]
+        twice = next((index for index, name in enumerate(names) if name in names[:index]), None)
+        if twice is not None:
+            return 400, {"error": "params_invalid", "detail": {"pointers": [f"/branches/{twice}"]}}
+        if sorted(names) != repos(hub).releases["branches"]:
+            at = "2026-12-29T13:00:00.000Z"
+            repos(hub).releases = {"branches": sorted(names), "set_by": request.user, "set_at": at}
+        return 200, repos(hub).releases
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/release-branches", show)
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/release-branches", put)
+
+
+def _install_merge_owners(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The routes of the merge owners (module docstring)."""
+
+    def answer() -> Json:
+        return {"owners": repos(hub).owners, "total": len(repos(hub).owners)}
+
+    def owners(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer())
+
+    def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) != "admin":
+            return 403, {"error": "forbidden"}
+        person, merges = body["person_id"], body["merges"]
+        if merges and person not in repos(hub).admins:
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/person_id"]}}
+        stored = next((item for item in repos(hub).owners if item["person_id"] == person), None)
+        if (stored is None and merges) or (stored is not None and stored["merges"] != merges):
+            others = [item for item in repos(hub).owners if item is not stored]
+            saved = {
+                "person_id": person,
+                "merges": merges,
+                "counts": merges,
+                "set_by": request.user,
+                "set_at": "2026-12-28T12:00:00.000Z",
+            }
+            repos(hub).owners = [*others, saved]
+        return 200, answer()
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", owners)
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", put)
 
 
 def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
@@ -153,15 +229,17 @@ def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None
             ("/base", released or rule["merge_after"] not in taken),
             ("/pulls", rule["merge_after"] != "review1" and rule["pulls"] != "all"),
             ("/repair_ignores", rule["base"] == "main" and rule.get("repair_ignores") is True),
+            ("/verified_rows", rule["base"] == "main" and rule.get("verified_rows") is True),
             ("/repo", rule["repo"] not in repos(hub).listed),
         ):
             if refused:
                 return refuse(pointer)
         key = (rule["repo"], rule["base"])
         stored = next((item for item in repos(hub).rules if (item["repo"], item["base"]) == key), None)
-        before = {"merge_after": "both", "pulls": "all", "repair_ignores": False} if stored is None else stored
-        rule = {"repair_ignores": before["repair_ignores"], **rule}
-        if any(rule[name] != before[name] for name in ("merge_after", "pulls", "repair_ignores")):
+        flags = {"repair_ignores": False, "verified_rows": False}
+        before = {"merge_after": "both", "pulls": "all", **flags} if stored is None else stored
+        rule = {**{name: before[name] for name in flags}, **rule}
+        if any(rule[name] != before[name] for name in ("merge_after", "pulls", *flags)):
             if stored is None and len(repos(hub).rules) >= RULES_MAX:
                 return refuse("")
             others = [item for item in repos(hub).rules if item is not stored]

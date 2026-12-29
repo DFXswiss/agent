@@ -26,6 +26,7 @@ import { countedTotal, PREVIEW } from '../org/pages';
 import { isRecord } from '../registry';
 import { requestErrorCode, RequestError, type RequestsContext } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
+import { putKnown } from './newer';
 import { ordered } from './orders';
 
 /** The list without the user's own use and tasks of the subscriptions of other owners (`shared=brief`,
@@ -68,6 +69,12 @@ const headerOf = (record: unknown): Record<string, unknown> =>
 export interface Seen {
   readonly version: number;
   readonly sig: string;
+}
+
+/** The state of a record a write or a removal holds for alone, with `compared` also only while that other record of the
+ *  same owner is in the state it was compared in (one account, one record). */
+export interface Only extends Seen {
+  readonly compared?: Seen & { readonly id: string };
 }
 
 /** Whether `record`, as the hub sent it, is in the state `seen`. */
@@ -262,62 +269,68 @@ export async function readById(context: RequestsContext, id: string, second: boo
   }
 }
 
-/** Whether a hub refused a field of the body it does not know: it points at the body, never at the field's name. */
-const unknownField = (error: unknown): boolean =>
-  error instanceof HubError &&
-  error.code === 'request_invalid' &&
-  isRecord(error.detail) &&
-  Array.isArray(error.detail.pointers) &&
-  error.detail.pointers.length === 1 &&
-  error.detail.pointers[0] === '';
+/** The fields of a write by the record's ID an older hub may not know, the newest one first: `same_login` came last there
+ *  (PR-4098), so a hub that knows the others keeps comparing by them. */
+const NEWER_BY_ID: readonly string[] = ['same_login', 'compared', 'expected_sig'];
 
-/** Writes `body` with the fields of `newer`; a hub that does not know them is asked once more without them. */
-async function write(
-  context: RequestsContext,
-  target: string,
-  body: Readonly<Record<string, unknown>>,
-  newer: Readonly<Record<string, unknown>> | null,
-): Promise<void> {
-  if (newer !== null) {
-    try {
-      await context.client.request('PUT', target, { body: { ...body, ...newer } });
-      return;
-    } catch (error) {
-      if (!unknownField(error)) throw error;
-    }
-  }
-  await context.client.request('PUT', target, { body });
-}
-
-/** Writes a new version of a subscription by its ID; `sig`: only over the record with this signature, which a hub from
- *  before compares by its version alone. */
-export const writeById = (
+/** Writes a new version of a subscription by its ID, only over the record `only` names (its signature, and the other
+ *  record it was compared with): a record deleted and created again has the same ID and may have the same version. A hub
+ *  from before compares the version alone (`putKnown`). `sameLogin`: only the owner's words or the use changed, which
+ *  the hub cannot see in the sealed record. */
+export async function writeById(
   context: RequestsContext,
   id: string,
   body: Readonly<Record<string, unknown>>,
-  sig?: string,
-): Promise<void> =>
-  write(context, `/v1/subscriptions/${encodeURIComponent(id)}`, body, sig === undefined ? null : { expected_sig: sig });
+  sameLogin: boolean,
+  { sig, compared }: Only,
+): Promise<void> {
+  const put = {
+    ...body,
+    expected_sig: sig,
+    ...(compared !== undefined && { compared }),
+    ...(sameLogin && { same_login: true }),
+  };
+  await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
+}
 
-/** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on.
- *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
- *  changed). */
-export const writeSecond = (
+/** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on,
+ *  only over the record with the signature `sig` (`writeById`). There the hub takes every new version for a new login
+ *  unless the write says `same_login` (only the owner's words changed). */
+export async function writeSecond(
   context: RequestsContext,
   kind: string,
   body: Readonly<Record<string, unknown>>,
+  sig: string,
   sameLogin: boolean,
-): Promise<void> => write(context, `/v1/me/credentials/${kind}`, body, sameLogin ? { same_login: true } : null);
+): Promise<void> {
+  const put = { ...body, expected_sig: sig, ...(sameLogin && { same_login: true }) };
+  await putKnown(context, `/v1/me/credentials/${kind}`, put);
+}
 
 /** `DELETE /v1/subscriptions/{id}`, `not_found` counts as done; `second` as `readById` has it: the own login of the
  *  second provider an older hub still holds is refused, and nothing is removed (module comment). With `only` the hub
- *  removes the record in this state alone (`version_conflict` for any other); an older one refuses that (`older`). */
-export async function removeById(context: RequestsContext, id: string, second: boolean, only?: Seen): Promise<void> {
-  const record = encodeURIComponent(id);
-  const state = only === undefined ? '' : `version=${only.version}&sig=${encodeURIComponent(only.sig)}`;
+ *  removes the record in this state alone (`version_conflict` for any other); an older one refuses that (`older`), and
+ *  one that knows it but no compared record is asked once more without that one. */
+export async function removeById(context: RequestsContext, id: string, second: boolean, only?: Only): Promise<void> {
+  const remove = (state: Readonly<Record<string, string>>) => {
+    const query = new URLSearchParams(state).toString();
+    if (query === '') return context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}`);
+    return context.client.request('DELETE', `/v1/subscriptions/${encodeURIComponent(id)}?${query}`);
+  };
+  const state = only === undefined ? {} : { version: String(only.version), sig: only.sig };
+  const { compared } = only ?? {};
+  if (compared !== undefined) {
+    const { id: other, version, sig } = compared;
+    try {
+      await remove({ ...state, compared_id: other, compared_version: String(version), compared_sig: sig });
+      return;
+    } catch (error) {
+      if (notFound(error)) return;
+      if (!older(error)) throw error;
+    }
+  }
   try {
-    if (state === '') await context.client.request('DELETE', `/v1/subscriptions/${record}`);
-    else await context.client.request('DELETE', `/v1/subscriptions/${record}?${state}`);
+    await remove(state);
   } catch (error) {
     if (!notFound(error)) throw error;
     if (second && (await secondById(context, id)) !== null) throw new RequestError('removal_hub_outdated');

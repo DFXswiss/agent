@@ -17,6 +17,8 @@
 //   The browser writes no company record: a company account is a GitHub App the agent tool stores (ADR-681). A company record that holds a GitHub App carries the App's ID and slug from the hub's metadata (`app`,
 //   ADR-681) and is named by its bot login `<slug>[bot]` (`botLogin`). The result goes to the `githubIdentities` slice;
 //   the single connection of before (`connection.ts`) stays the primary record.
+// - `readIdentityPage`: the same list page by page for one owner (`owner`, `before`, `limit`), opened and checked the
+//   same way, as the lists of the settings and of an organization show it; it stores nothing.
 // - `makePrimary`, `removeIdentity`, `setGithubDefault`, `setTaskIdentity`: `PUT /v1/github-identities/{id}/primary`,
 //   `DELETE /v1/github-identities/{id}` (`404` counts as done), `PUT /v1/github-defaults/{scope}/{scope_id}` and
 //   `PUT /v1/tasks/{task}/github-identity` (the task row in the store follows); `outdatedDevices` reads the devices of a
@@ -35,10 +37,12 @@ import { formatTime, parseTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
+import type { Identity } from '../crypto/keys';
 import { listOwnKeys, type OwnKey, ownKeys, sealingKey, sealRecord } from '../credentials/records';
 import { ORG, USER } from '../log/state';
 import { revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
+import { type ListPage, pageTotal, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import { type GithubBody, isGithubBody, type Source } from '../requests/bodies';
 import { RequestError, type RequestsContext } from '../requests/client';
@@ -186,18 +190,16 @@ const isChoice = (value: unknown): boolean =>
   (value.usable_others === undefined || (Array.isArray(value.usable_others) && value.usable_others.every(isText))) &&
   (value.automatic === null || isText(value.automatic));
 
-/** `GET /v1/me/github-identities`; a malformed answer is `unavailable`. */
-export async function listIdentities(context: RequestsContext): Promise<IdentityList> {
-  const body = await context.client.request('GET', '/v1/me/github-identities');
+const LIST = '/v1/me/github-identities';
+
+/** What the whole list and a page of it both say: the identities, the defaults and the enablement. */
+function listed(body: Readonly<Record<string, unknown>>): Omit<IdentityList, 'choices'> {
   if (
-    !isRecord(body) ||
     !Array.isArray(body.identities) ||
     !body.identities.every(isMeta) ||
     !Array.isArray(body.defaults) ||
     !body.defaults.every(isDefault) ||
-    (body.enablement !== undefined && (!Array.isArray(body.enablement) || !body.enablement.every(isEnablement))) ||
-    !Array.isArray(body.choices) ||
-    !body.choices.every(isChoice)
+    (body.enablement !== undefined && (!Array.isArray(body.enablement) || !body.enablement.every(isEnablement)))
   ) {
     throw new HubError('unavailable', 200);
   }
@@ -226,6 +228,17 @@ export async function listIdentities(context: RequestsContext): Promise<Identity
           wgId: item.wg_id as string,
         }))
       : null,
+  };
+}
+
+/** `GET /v1/me/github-identities`; a malformed answer is `unavailable`. */
+export async function listIdentities(context: RequestsContext): Promise<IdentityList> {
+  const body = await context.client.request('GET', LIST);
+  if (!isRecord(body) || !Array.isArray(body.choices) || !body.choices.every(isChoice)) {
+    throw new HubError('unavailable', 200);
+  }
+  return {
+    ...listed(body),
     choices: (body.choices as Record<string, unknown>[]).map((item) => ({
       wgId: item.wg_id as string,
       usable: item.usable as string[],
@@ -315,25 +328,17 @@ async function companyAuthorRevoked(context: RequestsContext, id: string): Promi
   return typeof author === 'string' && revokedAgents(verifiedStates(context.store)).has(author);
 }
 
-/** Loads, verifies and stores every identity of the user (module comment). */
-/** Per store: the number of the newest load that started and of the newest one whose answer is stored. Several views
- *  load at once (the task page, its choice), and an answer that started earlier may land later: it never replaces the
- *  answer of a load that started after it. */
-const loads = new WeakMap<object, { started: number; stored: number }>();
-
-export async function loadIdentities(context: RequestsContext): Promise<readonly GithubIdentity[]> {
-  const generation = context.store.generation;
-  const { userId, identity } = context.store.getState().me;
-  if (userId === null || identity === null) refuse('unauthorized');
-  const order = loads.get(context.store) ?? { started: 0, stored: 0 };
-  loads.set(context.store, order);
-  order.started += 1;
-  const number = order.started;
-  const list = await listIdentities(context);
-  const own = list.identities.filter((item) => item.ownerKind === USER);
-  const keys = own.length > 0 ? await ownKeys(context, userId, identity) : [];
+/** The listed identities, each own record read, verified and opened (module comment); one that is gone is left out. */
+async function openAll(
+  context: RequestsContext,
+  metas: readonly IdentityMeta[],
+  userId: string,
+  identity: Identity,
+): Promise<GithubIdentity[]> {
+  const own = metas.some((item) => item.ownerKind === USER);
+  const keys = own ? await ownKeys(context, userId, identity) : [];
   const identities: GithubIdentity[] = [];
-  for (const meta of list.identities) {
+  for (const meta of metas) {
     if (meta.ownerKind === ORG) {
       const revoked = await companyAuthorRevoked(context, meta.id);
       identities.push({ ...meta, status: 'company', ...(revoked && { revokedAuthor: true as const }) });
@@ -348,6 +353,63 @@ export async function loadIdentities(context: RequestsContext): Promise<readonly
       identities.push({ ...meta, status: 'unverifiable', code: openCode(error) });
     }
   }
+  return identities;
+}
+
+/** An identity of a page of one owner, with what the page says of it. */
+export interface ListedIdentity {
+  readonly identity: GithubIdentity;
+  /** The default of the organization that owns it. */
+  readonly isDefault: boolean;
+  /** The workgroups a company record is enabled for (null: not known, a hub before ADR-113). */
+  readonly wgs: readonly string[] | null;
+}
+
+/** One page of the identities of `owner` - the user, or an organization of the user - below `before` (null: the first
+ *  one), at most `limit`, with the hub's total. Nothing of it goes to the store: the choices and the names of a task
+ *  need every identity (`loadIdentities`). */
+export async function readIdentityPage(
+  context: RequestsContext,
+  owner: string,
+  before: string | null,
+  limit: number,
+): Promise<ListPage<ListedIdentity>> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const page = await readHubPage(context.client, LIST, 'identities', before, limit, { owner });
+  const paging = { nextBefore: page.nextBefore, truncated: page.truncated, ...pageTotal(page.body) };
+  if (page.items.length === 0) return { rows: [], ...paging };
+  const { identities, defaults, enablement } = listed(page.body);
+  // a hub without the parameters answers with the identities of every owner
+  const metas = identities.filter((item) => item.ownerId === owner);
+  const opened = await openAll(context, metas, userId, identity);
+  const chosen = defaults.find((item) => item.scope === 'org' && item.scopeId === owner)?.identityId;
+  return {
+    rows: opened.map((item) => ({
+      identity: item,
+      isDefault: item.id === chosen,
+      wgs: enabledWorkgroups(enablement, item.id),
+    })),
+    ...paging,
+  };
+}
+
+/** Per store: the number of the newest load that started and of the newest one whose answer is stored. Several views
+ *  load at once (the task page, its choice), and an answer that started earlier may land later: it never replaces the
+ *  answer of a load that started after it. */
+const loads = new WeakMap<object, { started: number; stored: number }>();
+
+/** Loads, verifies and stores every identity of the user (module comment). */
+export async function loadIdentities(context: RequestsContext): Promise<readonly GithubIdentity[]> {
+  const generation = context.store.generation;
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) refuse('unauthorized');
+  const order = loads.get(context.store) ?? { started: 0, stored: 0 };
+  loads.set(context.store, order);
+  order.started += 1;
+  const number = order.started;
+  const list = await listIdentities(context);
+  const identities = await openAll(context, list.identities, userId, identity);
   if (context.store.generation === generation && number > order.stored) {
     order.stored = number;
     setGithubIdentities(context.store, identities, list.defaults, list.enablement, list.choices);

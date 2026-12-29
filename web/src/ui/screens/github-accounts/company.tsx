@@ -4,10 +4,12 @@
 // them, stands at the page.
 import '../../../core/i18n/lazy/github';
 import '../../../core/i18n/lazy/identities';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import {
   type CompanyIdentity,
-  enabledWorkgroups,
+  type ListedIdentity,
+  loadIdentities,
+  readIdentityPage,
   removeIdentity,
   setEnablement,
   setGithubDefault,
@@ -21,11 +23,12 @@ import { StateLabel } from '../../calm/StateLabel';
 import { useI18n } from '../../i18n';
 import { CheckPicker } from '../../lists/CheckPicker';
 import { DialogActions } from '../../responsive/Sheet';
-import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
+import { identityKey, useIdentityText } from '../../settings/sections/github/identities';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON, DANGER, PRIMARY } from '../members/ActionDialog';
 import { Dialog } from '../members/Dialog';
+import { type PagedList, usePagedList } from '../members/usePagedList';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { ChangeFailed } from './Outdated';
 
@@ -45,6 +48,8 @@ type Open =
 /** One account with what its cells show. */
 export interface CompanyRow {
   readonly identity: CompanyIdentity;
+  /** The organization's default, also one that is not verifiable. */
+  readonly isDefault: boolean;
   readonly label: string;
   readonly status: 'default' | 'connected' | 'unverifiable';
   /** The workgroups it is enabled for, as one text. */
@@ -66,7 +71,8 @@ export interface CompanyView {
   /** Whether the accounts were read; they stay when a later read fails (`error`). */
   readonly known: boolean;
   readonly error: string | null;
-  readonly reload: () => void;
+  /** The hub's list of them: its total, its further pages, its reading again. */
+  readonly list: Pick<PagedList<ListedIdentity>, 'total' | 'more' | 'paging' | 'reload'>;
   readonly rows: readonly CompanyRow[];
   readonly columns: readonly Column<CompanyRow>[];
   readonly workgroups: readonly Workgroup[];
@@ -95,12 +101,9 @@ function useColumns({
   org,
   admin,
   busy,
-  defaultId,
   setOpen,
   act,
-}: Pick<CompanyView, 'org' | 'admin' | 'busy' | 'setOpen' | 'act'> & {
-  readonly defaultId: string | null;
-}): readonly Column<CompanyRow>[] {
+}: Pick<CompanyView, 'org' | 'admin' | 'busy' | 'setOpen' | 'act'>): readonly Column<CompanyRow>[] {
   const { app } = useAppEnv();
   const { t } = useI18n();
   return [
@@ -161,9 +164,8 @@ function useColumns({
       id: 'menu',
       header: t('identities.company.column.actions'),
       kind: 'menu',
-      cell: ({ identity, label, enabled }) => {
+      cell: ({ identity, isDefault, label, enabled }) => {
         if (!admin) return null;
-        const isDefault = identity.id === defaultId;
         const items: RowMenuItem[] = [
           {
             id: 'workgroups',
@@ -204,25 +206,32 @@ function useColumns({
   ];
 }
 
-export function useCompanyAccounts(org: string): CompanyView {
+/** The company accounts of the organization, `limit` a page; a private organization has none and reads nothing. */
+export function useCompanyAccounts(org: string, limit: number): CompanyView {
+  const { app } = useAppEnv();
   const { t } = useI18n();
   const { state: log, userId } = useOrgView(org);
   const directory = useDirectory(org, log !== null);
-  const { state, error, reload } = useIdentities();
+  const read = useCallback(
+    (before: string | null) => readIdentityPage(app.tasks, org, before, limit),
+    [app, org, limit],
+  );
+  const list = usePagedList(read, identityKey, null, log !== null && !log.private);
   const text = useIdentityText(directory.orgName);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<unknown>(null);
   const admin = log !== null && userId !== null && log.isAdmin(userId);
   const workgroups = activeWorkgroups(log?.workgroups ?? NO_WORKGROUPS, directory.workgroups);
-  const defaultId = state.defaults.find((item) => item.scope === 'org' && item.scopeId === org)?.identityId ?? null;
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
     setFailed(null);
     try {
       await action();
       setOpen(null);
-      reload();
+      list.reload();
+      // the choices and the names of the tasks come from the whole list
+      loadIdentities(app.tasks).catch(() => undefined);
     } catch (caught) {
       setFailed(caught);
     } finally {
@@ -230,32 +239,33 @@ export function useCompanyAccounts(org: string): CompanyView {
     }
   };
   const act = (action: () => Promise<void>) => void run(action);
-  const columns = useColumns({ org, admin, busy, defaultId, setOpen, act });
-  const rows = state.identities
-    .filter((item): item is CompanyIdentity => item.status === 'company' && item.ownerId === org)
-    .map((identity): CompanyRow => {
-      const ids = enabledWorkgroups(state.enablement, identity.id);
-      const named = ids === null ? [] : workgroups.filter((wg) => ids.includes(wg.id));
-      return {
+  const columns = useColumns({ org, admin, busy, setOpen, act });
+  const rows = (list.rows ?? []).flatMap(({ identity, isDefault, wgs }): CompanyRow[] => {
+    if (identity.status !== 'company') return [];
+    const named = wgs === null ? [] : workgroups.filter((wg) => wgs.includes(wg.id));
+    return [
+      {
         identity,
+        isDefault,
         label: text(identity),
-        status: identity.revokedAuthor === true ? 'unverifiable' : identity.id === defaultId ? 'default' : 'connected',
+        status: identity.revokedAuthor === true ? 'unverifiable' : isDefault ? 'default' : 'connected',
         workgroups:
-          ids === null
+          wgs === null
             ? t('identities.company.workgroups.all')
             : named.length === 0
               ? t('identities.company.workgroups.none')
               : named.map((wg) => wg.name).join(', '),
         enabled: named.map((wg) => wg.id),
-      };
-    });
+      },
+    ];
+  });
   return {
     org,
     closed: log === null ? 'unverified' : log.private ? 'private' : null,
     admin,
-    known: state.status === 'loaded' || rows.length > 0,
-    error,
-    reload,
+    known: list.rows !== null,
+    error: list.code,
+    list,
     rows,
     columns,
     workgroups,

@@ -296,7 +296,7 @@ def facts(
         number,
         desk.org,
         head,
-        Jsonb({"open": True, **kept}),
+        Jsonb({"open": True, "heavy_rows": "success", **kept}),
         read,
         built,
         built + timedelta(days=1),
@@ -471,7 +471,7 @@ def test_two_organizations_never_share_constraints_or_facts(checkpoints: Checkpo
         repo_id(checkpoints, other_org),
         other_org,
         HEAD,
-        Jsonb({"open": True}),
+        Jsonb({"open": True, "heavy_rows": "success"}),
         hub.clock(),
     )
     assert check(checkpoints, foreign) == constraints.NOT_GREEN  # B's own head has no check run; A's lint is A's

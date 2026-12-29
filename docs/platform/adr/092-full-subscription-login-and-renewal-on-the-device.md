@@ -131,7 +131,8 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   Nobody else gets a claim on the record for 15 minutes, whatever became of it.
   The device of a claim may write its renewal for 7 days whatever the election says by then, so a renewal that waited for the hub wins over the mark `relogin` of the device that took over.
   **A claim is for one login, not for the record** (corrected after #3714, where it allowed any write of the record for 7 days).
-  Its version is the login's: a write that keeps the login takes it along (`claims.carry`) - the rotation of a credential key, an edit with `same_login`, and for the claims of the other devices whatever a device wrote without a request (a re-seal, a renewal, a mark).
+  Its version is the login's: a write that keeps the login takes it along (`claims.carry`) - the rotation of a credential key, an edit with `same_login` of any record of either program, and for the claims of the other devices what a device wrote without a request (a re-seal, a renewal, a mark).
+  A login the platform makes itself comes without a request too, but names the account's address, and ends them.
   Every other write ends it: the first write of its own device, a login or a logout of a person, a login on a device, a new owner, and any edit of which the hub cannot tell that the login stayed, a changed release among them.
   The hub cannot open a record, so in doubt the claim ends: at worst a renewal is lost that waited while the election moved, and the owner logs in again.
   The right of the device on the owner is asked at every write, so a device that lost it writes nothing.
@@ -141,6 +142,7 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   After 24 hours it takes over, so a device that never comes back leaves no login dead, and a person can log in at any time, which ends the wait.
   The same device may ask again at once: it wrote no answer into its store, so nobody holds one.
   A device whose request ended without a new login - a refusal, another answer, a broken connection - or was not made gives its claim back (`returned: true`), and the next elected device may ask at once.
+  The return names the claim (`claim_id`, a new one with every claim, which a write that moves the claim on leaves as it is): a return that arrives after the same device claimed again would otherwise end the newer claim while its request is under way.
   Bounds considered: no takeover at all leaves a login dead with its device; 15 minutes loses the renewal of every device that is offline for longer; 24 hours is the wait this decision uses after a refused renewal as well (`renewal.REFUSED_AGAIN_S`).
   Without a claim the provider is not asked, and nothing is reported of the login.
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.

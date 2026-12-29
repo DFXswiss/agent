@@ -23,7 +23,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): n
 In every core repository the release into `main` needs fresh results of the heavy tests, as [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) says.
 Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`.
-The amendment of 2026-12-28 to ADR-1929 lets the controller run a heavy check again once by itself when a restart of the runner cut it, on every head it serves.
+The amendment "a heavy check a restart cut runs again once" of ADR-1929 lets the controller run a heavy check again once by itself when a restart of the runner cut it, on every head it serves.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
@@ -367,7 +367,7 @@ The CI controller uses the guard's count, which compares numeric user IDs, so it
    gated or skipped, the required job would report success and let such a pull request pass into STG or production.
    Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
    GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
-   the dispatched run fails when the pull request's head is no longer the commit it checks.
+   a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source branch` as `pending` on its older head and ends without a red result, and only the run of the current head decides.
    GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
    Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
 2. `platform-guest-linux.yml` has no group of its own: `platform-runner` calls it (a called workflow runs in the

@@ -6,7 +6,7 @@
 // empty text), and "Show all {n}" with the hub's number to their list page (`ui/screens/task/TaskPullsScreen.tsx`).
 import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
-import { loadLinks } from '../../core/pulls/links';
+import { LINKS_COUNTED, loadLinks } from '../../core/pulls/links';
 import {
   type LinkList as LinkListState,
   linkList,
@@ -164,6 +164,7 @@ export function LinkList({
       {entries.length > 0 && (
         <Overview
           total={list.total ?? null}
+          bound={LINKS_COUNTED}
           more={list.nextCursor !== null}
           allTo={taskPullsPath(org, task)}
           testId="task.pulls.overview"

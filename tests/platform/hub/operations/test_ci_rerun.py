@@ -13,7 +13,7 @@ from agent_hub.cistart import operations as ci_operations
 from agent_runner.operations import ci_rerun
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
 from tests.platform.hub.orgs.support import new_id
 
@@ -115,9 +115,12 @@ def test_an_owner_without_write_rights_runs_nothing(ops: Ops, asking: tuple[str,
 def test_the_field_belongs_to_its_type(ops: Ops, asking: tuple[str, str]) -> None:
     _task, session = asking
     assert ops.decide(session, ci_operations.TYPE)[1] == {"state": "rejected", "error_code": "params_invalid"}
-    foreign = ops.register(ops.request(session, "task.set_title") | {ci_operations.FIELD: ASKED})
+    foreign = ops.register(
+        ops.request(session, "task.set_title") | {ci_operations.FIELD: ASKED}, extensions=NOT_CONTRACT
+    )
     assert foreign.status_code == 400
-    empty = ops.register(ops.request(session, ci_operations.TYPE) | {ci_operations.FIELD: ASKED | {"checks": []}})
+    body = ops.request(session, ci_operations.TYPE) | {ci_operations.FIELD: ASKED | {"checks": []}}
+    empty = ops.register(body, extensions=NOT_CONTRACT)
     assert empty.status_code == 400
 
 

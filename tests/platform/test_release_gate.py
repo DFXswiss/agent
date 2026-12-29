@@ -2577,7 +2577,8 @@ STATUS_JOBS = (
 each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
 gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch; the release
 source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a dispatched
-run, and so does the heavy results check of develop -> staging (`dispatch_status.RESULTS_CHECK`) for its verdict."""
+run and of a replaced head, and so does the heavy results check of develop -> staging (`dispatch_status.RESULTS_CHECK`)
+for its verdict."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -2591,7 +2592,7 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
             assert scope != "write-all", (name, job_name)
             if isinstance(scope, dict) and scope.get("statuses") == "write":
                 if (name, job_name) == dispatch_status.RELEASE_SOURCE:
-                    # the release source check also reads the pull request's facts (its last step posts the status)
+                    # the release source check also reads the pull request's facts (two of its steps post its status)
                     assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
                     continue
                 if (name, job_name) == dispatch_status.DEVELOP_OPEN:

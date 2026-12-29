@@ -532,7 +532,17 @@ CORE_SETTINGS = {
     "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
     # ADR-1153, amendment of 2026-12-26 (migration `20261227090552_core_merge_rule`): when the hub merges, one row per
     # organization, repository and base as an admin wrote it; it names no pull request
-    "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at", "repair_ignores"),
+    "core_merge_rule": (
+        "org_id",
+        "repo",
+        "base",
+        "merge_after",
+        "pulls",
+        "set_by",
+        "set_at",
+        "repair_ignores",
+        "verified_rows",
+    ),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
 and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""
@@ -642,8 +652,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
     pull request data while the owner's decision O-2 of ADR-2032 is open. The records of
     docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
     outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
-    and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. Beside
-    these there is no other pull request table, and the other link tables hold no plaintext pull request data."""
+    and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. ADR-3819
+    names one more table, `person_pull`: a pull request of any repository a person named for an act of their own, with
+    the facts of one read. Beside these there is no other pull request table, and the other link tables hold no
+    plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"
@@ -699,6 +711,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # who a pull request waits for (`agent_hub.personwaits`, migration `20261227120033_pull_person_wait`): the hub's
         # own row ID of a pull request of the two kinds above and the GitHub login, no state of the pull request
         ("pull_person_wait",),
+        # a pull request a person named for an act of their own in a repository the hub does not keep (ADR-3819,
+        # migration `20261228191500_person_acts_any_repository`): repository and number in the clear with the facts
+        # of one read, each row one person's own and of one organization
+        ("person_pull",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

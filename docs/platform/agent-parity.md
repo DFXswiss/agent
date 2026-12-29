@@ -1509,6 +1509,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/task (the tab "Sessions" with the ten newest and its list page), screens/session (the number in the card "Sessions", the tab "Children" with those one session started): every session of a task page by page, newest first, with the total of the list (#2892)
   - Command: `api GET /v1/tasks/{task}/sessions`
   - State: done
+- Action: task-ci-runs
+  - Screen: screens/task (the tab "CI" with the ten newest runs of the platform's own checks and its list page, page by page, newest first, with the total of the list)
+  - Command: `api GET /v1/tasks/{task}/ci-runs`
+  - State: done
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
@@ -1528,6 +1532,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls --repair-ignores`
+  - State: done
+- Action: release-branches
+  - Screen: screens/merge-rules (the card of the organization's release branches, whose runs a session never re-runs outside its own pull requests; an admin saves the list, a member reads it; ADR-3800, amendment of 2026-12-29)
+  - Command: `repo release-branches show --org`, `repo release-branches set --org --branch --none`
+  - State: done
+- Action: merge-owners
+  - Screen: none yet (whose finished pull requests the hub merges at once, ADR-695, addendum of 2026-12-28: the order that brought the setting named no web page; the routes `GET` and `PUT /v1/orgs/{org}/merge-owners` and the tool carry it, and a page follows as its own order)
+  - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
@@ -2092,6 +2104,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: merge-rules
 - Route: `PUT /v1/orgs/{org}/merge-rules`
   - Actions: merge-rules
+- Route: `GET /v1/orgs/{org}/release-branches`
+  - Actions: release-branches
+- Route: `PUT /v1/orgs/{org}/release-branches`
+  - Actions: release-branches
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
@@ -2248,6 +2264,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: consumption-per-person
 - Route: `GET /v1/tasks/{task}/history`
   - Actions: task-history
+- Route: `GET /v1/tasks/{task}/ci-runs`
+  - Actions: task-ci-runs
 - Route: `GET /v1/tasks/{task}/people`
   - Actions: task-view
 - Route: `GET /v1/tasks/{task}/consumption`

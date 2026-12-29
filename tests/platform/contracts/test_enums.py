@@ -667,6 +667,9 @@ ADR2813_AUDIT = "org.unique_name"
 MERGE_RULES_AUDIT = "org.merge_rule"
 """ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
 the pull requests of a repository into a base."""
+RELEASE_BRANCHES_AUDIT = "org.release_branches"
+"""ADR-3800, amendment of 2026-12-29 (contracts/changes/ADR-3800.md): an admin changed the organization's release
+branches."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -770,6 +773,9 @@ contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
+MERGE_OWNERS_AUDIT = "org.merge_owner"
+"""ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
+finished pull requests of a person at once; the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

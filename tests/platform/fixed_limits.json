@@ -2893,7 +2893,15 @@
    "ASKED_LIMIT": "size",
    "SCAN_LIMIT": "size",
    "TRIED_MAX": "size",
-   "TRIED_PULLS_MAX": "size"
+   "TRIED_PULLS_MAX": "size",
+   "UNLINKED_ASKED_LIMIT": "size"
+  },
+  "src/agent_hub/automerge/owners.py": {
+   "OWNERS_MAX": "setting"
+  },
+  "src/agent_hub/automerge/unlinked.py": {
+   "LEFT_MAX": "size",
+   "TOLD_MAX": "size"
   },
   "src/agent_hub/coordinator/carry.py": {
    "MAX_FILES": "external"
@@ -3306,6 +3314,10 @@
   },
   "src/agent_hub/workflowruns/models.py": {
    "RUN_ID_MAX": "integer"
+  },
+  "src/agent_hub/workflowruns/releasebranches.py": {
+   "JOINED_MAX": "size",
+   "NAMES_MAX": "setting"
   },
   "src/agent_hub/workflowruns/slots.py": {
    "REQUESTS_MAX": "page"
@@ -5470,6 +5482,7 @@
    "/properties/timeout_seconds/maximum": "time"
   },
   "contracts/ops/objects.json": {
+   "/$defs/ci_rerun_checks/maxItems": "answer",
    "/$defs/review_record/properties/findings/maxItems": "answer",
    "/$defs/review_record/properties/models/maxItems": "answer",
    "/$defs/review_record/properties/passes/maximum": "integer",
@@ -5651,7 +5664,6 @@
    "/$defs/task_todo/properties/position/maximum": "integer",
    "/$defs/visual_review/properties/defects/maximum": "answer",
    "/$defs/visual_review/properties/files/maxItems": "answer",
-   "/$defs/params_ci_rerun/properties/checks/maxItems": "answer",
    "/$defs/result_ci_rerun/properties/checks/maxItems": "answer"
   },
   "contracts/outbox/objects.json": {
@@ -6489,6 +6501,21 @@
   "contracts/api/org-merge-rules.response.json": {
    "/properties/repos/maxItems": "answer",
    "/properties/rules/maxItems": "setting"
+  },
+  "contracts/api/org-merge-owners-put.response.json": {
+   "/properties/owners/maxItems": "setting"
+  },
+  "contracts/api/org-merge-owners.response.json": {
+   "/properties/owners/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches-put.request.json": {
+   "/properties/branches/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches-put.response.json": {
+   "/properties/branches/anyOf/0/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches.response.json": {
+   "/properties/branches/anyOf/0/maxItems": "setting"
   },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"

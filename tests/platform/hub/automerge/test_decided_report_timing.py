@@ -9,8 +9,8 @@ rows `pr.auto_merge` in its one transaction (the scene of Review 2 of #1938).
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,
 then `CALLS`, every one below 100 ms (ADR-1191 section 1, no percentile); the hub's own check of every statement
-(`hub.statement`) holds the report's statements, its COMMIT included. Marked `timing`: CI runs it without coverage
-tracing (CONTRIBUTING, "Tests marked `timing`")."""
+(`hub.statement`) holds the report's statements, its COMMIT included. Marked `timing`: it runs only in a measuring
+run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import review_columns
+from agent_hub.automerge.rules import checks
 from agent_hub.merging import policy
 from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge import reasons_timing as rt
@@ -59,7 +60,8 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
     tags = [TAG if index == 0 else rt.tag_of(index) for index in positions]
     values = {"org": org, "numbers": numbers, "repo": rt.REPO}
     # kept as a build of the hub keeps them, with the mark of the switch `records_decide` while it is on
-    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY} | review_columns.mark()
+    kept = {name: value for name, value in facts().items() if name not in LINK_ONLY}
+    kept |= {checks.ROWS: "success"} | review_columns.mark()
     owner.execute(PASSING, {**values, "facts": Jsonb(kept), "at": hub.clock()})
     item = merge_item(None)
     body = {"items": [item] + [{**item, "tag": rt.tag_of(index)} for index in range(1, rt.CANDIDATES)]}

@@ -23,8 +23,8 @@ Each of these refusals after the rights check is audited `pr.ci_start` with resu
 
 The CI controller of a device reads the open starts of the workgroups the device is assigned to (`device:wg`,
 `DeviceView.assigned`) whose head is still the head of the open pull request in `hub.core_pull` (`open_starts`,
-the members' before the hub's own, each oldest first, at most `DEVICE_SHOWN` together; when more of the hub's own wait
-than fit, they take turns, `TURN_S`), and ends each once (`end`,
+the members' before the hub's own, each oldest first, the members' in turn of the workgroups, at most `DEVICE_SHOWN`
+together; when more of the hub's own wait than fit, they take turns, `TURN_S`), and ends each once (`end`,
 scoped to the same workgroups): `taken` - then it starts the checks exactly as for a comment (the same `pending` of
 `agent_runner.ci.controller`) - or `refused` `unknown_check`, the one reason only it can judge (a name the definition it
 follows the head with does not hold). The end is one conditional update of an open row of a
@@ -49,10 +49,10 @@ A start with `rerun` runs named checks of the head that ended again, whatever th
 GitHub (ADR-889, amendment of 2026-12-29). It needs the same write rights and the current head of the open pull
 request, and differs in three points. It is not refused for a missing Review 1: the checks ran already, and the
 controller holds every check of a head without one anyway. A release pull request no task leads (`Pull.led`) counts as
-the workgroup's own as well (`RELEASE`): only the controller knows which workgroup bears a repository's releases, so
-the device reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open
-rerun of the head that names one of its checks. The device reads the reruns in a list of their own (`reruns`), never
-in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
+the workgroup's own as well (`RELEASE`): only the controller knows which workgroup bears a head's run, so the device
+reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open rerun of the
+head by the same workgroup that names one of its checks. The device reads the reruns in a list of their own (`reruns`),
+never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
 """
 
 from __future__ import annotations
@@ -161,9 +161,10 @@ OPEN_HEAD = (
 the light checks only, and neither is a rerun, which runs ended checks only."""
 OPEN_RERUN = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
-    " AND created_at > %s AND rerun AND checks && %s::text[] LIMIT 1"
+    " AND created_at > %s AND rerun AND checks && %s::text[] AND wg_id = %s LIMIT 1"
 )
-"""An open rerun of the head that names one of the checks, which makes another one a duplicate."""
+"""An open rerun of the head by the workgroup that names one of the checks, which makes another one of it a duplicate.
+One of another workgroup does not: the controller may refuse that one, and it would hold the check up until then."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
     " rerun)"
@@ -190,10 +191,12 @@ vacuumed, the planner may scan and sort instead."""
 OPEN_OF_WGS = (
     f"SELECT {S_COLUMNS}, s.rerun FROM hub.ci_start s{CURRENT}"
     " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s"
-    " ORDER BY s.actor_id IS NULL, s.created_at, s.id LIMIT %s"
+    " ORDER BY s.actor_id IS NULL, CASE WHEN s.actor_id IS NOT NULL THEN row_number() OVER"
+    " (PARTITION BY s.wg_id, s.actor_id IS NULL ORDER BY s.created_at, s.id) END, s.created_at, s.id LIMIT %s"
 )
 """The open starts of current heads the device reads, the members' first: the hub's own ones fill the places they leave,
-so however many of them wait, none keeps a member's start from the list."""
+so however many of them wait, none keeps a member's start from the list. The members' go around among the workgroups,
+the oldest of each first, so a workgroup with many open starts keeps none of another one from the list."""
 END = (
     "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -400,7 +403,7 @@ def create(
 
     found = pull(connection, org=org, wg=wg, repo=name, number=number, records=records)
     # a release no task leads has no workgroup of its own: its rerun is taken, and the controller compares the workgroup
-    # with the release rule's; one a task of another workgroup leads is that workgroup's alone
+    # with the one that bears the head's run; one a task of another workgroup leads is that workgroup's alone
     if found is None or not (found.linked or (rerun and found.release and not found.led)):
         raise HubError("not_found")
     if found.state != "open":
@@ -413,7 +416,7 @@ def create(
     _lock(connection, org, name, number)
     since = now - timedelta(seconds=OPEN_FOR_S)
     asked: tuple[Any, ...] = (org, name, number, head_sha, since)
-    double = connection.execute(OPEN_RERUN, (*asked, names)) if rerun else connection.execute(OPEN_HEAD, asked)
+    double = connection.execute(OPEN_RERUN, (*asked, names, wg)) if rerun else connection.execute(OPEN_HEAD, asked)
     if double.fetchone() is not None:
         raise refuse("duplicate")
     ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation

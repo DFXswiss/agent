@@ -185,6 +185,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
+  // ADR-3800 (amendment of 2026-12-29): the release branches of the organization, on the landing page of that page only
+  ReleaseBranchesCard: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -841,6 +843,28 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
+  // the one Tasks page at both its addresses, which lists every organization of the user unless the address names one
+  // (`org`; the filters of the start page's tiles: `TASK_TILES`). The bottom bar and the way back of a task page build
+  // the address from a base of their own, which this check does not read
+  '/o/:org/tasks': [
+    // the tiles "Waiting for you" and "My open tasks" of the start page (ADR-3861)
+    'src/ui/screens/home/HomeCards.tsx',
+    // "Capture task" of the start page in either form, the capture form of this page
+    'src/ui/screens/home/HomeScreen.tsx',
+    'src/ui/screens/home/NetFreeScreen.tsx',
+    // "All tasks" of the situations
+    'src/ui/screens/home/Overview.tsx',
+    // the tasks of a topic
+    'src/ui/screens/topics/TopicSummary.tsx',
+  ],
+  '/o/:org/tasks/all': [
+    // the five task states of the organization card of the start page (ADR-3861)
+    'src/ui/screens/home/OrgCard.tsx',
+    // the open tasks by responsible person, from the situations
+    'src/ui/screens/home/Overview.tsx',
+    // the tasks of a member, from the member list
+    'src/ui/screens/members/member-org.tsx',
+  ],
   // an address of the situation view of before (`?show=`): Home leads it to the sub-page of that situation; the paused
   // tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
   '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
@@ -868,6 +892,17 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/home/people/PersonAgentsScreen.tsx',
     'src/ui/screens/tasks/OverviewScreen.tsx',
   ],
+};
+
+/** The links of the start page's tiles that count tasks (ADR-3861), whole: each names the organization it counts (`org`)
+ *  and the filter of its count, every value put in as `:p`. */
+const TASK_TILES: Readonly<Record<string, readonly string[]>> = {
+  'src/ui/screens/home/HomeCards.tsx': [
+    '/o/:p/tasks?org=:p&mine=1',
+    '/o/:p/tasks?org=:p&mine=1&open=1',
+    '/o/:p/tasks?org=:p&mine=1&overview=waiting',
+  ],
+  'src/ui/screens/home/OrgCard.tsx': ['/o/:p/tasks/all?org=:p&done_today=1', '/o/:p/tasks/all?org=:p&work_state=:p'],
 };
 
 /** The start page of an organization with one tile open (`/o/:org?show=…`), a place of `LINKS` of its own: the start
@@ -1374,8 +1409,9 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/pulls/all': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
-    // the same three addresses while the hub has `pulls_one_page` on
-    view: 'src/ui/screens/pulls/PullsHubLists.tsx',
+    // the same three addresses while the hub has `pulls_one_page` on; with `?list=involved` every task that worked on
+    // the link its epoch and tag name
+    view: ['src/ui/screens/pulls/PullsHubLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
   },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
   '/o/:org/w/:wg/pulls/people': {
@@ -1752,5 +1788,13 @@ describe('every view in one place', () => {
     expect(found).toEqual(
       Object.fromEntries(Object.entries(LINKS).map(([target, from]) => [target, [...from].sort()])),
     );
+  });
+
+  it('leads from a tile of the start page to the tasks of its organization with the filter of its count', () => {
+    const links = (path: string) =>
+      [...FILES.find((file) => file.path === path)!.text.matchAll(/`(\/o\/[^`\s]*\/tasks[^`\s]*)`/g)]
+        .map((match) => match[1]!.replace(/\$\{[^}]*\}/g, ':p'))
+        .sort();
+    for (const [path, tiles] of Object.entries(TASK_TILES)) expect(links(path), path).toEqual(tiles);
   });
 });

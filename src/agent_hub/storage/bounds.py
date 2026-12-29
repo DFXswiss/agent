@@ -318,7 +318,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
         "row_history": (
             "record",
-            "E-66: every deleted or overwritten row of a kept table, never deleted; no reader loads it",
+            "E-66: every deleted or overwritten row of a kept table, never deleted; single rows are read by index"
+            " (agent_hub.storage.history)",
         ),
         **{
             f"{table}_removed": (
@@ -663,6 +664,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "invite": ("entity", "one per invitation"),
         "org": ("entity", "one per organization"),
         "org_current_name": ("entity", "at most one per org: its current unique name (ADR-2813)"),
+        "org_release_branches": ("entity", "one per org: its release branches, at most 10 names (ADR-3800)"),
         "org_unique_name": (
             "record",
             "every name an organization ever had, at most 20 per organization, append-only (ADR-2813)",
@@ -759,6 +761,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
+        "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -958,7 +961,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_start": (
             "entity",
             "one per start of checks a member asked for or the hub ordered, at most one open per pull request head and"
-            " one open rerun per check of it",
+            " one open rerun per check of it and workgroup",
         ),
         "workflow_run_request": (
             "entity",

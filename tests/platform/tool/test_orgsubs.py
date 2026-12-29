@@ -104,8 +104,8 @@ class Hub:
         """A renewal the elected device stores while the program login moves: called at the item's write with the
         stored record (`renewals` times), it returns the renewed record, and the write is refused `version_conflict`."""
         self.renewals = 1
-        self.conflict: str | None = None
-        """A further subscription whose item's next write the hub refuses `version_conflict`."""
+        self.conflicts: list[str] = []
+        """The further subscriptions whose item's next write the hub refuses `version_conflict`, once per entry."""
         self.credential_error: str | None = None
         """The hub's refusal of the read that names the user's own login: `GET /v1/me/credentials/<program kind>`
         other than `not_found` at an older hub, the one list at another."""
@@ -315,8 +315,8 @@ class Hub:
         self.named[rid] = {"address": body["address"], "addresses": body["addresses"]}
         if header["kind"] == PROGRAM:
             return self._program_item(item, body)
-        if self.conflict == rid:
-            self.conflict = None
+        if rid in self.conflicts:
+            self.conflicts.remove(rid)
             raise PlatformError("hub_refused", hub_error="version_conflict")
         self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
         item["state"] = "done"
@@ -662,6 +662,8 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
     served = use or ({"pool": False, "orgs": [account.org]} if kind == KIND else None)
+    # an older hub did not take the use: the answer says so, but not where the item named none
+    assert [item.get("use_not_taken") for item in moved["moved"]] == [True if served and not known else None]
     assert account.hub.uses == {rid: served if known else None}
     assert _own_ids(account) == {other}
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
@@ -669,6 +671,7 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
     assert account.hub.uses == {rid: (use or {"pool": False, "orgs": []}) if known else None}
+    assert [item.get("use_not_taken") for item in back["moved"]] == [None if known else True]
     # no job is left behind, at the older hub either
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
@@ -726,7 +729,7 @@ def test_a_further_record_is_opened_by_its_own_kind_where_it_lies(account: Accou
         return  # it holds no further record of the second program
     rid = account.own("seat@example.com", kind)
     caller: Any = account
-    found, version, body = orgsubs._open(caller, rid, None)
+    found, version, body, _sig = orgsubs._open(caller, rid, None)
     assert (found, version, body["email"]) == (kind, 1, "seat@example.com")
     for record_id, org in ((uuid7(), None), (rid, account.org)):
         with pytest.raises(subscriptions.Unverifiable) as refused:
@@ -1987,9 +1990,9 @@ def test_a_second_version_conflict_is_passed_on(account: Account) -> None:
     assert account.hub.jobs[job]["items"][0]["state"] == "pending"
 
 
-def test_a_version_conflict_of_a_further_subscription_is_passed_on(account: Account) -> None:
-    """Only the program login is sealed again after a `version_conflict`: a further subscription's conflict is passed
-    on at once (its job goes on with `--job`)."""
+def test_a_second_version_conflict_of_a_further_subscription_is_passed_on(account: Account) -> None:
+    """A further subscription is sealed again once too; the second `version_conflict` in a row is passed on (its job
+    goes on with `--job`)."""
     _with_key(account)
     rid = account.own("seat@example.com")
     job = uuid7()
@@ -1998,10 +2001,12 @@ def test_a_version_conflict_of_a_further_subscription_is_passed_on(account: Acco
         f"/v1/orgs/{account.org}/subscription-transfers",
         {"id": job, "direction": "to_org", "filter": "", "subscriptions": [rid]},
     )
-    account.hub.conflict = rid
+    account.hub.conflicts = [rid, rid, rid]
     with pytest.raises(PlatformError) as refused:
         orgsubs._move(account, account.org, job, rid, None)  # type: ignore[arg-type]
     assert refused.value.fields["hub_error"] == "version_conflict"
+    assert account.hub.jobs[job]["items"][0]["state"] == "pending"
+    assert orgsubs._move(account, account.org, job, rid, None)["state"] == "done"  # type: ignore[arg-type]
 
 
 def test_an_organization_record_that_does_not_open_ends_the_way_back_failed(account: Account) -> None:

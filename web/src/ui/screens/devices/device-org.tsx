@@ -77,8 +77,10 @@ export function useHubDevices(
   return list;
 }
 
-/** The organization of a page of the devices as the verified log and the viewer's rights show it. */
-export function useDeviceOrg(org: string) {
+/** The organization of a page of the devices as the verified log and the viewer's rights show it. `label` (the full list
+ *  alone): an admin's client also labels the devices without a label, once per org and sign-in (`device-names.ts`): that
+ *  job reads the whole device list, which no other page of the devices asks for (06-web.md section 12.3c C3). */
+export function useDeviceOrg(org: string, label = false) {
   const { app } = useAppEnv();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -89,9 +91,8 @@ export function useDeviceOrg(org: string) {
   useEffect(() => {
     if (!ready) return;
     pullOnce(app.tasks, org, org, { kinds: [DEVICE_PROFILE] }).catch(() => 0);
-    // an admin's client labels the devices without a label here, once per org and sign-in
-    void labelUnnamedDevicesOnce(app.tasks, org);
-  }, [app, org, ready]);
+    if (label) void labelUnnamedDevicesOnce(app.tasks, org);
+  }, [app, org, ready, label]);
   // the platform log is verified by the log job of an org; a fresh session may not have run it yet
   const platformMissing = ready && verified === null;
   useEffect(() => {

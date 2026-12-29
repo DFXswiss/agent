@@ -133,8 +133,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
    A member's **rerun** (the runner's list `reruns`, ADR-889, amendment of 2026-12-29) takes the same way with its
    names marked (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light
-   one that failed or passed, one that never started starts, and an open one goes on. A release rule's head runs one
-   again only for the workgroup of its repository (`StartIntent.wg`), else the start ends `unknown_check`.
+   one that failed or passed, one that never started starts, and an open one goes on. It counts only from the
+   workgroup that bears the head's run (`StartIntent.wg`, `_start_judged`), else the start ends `unknown_check`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -775,6 +775,8 @@ class Head:
     orders: set[str] = field(default_factory=set)
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check; `AGAIN` in
     front of one that runs again whatever its end was)."""
+    unanswered: set[str] = field(default_factory=set)
+    """The names of `orders` a rerun asked of a running check whose state the runner did not answer (`_handled`)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
     release_heavy: bool = False
@@ -2654,14 +2656,15 @@ class Controller:
 
     def _start_judged(self, intent: StartIntent) -> str | None:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
-        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. The head of
-        a release rule belongs to no task, so the hub cannot tell whose it is: a rerun of it (`StartIntent.wg`) counts
-        only from the workgroup of its repository."""
+        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun
+        (`StartIntent.wg`) counts only from the workgroup that bears the head's run - of the repository for a release
+        rule's head, else of the task the head is attributed to: the hub cannot tell whose a release is while it knows
+        no task of it, and may learn the task later than this controller."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
         bearer = head.attribution
-        if intent.wg is not None and bearer is not None and bearer.release and bearer.owner.wg_id != intent.wg:
+        if intent.wg is not None and (bearer is None or bearer.owner.wg_id != intent.wg):
             return UNKNOWN_CHECK
         if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
@@ -2739,6 +2742,14 @@ class Controller:
         pending = self.pending.get(key)
         if pending is not None and pending[0] == head.sha:
             head.orders |= pending[1]
+
+    def _handled(self, key: tuple[str, int], head: Head) -> None:
+        """The pending command of the head is applied; what a rerun asked of a check whose state the runner did not
+        answer (`Head.unanswered`) stays pending, so the next poll asks again and no rerun is lost."""
+        self.pending.pop(key, None)
+        if head.unanswered:
+            self._add_pending(key, head.sha, tuple(sorted(head.unanswered)))
+            head.unanswered.clear()
 
     async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
@@ -2885,7 +2896,7 @@ class Controller:
             await self._pause(head)
             self._take_orders(key, head)
             if await self._grow(head):
-                self.pending.pop(key, None)
+                self._handled(key, head)
                 self._log_release(head)
             return True
         await self._end_head(head, "superseded", NEW_DEFINITION)
@@ -2989,7 +3000,7 @@ class Controller:
             head.orders |= pending[1]
         if not await self._grow(head):
             return  # the archive failed: the head is accepted again on the next poll, its command still pending
-        self.pending.pop(key, None)
+        self._handled(key, head)
         self._store(head)
         self._log_release(head)
         if not head.runs:
@@ -3044,8 +3055,14 @@ class Controller:
         it orders it again (`_order_again`), also one whose retry decision still waits for the hub's schedule
         (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
         applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
-        was (`runs_again`), and never joins an end the runner kept of the first key."""
+        was (`runs_again`), and never joins an end the runner kept of the first key. Whether a running check it
+        names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick did not see."""
+        head.unanswered.clear()
         for run in head.runs:
+            asked = run.state == "running" and runs_again(run.check, head.orders)
+            # it may have ended since the last tick; without an answer the rerun is asked again on the next poll
+            if asked and not await self._follow(head, run):
+                head.unanswered.add(AGAIN + run.check.name)
             named = orders_check(run.check, head.orders)
             again = run.state in FINAL and (run.restored or runs_again(run.check, head.orders))
             if named and (run.state == "error" or again):
@@ -3494,19 +3511,21 @@ class Controller:
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
         return None
 
-    async def _follow(self, head: Head, run: Run) -> None:
+    async def _follow(self, head: Head, run: Run) -> bool:
+        """Take the state of a started check from the runner; False when it did not answer."""
         try:
             answer = await self._call("result", check_id=run.check_id)
         except LinkDown:
-            return
+            return False
         except LinkRefused as refused:
             reason = "runner_restarted" if refused.code == "not_found" else refused.code
             await self._ended(head, run, {"state": "error", "reason": reason})
-            return
+            return True
         if answer.get("state") == "running":
             run.ready = True  # its VM is ready and the command began: the page shows its start (`_report`)
         if answer.get("state") in FINAL:
             await self._ended(head, run, answer)
+        return True
 
     async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
         """A check ended: its end is audited and counted at once (`_take_end`), then the hub's schedule decides whether

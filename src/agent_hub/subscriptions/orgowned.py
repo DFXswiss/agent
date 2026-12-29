@@ -51,7 +51,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import addresses, choice
+from agent_hub.subscriptions import accounts, addresses, choice
 from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
@@ -630,6 +630,7 @@ def put_item(
     root_key: bytes,
     create_further: bool = False,
     given: Given = NONE,
+    expected_sig: bytes | None = None,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
@@ -666,8 +667,9 @@ def put_item(
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client
-    # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind
-    if expected_version != stored.version:
+    # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind;
+    # so does one deleted and created again under its ID
+    if expected_version != stored.version or records.another(expected_sig, stored.sig):
         raise HubError("version_conflict", detail={"expected": stored.version})
     found = records.verified_record(
         record, owner=target, kind=kind, author=author, epoch=cred_epoch(connection, str(target))
@@ -724,6 +726,8 @@ def put_item(
         },
         agent=author.id if author.kind == "agent" else None,
     )
+    # the same login at its new owner: the account named for the replaced version stays the one of the new version
+    accounts.login_renewed(connection, record_id, version=stored.version, stored_at=stored.updated_at, now=now)
     devices = set(notices.note_change(connection, source, [kind], now, root_key=root_key))
     devices |= set(notices.note_change(connection, target, [kind], now, root_key=root_key))
     return records.Change(version=version, devices=tuple(sorted(devices, key=str)))
@@ -885,13 +889,16 @@ def _rotated(
     epoch: int,
     given: Mapping[UUID, tuple[str, int]],
     recipients: frozenset[str],
+    named: Sequence[UUID],
     now: datetime,
     root_key: bytes,
 ) -> records.Rotation:
-    """The audit row of a rotation and its notices: every record of the organization, its primary record of the second
-    program's subscription kind included, is noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its
-    KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`). The logins are the same under a
-    new key, so a claimed renewal of one goes on (`claims.carry`)."""
+    """The audit row of a rotation, the accounts of its logins and its notices: `named` are the records whose account
+    was named for the version the rotation replaced (`accounts.named_now`), and it stays named for the new one. Every
+    record of the organization, its primary record of the second program's subscription kind included, is noticed to
+    every holder of its key (ADR-1882 amendment of 2026-12-23); its KAS login to no device, since no device reads it
+    (`agent_hub.credentials.orgkas`). The logins are the same under a new key, so a claimed renewal of one goes on
+    (`claims.carry`)."""
     claims.carry(connection, list(given))
     _audit(
         connection,
@@ -903,6 +910,7 @@ def _rotated(
         detail={"epoch": epoch, "records": len(given), "owner_kind": records.ORG},
         agent=author.id if author.kind == "agent" else None,
     )
+    accounts.logins_kept(connection, named, now)
     noticed = sorted({kind for kind, _version in given.values()} - {records.KAS})
     devices = notices.note_change(connection, org, noticed, now, root_key=root_key) if noticed else []
     return records.Rotation(devices=tuple(devices), recipients=recipients)
@@ -940,12 +948,13 @@ def rotate_org(
     recipients = _switched(
         connection, org=org, author=author, epoch=epoch, wraps=wraps, given=given, now=now, root_key=root_key
     )
+    named = accounts.named_now(connection, org) if sealed else []
     if sealed:
         # every record in one statement over the primary key (ADR-1191), not one statement per record
         connection.execute(_RESEAL, (epoch, now, *_columns(sealed)))
     return _rotated(
-        connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, now=now,
-        root_key=root_key,
+        connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, named=named,
+        now=now, root_key=root_key,
     )  # fmt: skip
 
 
@@ -1105,13 +1114,14 @@ def finish_rotation(
     recipients = _switched(
         connection, org=org, author=author, epoch=epoch, wraps=wraps, given=given, now=now, root_key=root_key
     )
+    named = accounts.named_now(connection, org)
     # every record read above must be written: one gone since would leave a record under the former key beside the new
     # one. The organization's lock keeps `prune_uploads` and every other request out; this holds without relying on it
     if connection.execute(_RESEAL_UPLOADED, (now, *upload)).rowcount != len(given):
         raise HubError("version_conflict")
     rotated = _rotated(
-        connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, now=now,
-        root_key=root_key,
+        connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, named=named,
+        now=now, root_key=root_key,
     )  # fmt: skip
     return rotated, len(given)
 

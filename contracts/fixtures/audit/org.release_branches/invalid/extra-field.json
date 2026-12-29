@@ -1,0 +1,5 @@
+{
+  "before": "main",
+  "after": "main,trunk",
+  "repo": "example-org/app"
+}

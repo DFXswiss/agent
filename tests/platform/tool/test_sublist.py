@@ -481,10 +481,19 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     older = cast(Any, Older({path: {"version": 4}}))
     assert sublist.store(older, RECORD, put, own_second=True, same_login=True) == {"version": 4}
     assert older.bodies == [said, put]
-    # by its ID the hub compares nothing it could be told, and every other refusal stands
+    # by its ID the same, for either provider; an older hub loses the newest field first, never the signature with it
+    signed = {**put, "expected_sig": "a-b_c"}
     account = at({("PUT", BY_ID): {"version": 4}})
-    sublist.store(account, RECORD, put, same_login=True)
-    assert account.bodies == [put]
+    sublist.store(account, RECORD, signed, same_login=True)
+    assert account.bodies == [{**signed, "same_login": True}]
+    older = cast(Any, Older({("PUT", BY_ID): {"version": 4}}))
+    assert sublist.store(older, RECORD, signed, same_login=True) == {"version": 4}
+    assert older.bodies == [{**signed, "same_login": True}, signed]
+    # an address names an account, so the write is a login; and every other refusal stands
+    named = {**put, "address": {"epoch": 1, "sealed": "x"}}
+    account = at({("PUT", BY_ID): {"version": 4}})
+    sublist.store(account, RECORD, named, same_login=True)
+    assert account.bodies == [named]
     for error in (refused("version_conflict"), refused("request_invalid", {"pointers": ["/record/header/id"]})):
         account = at({path: error})
         with pytest.raises(PlatformError):
@@ -492,9 +501,12 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
         assert account.bodies == [said]
 
 
-def test_a_write_over_one_state_alone_goes_without_its_signature_to_an_older_hub() -> None:
-    known = {"record": login(), "expected_version": 3}
-    put = {**known, "expected_sig": "a-b_c"}
+@pytest.mark.parametrize("unknown", [("compared", "expected_sig"), ("compared",)])
+def test_a_write_over_one_state_alone_goes_without_what_an_older_hub_does_not_know(unknown: tuple[str, ...]) -> None:
+    """The newest field goes first: a hub that compares the signature but no other record still compares it."""
+    signed = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c"}
+    put = {**signed, "compared": {"id": RECORD, "version": 1, "sig": "d"}}
+    bare = {"record": put["record"], "expected_version": 3}
     account = at({("PUT", BY_ID): {"version": 4}})
     assert sublist.store(account, RECORD, put) == {"version": 4}
     assert account.bodies == [put]
@@ -502,13 +514,13 @@ def test_a_write_over_one_state_alone_goes_without_its_signature_to_an_older_hub
     class Before(Account):
         def call(self, method: str, path: str, body: Any = None) -> Json:
             answer = super().call(method, path, body)
-            if "expected_sig" in body:
+            if any(name in body for name in unknown):
                 raise refused("request_invalid", {"pointers": [""]})
             return answer
 
     older = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
     assert sublist.store(older, RECORD, put) == {"version": 4}
-    assert older.bodies == [put, known]
+    assert older.bodies == ([put, signed, bare] if "expected_sig" in unknown else [put, signed])
 
 
 def test_a_removal_names_the_kind_the_hub_names() -> None:
@@ -529,6 +541,16 @@ def test_a_removal_of_one_state_alone_names_its_version_and_signature() -> None:
     account = at({path: {"kind": PROGRAM_KIND}})
     assert sublist.discard(account, RECORD, only=(3, "a-b_c")) == PROGRAM_KIND
     assert account.calls == [path]
+    # with the record it was compared with, which a hub from before does not know
+    both = ("DELETE", f"{path[1]}&compared_id=other&compared_version=1&compared_sig=d-e")
+    asked: list[tuple[dict[tuple[str, str], Any], list[tuple[str, str]]]] = [
+        ({both: {"kind": PROGRAM_KIND}}, [both]),
+        ({both: OLDER, path: {}}, [both, path]),
+    ]
+    for answers, calls in asked:
+        account = at(answers)
+        sublist.discard(account, RECORD, only=(3, "a-b_c"), compared=("other", (1, "d-e")))
+        assert account.calls == calls
 
 
 def test_a_hub_that_removes_by_the_kind_alone_is_asked_for_no_removal() -> None:

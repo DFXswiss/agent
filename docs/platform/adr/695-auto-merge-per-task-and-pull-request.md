@@ -166,6 +166,7 @@ built-in list cannot be shortened.
 Such a pull request shows "auto-merge: protected path, a person merges it".
 Otherwise
 an agent could merge a change that switches its own gate off (decision D2).
+Since the addendum of 2026-12-28 this no longer holds a pull request of a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`).
 
 ### 5. Who merges
 
@@ -241,7 +242,7 @@ The owner answered on 2026-12-11 "Ja, wie vorgeschlagen": every decision is take
 - #: D2
   - Question: Do the protected paths of §4 always stay with a person?
   - Proposal: yes
-  - Owner's answer (2026-12-11): yes
+  - Owner's answer (2026-12-11): yes; superseded on 2026-12-28 for the pull requests of a person whose pull requests the hub merges at once (addendum of that day)
 - #: D3
   - Question: May a pull request from a fork be merged automatically?
   - Proposal: no
@@ -393,9 +394,14 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The hub keeps the decision only when it handed an attempt to the executor and nothing is left for a device to carry out or say (no Ready, no start of the light checks, no notice); any other decision is rolled back and left to the next report.
    The Ready of a draft stays with the report until WP-29b ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), #1939) moves it to the hub.
    A report tries at most `store.HAND_OVERS_PER_REPORT` hand-overs; the hub's own pass has its own bound (`hubdecide.HAND_OVERS_PER_PASS`, with `SCAN_LIMIT` pull requests and links read, of each pull request its `ROWS_PER_PULL` newest task links, and `DECIDE_PER_PASS` decided per pass), and its audit rows name the actor `hub`.
+   The links of those pull requests are read by key, one probe per row in a fixed order: the task links of a pull request, their involvement, then the link and its state, so the read stays below 100 ms also on tables without statistics (#4109).
    Amended on 2026-12-28 by the owner's rule that the hub always merges at once: the hub decides a waiting link again as soon as its last condition turns true, without a device and without new facts.
    It takes the end of an attempt its executor carried out (`_ENDED_ATTEMPT`: a link `merging` whose request ended) and keeps that decision when it carries nothing else for a device than the notice of the outcome (`_outcome_only`).
+   It takes only the outcome of an attempt that the state locked for the decision shows as handed over before (`_handed_before`), so an `outdated` answer of the hub's queue to a first order is no outcome (Review 2 of #3843).
+   A decision whose order never reached the executor is rolled back, whatever else it took (`_unhanded_order`), so the pass never counts a refusal of its own queue, never stops a link for one, and counts only orders that reached the executor.
    The notice of such an outcome (`merged`, `refused`, `stopped`) is kept with the link's state (`untold`, migration `20261228174507_auto_merge_untold`), and the link stays assigned until the device's next report hands it to the session, exactly once.
+   A report with the reason `unopened` neither hands the kept notice over nor consumes it, because a device that cannot open the link hands no tell to the session (`Report.unopened`, Review 2 of #3843).
+   A report whose answer is lost after the hub committed it still consumes the notice, because this protocol has no receipt yet.
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
@@ -404,6 +410,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Such writes are the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    `TRIED_SECONDS` stays the safety net for what no write announces.
    Pull requests whose links the hub leaves alone on their build come after all others in the scan (`_TRIED_PULL`), so more than `SCAN_LIMIT` of them never hide a ready one.
+   Since Review 2 of #3843 a pull request comes last only once a pass examined it in full on that build (`TRIED_PULLS`): every link of it to decide was decided without an order, or it had none.
+   So one remembered link never puts back a ready link of the same pull request, and finished pull requests with only stopped, merging or ended links never fill the scan.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
@@ -772,6 +780,75 @@ There a draft still leaves draft only when a session asks for it.
 Reads: index probes on the rows of one pull request, in the statements that decide already (ADR-1191).
 Data: hub migration `20261226091500_auto_merge_not_admin` adds the reason to the reason check; no row changes.
 There is no new feature switch, since the owner asked for none.
+
+## Addendum of 2026-12-28: the owner's pull requests are merged at once, without any further hold
+
+The owner decided on 2026-12-28 that the hub merges every finished pull request at once when the conditions of the merge hold.
+A pull request the owner opened, or that a task the owner started opened, is merged at once without any further hold, unless the owner ordered otherwise.
+Workflows, CI rules and the guard's configuration make no difference for it.
+The owner's exact words stand in the text of pull request #3829.
+
+**Who** (`agent_hub.automerge.owners`).
+The persons this holds for are a setting of the organization, never a constant: `hub.org_merge_owner`, one row per person, set by an admin with `PUT /v1/orgs/{org}/merge-owners` or `agent-platform repo merge-owner set`, ended and never deleted.
+A row counts only while its person is an active admin of the organization, read in the statement that decides.
+The migration `20261228161500_org_merge_owner` names, for every organization that is not private, the person who created it, while that person is an active admin of it.
+
+**Whose pull request** (the fact `from_owner`, read live with every decision, `holds.FACTS`).
+- A task created it: every creating task (`hub.core_pull_task`, role `created`) is such a person's.
+- No task created it: the author GitHub names is the account such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the person's own sealed record), and no other person confirmed the same account.
+- A task of a member that created the pull request through a shared account is the member's creating task, so it never counts; an account only named, not confirmed, proves nothing.
+- A company account of the organization (ADR-681) is not left out by its number: its record is sealed, and no row of the hub names its GitHub account in plain text.
+  The installation accounts of `hub.github_app` are no such sign, because a person's own account can be one.
+  It counts only when a person confirmed it as their own and nobody else did.
+  A shared account is confirmed by several persons, so it counts for nobody.
+- Written by somebody else: in both ways no row of a writing role (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`) may name a task whose person is not such a person.
+  A member's or another admin's session that pushed to, rebased or fixed the owner's pull request makes it nobody's, and it keeps the rules of the addenda before this one; a second task of the same owner does not.
+  This holds in the live facts of every decision, the kept facts read with them and the merge executor's own last check (`engine._ROW` reads `holds.FACTS`), so a push between the hand-over and the write holds the request too.
+- The hub's own acts for the pull request (its merge of the base, its merge) write no row of `hub.core_pull_task` (only a device's operation and a title write one, a title's without a role), so they never count against it.
+- What the rows cannot see: a push that a person with write access makes directly on GitHub, outside the platform, writes no row, so such a commit still counts as the owner's.
+  The reviews of the head and its checks still stand before the merge.
+- Outside the core repositories only the creating task counts, by the rows its session wrote, as for an admin; a writing row of another person's task through a named link makes it nobody's there too.
+- Outside the core repositories, a pull request that no platform task created and that no link names has no row of the hub at all.
+  The hub cannot decide it and does not merge it at once, also when the owner opened it on github.com; a person merges it.
+
+**What falls away for such a pull request** (`conditions.CHECKS`): `not_admin`, `not_eligible` (the class) and `protected_path`, the built-in list and the repository's `auto_merge.protected_paths` alike.
+This supersedes decision D2 of §9 and the protected paths of §4 for these pull requests.
+
+**What stays**: the reviews as the merge rule of the repository and base asks them (ADR-1153), the checks, no conflict, no change request, the text, the merge method, the workgroup's switch, merge account and criteria, never `staging` or `main` (§2), and the list of bases the hub merges into by itself (`base_not_allowed`, `auto_merge.bases`).
+Every other instruction of the person stays as well: `off` on any link, a person's draft hold, `waits_for`, an open earlier pull request, a link's conditions and the merge freeze.
+`base_not_allowed` stays on purpose: the owner's sentence on the guard's configuration is about pull requests that change those files, while the list of bases says where the hub merges by itself at all, as the rule for `staging` and `main` does; without it a stacked pull request would be merged into its parent's branch and void the parent's review.
+A pull request from a fork stays with a person (decision D3): the light checks cannot start on a fork's branch, so its checks are never the platform's.
+Other persons, other admins included, keep the rules of the addenda before this one.
+
+**Said openly**: a session of a task of such a person can now change the gate itself - the guard, the workflows, `.github/pr-guard.json`, the driver, this ADR - and the hub merges that change once the reviews the setting asks for and its checks pass.
+Between such a change and `develop` stand only the reviews the setting asks for and the checks.
+The release into `staging` and `main` stays a person's.
+
+**Without a link** (`agent_hub.automerge.unlinked`).
+A pull request of a core repository such a person opened on github.com, or whose task ended, has no link auto-merge would take.
+The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
+A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
+A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
+A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
+A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
+That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
+Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
+For each it asks first whether a link auto-merge would take is open, which ends the question for the usual pull request; each question is one probe by the keys of the pull request, and it runs without JIT compilation and with a plan of its own values on every call.
+So no read grows with the number of finished pull requests, and the first call of a new connection with every cache empty stays within 100 ms.
+The cursor moves past a window once the pass has gone through it, but never past a pull request of this path the pass did not decide (`hubdecide._UNLINKED_AFTER`).
+A short window ends the round, and the next round begins at the start, so no pull request of the owner is hidden behind those of others.
+A facts build that names the pull request decides it at once in any case.
+The selections are written out on their own, apart from the link path's, so a change of either path's parameters leaves the other alone.
+Why such a head waits is audited `pr.merge_held` on the pull request, once per head and reason.
+This path covers the core repositories only: outside them, a pull request without a platform task has no row of the hub (see "Whose pull request").
+
+**After the release**: a link that waits `protected_path`, `not_admin` or `not_eligible` today is decided again by the hub's sweep with the new fact, without a new event.
+Outside the core repositories, a build of such a person's pull request that is held for a person is built again once when the person was named after the build (`owners.NAMED_SINCE`, `outside_merge.BUILD_DUE`).
+A build held for a person after the naming, such as a fork or a base outside the list, stays with a person and is not built again for its age.
+
+Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bounds `SCAN_LIMIT` and `UNLINKED_ASKED_LIMIT` (ADR-1191).
+Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.
+There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
 
 ## Consequences
 

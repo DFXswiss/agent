@@ -9222,6 +9222,17 @@
         }
       ]
     },
+    "ci_rerun_checks": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+      },
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "description": "the names of the checks that run again, light or heavy"
+    },
     "params_ci_rerun": {
       "type": "object",
       "description": "ci.rerun (ADR-889, addendum of 2026-12-29): ended CI checks of the platform run again on the current head of an open pull request, whatever their end was, as Re-run jobs does on GitHub; the session reads which ended how with get_task (ci)",
@@ -9236,15 +9247,7 @@
           "$ref": "#/$defs/sha"
         },
         "checks": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
-          },
-          "minItems": 1,
-          "maxItems": 20,
-          "uniqueItems": true,
-          "description": "the names of the checks that run again, light or heavy"
+          "$ref": "#/$defs/ci_rerun_checks"
         }
       },
       "required": [

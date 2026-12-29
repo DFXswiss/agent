@@ -79,13 +79,19 @@ Early draft publication via `pr.open` is allowed independently of that checklist
 Work continues on the same draft.
 Proposal measurement for A38 migrations or bootstrap may follow publication; it is not a precondition for opening the draft.
 
+**The process of DFXswiss/agent.**
+Its reviews are records and not comments, so the hub starts the light checks of a head itself once it stored a Review 1 record of exactly that head without a merge blocker, on a draft as well ([Review records](a38.md#review-records), "CI").
+No review comment, no label `ci` and no gate starts them, and nobody sets that label for it.
+Ready and the merge then follow the reviews the organization's setting asks for, green light checks and a green `heavy test rows` ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9).
+What this section says of a review comment, the gate `ci after review 1`, the label `ci` and the guard is the process of a repository whose reviews are comments.
+
 What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
-This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
+CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss), in every repository: on a pull request no run that takes a runner starts before a Review 1 of its current head exists, as a record or as a comment; the label `ci` does not lift that gate, and a new commit voids it.
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
 Only the light checks start automatically.
 A heavy test run of a pull request starts only when every light check of its current head is green ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule.
-The gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
+Where the reviews are comments, the gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
 A new head of `develop` cancels the light runs of its older heads in the same way.
 The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
@@ -94,7 +100,7 @@ While that pull request is no draft or carries the label `ci`, the controller st
 A heavy check that a restart of the runner cut runs once more on the same head by itself.
 The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 What the releases need instead says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); how this repository starts and checks it stands in [CONTRIBUTING.md](../CONTRIBUTING.md).
-The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
+Where the reviews are comments, the label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
 If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
 The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -379,6 +385,16 @@ While it is off, the rules above hold as written.
   Every other pull request waits `not_admin`: one of a member, and one no task of the platform created, since the hub then cannot tell whose it is.
   The setting `on`, the working mode `auto_merge` and a class lift nothing of it.
   A person merges such a pull request as before, by a request under a merge grant or through their own GitHub account, or an admin's merge order covers it.
+- **A merge owner's pull request without any further hold** (the owner's decision of 2026-12-28, [ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of that day).
+  The organization names the persons whose pull requests the hub merges at once (`agent-platform repo merge-owner`, `GET`/`PUT /v1/orgs/{org}/merge-owners`); a name counts only while its person is an active admin, and the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
+  Such a pull request is one whose every creating task is such a person's, or, with no creating task, one whose author on GitHub is that person's confirmed account and nobody else's.
+  In both ways every task that pushed to it, rebased it or fixed its conflicts must be such a person's as well; one of anybody else's makes it nobody's.
+  A push made directly on GitHub, outside the platform, writes no row and is not seen.
+  Outside the core repositories only a pull request a platform task created counts: the hub has no row of any other there and cannot decide it.
+  For it `not_admin`, `not_eligible` and `protected_path` fall away, the built-in list and `auto_merge.protected_paths` alike: a change of `.github/`, of the guard or of the auto-merge code is merged after its reviews and checks like any other.
+  So a session of such a task can change the merge gate itself, with only the reviews and the checks in between; the owner accepted that.
+  What stays: the reviews the setting asks for, green checks, no conflict and no change request, the text, the merge method, the workgroup's criteria and switch, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, a fork, every release base and a base outside `auto_merge.bases` (a stacked pull request is never merged into its parent's branch).
+  A core pull request with no link to a task the hub decides in its own pass, in the organization's default workgroup; it asks once per head, again only after a refusal whose reason passes and at most three times; why it waits stands in the audit row `pr.merge_held`.
 - **Every finished pull request of an admin.**
   No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
   Every other condition of "Finished" above holds unchanged, on exactly the current head.

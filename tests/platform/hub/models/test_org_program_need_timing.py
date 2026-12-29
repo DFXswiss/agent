@@ -7,7 +7,7 @@ The volume: one organization with 201 records of the kind, the most it may hold 
 that holds, a reading and a need; all but one are used up and need a login -, and beside them `OTHERS` records of other
 owners with a limit and a need each. It is an estimate of production's: no production row was read. The sessions of many
 owners are the volume of `test_org_program_records_timing.py`, not of this file.
-Marked `timing`: CI runs it without coverage tracing."""
+Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

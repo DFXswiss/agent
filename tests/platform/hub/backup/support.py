@@ -1176,8 +1176,8 @@ class Estate:
                 # a refused start of heavy checks, every column filled (migrations 20261223180000_ci_start and
                 # 20261228231658_ci_start_rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
-                " created_at, ended_at, device_id, rerun) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
-                " 'refused', 'unknown_check', %s, %s, %s, true)",
+                " created_at, ended_at, device_id, rerun) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'],"
+                " %s, 'refused', 'unknown_check', %s, %s, %s, true)",
                 (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
             ),
             (

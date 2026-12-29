@@ -1025,7 +1025,7 @@ def test_a_wait_the_endpoint_demanded_holds_for_the_login_stored_again(store_dsn
         polls = poller(env, double, Logins())
         polls.limited[record] = NOW + 60
         hub.served[record].record = make_record(login_token(NOW + 86_400), owner=ALICE, record_id=record)
-        item = polls.stored_again(hub_item(hub, record), need.facts(login_token(NOW + 86_400)))
+        item = await polls.stored_again(hub_item(hub, record), need.facts(login_token(NOW + 86_400)))
         polls.desired = OUTCOMES
         assert await records.sync_owner(env.context, ALICE)
         await polls.due(item, NOW + 59)
@@ -1056,6 +1056,27 @@ def test_a_record_the_hub_refuses_is_read_again_with_a_growing_wait(store_dsn: s
         before = len(hub.asked)
         assert await need.reread(env.context, hub_item(hub, record), NOW + 3000) is None
         assert len(hub.asked) == before + 1
+
+    run(store_dsn, body)
+
+
+def test_the_owners_own_record_the_hub_refuses_is_read_again_with_the_same_growing_wait(store_dsn: str) -> None:
+    """The round of the own record is 900 s: it comes earlier for the next try, and only for that."""
+
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        kind = "claude_subscription"
+        env.hub.records[(ALICE, kind)] = make_record(EMPTY, kind=kind)
+        await cache.fetch(env.context, ALICE, kind)
+        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        tried = []
+        for at in range(0, 3000, 30):
+            env.hub.get_refusals[:] = [(403, {"error": "forbidden"})]
+            await primary.tick(ADDRESSES, NOW + at)
+            tried += [at] * (1 - len(env.hub.get_refusals))
+        assert tried == [0, 30, 90, 210, 450, 1350, 2250]
+        env.hub.get_refusals.clear()
+        await primary.tick(ADDRESSES, NOW + 3150)
+        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
 
     run(store_dsn, body)
 

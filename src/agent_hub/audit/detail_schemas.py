@@ -2780,11 +2780,23 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "before_merge_after": [{"type": "string", "enum": ["review1", "both", "release_gate"]}],
             "before_pulls": [{"type": "string", "enum": ["all", "admins"]}],
             "before_repair_ignores": [{"type": "boolean"}],
+            "before_verified_rows": [{"type": "boolean"}],
             "merge_after": [{"type": "string", "enum": ["review1", "both", "release_gate"]}],
             "pulls": [{"type": "string", "enum": ["all", "admins"]}],
             "repair_ignores": [{"type": "boolean"}],
+            "verified_rows": [{"type": "boolean"}],
         },
         "required": ["repository", "base", "before_merge_after", "before_pulls", "merge_after", "pulls"],
+    },
+    "org.merge_owner": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "before_merges": [{"type": "boolean"}],
+            "merges": [{"type": "boolean"}],
+        },
+        "required": ["person_id", "before_merges", "merges"],
     },
     "org.pull_overview": {
         "properties": {
@@ -2792,6 +2804,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": [{"type": "integer", "minimum": 0, "maximum": 50}],
         },
         "required": ["before_count", "count"],
+    },
+    "org.release_branches": {
+        "properties": {
+            "before": [
+                {"type": "string", "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$", "maxLength": 256},
+                {"type": "null"},
+            ],
+            "after": [
+                {"type": "string", "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$", "maxLength": 256},
+            ],
+        },
+        "required": ["before", "after"],
     },
     "org.task_handling": {
         "properties": {
@@ -3392,7 +3416,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [
                 {
                     "type": "string",
-                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside"],
+                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside", "owner"],
                 }
             ],
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
@@ -3766,6 +3790,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.members_count": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
+    "read.org.merge_owners": {"properties": {}, "required": []},
     "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
@@ -3788,6 +3813,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.release_branches": {"properties": {}, "required": []},
     "read.org.release_reviews": {"properties": {}, "required": []},
     "read.org.repairs": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},

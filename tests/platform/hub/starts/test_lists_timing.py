@@ -15,7 +15,7 @@ Every single request is timed at the hub, the first one included (`HubTime`, ADR
 handed to the application to the last byte of its answer. The time around the call of the test client is not the hub's:
 the client checks each answer against its contract, several hundred milliseconds for the first page of 200 tasks.
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

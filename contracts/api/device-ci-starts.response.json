@@ -136,7 +136,7 @@
         "additionalProperties": false
       },
       "maxItems": 20,
-      "description": "the members' reruns of ended checks (ADR-889, amendment of 2026-12-29), apart from starts so that a controller from before this list takes none; wg_id is the workgroup of the member's request: the head of a release belongs to no task, so the controller runs it again only for the workgroup of its repository"
+      "description": "the members' reruns of ended checks (ADR-889, amendment of 2026-12-29), apart from starts so that a controller from before this list takes none; wg_id is the workgroup of the member's request: the controller runs a check again only for the workgroup that bears the head's run"
     },
     "cut": {
       "type": "boolean"

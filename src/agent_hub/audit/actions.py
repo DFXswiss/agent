@@ -103,6 +103,10 @@ AUDIT_ACTIONS = frozenset(
         "org.unique_name",  # ADR-2813
         "read.org.merge_rules",  # when the hub merges, per repository and base (`agent_hub.automerge.mergerules`)
         "org.merge_rule",  # ADR-1153, amendment of 2026-12-26
+        "read.org.merge_owners",  # whose pull requests the hub merges at once (`agent_hub.automerge.owners`)
+        "org.merge_owner",  # ADR-695, addendum of 2026-12-28
+        "read.org.release_branches",  # an organization's release branches (`agent_hub.workflowruns.releasebranches`)
+        "org.release_branches",  # ADR-3800, amendment of 2026-12-29
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1

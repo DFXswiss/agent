@@ -443,6 +443,7 @@ async def get_task_ci(
     context: Context,
     principal: ActiveDevice,
     task: str,
+    *,
     before: str | None = None,
     ref: str | None = None,
     limit: str | None = None,

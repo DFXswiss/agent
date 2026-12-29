@@ -106,6 +106,27 @@ export function rowBelowInserted(view: View, now: (key: string) => number | unde
   return found;
 }
 
+/**
+ * The row in view that is held on when the rows change again while the row `key` is held (`settling`): that one, or the
+ * next one that stays when it goes. When rows came in between it and a loaded row above it, those are no older ones (an
+ * answer above a waiting prompt), and the row above them is held, as it is at any other time.
+ */
+export function rowHeldOn(view: View, key: string, now: (key: string) => number | undefined): RowInView | undefined {
+  const from = view.rows.findIndex((row) => row.key === key);
+  const loaded = new Set(view.loaded);
+  let below = false;
+  let above: { readonly row: RowInView; readonly at: number } | undefined;
+  for (const [index, row] of view.rows.entries()) {
+    const at = now(row.key);
+    if (at === undefined) continue;
+    if (below && at - above!.at > row.index - above!.row.index) return above!.row;
+    if (from >= 0 && index >= from) return row;
+    below ||= loaded.has(row.key);
+    above = { row, at };
+  }
+  return undefined;
+}
+
 /** The scroll boxes in which a list holds a line right now while rows that came in get their real height
  *  (`ScrollKeeper.settle` of `WindowedList.tsx`): nothing else corrects their position meanwhile. */
 export const settling = new WeakSet<Element | Window>();

@@ -5,7 +5,7 @@ deliveries, pull requests, comments and reviews of a large organization.
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
 ledger has open gaps, refused deliveries and a long past, and the kept facts of a renewal lie among those of many. The
 statements are timed by the hub's own figures (`agent_hub.http.timing`), which name the slowest single execution. A
-module of its own: its seeding is heavy. Marked `timing`: CI runs it without coverage tracing."""
+module of its own: its seeding is heavy. Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 
@@ -73,8 +73,9 @@ INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name,
   'check_run', '', 'check-' || n, 'completed', 'success', n, now()
   FROM hub.core_repo r, generate_series(1, {CLOSED}) n WHERE r.id = %(repo)s;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
-  source_read_at) SELECT r.id, 1000 + n, r.org_id, repeat('a', 40), 'develop', jsonb_build_object('text',
-  repeat('x', 2000)), true, r.reconciled_at, r.reconciled_at FROM hub.core_repo r, generate_series(1, {FACTS}) n
+  source_read_at) SELECT r.id, 1000 + n, r.org_id, repeat('a', 40), 'develop', jsonb_build_object(
+  'heavy_rows', 'success', 'text', repeat('x', 2000)), true, r.reconciled_at, r.reconciled_at
+  FROM hub.core_repo r, generate_series(1, {FACTS}) n
   WHERE r.id = %(repo)s
 """
 """The ledger's gaps: stored ones, refused ones of another repository, of events of no fact in this one and without a

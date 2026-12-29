@@ -13,9 +13,13 @@
 - `GET /v1/orgs/{org}/merge-rules` (`org:member`) and `PUT /v1/orgs/{org}/merge-rules` (`org:admin`, never a session:
   `403 mode_needs_instruction`; the user's hosted orchestrator for its user): when the hub merges, per repository and
   base (ADR-1153, amendment of 2026-12-26, `mergerules`). A change sends the frame `pulls` after its commit.
+- `GET /v1/orgs/{org}/merge-owners` (`org:member`) and `PUT /v1/orgs/{org}/merge-owners` (`org:admin`, never a session:
+  `403 mode_needs_instruction`; the user's hosted orchestrator for its user): whose finished pull requests the hub
+  merges at once (ADR-695, addendum of 2026-12-28, `owners`). A change sends the frame `pulls` after its commit.
 
-After the commit of a setting, the switch, a merge order or a rule the hub decides the waiting links again at once
-(`hubdecide.again`), without waiting for a new build of their facts or for `hubdecide.TRIED_SECONDS`.
+After the commit of a setting, the switch, a merge order, a rule or a person whose pull requests the hub merges at once
+the hub decides the waiting links and pull requests again at once (`hubdecide.again`), without waiting for a new build
+of their facts or for `hubdecide.TRIED_SECONDS`.
 
 The device's part - the assignment and the report of `GET`/`POST /v1/device/pr-watch` - goes through the watch of
 linked pull requests (`agent_hub.contexts.watch`).
@@ -29,9 +33,9 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.auth.keys import Principal
-from agent_hub.automerge import hubdecide, mergerules, orders, store
+from agent_hub.automerge import hubdecide, mergerules, orders, owners, store
 from agent_hub.automerge.conditions import Conditions
-from agent_hub.automerge.models import LinkRequest, MergeRuleRequest, OrderRequest, ReleaseRequest
+from agent_hub.automerge.models import LinkRequest, MergeOwnerRequest, MergeRuleRequest, OrderRequest, ReleaseRequest
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
@@ -183,7 +187,9 @@ def _put_rule(
     context: HubContext, principal: Principal, org: UUID, body: MergeRuleRequest
 ) -> tuple[dict[str, Any], bool]:
     user = cast(UUID, principal.principal_id)
-    rule = mergerules.Rule(body.repo.lower(), body.base, body.merge_after, body.pulls, body.repair_ignores)
+    rule = mergerules.Rule(
+        body.repo.lower(), body.base, body.merge_after, body.pulls, body.repair_ignores, body.verified_rows
+    )
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
         if session_agent(connection, principal):
@@ -201,6 +207,47 @@ async def put_merge_rule(
     if changed:
         frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
         hubdecide.again(every=True)  # and a link the rule held is decided again at once
+    return answer
+
+
+def _owners(context: HubContext, user: UUID, org: UUID, limit: int) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return owners.answer(connection, org, limit)
+
+
+@router.get("/v1/orgs/{org}/merge-owners", auth="browser", right="org:member", read_resource="org.merge_owners")
+async def get_merge_owners(
+    context: Context, principal: CurrentPrincipal, org: str, *, limit: str | None = None
+) -> dict[str, Any]:
+    if limit is not None and len(limit) > len(str(owners.OWNERS_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})  # no conversion of thousands of digits
+    size = parse_count(limit, owners.OWNERS_MAX, 1, owners.OWNERS_MAX)
+    return await asyncio.to_thread(_owners, context, cast(UUID, principal.principal_id), path_id(org), size)
+
+
+def _put_owner(
+    context: HubContext, principal: Principal, org: UUID, body: MergeOwnerRequest
+) -> tuple[dict[str, Any], bool]:
+    user = cast(UUID, principal.principal_id)
+    owner = owners.Owner(UUID(body.person_id), body.merges)
+    with context.pool.connection() as connection, connection.transaction():
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")  # a session never changes whose pull requests the hub merges
+        changed = owners.put(connection, org, user, owner, now=context.clock())
+        return owners.answer(connection, org), changed
+
+
+@router.put("/v1/orgs/{org}/merge-owners", auth="browser", right="org:admin")
+async def put_merge_owner(
+    context: Context, principal: CurrentPrincipal, org: str, body: MergeOwnerRequest
+) -> dict[str, Any]:
+    org_id = path_id(org)
+    answer, changed = await asyncio.to_thread(_put_owner, context, principal, org_id, body)
+    if changed:
+        frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
+        hubdecide.again(every=True)  # and what waited for the person's setting is decided again at once
     return answer
 
 

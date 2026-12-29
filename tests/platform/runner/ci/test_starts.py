@@ -222,14 +222,14 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     hub.answers = [HubRefusal(404, "not_found")]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "reruns": [], "action": False}
     clock[0] = OFF_S - 1
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "reruns": [], "action": False}
     clock[0] = OFF_S
     hub.answers = [{"starts": [], "automatic": [], "cut": False}, HubRefusal(404, "not_found")]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": True}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "reruns": [], "action": True}
     clock[0] = OFF_S + 1  # the way back: the hub answers `404` again
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "reruns": [], "action": False}
 
 
 def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
@@ -239,12 +239,17 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     hub.answers = [HubRefusal(404, "not_found")]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "reruns": [], "action": False}
     clock[0] = 1.0  # the activation: the hub offers the starts from now on
     hub.answers = [{"starts": [], "automatic": [], "cut": False}]
-    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "action": False}
+    assert asyncio.run(area.handle("starts", {})) == {"starts": [], "automatic": [], "reruns": [], "action": False}
     assert len(hub.calls) == 1  # the plain read rests
-    assert asyncio.run(area.handle("starts", {"fresh": True})) == {"starts": [], "automatic": [], "action": True}
+    assert asyncio.run(area.handle("starts", {"fresh": True})) == {
+        "starts": [],
+        "automatic": [],
+        "reruns": [],
+        "action": True,
+    }
     assert len(hub.calls) == 2
 
 
