@@ -55,6 +55,8 @@ Two things made it serial:
    The cause: a served hub holds 20 pooled connections and one of its live bus from its start, and its device double at least one more.
    So the five hubs of a heavy run of the kind `playwright devices` wanted 110 connections, and PostgreSQL admits 97 by default (100 less 3 reserved ones): the run ended in the global setup, before its first test.
    With the lanes of its files such a run has at most three hubs, about 66 connections.
+   A command whose files are not certain (a directory, a pattern of projects, a value behind an option without `=`) starts the lanes of its projects as before.
+   `performance.spec.ts` without `--no-deps` starts every lane, because the whole suite runs before it.
    A run of the whole suite in one piece starts all seven lanes and needs a server with `max_connections` of 200; no workflow and no heavy run starts one.
 2. **Ports**: the main lane keeps `WP_PORT_BASE+2` (hub), `+3` (probe server) and `+4` (device double);
    `e2e/performance.spec.ts` keeps `+5…+7`; lane n ≥ 1 takes `PORT + 6 + 2 (n − 1)` and the port after it.

@@ -97,18 +97,26 @@ export interface LaneProject {
   readonly testIgnore?: Patterns;
 }
 
+/** The options of a run that take no value; a value behind any other one may be that option's own. */
+const FLAGS: readonly string[] = ['--no-deps', '--headed'];
+
 /** The names behind `--project`: like Playwright, it takes every following value up to the next option. The other values
- *  that are no option are `rest`. */
-function argumentsOf(argv: readonly string[]): { named: string[]; rest: string[] } {
+ *  that are no option are `rest`; `open` says that one of them may be the value of the option before it. */
+function argumentsOf(argv: readonly string[]): { named: string[]; rest: string[]; open: boolean } {
   const named: string[] = [];
   const rest: string[] = [];
-  let taking = false;
+  let open = false;
+  let option = '';
   for (const arg of argv.slice(argv.indexOf('test') + 1)) {
     if (arg.startsWith('--project=')) named.push(arg.slice('--project='.length));
-    if (arg.startsWith('-')) taking = arg === '--project';
-    else (taking ? named : rest).push(arg);
+    if (arg.startsWith('-')) option = arg.includes('=') || FLAGS.includes(arg) ? '' : arg;
+    else if (option === '--project') named.push(arg);
+    else {
+      rest.push(arg);
+      open ||= option !== '';
+    }
   }
-  return { named, rest };
+  return { named, rest, open };
 }
 
 /** Every spec file of the suite, from `web/`. */
@@ -118,8 +126,8 @@ const specFiles = (): string[] =>
     .map((name) => `e2e/${name}`);
 
 /** The spec files the values `rest` of a command name, each read as Playwright does: a pattern of the whole path, with
- *  `:line` or `:line:column` behind it. Null when one of them is no spec file (a directory, the value of an option):
- *  then the files of the run are not known here. */
+ *  `:line` or `:line:column` behind it. Null when one of them is no spec file (a directory): then the files of the run
+ *  are not known here. */
 function filesNamed(rest: readonly string[]): string[] | null {
   const names = rest.map((arg) => arg.replace(/(:\d+){1,2}$/, ''));
   if (!names.length || !names.every((name) => name.endsWith('.spec.ts'))) return null;
@@ -140,23 +148,27 @@ const fits = (patterns: Patterns, file: string): boolean =>
 /**
  * The lanes a run needs: those of the projects named with `--project`, whose names are matched without regard to case.
  * Without one or with a pattern every project counts; a project that runs after the suite (`isAfterSuite`) brings every
- * lane, unless `--no-deps`. When the command names spec files and `projects` is given, only the projects that hold one
- * of these files count: each hub keeps at least 21 connections to PostgreSQL open, so five of them, one for each named
- * project and `main`, exceed the 100 a server admits by default.
+ * lane, unless `--no-deps`. When the command names spec files, but no pattern of projects, and `projects` is given,
+ * only the projects that hold one of these files count: each hub keeps at least 21 connections to PostgreSQL open, so
+ * five of them, one for each named project and `main`, exceed the 100 a server admits by default.
  */
 export function lanesOf(argv: readonly string[], projects: readonly LaneProject[] = []): string[] {
-  const { named, rest } = argumentsOf(argv);
-  if (!argv.includes('--no-deps') && named.some(isAfterSuite)) return [...LANES];
-  const every = !named.length || named.some((project) => project.includes('*'));
+  const { named, rest, open } = argumentsOf(argv);
+  const suiteBefore = (names: readonly string[]) => !argv.includes('--no-deps') && names.some(isAfterSuite);
+  if (suiteBefore(named) || named.some((project) => project.includes('*'))) return [...LANES];
   const lower = named.map((project) => project.toLowerCase());
-  const files = projects.length ? filesNamed(rest) : null;
-  if (!files) return every ? [...LANES] : LANES.filter((lane) => lower.some((project) => laneOf(project) === lane));
-  const needed = projects
-    .filter(({ name = '' }) => every || lower.includes(name.toLowerCase()))
-    .filter(({ testMatch = '*.spec.ts', testIgnore = [] }) =>
-      files.some((file) => fits(testMatch, file) && !fits(testIgnore, file)),
-    )
-    .map(({ name = '' }) => laneOf(name));
+  const files = projects.length && !open ? filesNamed(rest) : null;
+  if (!files && !named.length) return [...LANES];
+  const holders = files
+    ? projects
+        .filter(({ testMatch = '*.spec.ts', testIgnore = [] }) =>
+          files.some((file) => fits(testMatch, file) && !fits(testIgnore, file)),
+        )
+        .map(({ name = '' }) => name)
+        .filter((name) => !named.length || lower.includes(name.toLowerCase()))
+    : lower;
+  if (suiteBefore(holders)) return [...LANES];
+  const needed = holders.map(laneOf);
   return LANES.filter((lane) => needed.includes(lane));
 }
 export const REPO_DIR = fileURLToPath(new URL('../../../', import.meta.url));

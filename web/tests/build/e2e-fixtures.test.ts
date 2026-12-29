@@ -204,9 +204,20 @@ describe('e2e environment', () => {
     // a value that is no spec file leaves the files open: the lanes of the named projects
     expect(lanes(['devices', 'volume'], '--workers', '2', 'e2e/devices/github.spec.ts')).toEqual(['volume', 'devices']);
     expect(lanes([], 'e2e/devices')).toEqual(LANES);
+    // ... and so does the value of an option, also one that looks like a spec file
+    expect(lanes([], '-G', 'performance.spec.ts')).toEqual(LANES);
+    expect(lanes([], '--grep-invert', 'landing.spec.ts')).toEqual(LANES);
+    expect(lanes(['devices'], '-G', 'attention-volume.spec.ts')).toEqual(['devices']);
+    expect(lanes(['volume-mobile'], '-G', 'volume/live.spec.ts')).toEqual(['volume-mobile']);
+    expect(lanes([], '--headed', '--retries=1', 'e2e/landing.spec.ts')).toEqual(['main']);
+    // a project without a name has the hub of the main lane
+    expect(lanesOf(['test', 'e2e/landing.spec.ts'], [{}])).toEqual(['main']);
     // the projects before the time to interactive run whole, whatever file is named
     expect(lanes(['performance'], 'e2e/performance.spec.ts')).toEqual(LANES);
+    expect(lanes([], 'e2e/performance.spec.ts')).toEqual(LANES);
+    expect(lanes(['perf*'], 'e2e/performance.spec.ts')).toEqual(LANES);
     expect(lanes(['performance'], '--no-deps', 'e2e/performance.spec.ts')).toEqual(['main']);
+    expect(lanes([], '--no-deps', 'e2e/performance.spec.ts')).toEqual(['main']);
   });
 
   it('names exactly the projects that depend on others as running after the suite', async () => {
