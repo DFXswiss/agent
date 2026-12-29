@@ -1,0 +1,2 @@
+endpoint,requests,over_100_ms,measured_at
+POST /v1/device/work-start,2590,0,2026-12-29T02:15:18.219Z
