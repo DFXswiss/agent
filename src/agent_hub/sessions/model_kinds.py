@@ -109,14 +109,19 @@ def _pin(facts: Mapping[str, Any]) -> pinning.Effective | None:
     return held if held.unavailable is None else None
 
 
+def _first_kind(kind: str) -> str | None:
+    """The credential kind of the first program for the access `kind`, None for one without a record (DFX access)."""
+    return access.CREDENTIAL.get(kind)
+
+
 def of_both(preference: str | None) -> frozenset[str]:
     """The own kinds of both programs an owner's access preference walks (`access.plan`, None: the default `auto`): what
     serves a task whose program the hub chooses again (`CHOSEN_AGAIN`); none while the owner prefers DFX access."""
     steps = access.plan(preference or "auto")
     return frozenset(
-        item.credential_kind if item.further else access.CREDENTIAL[item.kind]
+        item.credential_kind if item.further else own
         for item in combinations.ALLOWED
-        if item.program in combinations.FULL_PROGRAMS and item.kind in access.CREDENTIAL and item.kind in steps
+        if item.program in combinations.FULL_PROGRAMS and item.kind in steps and (own := _first_kind(item.kind))
     )
 
 
@@ -135,10 +140,10 @@ def serving(facts: Mapping[str, Any]) -> frozenset[str]:
         return either
     if held.combination is None:
         steps = access.plan(facts["preference"] or "auto")
-        return frozenset(access.CREDENTIAL[step] for step in steps if step in access.CREDENTIAL)
+        return frozenset(own for step in steps if (own := _first_kind(step)))
     if held.combination.further:
         return frozenset({held.combination.credential_kind}) & frozenset(MODEL_KINDS)
-    kind = access.CREDENTIAL.get(held.combination.kind)
+    kind = _first_kind(held.combination.kind)
     return NO_KINDS if kind is None else frozenset({kind})
 
 
