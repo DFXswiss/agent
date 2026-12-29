@@ -1367,12 +1367,17 @@ CONFIRM_4294 = (
 """What the confirmation of the hub code of pull request #4294 changes: the rows of one generation, without its name."""
 
 
-def two_logins(desk: Desk, pair: tuple[Actor, Actor], kind: str, outcome: str) -> tuple[Json, str, str]:
-    """Two logins of one ID with a copy each, both confirmed: the second record and the two copies."""
+def two_logins(
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, outcome: str, *, edited: bool = False
+) -> tuple[Json, str, str]:
+    """Two logins of one ID with a copy each, both confirmed: the second record and the two copies. `edited`: the first
+    record was written once more before it was removed."""
     runner, executor = pair
     writer = desk.scene.writer
     first = further(desk, writer, kind)
     former = newly_handed(desk, runner, executor, first)
+    if edited:
+        by_the_owner(desk, writer, first, 2, primary=False)
     removed(desk, writer, first)
     second = further(desk, writer, kind, first["header"]["id"])
     latter = newly_handed(desk, runner, executor, second)
@@ -1415,7 +1420,8 @@ def test_a_renewal_opened_again_is_ended_again_once_its_record_moved_on(
     gone, gone_former, gone_latter = two_logins(desk, pair, kind, "gone")
     removed(desk, writer, gone)
     since, since_former, since_latter = two_logins(desk, pair, kind, "written")
-    by_the_owner(desk, writer, since, 2, primary=False)
+    for version in (2, 3):
+        by_the_owner(desk, writer, since, version, primary=False)
     # open because nobody confirmed it yet, although its record moved on
     waiting = further(desk, writer, kind)
     never = newly_handed(desk, runner, executor, waiting)
@@ -1460,6 +1466,43 @@ def test_a_renewal_opened_again_is_ended_again_once_its_record_moved_on(
     # the one that stayed open ends as any other
     confirmed_by(desk, executor, unchanged)
     assert confirmations(desk)[unchanged][2] == "written"
+
+
+@EVERY_KIND
+def test_a_renewal_opened_again_stays_open_while_its_record_was_written_over_once(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    """The row may hold the only copy of a rotated refresh token: an executor merges it into the mark `relogin` or into
+    an owner's edit that directly replaced its base (`renewal.follows`). Two writes later, or for another login under
+    the same ID and version, the row is ended."""
+    _runner, executor = pair
+    writer = desk.scene.writer
+    name(desk, executor)
+    without_the_proof(owner)
+
+    marked, _, stays_marked = two_logins(desk, pair, kind, "gone")
+    online(desk, executor)
+    assert claim(desk, executor, writer, marked)
+    body = {"email": "login@example.invalid", "relogin": "renewal_refused"}
+    mark = desk.record(writer, kind, record_id=marked["header"]["id"], version=2, author=executor, body=body)
+    assert device_put(desk, executor, writer, mark, 1).json() == {"version": 2}
+    # the login before had a version 1 that was written over as well, and the present record is at version 2 too
+    renamed, former_login, stays_renamed = two_logins(desk, pair, kind, "gone", edited=True)
+    by_the_owner(desk, writer, renamed, 2, primary=False)
+    twice, _, written_twice = two_logins(desk, pair, kind, "gone")
+    for version in (2, 3):
+        by_the_owner(desk, writer, twice, version, primary=False)
+    before = confirmations(desk)
+
+    with owner.transaction():
+        owner.execute(PROOF)
+        owner.execute(REOPENED_ENDED)
+    opened = (None, None, None)
+    after = confirmations(desk)
+    assert after == {**before, stays_marked: opened, stays_renamed: opened}
+    assert (after[former_login][2], after[written_twice][2]) == ("gone", "gone")
+    listed = [found["handover_id"] for found in central_state(desk, executor)["renewals"]]
+    assert listed == [stays_marked, stays_renamed]
 
 
 @EVERY_KIND
