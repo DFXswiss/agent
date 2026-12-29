@@ -219,7 +219,7 @@ def test_a_reviewer_goes_only_to_a_device_that_admits_the_organization_whose_rec
     record a person released for `other`; what the operator's pool gives `ORG` itself serves a platform device."""
     other, member = str(UUID(int=8)), str(MEMBER)
     keys = {A: {other, member}, B: {other, member}, PLATFORM: {other, member}}
-    admitted = {A: (other,)}
+    admitted: dict[str, tuple[str, ...]] = {A: (other,)}
     held = {RECORD: {Opening(other, orgs=frozenset({other}))}}
     primary = (UUID(other), RECORD, held, PROGRAM_RECORDS)
     assert _reviewer(monkeypatch, keys, [primary], admin=admitted)[0] == (frozenset({A}), None)

@@ -3727,7 +3727,8 @@ Otherwise the runner provisions the direct form:
   record of the same owner at the same version - a login moved away and another one moved in, or a new login after a
   deletion, before this device renewed - is a new provisioning, never the one the gateway holds.
   The cache takes a verified record of another ID in the place of the cached one of the kind, also at a lower version,
-  for a subscription of either kind (`credentials.cache.fetch`; a missed `404` between them), and the
+  for a subscription of either kind and a GitHub connection (`credentials.cache.gives_way`; a missed `404` between
+  them), and the
   device's reads and writes of one record at the hub run one after the other under one lock (`cache._fetch_lock`), so
   a late answer never brings the former record back and a purge never deletes a record cached after its read.
   A change of the holder (another owner, another record or another entry of the organization's pool - also the first
