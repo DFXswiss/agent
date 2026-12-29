@@ -963,6 +963,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
     With one of the parameters a page instead (§1 Pagination), `state` `live` or `ended`, `cut` false, and on the first page `total`, bounded: 10001 means more than 10000.
     Only an admin appoints and ends one, never a session (`403 mode_needs_instruction`); the person is an active member (`400 request_invalid` at `/person_id`); the same live manager again and ending an ended one change nothing.
     Ending one takes the right at once and ends no grant the manager set; audit `org.merge_manager` and `org.merge_manager_end {person_id}`; read audit `read.org.merge_managers`
+- Endpoint: `GET /v1/orgs/{org}/merge-owners` / `PUT /v1/orgs/{org}/merge-owners` **(ADR-695 addendum of 2026-12-28, contracts/changes/ORG-MERGE-OWNERS.md)**
+  - Right: org:member / org:admin
+  - Request → Response: `?limit=` (optional, 1-100) → `{owners:[{person_id, merges, counts, set_by, set_at}], total}` / `{person_id, merges}` → the same answer: the persons whose finished pull requests the hub merges at once, without the holds `not_admin`, `not_eligible` and `protected_path` (`hub.org_merge_owner`); the current ones first, at most 100.
+    `counts` is true while the row is not ended and its person is an active admin of the organization; only such a row counts.
+    Only an admin names or ends one, never a session (`403 mode_needs_instruction`); `merges` true names only an active admin (`400 params_invalid` at `/person_id`); the same value again changes nothing.
+    A change sends the frame `pulls`; audit `org.merge_owner {person_id, before_merges, merges}`; read audit `read.org.merge_owners`
 - Endpoint: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` **(contracts/changes/HUB-MERGE-REQUESTS.md, only while the switch `merge_requests` is on)**
   - Right: wg:read
   - Request → Response: → `{repo, number, head_sha, base, state, stage, judged, assessed_at, done, points}`: every condition of the hub's merge of the pull request at its current head as a tree of at most three levels with at most ten entries each.

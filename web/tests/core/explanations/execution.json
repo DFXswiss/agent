@@ -286,6 +286,7 @@
     "merge.managers.read_only": "state",
     "merge.managers.you": "state",
     "merge.off": "state",
+    "merge.origin.owner": "label",
     "merge.reason.approvals": "error",
     "merge.reason.approvals_missing": "error",
     "merge.reason.assessment_failed": "error",

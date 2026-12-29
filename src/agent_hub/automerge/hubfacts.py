@@ -193,6 +193,7 @@ from agent_hub.automerge import (
     ignores,
     mergerules,
     mirrored,
+    owners,
     readied,
     release_hold,
     review_columns,
@@ -3744,7 +3745,8 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     keyed = {
         name: value
         for name, value in decided.items()
-        if name not in (admins.FROM_ADMIN, SUMMARY_BOTH) and (name not in holds.NAMES or value is not False)
+        if name not in (admins.FROM_ADMIN, owners.FROM_OWNER, SUMMARY_BOTH)
+        and (name not in holds.NAMES or value is not False)
     }
     return Facts(
         **{
