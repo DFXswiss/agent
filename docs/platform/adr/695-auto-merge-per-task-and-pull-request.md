@@ -398,7 +398,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Amended on 2026-12-28 by the owner's rule that the hub always merges at once: the hub decides a waiting link again as soon as its last condition turns true, without a device and without new facts.
    It takes the end of an attempt its executor carried out (`_ENDED_ATTEMPT`: a link `merging` whose request ended) and keeps that decision when it carries nothing else for a device than the notice of the outcome (`_outcome_only`).
    It takes only the outcome of an attempt that the state locked for the decision shows as handed over before (`_handed_before`), so an `outdated` answer of the hub's queue to a first order is no outcome (Review 2 of #3843).
-   A decision whose order never reached the executor is rolled back, whatever else it took (`_unhanded_order`), so the pass never counts a refusal of its own queue, never stops a link for one, and counts only orders that reached the executor.
+   A decision whose order never reached the executor is rolled back, whatever else it took (`_unhanded_order`), so the pass never counts a refusal of its own queue against the link and never stops a link for one; its limit of hand-overs (`HAND_OVERS_PER_PASS`) still counts every try, refused ones included (`store.decide`).
    The notice of such an outcome (`merged`, `refused`, `stopped`) is kept with the link's state (`untold`, migration `20261228174507_auto_merge_untold`), and the link stays assigned until the device's next report hands it to the session, exactly once.
    A report with the reason `unopened` neither hands the kept notice over nor consumes it, because a device that cannot open the link hands no tell to the session (`Report.unopened`, Review 2 of #3843).
    A report whose answer is lost after the hub committed it still consumes the notice, because this protocol has no receipt yet.
@@ -410,21 +410,26 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).
    The cursor always moves past the window, whatever a pass decides; a short window ends the round and the next one begins at the start.
    Order: one waiting list in memory (`hubdecide.WAITING`) holds an entry per finished pull request of the hub with the time it is due, and a pass reads the first `SCAN_LIMIT` due ones by name and decides their links in that order, `DECIDE_PER_PASS` at most.
-   A pull request never decided (found by a window, after a restart as well), woken by a write, whose live attempt ended, or not gone through in full by its pass is due now; these come first, in the order they became due, and of those found at once the newest build first.
-   A pull request whose links a pass decided without an order waits on the same build for `TRIED_SECONDS`, the safety net for what no write announces, and is then due again behind every one of the first kind, the longest due first.
+   A pull request never decided (found by a window, after a restart as well), woken by a write, whose live attempt ended, or not gone through in full by its pass is due now.
+   A pull request whose links a pass decided without an order waits on the same build for `TRIED_SECONDS`, the safety net for what no write announces, and is then due again.
+   Each pass takes first the newest build, due now before due again, and then the longest due: those due now in the order they became due, then those due again (`_taken`, Review 2 of #4209 at ac436270).
+   So a pull request that turns ready with the newest build comes in the first sweeps whatever else is due, and nothing starves.
    A write that may let a waiting link pass makes the pull requests it concerns due now, in the order they were due, and wakes the job (`hubdecide.again`): the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    A pass that such a write overtook lets none of its pull requests wait.
    A pull request with a live attempt is not due; up to `LIVE_LIMIT` of them are asked per pass, in turn, whether the attempt ended, and one whose attempt ended is due now, in the order they were asked.
    A pass reads its windows, the live attempts it asks, the pull requests by name, their links and their live attempts in one snapshot, so an attempt that ends meanwhile is seen live or ended by every read of the pass alike.
    A newer build of a waiting pull request makes it due now, and a build that finds a pull request finished decides it at once, as before.
    The list holds at most `WAITING_MAX` entries (20,000); beyond it the entries that would be taken last are dropped - those with a live attempt, then those that wait, then those due again, and due ones only of the latest turns while nothing else is left -, and since they are still finished the windows find them again within a round.
-   One left out while every entry is due has no bound until it gets a place, which takes more finished pull requests of the hub than the list holds.
-   So a pull request of the hub is found within ceil(N / (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`)) + 1 sweeps for N finished ones (the first sweep at the usual 50, 26 sweeps at 12,500).
-   The pull request a pass splits at `DECIDE_PER_PASS` keeps its place with the links the pass decided of it, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state.
+   One left out while every entry is due is not decided until it gets a place, which takes more finished pull requests of the hub than the list holds.
+   A round of the windows takes ceil(N / 500) sweeps for N finished pull requests (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`; 25 at 12,500).
+   A pass ends after `DECIDE_PER_PASS` decided links, after `HAND_OVERS_PER_PASS` tried hand-overs, refused ones included, or at another transaction's lock.
+   The pull request it splits stays due now with its turn and the links the pass decided of it, also one that was due again, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state; a newer build clears them.
    A build's own pass skips nothing and starts them anew, because a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready), so it still decides every link of its pull request at once.
-   A pass with a snapshot older than a live attempt another pass handed never lets that pull request wait (`_mark`).
-   Once due it never loses its place, and each sweep that no lock or write ends decides `DECIDE_PER_PASS` links, hands `HAND_OVERS_PER_PASS` attempts over or goes through all it took; so it is decided within ceil(A / `DECIDE_PER_PASS`) + ceil(H / `HAND_OVERS_PER_PASS`) + ceil(P / `SCAN_LIMIT`) + 1 sweeps for P pull requests with A links due ahead of it, H of them ordered.
-   After a restart with 100 finished pull requests of seven waiting links each, a ready one is decided in the first sweep with the newest build and in the 36th with the oldest (bound: 39; without the skipped links of 0d8224c9 the 50th, develop about the 36th); 75dffb98 never (`test_hubdecide_progress.py`).
+   A pass with a snapshot older than what another pass settled leaves that entry as it is (`_mark`, `Waiting.settled`), unless it ordered or took the outcome of an attempt of it itself.
+   The simulations prove these bounds, and no others are claimed.
+   In the scenes of `test_hubdecide_order.py` the ready one with the newest build is decided in the sweep of the event or the next: a freeze ended, a restart, a wake of a workgroup, and a new build whose own pass a lock ended, each at 280 finished pull requests of two links and at 12,500 of one, and 100 refused hand-overs ahead of it.
+   In the scene of `test_hubdecide_progress.py` every pull request that turns is decided within its 46 sweeps.
+   Before #4209 every sweep read all finished pull requests, the newest build first, with statements over 100 ms at 12,500; a ready one the windows have not found yet now comes one sweep later.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
