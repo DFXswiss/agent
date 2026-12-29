@@ -1518,9 +1518,11 @@ def test_a_held_success_newer_than_the_failure_github_took_is_posted(tmp_path: P
     assert _results(github) == ["failure", "success"]
 
 
-def test_an_older_success_as_the_last_word_never_leaves_the_check_pending(tmp_path: Path) -> None:
+@pytest.mark.parametrize("moved", [False, True])
+def test_an_older_success_as_the_last_word_never_leaves_the_check_pending(tmp_path: Path, moved: bool) -> None:
     """Review 2 of #4148: GitHub refused the `success` of 7, took a newer `failure` of 9 and then the `pending` of 10.
-    9 and 10 close in the poll that ends the turn of 7: an `error` ends the `pending`, not the older `success`."""
+    9 and 10 close in the poll that ends the turn of 7, by a changed definition or a newer head (`moved`): an `error`
+    with that reason ends the `pending`, not the older `success`."""
     control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other")
     for number, state in ((7, "passed"), (9, "failed")):
         link.finish(checks[number], state)
@@ -1530,11 +1532,57 @@ def test_an_older_success_as_the_last_word_never_leaves_the_check_pending(tmp_pa
     github.open = [*github.open, Pull(10, SHA, "main")]
     asyncio.run(control.poll())
     assert _of(github, SHA, "agent/unit")[-1][0] == "pending"
-    github.open = github.open[:1]
-    github.files["develop"] = ONE_HEAVY + b"\n"
+    if moved:
+        github.open = [Pull(7, NEW, "develop", draft=True)]
+    else:
+        github.open = github.open[:1]
+        github.files["develop"] = ONE_HEAVY + b"\n"
     asyncio.run(control.poll())
     assert control.leftovers == []
     assert _results(github) == ["failure", "error"]
+    reason = "superseded by a newer head" if moved else NEW_DEFINITION
+    assert _of(github, SHA, "agent/unit")[-1] == ("error", reason)
+
+
+def test_a_pending_a_closed_pull_request_leaves_is_ended_by_another_one(tmp_path: Path) -> None:
+    """Review 2 of #4148: GitHub refused the `error` of 9, then took the `failure` of 7 that waited. 10 starts and
+    closes while its check runs. Its `pending` does not stay: 9 posts its `error`."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other")
+    link.finish(checks[9], "error", reason="vm_lost", duration_ms=0, summary=None)
+    github.fail["status"] = ["server_error"] * 100
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    github.fail["status"] = []
+    asyncio.run(control.poll())
+    _tick(control, poll=False)
+    assert _results(github) == ["failure"]
+    link.pulls[10] = PR_OWNER
+    github.open = [*github.open, Pull(10, SHA, "main")]
+    asyncio.run(control.poll())
+    assert _of(github, SHA, "agent/unit")[-1][0] == "pending"
+    github.open = github.open[:-1]
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    assert _of(github, SHA, "agent/unit")[-1] == ("error", "error (vm_lost)")
+
+
+def test_an_older_failure_is_not_repeated_after_a_newer_success_as_the_last_word(tmp_path: Path) -> None:
+    """Review 1 of #4148: GitHub took the `failure` of 7 and refused the later `success` of 9. In one poll 8, whose
+    check runs, and then 9 get a newer head: 7 is to post its `failure` again, but the `success` goes first and is the
+    newer result."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[7], "failed")
+    _tick(control, poll=False)
+    link.finish(checks[9])
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    seventh = github.open[0]
+    github.open = [seventh, Pull(8, NEW, "main"), Pull(9, NEW, "other", draft=True)]
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "success"]
 
 
 def test_a_newer_success_gives_way_to_a_still_newer_error(tmp_path: Path) -> None:

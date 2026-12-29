@@ -2348,13 +2348,17 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    replaces it, or a `failure` GitHub had refused, and every other last word is held.
    Once GitHub took a `failure` of a check, no older `success` is posted there once more or as a last word, also when a
    `pending` or an `error` followed it; only a followed pull request whose `success` GitHub had refused still posts it.
-   It gives way to a newer `success` of another pull request on that context.
+   Where such a `success` would be a last word and a `pending` or an `error` followed that `failure`, an `error` with the
+   reason why the head was superseded is posted instead.
+   The `failure` that still waits gives way to a newer `success` of another pull request on that context.
    It also goes once its pull request left the commit to another open one that reports the context there or has a last
    word held behind it.
    When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
    words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
    when it is the oldest beyond 200).
-   Its link is the head's page, as for
+   A pull request that closes posts no last word; where it leaves a `pending`, another followed pull request on the same
+   commit posts its own status of that context again, by the same rules.
+   The link of a last word is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
    The

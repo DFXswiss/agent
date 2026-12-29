@@ -286,8 +286,9 @@ heavy. So nothing older on the context is posted over it: the other pull request
 newer `success` of another pull request (`_outdone`), and once its own pull request left the commit to the status of
 another one there that reports the context or has a last word held behind it (`_left`). When it goes that way or is
 dropped (`_drop`), the status of the other followed pull request is posted again, else the held last words, else an
-`error`, so the check does not stay `pending` (`_gone`); no `error` follows a refusal for good or a full list. The
-link of a last word is the head's page, as for every status of a check.
+`error`, so the check does not stay `pending` (`_gone`); no `error` follows a refusal for good or a full list. A
+closed head posts no last word; where it leaves a `pending`, another one on the commit posts its own status again
+(`_left_pending`). The link of a last word is the head's page, as for every status of a check.
 
 Every status of a check, the aggregate and the `error` on `agent/ci` start with the digest of the definition they
 belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `success` only under the digest of the
@@ -918,6 +919,8 @@ class Leftover:
     a turn of before a restart, which stands for no result here (`Controller._left`)."""
     order: int = 0
     """The place of a check's result in the order of all statuses (`Controller._order`); 0 for every other last word."""
+    note: str = NEW_DEFINITION
+    """Why its turn ended: the text of the `error` posted in its place (`Controller._as_error`)."""
 
     @property
     def place(self) -> tuple[str, str, str]:
@@ -2759,7 +2762,8 @@ class Controller:
         check of a superseded head keeps its final status, posted now when GitHub had not taken it; the `failure` of a
         heavy one stays also beside another pull request when the base changed the definition (`Leftover.stays`), and
         beside such a waiting `failure` the final status is kept also when GitHub had taken it (`_held`). A status
-        GitHub refuses here is posted again on later ticks (`_last_word`)."""
+        GitHub refuses here is posted again on later ticks (`_last_word`). A closed head posts nothing itself: where it
+        leaves a `pending`, another pull request on the commit posts its own status again (`_left_pending`)."""
         repository = head.repository
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
@@ -2779,7 +2783,7 @@ class Controller:
                         await self._flush(newer)
                         continue
                     stays = failed and newer is None
-                    await self._last_word(head, run.check.context, word, stays=stays, order=order)
+                    await self._last_word(head, run.check.context, word, stays=stays, order=order, note=note)
                 continue
             if not waited:
                 if run.check_id is not None:
@@ -2788,11 +2792,15 @@ class Controller:
                 self.metrics.ended["cancelled"] += 1
             if superseded and posts_check(repository, run):
                 await self._last_word(head, run.check.context, ("error", note))
+            elif posts_check(repository, run):
+                self._left_pending(head, run.check.context)
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)  # once: an ended run is audited already
         if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it
             await self._last_word(head, aggregate.CONTEXT, last)
+        elif reason != "superseded" and last[0] == "pending":
+            self._left_pending(head, aggregate.CONTEXT)
         if not await self._report(head):
             self.ending.append((head, self.clock()))  # its last reports are asked again (`advance`)
         self._drop_archive(head)
@@ -3730,9 +3738,10 @@ class Controller:
                 state, description = run.want
                 if await self._status(head, run.check.context, state, stamped(head.version, description), page):
                     run.posted, run.withheld = run.want, False
+                    place = (head.repository.key, head.sha, run.check.context)
                     if state in ("success", "failure"):
-                        self._replaced(head, run)
-                    self._taken((head.repository.key, head.sha, run.check.context), state, run.order)
+                        self._replaced(place, run.order)
+                    self._taken(place, state, run.order)
         if head.repository.aggregated and head.runs:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(
@@ -3741,7 +3750,14 @@ class Controller:
                 head.summary_posted = summary
 
     async def _last_word(
-        self, head: Head, context: str, word: tuple[str, str], *, stays: bool = False, order: int = 0
+        self,
+        head: Head,
+        context: str,
+        word: tuple[str, str],
+        *,
+        stays: bool = False,
+        order: int = 0,
+        note: str = NEW_DEFINITION,
     ) -> None:
         """Post the last status (`word`: state and description) of a superseded head on `context` (a check's own or
         the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`), unless it gives way to
@@ -3759,6 +3775,7 @@ class Controller:
             head.number if stays else None,
             head.number,
             order,
+            note,
         )
         if stays:
             self._protect(item)
@@ -3795,15 +3812,15 @@ class Controller:
             )
         return run.order
 
-    def _replaced(self, head: Head, run: Run) -> None:
-        """GitHub took the result of `run`: an older status of another pull request that a waiting `failure` had stopped
-        or that was to be posted once more (`Run.withheld`) is not owed any more, since it would follow that newer
-        result."""
-        for beside in self.heads.values():
-            if beside is not head and (beside.repository.key, beside.sha) == (head.repository.key, head.sha):
-                for other in beside.runs:
-                    if other.withheld and other.check.context == run.check.context and other.order < run.order:
-                        other.posted, other.withheld = other.counted, False
+    def _replaced(self, place: tuple[str, str, str], order: int) -> None:
+        """GitHub took a check's result with this `order` on `place`: an older status of another pull request that a
+        waiting `failure` had stopped or that was to be posted once more (`Run.withheld`) is not owed any more, since it
+        would follow that newer result."""
+        for head in self.heads.values():
+            for run in head.runs:
+                there = (head.repository.key, head.sha, run.check.context) == place
+                if there and run.withheld and run.order < order:
+                    run.posted, run.withheld = run.counted, False
 
     def _taken(self, place: tuple[str, str, str], state: str, order: int) -> None:
         """GitHub took a status (`state`) on `place`, with its `order` when it is the result of a check, else 0. A
@@ -3925,6 +3942,14 @@ class Controller:
             asked = True
         return asked
 
+    def _left_pending(self, head: Head, context: str) -> None:
+        """`head` closed while its status on `context` was `pending`, and posts nothing there any more: the other
+        followed pull requests on the commit post theirs again (`_ask_again`), unless a `failure` that stays waits there
+        and ends the `pending` itself."""
+        item = Leftover(head.repository, head.sha, context, "error", "", None, self.clock())
+        if not self._held(item):
+            self._ask_again(item, head.number)
+
     def _outlived(self, item: Leftover) -> Leftover | None:
         """`item`, a last word about to be posted (`_flush`) - but a `success` older than a `failure` GitHub took there
         (`settled`) never follows it: None while that is the newest status, else an `error`, so the check does not stay
@@ -3937,7 +3962,7 @@ class Controller:
     @staticmethod
     def _as_error(item: Leftover) -> Leftover:
         """The `error` posted in place of a last word that is not posted, under the same definition."""
-        description = f"{item.description.split(' ', 1)[0]} {NEW_DEFINITION}"
+        description = f"{item.description.split(' ', 1)[0]} {item.note}"
         return replace(item, state="error", description=description, stays=None, order=0)
 
     def _drop(self, item: Leftover, reason: str) -> None:
@@ -3985,6 +4010,8 @@ class Controller:
                 continue
             self.leftovers.remove(item)
             self._taken(item.place, item.state, item.order)
+            if item.state in ("success", "failure"):
+                self._replaced(item.place, item.order)
             if item.stays is not None:
                 for _head, run in self._reporters(item, item.stays):
                     if run is not None:

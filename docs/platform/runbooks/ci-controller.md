@@ -804,6 +804,7 @@ because the check runs again, that status stays and gets no such `error`.
 Where another pull request has the same commit, the statuses it reports get no such `error` either: it posts its own
 again, but no `success` older than a `failure` GitHub took on that check, and nothing older while the `failure` of a
 heavy check still waits for GitHub after a changed definition.
+It also posts its own again when another pull request on the commit closes and leaves a `pending` there.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 
