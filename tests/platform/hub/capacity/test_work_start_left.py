@@ -1,5 +1,5 @@
-"""A work start on the running hub's own path (V23 of docs/platform/hub-call-inventory/, ADR-1191): no request judges it,
-also while every lock is free. The request answers what is true of its ticket and `poll_after_ms`, the hub's worker
+"""A work start on the running hub's own path (V23 of docs/platform/hub-call-inventory/, ADR-1191): no request judges
+it, also while every lock is free. The request answers what is true of its ticket and `poll_after_ms`, the hub's worker
 judges the ticket right after that answer, and the next poll tells what it decided, without a judgement of its own."""
 
 from __future__ import annotations

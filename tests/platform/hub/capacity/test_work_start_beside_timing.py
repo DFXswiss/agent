@@ -12,11 +12,12 @@ another idle main session is judged in full and waits with the reason `busy` - i
 
 Measured at the hub (`HubTime`, from the request handed to the application to the last byte of its answer), each call
 on its own against `BOUND`, no average. The hub's worker judges the start after the answer to its first poll and the
-next one tells it (`agent_hub.capacity.later`): a call is these two requests, its figure the slower one. Asserted besides: the bookings of the caller are read with `room.booked_many`,
-whose statements do not grow with the moves (one for the moves, one batch of their tasks' needs, one for the open
-grants, one for the unstarted children), and never task by task (`room.need_mib` at most once per judgement, the plan
-of a move reading the judged task's own need): before #2651 the path read `room.booked_mib`, one round of `need_mib`
-statements per booking move.
+next one tells it (`agent_hub.capacity.later`): a call is these two requests, its figure the slower one.
+Asserted besides: the bookings of the caller are read with `room.booked_many`, whose statements do not grow with
+the moves (one for the moves, one batch of their tasks' needs, one for the open grants, one for the unstarted
+children), and never task by task (`room.need_mib` at most once per judgement, the plan of a move
+reading the judged task's own need): before #2651 the path read `room.booked_mib`, one round of `need_mib` statements
+per booking move.
 """
 
 from __future__ import annotations

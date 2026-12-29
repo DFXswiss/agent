@@ -19,7 +19,8 @@ Measured, at least `TRIES` calls each, at the hub (`HubTime`), every figure asse
   new ticket, the `closed` that ends an unstarted placement, and the answer of a closed ticket whose VM runs.
 
 No request judges an admission: the hub's worker does after the answer and the next poll tells it
-(`agent_hub.capacity.later`); its figure is the slower one of the two requests (`told.Told`). The write log's window stays open for the whole run, as there.
+(`agent_hub.capacity.later`); its figure is the slower one of the two requests (`told.Told`).
+The write log's window stays open for the whole run, as there.
 """
 
 from __future__ import annotations
