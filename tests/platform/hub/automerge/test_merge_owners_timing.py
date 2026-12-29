@@ -14,8 +14,8 @@ requests of the hub's own pass on 1,000 heads:
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
 - with `PUSHES` published heads on the branch of every finished pull request and `owners.OPEN_MAX` open writes of as
-  many tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by themselves
-  `owners.holds`, `merging.requests.owner_hold`, `heads.published` and `heads.attributed` (`heads_of`).
+  many tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by
+  themselves `owners.holds`, `merging.requests.owner_hold`, `heads.published` and `heads.attributed` (`heads_of`).
 
 The maximum, 99th percentile and median are printed only as an aid for reports; every call is asserted below 100 ms
 and every hub statement of the test is held to 100 ms by `tests/platform/hub/statement_budget.py`."""
