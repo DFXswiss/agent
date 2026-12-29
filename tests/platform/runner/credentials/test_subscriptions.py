@@ -151,9 +151,11 @@ def test_a_primary_record_stored_again_at_the_same_version_is_fetched_by_its_id_
     run(store_dsn, body)
 
 
-def test_a_primary_record_stored_again_at_a_lower_version_is_fetched_by_its_id_too(store_dsn: str) -> None:
+@pytest.mark.parametrize("later", [True, False])
+def test_a_primary_record_stored_again_at_a_lower_version_is_fetched_by_its_id_too(store_dsn: str, later: bool) -> None:
     """The device read once that the primary record is gone, then the new one; the copy by its ID is the former login,
-    and its version does not refuse the new one, whatever time it was signed at."""
+    and its version does not refuse the new one when that one was signed `later`. Without that proof the copy by ID
+    stays: the lower version may be a former one."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -162,17 +164,18 @@ def test_a_primary_record_stored_again_at_a_lower_version_is_fetched_by_its_id_t
         assert await subscriptions.sync_owner(env.context, ALICE) is True
         del env.hub.records[(ALICE, KIND)]
         assert await cache.fetch(env.context, ALICE, KIND) is None
-        hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
+        former, ts = hub.served[record].record, WALL + 1 if later else WALL
+        hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record, ts=ts)
         await cache.fetch(env.context, ALICE, KIND)
         hub.asked.clear()
-        for _ in range(2):
+        for rounds in (1, 2):
             assert await subscriptions.sync_owner(env.context, ALICE) is True
-            assert hub.asked == [record]
+            assert hub.asked == [record] * (1 if later else rounds)  # a refused one is asked for with every list
         async with env.pool.connection() as conn:
             found = await subscriptions.cached(conn, record)
         assert found is not None
-        assert (found.version, found.record) == (1, hub.served[record].record)
-        assert "record_refused" not in env.log()
+        assert (found.version, found.record) == ((1, hub.served[record].record) if later else (3, former))
+        assert (f"record_refused id={record} code=version_conflict" in env.log()) is not later
 
     run(store_dsn, body)
 

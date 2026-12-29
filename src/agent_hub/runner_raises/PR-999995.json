@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner replaces its copy of a primary subscription by a lower version without comparing the times both were signed at. After its own renewal it keeps a login stored again at a lower version away from its sessions until it restarts, and it goes on using the former token of a login stored again at the same version."}

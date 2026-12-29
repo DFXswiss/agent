@@ -305,7 +305,12 @@ def stored_again(held: Mapping[str, Any], found: Mapping[str, Any]) -> bool:
     """`found`, a verified subscription record at a lower version than the cached `held` of the same ID, is no older
     version of it: the record was removed and stored again, which begins at version 1. Its author signed it later
     (`ts` of the signed header), and every write of a record signs a higher version, so a hub that answers with a
-    former version, by mistake or set back, never replaces a newer login."""
+    former version, by mistake or set back, never replaces a newer login while the clocks of the authors are right.
+
+    Limit: the time is the author's own clock. One that was behind keeps the new login refused until a later write of
+    the record; one that was ahead when it signed a former version lets a hub that serves this version, by mistake, set
+    back or on purpose, put it in the place of a newer login of the same record. It is still a record a permitted
+    author of the owner signed, never another one's."""
     now = found["header"]
     if now["kind"] not in SUBSCRIPTION_KINDS:
         return False

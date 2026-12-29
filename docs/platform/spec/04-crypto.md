@@ -560,6 +560,8 @@ owner (browser) or a device that holds `CK` and acted on a device request of the
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
 Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
+For a subscription record of either agent program a device takes a lower version of the cached ID when its signed `ts` is later (removed and stored again, 05-runner.md §10.6).
+So a former version signed by a clock that was ahead can take the place of a newer login when the hub serves it; it is still signed by a permitted author of the owner.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the

@@ -3811,6 +3811,8 @@ Otherwise the runner provisions the direct form:
   A shared token is checked for its expiry again where it is handed out (`model.operator.Pool.current`, used by `bound_target` and `ordered.entry`), so a token that lapsed while the refresh read other records is never delivered, while the verified sealed use of its record stays for the release decision (finding 3).
   A token a renewal of this device hands over carries its end (`expires_at` of the renewal) into the pool under the same rule, so a renewed token that expires within the margin is published to nobody and the verified use of its record stays (`model.operator.renewed`, `model.gateways.hand_over`, Review 2 of #2371 at 016dd173, finding 1).
   The pool remembers for each record the highest version a hand-over brought (`model.operator.Pool.handed_over`), and no refresh publishes a lower version of that record, whether the handed-over token is usable or not; the verified use stays, and the mark goes once a record of at least that version was verified or a complete list no longer releases the record (Review 2 of #2371 at 3ef3e7ad).
+  The mark also goes when the record was signed later than the login the renewal replaced (`Pool.handed_at`): it was removed and stored again, which begins at version 1.
+  Another login of a record at the same version, which its signature tells, is opened and delivered to the running sessions as well, for both programs (`model.operator._turned`, `model.access.unchanged`).
   The renewal of a bound session and the release test of a waiting subagent read the session's organizations before their refresh and decide on the refreshed pool without an await in between, so they never combine the list of one refresh with the entries of another (`model.gateways.bound_target`, `_release_ended`, Review 2 of #2371 at 3ddfc199, finding 1).
   A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
@@ -4170,6 +4172,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
   Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
   When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
+  When an author's clock was ahead as it signed a former version, a hub that serves this version, set back or on purpose, can put it in the place of a newer login of the record; nothing else on the device tells the two apart.
+  The copy by ID of a primary record gives way to the owner's copy at a lower version by the same comparison only.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
@@ -4181,6 +4185,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login of either program is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need (`need.waits`).
   That costs a new login no time: the round that runs at once after it (`quota/after_login.py`) judges it first and then measures it.
   Where the device holds a primary record twice, at whatever versions, the round judges the login the readings use.
+  That is the copy by ID when it is newer and no longer marked as the primary one, because its owner chose its use meanwhile.
   One that is stored again under the same ID and version between that round and the readings waits for the next round, and nothing said of the login before it is reported of it.
   While the hub or the provider gives no answer about such a login it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.

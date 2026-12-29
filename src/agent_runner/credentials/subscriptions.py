@@ -480,8 +480,10 @@ async def sync_listed(
         cache.read_failed(context, owner, exc)
         return None
     async with session(context.pool) as conn:
-        held = {found.id: found.login for found in await cached_of(conn, owner, kind)}
-        read = await cache.login_of(conn, owner, kind) if first else None
+        copies = {found.id: found for found in await cached_of(conn, owner, kind)}
+        held = {found.id: found.login for found in copies.values()}
+        own = await cache.cached(conn, owner, kind) if first else None
+    read = None if own is None else (str(own[1]["header"]["id"]), own[0], cache.signature(own[1]))
     if not first and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
     _drop_refused(context, owner, kind, listed, set(listed) if first else set(listed) - primary)
@@ -499,8 +501,9 @@ async def sync_listed(
         lower = login is not None and version < login[1]
         if (proof and (refused or lower)) or not (refused or _outdated(login, version, read)):
             continue
-        if lower and read is not None and read[:2] == (record_id, version):
-            # the primary cache holds the listed login already: the copy by ID is the former one, never to refuse it
+        if lower and own is not None and cache.stored_again(copies[record_id].record, own[1]):
+            # the owner's copy is the record stored again, by the time it was signed: this one is the login before it.
+            # Without that proof it stays, and `fetch` judges the lower version by the same rule
             await _delete(context, record_id, kind)  # no purge: the record exists
         await _fetch_listed(context, owner, record_id, kind)
     if primary and not proof:  # a proof's caller reads the primary record itself (`read_primary`)
@@ -530,6 +533,14 @@ def _later(copy: Subscription, version: int, record: Mapping[str, Any]) -> bool:
     if copy.state == state_of(version, record):
         return False
     return copy.version >= version or cache.stored_again(record, copy.record)
+
+
+def newer(copy: Subscription, version: int, record: Mapping[str, Any]) -> bool:
+    """The `copy` by ID is a newer login than the `record` of the same ID cached under its owner: a higher version,
+    unless the owner's one was stored again after it (`cache.stored_again`), or one signed later."""
+    if copy.version > version:
+        return not cache.stored_again(copy.record, record)
+    return bool(copy.record["header"]["ts"] > record["header"]["ts"])
 
 
 async def read_primary(context: Any, owner: str, former: Mapping[str, Any]) -> bool:
