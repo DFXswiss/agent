@@ -891,7 +891,7 @@ async def pull_of_branch(
     others: bool,
     timed: bool = False,
     open_only: bool = False,
-    head_repo: str | None = None,
+    head_repo_id: int,
 ) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
@@ -905,33 +905,26 @@ async def pull_of_branch(
     are filtered by it), so a branch name reused after its pull request was closed never gives the closed one the new
     head; the statement of every other call stays as it was.
 
-    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), only a pull request whose
-    head lies in that repository counts (Review 2 of #4403 at 4eea3ae2, finding 2): a creation names the repository of
-    its head (`result.fork`, else `repo`); a read and a merge preparation name none and count only for a write to `repo`
-    itself. So a branch of a fork never takes the pull request of the same branch name in the repository the fork
-    belongs to, and a fork's own pull request keeps its write."""
+    `head_repo_id` is GitHub's immutable ID of the repository the push or rebase moved (a fork, or `repo` itself): only
+    a pull request whose head lies in that repository counts, by the ID each candidate's plain result names
+    (`head_repo_id`, `operations.records.DEVICE_ONLY`) - never by a name, which a rename of the fork changes (Review 2
+    of #4423). So a branch of a fork never takes the pull request of the same branch name in the repository the fork
+    belongs to, a write to that repository never takes the fork's, and a fork's pull request known from a read or a
+    merge preparation alone takes its fork's write. A candidate that names no ID - stored before the ID was kept, or
+    read from the hub's mirror or a GraphQL query, which do not name it - counts for no write: a link that is missing
+    waits, one that is wrong would count as the owner's write (`agent_hub.automerge.owners`)."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
         " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
-        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'{headed}"
+        " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number' AND result->>'head_repo_id' = %(head)s"
     )
     kinds = [
         ("github.create_pull_request", "result->>'number'", "params->>'head'", "result->'number'"),
         ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'"),
         ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
     ]
-    if head_repo is not None and head_repo.lower() != repo.lower():
-        kinds = kinds[:1]  # a read or a merge preparation names no repository of the head: none of a fork's write
-    created = " AND lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)"
     union = " UNION ALL ".join(
-        named.format(
-            number=number,
-            type=kind,
-            branch=head,
-            typed=typed,
-            headed=created if head_repo is not None and kind == "github.create_pull_request" else "",
-        )
-        for kind, number, head, typed in kinds
+        named.format(number=number, type=kind, branch=head, typed=typed) for kind, number, head, typed in kinds
     )
     if others:
         where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
@@ -947,7 +940,8 @@ async def pull_of_branch(
             f" still_open AS (SELECT number FROM (SELECT DISTINCT number FROM named) found WHERE {OPEN_NOW})"
             f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY {order} LIMIT 1"
         )
-    cur = await conn.execute(statement, {"branch": branch, "repo": repo, "task": task_id, "at": at, "head": head_repo})
+    values = {"branch": branch, "repo": repo, "task": task_id, "at": at, "head": str(head_repo_id)}
+    cur = await conn.execute(statement, values)
     row = await cur.fetchone()
     return None if row is None else int(row[0])
 

@@ -189,6 +189,25 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     assert records.references("github.push", {**push, "fork": "me/r"}) == {"sha": "c" * 40, "fork": "me/r"}
 
 
+def test_the_id_of_the_heads_repository_stays_in_the_plain_column_alone() -> None:
+    """`head_repo_id` (`records.DEVICE_ONLY`, Review 2 of #4423): the plain `result` column keeps it for the five types
+    `contexts.store.pull_of_branch` matches by it; the session's answer, the event and the sealed result never name it
+    (`records.stripped`), so no contract and no older guest, hub or runner sees a key it does not know."""
+    for kind in (
+        "github.push",
+        "github.rebase",
+        "github.create_pull_request",
+        "github.get_pull_request",
+        "github.merge_base",
+    ):
+        assert records.references(kind, {"head_repo_id": 42, "title": "t"}) == {"head_repo_id": 42}
+    pull = {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True, "head_repo_id": 42}
+    assert records.stripped(pull) == {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True}
+    assert records.shaped("github.create_pull_request", records.stripped(pull))
+    assert not records.shaped("github.create_pull_request", pull)  # why an older runner must never see it
+    assert records.references("github.comment", {"head_repo_id": 42}) == {}
+
+
 # `result->>'key'`, `result->'key'`, `result ? 'key'` (also with a table alias) in the runner's SQL
 _RESULT_KEY = re.compile(r"\bresult\s*(?:->>?|\?)\s*'([a-z0-9_]+)'")
 
@@ -215,7 +234,8 @@ def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
         ("github.create_pull_request", "number"),
         ("github.create_pull_request", "existing"),
         ("github.rebase", "upstream"),
-        ("github.push", "fork"),  # `involvement.target`: the repository of the head (Review 2 of #4403)
+        ("github.push", "head_repo_id"),  # `involvement.target`: the repository of the head, by its GitHub ID
+        ("github.rebase", "head_repo_id"),  # the same (Review 2 of #4423)
         ("github.push", "sha"),  # `involvement.head_of`
         ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),

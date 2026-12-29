@@ -1485,11 +1485,12 @@ class Pipeline:
             core = await involvement.core_known(self.client, self.line)
         at, event_id = self.env.at(), uuid7()
         connection = _connection_of(op)
+        shown = None if result is None else records.stripped(result)  # device-only keys: the plain column alone
         if failure is None:
-            assert result is not None
+            assert shown is not None
             # the event carries the result's stored form, without file contents; the session's answer below and the
             # sealed row keep the whole result on this device (`contentfree.result`, owner decision of 2026-12-12)
-            kept = contentfree.result(op.type, result)
+            kept = contentfree.result(op.type, shown)
             draft = self._result_draft(
                 op, event_id, {"operation_id": op.id, "status": "succeeded", **connection, "result": kept}, at
             )
@@ -1498,9 +1499,9 @@ class Pipeline:
             except CryptoError:
                 failure = OperationFailed("size_exceeded", message="The result is too large.")
         if failure is None:
-            assert result is not None
+            assert result is not None and shown is not None
             status = "duplicate" if result.get("existing") is True else "succeeded"
-            answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": result}
+            answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": shown}
             transition: dict[str, Any] = {"operation_id": op.id, "state": "succeeded", "result_event_id": event_id}
             head = involvement.written(op.type, op.org_id, op.params, result, core)
             if head is not None:  # the head a write of a branch published (ADR-695 addendum of 2026-12-29)

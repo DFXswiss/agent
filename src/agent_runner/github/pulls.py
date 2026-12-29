@@ -63,6 +63,7 @@ session asked) is somebody else's and stays `existing`. CI counts only a result 
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -105,6 +106,16 @@ def ref_of(value: object) -> dict[str, str]:
     if not branch_valid(ref):
         raise ops.invalid()
     return {"ref": str(ref), "sha": ops.text(data.get("sha"), ops.SHA_RE)}
+
+
+def head_repo(pull: Mapping[str, Any]) -> dict[str, int]:
+    """`{head_repo_id}`, GitHub's immutable ID of the repository of the pull request's head, where the answer names it
+    (GitHub's REST answer does; the hub's mirror and a GraphQL query here do not), else `{}`. Only this device's plain
+    `result` column keeps it (`records.DEVICE_ONLY`): a read names the repository of the head by it
+    (`contexts.store.pull_of_branch`), and a read without it names none."""
+    head = pull.get("head")
+    named = ops.repo_id(head.get("repo")) if isinstance(head, dict) else None
+    return {} if named is None else {"head_repo_id": named}
 
 
 def cut(value: str, limit: int) -> tuple[str, bool]:
@@ -242,7 +253,7 @@ async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, nu
     client.saw_commit(repo, result["head"]["sha"])
     result.update(mergeability(pull))
     result.update(review2_of(repo, result, task))
-    return await _brief(client, repo, result, cut_title, state)
+    return {**await _brief(client, repo, result, cut_title, state), **head_repo(pull)}
 
 
 async def _changed_files(client: GitHubClient, repo: str, number: int, kept: dict[str, Any] | None) -> list[Any]:
@@ -280,7 +291,7 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     if offset > 0:
         result.update(files=[], comments=[], truncated=truncated)
         fit(result, ("body", "title"), continued="body")
-        return follow(result, text)
+        return {**follow(result, text), **head_repo(pull)}
     files: list[tuple[dict[str, Any], str | None]] = []
     for item in await _changed_files(client, repo, number, kept):
         found = _file(item)
@@ -315,7 +326,7 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
         entry["patch"] = patch
         total += len(patch.encode("utf-8"))
         used += size
-    return result
+    return {**result, **head_repo(pull)}  # after `fit`: the device-only key never counts against the answer's size
 
 
 PULL_KEYS = ("body", "comments", "files", "title")
@@ -435,7 +446,7 @@ def _created(data: object, existing: bool) -> dict[str, Any]:
     }
     if existing:
         found["existing"] = True
-    return found
+    return {**found, **head_repo(pull)}
 
 
 def _time(value: object) -> datetime | None:
