@@ -1958,6 +1958,10 @@ printf '%s' "$KEY" | agent-platform credentials provider set --kind google_api_k
 agent-platform credentials provider check --kind google_api_key     # the central executor tests it; --request <id>
 agent-platform credentials provider remove --kind google_api_key    # also a kept row of openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
+                                             # `own_unreadable`: nothing was stored, because the subscriptions in
+                                             # `unknown` may hold this login. While `waiting` names a released one, its
+                                             # login goes stale: log each of `unknown` in again (`subscriptions login
+                                             # --id <id>`) or let your user remove it; `claude connect` does not renew it
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
