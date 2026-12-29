@@ -26,6 +26,7 @@ import pytest
 
 from agent_hub.automerge import granted, hubdecide, hubfacts, store
 from agent_hub.dfx_app import jobs as verify_jobs
+from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import Account, DfxAppProvider, Verified
 from agent_hub.merging import policy
 from agent_hub.pulls import told
@@ -370,7 +371,7 @@ def test_the_job_compares_with_the_grant_it_saw_last(checkpoints: Checkpoints) -
     with the levels it saw at the end of its own last pass (`jobs._SEEN`), not with the provider's memory before it."""
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
-    levels = {ACCOUNT: None}
+    levels: dict[str, str | None] = {ACCOUNT: None}
     provider = SimpleNamespace(
         key_fingerprint="k",
         identity=SimpleNamespace(app_id=1),
@@ -380,7 +381,7 @@ def test_the_job_compares_with_the_grant_it_saw_last(checkpoints: Checkpoints) -
     )
     context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: at(checkpoints, 2))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(verify_jobs.shared, "current", lambda: provider)
+        patch.setattr(shared, "current", lambda: provider)
         patch.setattr(verify_jobs, "_further", lambda _provider: None)
         patch.setattr(verify_jobs, "_head_read", lambda _context, _provider: None)
         assert verify_jobs.verify(context) == 1

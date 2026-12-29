@@ -36,8 +36,8 @@ pass that found the grant (`_granted`): kept until the statement passed and no l
 with a refused request (`granted.in_transit`), so a failed statement and a refusal the hub takes over later are decided
 again at the next pass."""
 _SEEN: dict[str, str | None] = {}
-"""The level of `WORKFLOWS` per account at the end of this job's last pass (`_granted`): a pass compares with what the job
-itself saw, so a grant another path's verification kept between two passes still counts as new."""
+"""The level of `WORKFLOWS` per account at the end of this job's last pass (`_granted`): a pass compares with what the
+job itself saw, so a grant another path's verification kept between two passes still counts as new."""
 
 
 def verify(context: Any) -> int:

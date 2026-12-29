@@ -1,6 +1,6 @@
 """U-HUB-automerge (timing, ADR-1759 section 3, ADR-1191): the statement that decides again auto-merge's refusals for
-the missing permission `workflows` after a new grant (`automerge.granted._REFUSED`) runs within 100 ms on every single
-call, also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing
+the missing permission `workflows` after a new grant (`automerge.granted._REFUSED`), measured on every single call,
+also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing
 test (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with
 an auto-merge state for every link, every 50th of them waiting `refused` (about 6,000, far more than ever wait at once),
 the hub's refused request of each, half of them for the missing permission, and 100,000 merged requests of the past.
@@ -10,8 +10,9 @@ finds as many; the statement for an account without a refusal; and then the job'
 each statement of it timed until no refusal is left. No test judges a time (ADR-3753): every figure goes to
 `tests/platform/hub/measured.py` as the row `WORK granted.decide_again`, which the list of the response times holds to
 100 ms, and a measuring run holds every hub statement of the test to 100 ms (`tests/platform/hub/statement_budget.py`);
-the maximum, 99th percentile and median are printed only as an aid for reports. The plan reads the refusals by the partial index `merge_request_workflows_refused`
-and the link of each by `auto_merge_state_ordered`, with no sequential scan."""
+the maximum, 99th percentile and median are printed only as an aid for reports. The plan reads the refusals by the
+partial index `merge_request_workflows_refused` and the link of each by `auto_merge_state_ordered`, with no sequential
+scan."""
 
 from __future__ import annotations
 
