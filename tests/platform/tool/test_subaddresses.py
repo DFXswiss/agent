@@ -625,6 +625,25 @@ def test_a_record_due_in_many_organizations_is_written_in_requests_of_at_most_fi
     assert [item["org_id"] for _path, body in puts(account) for item in body["addresses"]] == sorted(orgs)
 
 
+RESULT: dict[str, Any] = {"subscription_id": REC, "version": 4}
+"""What a caller answers of its stored write."""
+
+
+def beyond(account: Account, named: dict[str, Any], *orgs: str) -> dict[str, Any]:
+    """`store_beyond` after a write of version 4 that brought `named`, for `orgs`, else both organizations."""
+    email = "own@example.com"
+    return subaddresses.store_beyond(account, REC, (4, SIG), email, orgs=orgs or BOTH_ORGS, named=named, result=RESULT)
+
+
+BOTH_ORGS = (ORG, OTHER_ORG)
+
+
+def incomplete(**causes: list[str]) -> dict[str, Any]:
+    """The fields of `addresses_incomplete` after that write: its result and an entry for each cause."""
+    entries = [{"id": REC, "orgs": orgs, "cause": cause} for cause, orgs in causes.items()]
+    return {**RESULT, "reason": "addresses_incomplete", "addresses_incomplete": entries}
+
+
 def test_a_refused_address_stops_the_change_before_it_and_not_the_write_it_follows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -638,20 +657,21 @@ def test_a_refused_address_stops_the_change_before_it_and_not_the_write_it_follo
         subaddresses.store_sealed(account, REC, (3, SIG), email, own)
     assert moved.value.fields == {"hub_error": "version_conflict"}
     named: dict[str, Any] = {"address": own, "addresses": [{"org_id": OTHER_ORG}]}
-    subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+    assert beyond(account, named) == RESULT
     assert [(body["version"], len(body["addresses"])) for _path, body in puts(account)] == [(3, 1), (4, 1)]
-    # a write without the owner's address ended none
-    subaddresses.store_beyond(account, REC, (4, SIG), email, {"addresses": named["addresses"]})
+    # a write that ended no address and followed no step that left one out has nothing to complete
+    after = (4, SIG)
+    assert subaddresses.store_beyond(account, REC, after, email, orgs=[], named=named, result=RESULT) == RESULT
     assert len(puts(account)) == 2
     # one that ended them and named no organization leaves out every one
-    subaddresses.store_beyond(account, REC, (4, SIG), email, {"address": own})
+    assert beyond(account, {"address": own}) == RESULT
     assert len(puts(account)) == 3
     account.stale.clear()
     account.answers["/v1/me/subscriptions"] = {"own_addresses": [entry(REC, sealed=[], due=[ORG], version=4)]}
     account.refusals[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
     with pytest.raises(PlatformError) as refused:
-        subaddresses.store_beyond(account, REC, (4, SIG), email, named)
-    assert refused.value.fields == {"reason": "addresses_incomplete", "cause": "forbidden", "orgs": [ORG]}
+        beyond(account, named)
+    assert refused.value.fields == incomplete(forbidden=[ORG])
 
 
 @pytest.mark.parametrize("cause", ["version_conflict", "no_key", "log_chain"])
@@ -676,13 +696,40 @@ def test_what_a_write_could_not_name_is_compared_with_the_record_the_hub_holds(
         "addresses": [{"org_id": OTHER_ORG, "epoch": EPOCH, "sealed": "x"}],
     }
     if held in ("stored", "gone"):
-        subaddresses.store_beyond(account, REC, (4, SIG), "own@example.com", named)
+        assert beyond(account, named) == RESULT
     else:
         # an answer that does not say what is due is no word that nothing is
         with pytest.raises(PlatformError) as refused:
-            subaddresses.store_beyond(account, REC, (4, SIG), "own@example.com", named)
-        assert refused.value.fields == {"reason": "addresses_incomplete", "cause": cause, "orgs": [ORG]}
+            beyond(account, named)
+        assert refused.value.fields == incomplete(**{cause: [ORG]})
     assert len(puts(account)) == (1 if cause == "version_conflict" else 0)
+
+
+@pytest.mark.parametrize("unsealed", [False, True])
+def test_every_organization_left_out_has_its_own_cause(monkeypatch: pytest.MonkeyPatch, unsealed: bool) -> None:
+    """Review 2 of #4258: one request is refused, one log cannot be read and one member key is not here. Each
+    organization is named with its own cause, also one whose address was never sent; a request that was stored before
+    the refused one keeps its organization out of the list. An address that cannot be sealed is a cause as well and
+    never hides that the write is stored."""
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    stored, unread, keyless = (f"0193002d-0000-7000-8000-0000000000e{index}" for index in range(3))
+    account = Account({"/v1/me/subscriptions": {}})
+    account.members.update((stored, unread))
+    account.unlogged[unread] = LogUnverifiable("hub_refused", reason="log_chain")
+    account.later[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
+    if unsealed:
+
+        def fails(*_args: object, **_options: object) -> str:
+            raise CryptoError("decrypt_failed")
+
+        monkeypatch.setattr(subaddresses, "seal_address", fails)
+    with pytest.raises(PlatformError) as refused:
+        beyond(account, {"address": {}}, stored, ORG, unread, keyless)
+    if unsealed:
+        expected = incomplete(decrypt_failed=[stored, ORG, unread, keyless])
+    else:
+        expected = incomplete(forbidden=[ORG], log_chain=[unread], no_key=[keyless])
+    assert (refused.value.fields, len(puts(account))) == (expected, 0 if unsealed else 2)
 
 
 @pytest.mark.parametrize("cause", ["no_key", "log_chain", None])
@@ -697,16 +744,15 @@ def test_an_organization_left_out_below_the_limit_is_compared_as_well(cause: str
         account.members.add(OTHER_ORG)
     if cause == "log_chain":
         account.unlogged[OTHER_ORG] = LogUnverifiable("hub_refused", reason=cause)
-    email = "own@example.com"
-    named = subaddresses.address_fields(account, WRITE, email, further=subaddresses.own_orgs(account))
+    named = subaddresses.address_fields(account, WRITE, "own@example.com", further=subaddresses.own_orgs(account))
     left_out = [] if cause is None else [OTHER_ORG]
     assert [item["org_id"] for item in named["addresses"]] == [org for org in (ORG, OTHER_ORG) if org not in left_out]
     if cause is not None and due:
         with pytest.raises(PlatformError) as refused:
-            subaddresses.store_beyond(account, REC, (4, SIG), email, named)
-        assert refused.value.fields == {"reason": "addresses_incomplete", "cause": cause, "orgs": left_out}
+            beyond(account, named)
+        assert refused.value.fields == incomplete(**{cause: left_out})
     else:
-        subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+        assert beyond(account, named) == RESULT
     asked = [] if cause is None else [("GET", "/v1/me/subscriptions")]
     assert [call[:2] for call in account.calls] == asked
 
@@ -719,7 +765,8 @@ def test_only_the_missing_addresses_are_added_before_a_record_is_replaced(due: s
     stored = {**entry(REC, sealed=[] if due in ("org", "both") else [sealed("kept@example.com")], due=[], version=3)}
     owned = due in ("org", "nothing")
     stored.update(address={"epoch": CRED_EPOCH, "sealed": text} if owned else None, owner_due=not owned)
-    subaddresses.store_missing(account, WRITE, (3, SIG), "kept@example.com", stored)
+    # the organization whose member key is not here is left out and named to the caller (Review 2 of #4258)
+    assert subaddresses.store_missing(account, WRITE, (3, SIG), "kept@example.com", stored) == [OTHER_ORG]
     sent = [body for _path, body in puts(account)]
     assert len(sent) == (0 if due == "nothing" else 1)
     for body in sent:
@@ -772,7 +819,7 @@ def test_an_organization_that_changes_meanwhile_is_read_again_once(wanted: dict[
     """Review 1 of #4243: the caller left an organization, or its epoch was raised, between the read and the write."""
     email, own = "own@example.com", {"epoch": CRED_EPOCH, "sealed": "x"}
     account = Changing(wanted, later)
-    subaddresses.store_sealed(account, REC, (3, SIG), email, own)
+    assert subaddresses.store_sealed(account, REC, (3, SIG), email, own) == []
     assert [(body["version"], body["address"]) for _path, body in puts(account)] == [(3, own), (3, own)]
     # a refusal that stays is raised after the one repetition, and another state of the record is never written again
     account = Changing({}, later)

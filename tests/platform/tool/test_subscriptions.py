@@ -15,9 +15,9 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub.subscriptions import outcomes
-from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary
+from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary, upkeep
 from agent_platform.account import Account
-from agent_platform.credentials import MAX_ORGS
+from agent_platform.credentials import MAX_ORGS, put_record
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.resign import Resigner
 from agent_platform.state import Home
@@ -65,7 +65,7 @@ def sealed(
         version=opt.get("version", 1),
         epoch=opt.get("epoch", 1),
         author=author or user.id,
-        ts=now_ms_text(),
+        ts=opt.get("ts") or now_ms_text(),
     )
     signer = hub.platform_devices[author].sig if author in hub.platform_devices else user.identity.sig
     return seal_credential(opt.get("key") or user.cred_keys[1], fields, body_json(content), signer)
@@ -1107,10 +1107,217 @@ def test_a_logout_whose_address_misses_an_organization_still_says_where_the_logi
         subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
     )
     code, out = tool.run("subscriptions", "logout", "--id", rid)
-    assert (code, out["reason"], out["cause"], out["orgs"]) == (1, "addresses_incomplete", "no_key", [acme])
+    assert (code, out["reason"]) == (1, "addresses_incomplete")
+    assert out["addresses_incomplete"] == [{"id": rid, "orgs": [acme], "cause": "no_key"}]
     assert (out["status"], out["revoke_at"]) == ("not_logged_in", LOGGED_OUT[kind][1])
+    assert (out["subscription_id"], out["version"]) == (rid, 2)
     left = {"kind": "setup_token"} if kind == KIND else {"relogin": "logged_out"}
     assert held(hub, account, kind) == {"email": "gpt@example.com", **left}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("failing", ["organizations", "addresses"])
+def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, kind: str, failing: str
+) -> None:
+    """Review 2 of #4258: the organizations are read before the write, and the command never asks for them after it.
+    The catch-up wrapping that follows every writing command does (`upkeep.follow_up`), and its failure stands in
+    `upkeep` beside the whole result. When storing the remaining addresses and reading what is due fail, the logout is
+    reported as stored, and each organization with why its address is missing: one whose member key is not here never as
+    one of the refused request."""
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    acme, _beta = team(tool, "Acme"), team(tool, "Beta")
+    rid, found, key = own_login(hub, account, kind), state_of(hub), subaddresses.Opener.key
+    refused = {"organizations": "/v1/me", "addresses": "/v1/me/subscriptions"}[failing]
+    after: list[str] = []
+    by_command: list[list[str]] = []
+    follow_up = upkeep.follow_up
+
+    def refuse(_body: Any, request: Request) -> tuple[int, Any] | None:
+        if not found.kind_puts:
+            return None
+        after.append(request.path)
+        return 403, {"error": "forbidden"}
+
+    def followed(opened: Account, report: Json) -> None:
+        by_command.append(list(after))  # the command itself is done: what was asked until here is its own
+        follow_up(opened, report)
+
+    hub.hooks[("GET", refused)] = refuse
+    monkeypatch.setattr(upkeep, "follow_up", followed)
+    if failing == "addresses":
+        found.refuse_addresses = 1
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+    code, out = tool.run("subscriptions", "logout", "--id", rid)
+    assert (out["status"], out["revoke_at"]) == ("not_logged_in", LOGGED_OUT[kind][1]), out
+    assert (out["subscription_id"], out["version"]) == (rid, 2)
+    [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
+    members = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
+    if failing == "organizations":
+        assert (code, by_command, found.sealed[rid]) == (0, [[]], members - {first})
+        assert [error["step"] for error in out["upkeep"]["errors"]] == ["orgs"]
+        return
+    assert (code, out["reason"], len(after)) == (1, "addresses_incomplete", 1)
+    [other] = members - {first, acme}
+    assert {item["cause"]: (item["id"], item["orgs"]) for item in out["addresses_incomplete"]} == {
+        "no_key": (rid, [acme]),
+        "forbidden": (rid, [other]),
+    }
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("cause", ["no_key", "log_chain"])
+@pytest.mark.parametrize("due", [True, False])
+def test_an_organization_the_step_before_a_login_leaves_out_is_named_after_it(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, kind: str, cause: str, due: bool
+) -> None:
+    """Review 2 of #4258: the hub keeps the address of a record whose body names none, so a login that names the same
+    one brings no address itself. An organization whose member key is not here, or whose log cannot be read, was left
+    out before the login; it is compared with what the hub names due after it."""
+    acme, email = team(tool, "Acme"), "kept@example.com"
+    content = login_of(kind, email=None)
+    if kind == PROGRAM_KIND:
+        del content["email"]
+    rid, found = add(hub, account.id, sealed(hub, account, content, kind=kind)), state_of(hub)
+    text = seal_owner_address(account.cred_keys[1], owner_id=account.id, epoch=1, record_id=rid, email=email)
+    entry = {"id": rid, "kind": kind, "version": 1, "sealed": [], "due": [acme] if due else [], "owner_due": False}
+    found.own_addresses = [{**entry, "address": {"epoch": 1, "sealed": text}}]
+    key, epoch_of = subaddresses.Opener.key, subaddresses._epoch
+    if cause == "no_key":
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+    else:
+        monkeypatch.setattr(
+            subaddresses, "_epoch", lambda reader, org: "log_chain" if org == acme else epoch_of(reader, org)
+        )
+    reader = Account.open(Home.from_env(tool.env))
+    try:
+        if due:
+            with pytest.raises(PlatformError) as refused:
+                subscriptions.change(reader, rid, lambda login: login.update(email=email))
+            entries = [{"id": rid, "orgs": [acme], "cause": cause}]
+            assert refused.value.fields == {
+                "subscription_id": rid,
+                "version": 2,
+                "reason": "addresses_incomplete",
+                "addresses_incomplete": entries,
+            }
+        else:
+            stored_now = subscriptions.change(reader, rid, lambda login: login.update(email=email))
+            assert stored_now == {"subscription_id": rid, "version": 2}
+    finally:
+        reader.close()
+    [put] = found.puts
+    assert (stored(hub, account, rid)["email"], {"address", "addresses"} & set(put)) == (email, set())
+    assert all(item["org_id"] != acme for sent in found.address_puts for item in sent["addresses"])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("meanwhile", ["renewed", "created-again", "unreadable"])
+def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record_it_read(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, meanwhile: str
+) -> None:
+    """Review 2 of #4258: the first write meets `version_conflict`. A renewal of the login is written over with the
+    owner's words kept; a record created again under the same ID for another account, and one that does not open, stay
+    as they are, although their ID and signature are the ones the hub holds by then."""
+    own_login(hub, account, kind, name="Seat")
+    row = hub.credentials[(account.id, kind)]
+    login, rid = held(hub, account, kind), row["record"]["header"]["id"]
+    version = 1 if meanwhile == "created-again" else 2
+    email = "other@example.com" if meanwhile == "created-again" else login["email"]
+    content = {**login, "token": "another-token", "email": email}
+    again = sealed(hub, account, content, kind=kind, record_id=rid, version=version)
+    if meanwhile == "unreadable":
+        again = {**again, "sig": again["sig"][::-1]}
+    sent: list[Json] = []
+
+    def conflict(put: Any, _request: Request) -> tuple[int, Any] | None:
+        sent.append(put)
+        if len(sent) > 1:
+            return None
+        hub.credentials[(account.id, kind)] = {"record": again, "version": version}
+        return 409, {"error": "version_conflict"}
+
+    hub.hooks[("PUT", f"/v1/me/credentials/{kind}")] = conflict
+    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name != "name"}
+    writer = Account.open(Home.from_env(tool.env))
+    try:
+        if meanwhile == "renewed":
+            assert put_record(writer, kind, new) == {"stored": True, "version": 3}
+        else:
+            with pytest.raises(PlatformError) as refused:
+                put_record(writer, kind, new)
+            assert refused.value.fields == {"hub_error": "version_conflict", "reason": "subscription_replaced"}
+    finally:
+        writer.close()
+    if meanwhile == "renewed":
+        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, "name": "Seat"})
+    else:
+        assert (len(sent), hub.credentials[(account.id, kind)]["record"]) == (1, again)
+
+
+AHEAD, BEHIND = "2999-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"
+"""The signed times of a clock that ran far ahead and of a version from long ago."""
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("before", [AHEAD, BEHIND])
+def test_a_change_is_never_signed_before_the_version_it_replaces(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, before: str
+) -> None:
+    """Review 1 of #4265: a device refuses what was signed before the login that was stored again, so a release that is
+    withdrawn after a version of a clock that ran ahead has to name that time; else it is the own time."""
+    rid = add(hub, account.id, sealed(hub, account, login_of(kind, name="Team"), kind=kind, ts=before))
+    changes = (("use", "--measure"), ("rename", "--name", "New"), ("logout",))
+    for version, (command, *options) in enumerate(changes, start=2):
+        code, done = tool.run("subscriptions", command, "--id", rid, *options)
+        assert (code, done.get("version")) == (0, version), done
+        ts = state_of(hub).records[rid]["record"]["header"]["ts"]
+        assert ts == AHEAD if before == AHEAD else BEHIND < ts <= now_ms_text()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("stored_as", ["ahead", "closed", "behind", "forged", "none"])
+def test_a_login_by_its_kind_is_never_signed_before_the_one_it_replaces(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, stored_as: str
+) -> None:
+    """Also over a record whose author is known but which does not open here (`closed`). A time nobody signed counts for
+    nothing (`forged`), and a first login has the own time."""
+    rid = own_login(hub, account, kind)
+    login = held(hub, account, kind)
+    key = b"w" * 32 if stored_as == "closed" else None
+    ts = BEHIND if stored_as == "behind" else AHEAD
+    record = sealed(hub, account, login, kind=kind, record_id=rid, ts=ts, key=key)
+    if stored_as == "forged":
+        record = {**record, "sig": record["sig"][::-1]}
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    if stored_as == "none":
+        del hub.credentials[(account.id, kind)]
+    writer = Account.open(Home.from_env(tool.env))
+    try:
+        written = put_record(writer, kind, {**login, "token": "new-token"})
+    finally:
+        writer.close()
+    assert written == {"stored": True, "version": 1 if stored_as == "none" else 2}
+    signed = hub.credentials[(account.id, kind)]["record"]["header"]["ts"]
+    assert signed == AHEAD if stored_as in {"ahead", "closed"} else BEHIND < signed <= now_ms_text()
+
+
+def test_a_pasted_login_whose_address_misses_an_organization_names_what_is_stored(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    acme, key = team(tool, "Acme"), subaddresses.Opener.key
+    monkeypatch.setattr(
+        subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+    )
+    argv = ("credentials", "set-subscription", "--family", "openai", "--email", "gpt@example.com")
+    code, out = tool.run(*argv, stdin="pasted-token")
+    assert (code, out["stored"], out["version"], out["kind"]) == (1, True, 1, PROGRAM_KIND)
+    rid = hub.credentials[(account.id, PROGRAM_KIND)]["record"]["header"]["id"]
+    assert out["addresses_incomplete"] == [{"id": rid, "orgs": [acme], "cause": "no_key"}]
 
 
 @BOTH

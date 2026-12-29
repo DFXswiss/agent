@@ -891,6 +891,40 @@ def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
     assert kept(old[1]) == done | {"value": 80, "equivalent": 80}
 
 
+def test_the_tasks_at_work_are_read_in_portions(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191: no statement reads more than `AT_WORK` sessions; a task with several of them, running and ended, is
+    named once, one whose last session ended before `SETTLED` or that never had one is not."""
+    assert f"FETCH {figures.AT_WORK} FROM at_work" == figures._NEXT_AT_WORK
+    monkeypatch.setattr(figures, "_NEXT_AT_WORK", "FETCH 2 FROM at_work")
+    both, running, ended, old, _empty = (add_task(watch) for _ in range(5))
+    minute = timedelta(minutes=1)
+    for task, end in (
+        *((both, None), (both, None), (both, minute), (both, 2 * minute), (both, 90 * minute)),
+        *((running, None), (ended, 59 * minute), (old, 61 * minute)),
+    ):
+        state = "working" if end is None else "stopped"
+        add_session(watch, task, created=timedelta(hours=2), ended=end, state=state)
+    portions: list[int] = []
+
+    class Seen:
+        """The connection of the job, the size of each portion noted."""
+
+        def __init__(self, connection: Any) -> None:
+            self.transaction = connection.transaction
+            self._execute = connection.execute
+
+        def execute(self, statement: str, *values: Any, **named: Any) -> Any:
+            answer = self._execute(statement, *values, **named)
+            if statement == figures._NEXT_AT_WORK:
+                portions.append(answer.rowcount)
+            return answer
+
+    with watch.hub.pool.connection() as connection:
+        found = figures.at_work(cast(Any, Seen(connection)), watch.hub.clock())
+    assert found == sorted(UUID(task) for task in (both, running, ended))
+    assert portions == [2, 1, 0, 2, 1, 0]
+
+
 def test_a_batch_is_bounded_by_its_tasks_and_their_live_entities(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191: one statement of the job reads the rollups of a few sessions and work VMs and the stored rows of a few
     sessions; a task with more than `ENTITIES` or `SESSIONS` of them is a batch of its own."""
@@ -986,6 +1020,7 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
         in_parts.clear()
         monkeypatch.setattr(figures, "ENTITIES", entities)
         monkeypatch.setattr(figures, "SESSIONS", sessions)
+        monkeypatch.setattr(figures, "_NEXT_SESSIONS", f"FETCH {sessions} FROM sessions")
         return _kept(watch, scene.task)
 
     def same_in_parts() -> dict[str, Any]:
@@ -1168,6 +1203,7 @@ def test_the_statements_for_a_task_with_hundreds_of_live_work_vms(watch: Watch, 
 
     with hub.pool.connection() as connection:
         figures.refresh(connection, [UUID(task)], hub.clock() - timedelta(minutes=1))  # warm
+        assert figures.at_work(cast(Any, Timed(connection)), hub.clock()) == [UUID(task)]
         assert figures.refresh(cast(Any, Timed(connection)), [UUID(task)], hub.clock()) == 1
     # each entity: 84 buckets of 300 s at half a core; each session: its folded core second
     kept = _rows(hub, "SELECT core_ms, memory_peak_bytes, tokens FROM hub.task_figure WHERE task_id = %s", task)
