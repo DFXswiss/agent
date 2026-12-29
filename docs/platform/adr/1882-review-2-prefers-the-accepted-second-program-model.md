@@ -1556,7 +1556,8 @@ The answer also named the subscription, its use and the command that changes it 
    A primary record without an address gets none from the local file with the token it holds already either.
    What is not told apart is an address that stands in a record already:
    - A record that got the local file's address before #4419, and a primary record that a new login stored with it and that its owner released later, look like every other one: neither the sealed body nor the list of the hub says where an address comes from.
-   - The harm needs all of this: the keychain and the local file of one computer named different accounts when the record was written, the provider named no address for that token, and a verified login of the other account is stored on that computer while the person has no primary record.
+   - The harm needs all of this: the keychain and the local file of one computer named different accounts when the record was written, the provider named no address for that token, and a verified login of the other account is stored while the person has no primary record.
+   - That login may come from any computer of the person, also as a setup token typed with its address (`--email`): own records are read for the whole account and found by the address alone.
    - Then that person's own other login takes the place of the first one in that record, and whom the record serves runs on it; no login of anybody else is reached.
    - A login of the subscription by its ID (`agent-platform subscriptions login --id <id>`) stores the address of its account and ends the state.
    *Amended 2026-12-29 (Review 2 of #4350):* several records of the address with a login token and the same use all get the new one, from `claude sync`, `claude watch` and `claude connect`.
