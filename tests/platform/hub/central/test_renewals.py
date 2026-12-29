@@ -1367,6 +1367,33 @@ CONFIRM_4294 = (
 """What the confirmation of the hub code of pull request #4294 changes: the rows of one generation, without its name."""
 
 
+def two_logins(desk: Desk, pair: tuple[Actor, Actor], kind: str, outcome: str) -> tuple[Json, str, str]:
+    """Two logins of one ID with a copy each, both confirmed: the second record and the two copies."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    first = further(desk, writer, kind)
+    former = newly_handed(desk, runner, executor, first)
+    removed(desk, writer, first)
+    second = further(desk, writer, kind, first["header"]["id"])
+    latter = newly_handed(desk, runner, executor, second)
+    for row in (former, latter):
+        desk.hub.clock.advance(1)
+        assert desk.world.rows(CONFIRM_4294, desk.hub.clock(), executor.id, outcome, row) == [(row,)]
+    return second, former, latter
+
+
+def confirmations(desk: Desk) -> dict[str, tuple[Any, ...]]:
+    """`confirmed_at`, `confirmed_by` and `outcome` of every copy."""
+    rows = desk.world.rows("SELECT id::text, confirmed_at, confirmed_by::text, outcome FROM hub.renewal_handover")
+    return {row[0]: tuple(row[1:]) for row in rows}
+
+
+def record_of(desk: Desk, record: Json) -> list[tuple[Any, ...]]:
+    """What the hub stores of the record."""
+    query = "SELECT version, header_text, ct, sig, updated_at FROM hub.credential WHERE id = %s"
+    return list(desk.world.rows(query, record["header"]["id"]))
+
+
 @EVERY_KIND
 @pytest.mark.parametrize("apart", [True, False], ids=["a-hub-in-between", "in-one-go"])
 def test_a_renewal_opened_again_is_ended_again_once_its_record_moved_on(
@@ -1379,51 +1406,30 @@ def test_a_renewal_opened_again_is_ended_again_once_its_record_moved_on(
     name(desk, executor)
     without_the_proof(owner)
 
-    def two_logins(outcome: str) -> tuple[Json, str, str]:
-        """Two logins of one ID with a copy each, both confirmed: the second record and the two copies."""
-        first = further(desk, writer, kind)
-        former = newly_handed(desk, runner, executor, first)
-        removed(desk, writer, first)
-        second = further(desk, writer, kind, first["header"]["id"])
-        latter = newly_handed(desk, runner, executor, second)
-        for row in (former, latter):
-            desk.hub.clock.advance(1)
-            values = (desk.hub.clock(), executor.id, outcome, row)
-            assert desk.world.rows(CONFIRM_4294, *values) == [(row,)]
-        return second, former, latter
-
-    def confirmations() -> dict[str, tuple[Any, ...]]:
-        rows = desk.world.rows("SELECT id::text, confirmed_at, confirmed_by::text, outcome FROM hub.renewal_handover")
-        return {row[0]: tuple(row[1:]) for row in rows}
-
-    def record_of(record: Json) -> list[tuple[Any, ...]]:
-        query = "SELECT version, header_text, ct, sig, updated_at FROM hub.credential WHERE id = %s"
-        return list(desk.world.rows(query, record["header"]["id"]))
-
     # the finding: the renewal was written as version 2, and a later one of the same refresh token as version 3
-    moved, moved_former, moved_on = two_logins("written")
+    moved, moved_former, moved_on = two_logins(desk, pair, kind, "written")
     for version in (2, 3):
         by_the_owner(desk, writer, moved, version, primary=False)
     # nothing was written over the base of this one
-    _, unchanged_former, unchanged = two_logins("superseded")
-    gone, gone_former, gone_latter = two_logins("gone")
+    _, unchanged_former, unchanged = two_logins(desk, pair, kind, "superseded")
+    gone, gone_former, gone_latter = two_logins(desk, pair, kind, "gone")
     removed(desk, writer, gone)
-    since, since_former, since_latter = two_logins("written")
+    since, since_former, since_latter = two_logins(desk, pair, kind, "written")
     by_the_owner(desk, writer, since, 2, primary=False)
     # open because nobody confirmed it yet, although its record moved on
     waiting = further(desk, writer, kind)
     never = newly_handed(desk, runner, executor, waiting)
     by_the_owner(desk, writer, waiting, 2, primary=False)
-    before, present = confirmations(), record_of(moved)
+    before, present = confirmations(desk), record_of(desk, moved)
     assert present[0][0] == 3
 
     if apart:
         with owner.transaction():
             owner.execute(PROOF)
-        assert {row for row, found in confirmations().items() if found[0] is None} == set(before)
+        assert {row for row, found in confirmations(desk).items() if found[0] is None} == set(before)
         desk.hub.clock.advance(1)
         confirmed_by(desk, executor, since_latter, "superseded")
-        before[since_latter] = confirmations()[since_latter]
+        before[since_latter] = confirmations(desk)[since_latter]
         assert before[since_latter][2] == "superseded"
         with owner.transaction():
             owner.execute(REOPENED_ENDED)
@@ -1434,9 +1440,9 @@ def test_a_renewal_opened_again_is_ended_again_once_its_record_moved_on(
 
     # every confirmation is back as it was; open are only the renewal of a present record and the one never confirmed
     opened = (None, None, None)
-    assert confirmations() == {**before, unchanged: opened, never: opened}
+    assert confirmations(desk) == {**before, unchanged: opened, never: opened}
     assert [found["handover_id"] for found in central_state(desk, executor)["renewals"]] == [unchanged, never]
-    assert record_of(moved) == present
+    assert record_of(desk, moved) == present
     named = desk.world.rows(
         "SELECT id::text FROM hub.renewal_handover WHERE confirmed_at IS NOT NULL"
         " AND confirmed_generation IS DISTINCT FROM generation"
@@ -1453,7 +1459,7 @@ def test_a_renewal_opened_again_is_ended_again_once_its_record_moved_on(
     assert sorted(kept, key=lambda row: str(row[0])) == [(row, empty, "update", "hub") for row in sorted(ended)]
     # the one that stayed open ends as any other
     confirmed_by(desk, executor, unchanged)
-    assert confirmations()[unchanged][2] == "written"
+    assert confirmations(desk)[unchanged][2] == "written"
 
 
 @EVERY_KIND
@@ -1465,7 +1471,7 @@ def test_the_migration_computes_the_generation_as_the_code_does(desk: Desk, kind
     assert rows == [(crypto.renewal_generation(record),)]
 
 
-CLAIMS ="/v1/device/renewal-claims"
+CLAIMS = "/v1/device/renewal-claims"
 Store = Callable[[Desk, Actor], Json]
 
 
