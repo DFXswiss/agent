@@ -115,7 +115,9 @@ def _record(bill: Bill, session: str, kind: str, orgs: list[str], **changes: Any
     if not primary:
         bill.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " VALUES (%s, %s, false, %s, %s)",
+            # the trigger `credential_org_use_insert` gives an organization's record of the second program one
+            " VALUES (%s, %s, false, %s, %s) ON CONFLICT (credential_id) DO UPDATE SET orgs = EXCLUDED.orgs,"
+            " set_at = EXCLUDED.set_at",
             *(record, owner, Jsonb(orgs), now),
         )
     return record
