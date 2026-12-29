@@ -30,7 +30,7 @@ def seed(desk: Desk) -> Seed:
         " false, false, 'main', sha256('r'), 1, %(now)s, %(now)s, 'delivery')",
         {"id": GITHUB_ID, "owner": OWNER, "name": REPO, "now": seed.now},
     )
-    position(seed, "checks_since = 0, checks_through = seq, checks_cleared = true")
+    position(seed, "seq = 7, checks_since = 0, checks_through = 7, checks_cleared = true")
     return seed
 
 
@@ -99,7 +99,12 @@ def test_the_light_status_is_a_display_only_from_the_apps_own_account(desk: Desk
 
 @pytest.mark.parametrize(
     "change",
-    ["checks_through = seq + 1", "checks_since = 5", "rebuild_requested_at = now()", "clearing = true"],
+    [
+        "checks_through = seq + 1",
+        "checks_since = 5",
+        "rebuild_requested_at = now()",
+        "clearing = true, clear_table = 'gh_pull', cleared_through = 0",
+    ],
 )
 def test_a_mirror_that_is_not_whole_names_no_display(desk: Desk, seed: Seed, change: str) -> None:
     run(seed, 1, "due tests")

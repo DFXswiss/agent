@@ -132,7 +132,8 @@ FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, {DISPLAYS} + {G
 INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, owner, seq, as_of, written_at, source)
 SELECT r * 1000 + k, r, repeat('b', 40), 'context-' || k, 'success', 'dev-one', 'dfxswiss', 1, %(now)s, %(now)s,
   'delivery' FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, 20) k;
-UPDATE hub.gh_position SET checks_since = 0, checks_through = seq, checks_cleared = true WHERE name = 'projector'
+UPDATE hub.gh_position SET seq = 7, checks_since = 0, checks_through = 7, checks_cleared = true
+WHERE name = 'projector'
 """
 """The mirror of the same repositories, from which one pull request reads the entries of its head that only show
 something (`agent_hub.ghmirror.displays`): 200,000 check runs of other commits, and on the head `DISPLAYS` displays

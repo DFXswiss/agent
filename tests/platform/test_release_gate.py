@@ -2601,7 +2601,7 @@ def test_a_read_or_a_post_that_fails_is_tried_three_times_and_then_told(
     assert [post[1] for post in posts] == [f"state={state}" for state in posted]
     assert (done.returncode == 0) is bool(posted), done.stderr
     told = [line for line in done.stdout.splitlines() if line.startswith("::")]
-    assert (told[-1].startswith(said) if said else not told), told
+    assert told[-1].startswith(said) if said else not told, told
     assert done.stdout.count("posted ") == len(posted) + done.stdout.count("not posted ")
     assert len((tmp_path / "calls").read_text(encoding="utf-8").splitlines()) == 1
     assert ("posted=yes" in (tmp_path / "output").read_text(encoding="utf-8")) is bool(posted)
