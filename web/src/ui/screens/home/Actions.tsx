@@ -27,7 +27,7 @@ import { sendPrompt } from '../../../core/chat/actions';
 import { allowDfxAlways, allowDfxForTask } from '../../../core/credentials/model';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { askedAccess, CONNECT_KEY } from '../../../core/tasks/combination';
+import { accessPage, askedAccess, CONNECT_KEY } from '../../../core/tasks/combination';
 import { isReviewRunning, retryPrompt, sendable, sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -197,7 +197,7 @@ export function Actions({
           </Link>
         )}
         {action === 'model' && (
-          <Link className={LINK} to="/subscriptions/access" data-testid="attention.model">
+          <Link className={LINK} to={accessPage(asked)} data-testid="attention.model">
             {t(asked === 'subscription' ? 'attention.model' : CONNECT_KEY[asked])}
           </Link>
         )}

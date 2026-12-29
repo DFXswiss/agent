@@ -400,6 +400,7 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
 subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
 renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time
+  claim_id:uuid
 quota_unopened: metrics | credential_id:uuid device_id:uuid version:number failed_at:time
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
@@ -938,6 +939,7 @@ org_access_totals: logs | org_id:uuid requested_at:time counted_at:time accounts
   removed_passkeys:number agents:number inactive_agents:number sessions:number org_devices:number
   platform_devices:number run_at:time run_after:uuid run_counts:json
 org_current_name: logs | org_id:uuid unique_name:code set_by:uuid set_at:time
+org_merge_owner: corepulls | org_id:uuid person_id:uuid set_by:uuid set_at:time ended_at:time
 org_rotation_record: credentials | org_id:uuid user_id:uuid rotation_id:uuid credential_id:uuid kind:code
   version:number epoch:number header_text:json ct:bytes@ciphertext sig:bytes author_key:bytes created_at:time
 org_task_handling: tasks | org_id:uuid orchestrator_model:word executor_model:word session_model:word

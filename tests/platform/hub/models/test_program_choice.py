@@ -38,8 +38,10 @@ from agent_hub.features import OFF
 from agent_hub.models import access as decision
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED, facts_of
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import load, reschedule, settings
+from agent_hub.sessions import child_retry
 from agent_hub.tasks import requests
+from agent_hub.usage import binding
 from agent_runner.github import a38_models
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -849,7 +851,7 @@ def test_two_own_subscriptions_share_the_tasks(keys: Keys) -> None:
 def test_an_own_login_of_an_account_the_organization_holds_does_not_keep_the_organizations_away(
     keys: Keys, kind: str
 ) -> None:
-    """It serves from the organization, for either program (`accounts.own_duplicate`), so without the crossing it
+    """It serves from the organization, for either program (`opening.yields_on`), so without the crossing it
     neither decides the program nor bars the organization's better subscription of the other one."""
     own, held = _own(keys, kind, 0), _shared(keys, kind, 60)
     better = _shared(keys, OTHER[kind], 10)
@@ -1252,7 +1254,7 @@ def test_an_own_login_yields_to_the_organizations_further_one_only_where_a_devic
     keys: Keys, kind: str, opens: bool
 ) -> None:
     """The own login of an account the organization holds as a further record stays where no device opens that one
-    (`accounts.own_duplicate`), else the task had no access; every device opens one of the first program."""
+    (`opening.yields_on`), else the task had no access; every device opens one of the first program."""
     _features(keys, keys.device, *(name for name in RUNS if opens or name != PROGRAM_RECORDS))
     own, held = _own(keys, kind, 0), org_further(keys, keys.bill.scene.admin, 0, kind)
     _account(keys, own, held)
@@ -1260,6 +1262,22 @@ def test_an_own_login_yields_to_the_organizations_further_one_only_where_a_devic
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     serves = opens or kind == FIRST
     assert _order(keys, session)[:3] == ("subscription", *((SHARED, held) if serves else ("own", None)))
+
+
+@both
+def test_an_own_login_stays_while_no_device_opens_the_credentials_of_the_releasing_member(
+    keys: Keys, kind: str
+) -> None:
+    """Review 2 of #3707: another member released a record of the same account and the device announced the feature, but
+    no device holds that member's key, so the own login still decides the program and serves the session."""
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    own, held = _own(keys, kind, 0), _released(keys, kind, 0)
+    _account(keys, own, held)
+    reader = keys.bill.scene.reader.id
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", "own", None)
 
 
 def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:
@@ -1583,6 +1601,105 @@ def test_the_next_attempt_of_a_chosen_subagent_keeps_its_program_while_a_device_
     [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
     program, model, _device = _runs(keys, attempt)
     assert (program, model) == ((PROGRAM[OTHER[kind]] if runs or beside else None), None)
+
+
+def _turned_away(keys: Keys, kind: str, *refuse: Any) -> tuple[str, str, str]:
+    """A subagent the hub chose the other program for starts beside its parent, whose device then has no room for it;
+    the other device has room and runs both programs, and the runners of `refuse` refused the subscription that won.
+    `(the winning subscription, the child, its next attempt)`."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    better = _shared(keys, OTHER[kind], 0)
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child) == (PROGRAM[OTHER[kind]], None, keys.device.id)
+    for device in (keys.issuer, keys.device):
+        _features(keys, device, *RUNS, SUBAGENT_BESIDE)
+    _desk(keys).online(keys.issuer, ROOM)
+    _refused(keys, better, *refuse)
+    _desk(keys).walk(child, "vm_assigning")
+    _desk(keys).transition(child, "failed", "capacity_exhausted")
+    [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
+    return better, child, attempt
+
+
+@both
+@pytest.mark.parametrize("anywhere", [False, True])
+def test_the_next_attempt_of_a_chosen_subagent_waits_for_a_device_that_opens_its_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, anywhere: bool
+) -> None:
+    """The one device with room runs the program and does not open the subscription that wins: neither the attempt at
+    once nor the one from the queue goes there. It starts where the subscription opens as soon as that has room."""
+    better, _child, attempt = _turned_away(keys, kind, keys.issuer)
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, None)
+    hub, wg = _desk(keys).hub.app.state.hub, UUID(_desk(keys).wg)
+    monkeypatch.setattr(load, "child_anywhere", lambda: anywhere)
+    assert reschedule.reschedule(hub, [wg]) == 0
+    assert _runs(keys, attempt)[2] is None
+    keys.hub.clock.advance(1)
+    _desk(keys).online(keys.device, ROOM)
+    assert reschedule.reschedule(hub, [wg]) == 1
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, keys.device.id)
+    assert _order(keys, attempt)[:3] == ("subscription", SHARED, better)
+
+
+@both
+def test_the_next_attempt_of_a_chosen_subagent_starts_at_once_where_its_subscription_opens(
+    keys: Keys, kind: str
+) -> None:
+    better, _child, attempt = _turned_away(keys, kind)
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, keys.issuer.id)
+    assert _order(keys, attempt)[:3] == ("subscription", SHARED, better)
+
+
+@both
+def test_the_next_attempt_of_a_chosen_subagent_runs_the_tasks_program_where_no_device_opens_its_own(
+    keys: Keys, kind: str
+) -> None:
+    _better, _child, attempt = _turned_away(keys, kind, keys.device, keys.issuer)
+    assert _runs(keys, attempt)[0] is None
+
+
+@both
+def test_a_subagent_on_the_operators_pool_goes_to_the_platform_device_alone(keys: Keys, kind: str) -> None:
+    """Review 2 of #3707: only a pooled record is free, which a platform device alone opens. Both devices run the
+    program and announced the feature, and the parent's device, no platform device, is the emptier one: the child goes
+    to the platform device all the same, and its next attempt waits for that one instead of the emptier other."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    mine = _shared(keys, OTHER[kind], 10)
+    task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    reader, desk = keys.bill.scene.reader.id, _desk(keys)
+    pooled = _further(keys, reader, 0, fetched=keys.hub.clock(), orgs=[], pool=True, kind=kind)
+    _grant_operator_subscriptions(keys, reader)
+    for device, load_now in ((keys.device, (5, 5)), (keys.issuer, (60, 60))):
+        _features(keys, device, *RUNS, PROGRAM_PERSONAL, SUBAGENT_BESIDE)
+        desk.online(device, ROOM, load=load_now)
+    _kind(keys, keys.issuer, "platform")
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child) == (PROGRAM[kind], None, keys.issuer.id)
+    assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
+    desk.walk(child, "vm_assigning", device=keys.issuer)
+    desk.transition(child, "failed", "capacity_exhausted", device=keys.issuer)
+    [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
+    assert _runs(keys, attempt) == (PROGRAM[kind], None, None)  # the refusing device is none until its next heartbeat
+    now = keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        owner = UUID(keys.bill.scene.writer.id)
+        read = load.inputs(
+            connection, UUID(desk.wg), now, binding.online_window(), owner=owner, task=UUID(task), own=True
+        )
+        assert keys.device.id in {item.device_id for item in read.candidates}
+        waiting = child_retry.waiting(connection, attempt)
+        assert waiting is not None
+        for found in (
+            child_retry.candidates(connection, attempt, read.candidates, now),
+            child_retry.waiting_candidates(connection, waiting, read.candidates, now),
+        ):
+            assert found is not None
+            assert keys.device.id not in {item.device_id for item in found}
 
 
 @both

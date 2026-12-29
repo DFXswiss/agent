@@ -21,6 +21,7 @@ import { loadAgents } from '../../../../core/agents/list';
 import { exactTime } from '../../../../core/calm/time';
 import { sealAct } from '../../../../core/personacts/acts';
 import { NameWithId } from '../../../calm/NameWithId';
+import { ListFailed } from '../../../calm/ReadState';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -29,7 +30,7 @@ import type { RowProps } from '../../../lists/WindowedList';
 import { knownPersonName } from '../../../names/names';
 import { AskedActView } from '../../../personacts/AskedActView';
 import { reasonText } from '../../../personacts/words';
-import { usePagedList } from '../../../screens/members/usePagedList';
+import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { useDirectory, useOrgView } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -179,7 +180,7 @@ export function useConfirmations(limit: number, active = true) {
     },
     [app, credentials, t, error, load],
   );
-  const { rows, code } = list;
+  const { rows } = list;
   const items = useMemo(
     () =>
       (rows ?? []).map((row): ConfirmationItem => ({
@@ -192,14 +193,25 @@ export function useConfirmations(limit: number, active = true) {
       })),
     [rows, agents, busy, act, t],
   );
-  return { list, items, notice: notice ?? (code === null ? null : error(code).title) };
+  return { list, items, notice };
 }
 
-/** What came of the last decision, or why the list could not be read. */
-export function ConfirmationsNotice({ text }: { readonly text: string | null }) {
-  return text === null ? null : (
-    <p role="status" className="text-sm text-gray-700" data-testid="confirmations.notice">
-      {text}
-    </p>
+/** What came of the last decision, and why the list could not be read, with "Try again". */
+export function ConfirmationsNotice({
+  text,
+  list,
+}: {
+  readonly text: string | null;
+  readonly list: PagedList<StepConfirmation>;
+}) {
+  return (
+    <>
+      {text !== null && (
+        <p role="status" className="text-sm text-gray-700" data-testid="confirmations.notice">
+          {text}
+        </p>
+      )}
+      <ListFailed code={list.code} reload={list.reload} testId="confirmations.failed" />
+    </>
   );
 }

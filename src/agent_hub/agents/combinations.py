@@ -115,16 +115,17 @@ class Combination:
     """A device feature the session needs besides the program's runtime (`runtime_feature`), None as a rule: a reviewer
     whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
     No part of the row: two combinations are equal whatever they need."""
+    devices: frozenset[str] | None = field(default=None, compare=False)
+    """The devices a new child may go to, None where any device of the program will do: for a reviewer those that open
+    one of its subscriptions (`agent_hub.subscriptions.opening`), for a subagent the hub chose another program for
+    (`agent_hub.agents.choice.for_child`) those a session on the access that won can run on - they run the program,
+    open the record and their runners did not refuse it. No part of the row either."""
     by_hub: bool = field(default=False, compare=False)
     """The hub chose the program among those the task may run (`agent_hub.agents.choice`), nobody named it: the task's
     subagents that name no model take part in the same choice (ADR-1027 section 5). No part of the row either."""
     access: str | None = field(default=None, compare=False)
     """The key of the access the hub chose the program for, which counts there until the task is placed
     (`agent_hub.agents.choice`); None when nothing was compared. No part of the row either."""
-    devices: frozenset[str] | None = field(default=None, compare=False)
-    """The devices a session on that access can run on: they run the program, open the record and their runners did not
-    refuse it. Named only for a subagent the hub chose another program for (`agent_hub.agents.choice.for_child`), whose
-    placement takes no other device; None: nothing restricts it. No part of the row either."""
     defaulted: bool | None = field(default=None, compare=False)
     """The task's model came from its workgroup's admin-set default, not from the request; None for a task stored before
     the hub kept it (`agent_hub.tasks.service`). No part of the row either."""

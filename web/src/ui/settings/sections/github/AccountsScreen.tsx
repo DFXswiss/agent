@@ -1,10 +1,12 @@
 // Every GitHub account of the user, the list page `/settings/connections/github` below the page "Connections" (06-web.md
-// section 8.1): the account changed last first, or by name, each with the same facts and actions as in the section
-// "GitHub". The hub answers with every account at once, so the search and the order cover all of them. An account is
-// added in the section, not here.
+// section 8.1): in the hub's order (the primary one, then the ones changed last), the other way round or by name, each
+// with the same facts and actions as in the section "GitHub". The hub's list is read page by page; a page holds more
+// accounts than a person may have, so the search and the order cover all of them. An account is added in the section,
+// not here.
 import { FullListPage } from '../../../calm/FullListPage';
 import { useI18n } from '../../../i18n';
 import { useListSorts } from '../../../screens/task/work/sorts';
+import { ACCOUNTS_PAGE } from './identities';
 import {
   OwnAccountRow,
   ownAttributes,
@@ -21,8 +23,8 @@ const connecting = (item: OwnItem): boolean => item.connecting;
 
 export function AccountsScreen() {
   const { t } = useI18n();
-  const accounts = useOwnAccounts();
-  const { known, error, items, failed, notMoved } = accounts;
+  const accounts = useOwnAccounts(ACCOUNTS_PAGE);
+  const { known, error, items, list, failed, notMoved } = accounts;
   const sorts = useListSorts(items, ownKey, { given: 'newest', back: true, name: labelOf });
   return (
     <>
@@ -33,7 +35,7 @@ export function AccountsScreen() {
         {...((error !== null || failed !== null || notMoved !== null) && {
           intro: (
             <>
-              {error !== null && <OwnLoadFailed code={error} onRetry={accounts.reload} />}
+              {error !== null && <OwnLoadFailed code={error} onRetry={list.reload} />}
               <OwnNotices accounts={accounts} />
             </>
           ),
@@ -55,6 +57,10 @@ export function AccountsScreen() {
             error === null && <p data-testid="github.accounts.all.loading">{t('identities.loading')}</p>
           )
         }
+        hasMore={list.paging.hasMore}
+        loading={list.paging.loading}
+        failed={list.paging.failed}
+        onLoadMore={list.paging.loadMore}
         testId="github.accounts.all"
       />
       <OwnDialog accounts={accounts} />

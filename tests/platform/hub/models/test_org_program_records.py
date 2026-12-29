@@ -877,6 +877,7 @@ def test_a_task_with_a_released_record_alone_starts_the_preferred_model_only_onc
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.issuer.id
     )
     if pool:
+        _kind(keys, keys.issuer, "org")
         assert named() == base
         assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
         keys.bill.platform(keys.issuer)
@@ -893,7 +894,7 @@ def test_the_reviewer_keeps_an_own_login_while_no_device_opens_the_organizations
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The own login of an account the organization holds as a further record serves the reviewer until a device opens
-    that record (`accounts.own_duplicate`): skipped before, the request fell back although it could start."""
+    that record (`opening.yields_in`): skipped before, the request fell back although it could start."""
     session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
     writer = keys.bill.scene.writer.id
@@ -908,6 +909,53 @@ def test_the_reviewer_keeps_an_own_login_while_no_device_opens_the_organizations
     assert _model(keys, child) == (CODEX, ASTRA)
     assert _order(keys, child)[:3] == ("subscription", "shared", further)
     assert _reasons(keys) == []
+
+
+def test_the_reviewer_keeps_an_own_login_while_no_device_opens_the_releasing_members_credentials(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3707: every device announced the feature, but none holds the key of the member who released the
+    record of the same account."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    _record(keys, writer, KIND)
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, KIND)
+    _account(keys, own, _persons(keys, reader, kind=KIND))
+    for device in (keys.device, keys.issuer):
+        keys.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, device.id
+        )
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "own", None)
+    assert _reasons(keys) == []
+
+
+def test_a_reviewer_on_the_operators_pool_never_goes_to_a_device_that_is_no_platform_device(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3707: both devices announced the feature, but only the parent's is a platform device, where a
+    reviewer never starts. It falls back at once instead of starting on the other one, whose walk refuses the pool."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    owner = keys.bill.scene.reader.id
+    _grant_operator_subscriptions(keys, owner)
+    pooled = _persons(keys, owner, orgs=[], pool=True, kind=KIND)
+    for device in (keys.device, keys.issuer):
+        keys.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, device.id
+        )
+    keys.bill.platform(keys.device)
+    _kind(keys, keys.issuer, "org")  # the scene made it a platform device
+    assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.NO_DEVICE]
+    keys.bill.platform(keys.issuer)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", pooled)
 
 
 def test_the_model_picker_offers_a_further_record_once_a_device_opens_it(keys: Keys) -> None:

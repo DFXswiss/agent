@@ -54,8 +54,8 @@ async function invite(page: Page, org: string): Promise<string> {
 
 /**
  * `name` joins Ada's org (`page` is Ada's) with an invitation code in a browser context of its own, and Ada grants
- * read access to Research through the member screen. `name` must not be part of another member's name (the member row
- * is found by it).
+ * read access to Research through the list page of every member, found by the search: the member screen shows the first
+ * ten alone. `name` must not be part of another member's name (the member row is found by it).
  */
 export async function addReader(
   page: Page,
@@ -67,6 +67,8 @@ export async function addReader(
   const code = await invite(page, org);
   const member = await person(await (await newContext()).newPage(), origin, name);
   await joinWithCode(member.user, origin, code, name);
+  await navigateInApp(page, `/o/${org}/members/all`);
+  await page.getByTestId('calm.filter.search').fill(name);
   const row = page.getByTestId('members.item').filter({ hasText: name });
   await row.getByTestId('members.item.menu.more').click();
   await row.getByTestId('members.item.grant').click();

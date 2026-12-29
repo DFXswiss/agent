@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
@@ -448,16 +449,48 @@ def _name(device: dict[str, Any]) -> tuple[str]:
     return (_NUMBER.sub(lambda found: found[0].zfill(6), text),)
 
 
-def _name_place(name: str, rank: int) -> tuple[str, int]:
-    """The place of a name as a cursor holds it: its beginning and, where that is not the whole name, its `rank` among
-    all names, so two long names that differ only at their end keep their order. Whether the beginning goes on after a
-    character depends on the characters before it alone, so the beginnings have the order of the names."""
+def _name_place(name: str) -> tuple[str, int]:
+    """The place of a name as a cursor holds it: its beginning and whether that is the whole name (0) or not (1).
+    Whether the beginning goes on after a character depends on the characters before it alone, so the beginnings have
+    the order of the names, and a whole name comes before the longer ones that begin with it."""
     held = 2
     for end, character in enumerate(name):
         if held > _NAME_BYTES - _CHARACTER_BYTES:
-            return name[:end], rank + 1
+            return name[:end], 1
         held += len(json.dumps(character)) - 2
     return name, 0
+
+
+def _by_name(view: View, numbers: list[int], page: ordered.Wanted, *, descending: bool) -> ordered.Page[int]:
+    """The page of `numbers`, which stand in the order of their names, the newest of one name first. Its cursor names
+    the last row by its name (`_name_place`) and its ID, never by a place among the names, which every build counts
+    anew. A cursor holds a long name in part only: the page goes on behind the device of that ID as it stands now. One
+    that left or has another name gives the place in front of the long names of that beginning: their devices may come
+    a second time, none is left out."""
+    index, sign = view.index, 1 if descending else -1
+
+    def newest(number: int) -> int:
+        return sign * int(view.device(number)["device_id"].replace("-", ""), 16)
+
+    def place(number: int) -> tuple[str, int, int]:
+        return (*_name_place(_name(view.device(number))[0]), newest(number))
+
+    start = 0
+    if page.before is not None:
+        beginning, long, named = ordered.parsed(page.before, (str, int, int))
+        last = int(named)
+        key: Callable[[int], ordered.Key] = place
+        after: ordered.Key = (beginning, 0, last)
+        if long:
+            ranks = index["by_name"]
+            row = index.numbers.get(str(UUID(int=sign * last))) if 0 <= sign * last < 1 << 128 else None
+            if row is not None and _name_place(_name(view.device(row))[0]) == (beginning, 1):
+                key, after = (lambda number: (ranks[number], newest(number))), (ranks[row], last)
+            else:
+                after = (beginning, 1, sign << 128)
+        start = bisect_left(numbers, True, key=lambda n: key(n) < after if descending else key(n) > after)
+    kept, more = paging.cut(numbers[start : start + page.limit + 1], page.limit)
+    return ordered.Page(kept, ordered.cursor(place(kept[-1])) if more else None, len(numbers))
 
 
 def _state(device: dict[str, Any]) -> tuple[int]:
@@ -561,19 +594,15 @@ def _devices(view: View, wanted: Asked) -> ordered.Page[int]:
         numbers = [number for number in numbers if view.flags[number] in kept]
     if wanted.search is not None:
         numbers = [number for number in numbers if wanted.search in index["names"][number]]
-    value, forms = (None, ()) if sort is None else SORTS[sort]
     if sort == "name":
-        forms = (str, int)
+        return _by_name(view, numbers, wanted.page, descending=descending)
+    value, forms = (None, ()) if sort is None else SORTS[sort]
     sign = 1 if descending else -1  # devices of one value: the newest first in both directions
 
     def place(number: int) -> ordered.Key:
         device = view.device(number)
         newest = sign * int(device["device_id"].replace("-", ""), 16)
-        if value is None:
-            return (newest,)
-        if sort == "name":
-            return (*_name_place(_name(device)[0], index["by_name"][number]), newest)
-        return (*value(device), newest)
+        return (newest,) if value is None else (*value(device), newest)
 
     page = wanted.page
     return ordered.page_of_sorted(

@@ -1064,6 +1064,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the hub's decision of auto-merge of a link (ADR-695 §10 points 4 and 6, `agent_hub.automerge.store.decide`, on `POST /v1/device/pr-watch`): the first missing condition while `waiting`, the ordered `attempt` while `merging`, `merged` after the merge, `stopped` after three refusals of one head (`refusals` counts those of `head_key`, a new head resets them);
     `head_key` and `facts_key` are the hub's own keys since ADR-1316 P5 (`hubfacts.head_key`: the repository, the number and the head SHA hashed; `hubfacts.facts_key`: the hash of the facts it decided on), before it the device's opaque keys under the workgroup key (`04-crypto.md` §4.11);
     `facts_key` names the facts of the last ordered attempt (cleared when it was `outdated`) so the hub orders again only on new facts.
+    It is cleared as well when the GitHub App's installation grants the permission `workflows` and the row waits `refused` after its `ordered` attempt was refused for the missing permission before that grant (`agent_hub.automerge.granted`, ADR-1759 §3).
+    Index `auto_merge_state_ordered` (`wg_id`, `textcat('auto-', ordered::text)`) WHERE `ordered IS NOT NULL`: the link of an attempt by the key of the hub's request; it names no column a decision changes except `ordered`, so the decision's other writes stay HOT updates (`20261228225500_auto_merge_state_refused`).
     Written only when a value changes; a person's setting starts a `stopped` link afresh, and keeps the attempt of a `merging` link for the report only (`restarted`: never ordered again; its `merged` is taken, a refusal or an outdated attempt then starts the link afresh).
     An attempt no row is `merging` with any more is one the hub no longer awaits (`POST /v1/device/auto-merge-attempts`, `agent_hub.automerge.store.settled`)
 - Table: `pr_involvement`
@@ -1843,7 +1845,7 @@ The backup exports none of them: a restored hub projects its audit again.
     At most 200 are open per workgroup; a grant stays valid when its setter stops being a manager; revoked, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_request`
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `base` text (1-255 of `[A-Za-z0-9._/-]`), `head_sha` text (40 or 64 lower-case hex), `actor_kind` (`user`, `hub`), `actor_id` uuid NULL (a person's only),
-    `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`, `release`, `records_outside`), `grant_id` uuid NULL (a person's),
+    `origin` (`api`, `auto_merge`, `merge_order`, `coordinator`, `release`, `records_outside`, `owner`), `grant_id` uuid NULL (a person's),
     `person_act` uuid NULL (the `person_act` whose merge the person's own account writes, hub migration `20261228123000_person_acts`, ADR-3726; no foreign key, because `person_act` names the release request, which names its merge request),
     `order_id` uuid NULL, `policy_version` text NULL (1-128 octets), `idempotency_key` text (8-64 of `[A-Za-z0-9_-]`),
     `state` (`queued`, `running`, `merged`, `refused`, `cancelled`, `failed`), `reason` text NULL (1-40 of `[a-z_]`), `cancel_requested` boolean, `attempts` integer (0-10), `lease_until` and `claim_id` (both exactly while `running`),
@@ -1852,7 +1854,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has a `grant_id` or a `person_act` and the origin `api` or `release`, a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
     indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`),
-    (`lease_until`) of the running ones, and (`person_act`) of the queued ones that have one
+    (`lease_until`) of the running ones, (`person_act`) of the queued ones that have one, and (`wg_id`, `idempotency_key`) of the hub's requests refused with `workflows_permission_missing` (`merge_request_workflows_refused`, hub migration `20261228225500_auto_merge_state_refused`, read by `agent_hub.automerge.granted`)
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
     A request with a `person_act` is never claimed: the central executor writes that merge with the person's own account, and the job `personacts.settle` ends the request (`agent_hub.personacts.settle`)
 - Table: `merge_freeze`
@@ -1941,6 +1943,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a merge manager of an organization (ADR-1660 amendment of 2026-12-18, hub migration `20261218190121_merge_managers`, `agent_hub.merging.managers`): the dedicated right to set and revoke merge grants and to freeze and thaw merges.
     An admin of the organization appoints and ends one, never a session; the person is an active member, and only a live manager who is still an active member holds the right; at most 100 live per organization.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
+- Table: `org_merge_owner`
+  - Columns: PK (`org_id`, `person_id`), `set_by`, `set_at`, `ended_at` timestamptz NULL (NULL or equal to `set_at`)
+  - Notes: a person whose finished pull requests the hub merges at once (ADR-695 addendum of 2026-12-28, hub migration `20261228161500_org_merge_owner`, `agent_hub.automerge.owners`), without the holds `not_admin`, `not_eligible` and `protected_path`.
+    A row counts only while it is not ended and its person is an active admin of the organization; an admin names and ends one, never a session; at most 100 per organization.
+    The migration names the creator of every organization that is not private while that person is an active admin; those rows have no `set_by` and no audit row.
+    Never deleted (rule E-66), every update kept in `row_history`.
+    `merge_request.origin` gains `owner`: the hub's own order of such a pull request of a core repository without a link to a task, once per head and again only after a refusal whose reason passes, at most three per head, each with the key of its attempt (partial index `merge_request_owner_head` on (`org_id`, `repo`, `number`, `head_sha`) WHERE `origin` = 'owner')
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
     `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
@@ -2988,10 +2997,11 @@ The backup exports none of them: a restored hub projects its audit again.
     A reading that worked ends the row whatever its time, and each pass of the job ends the rows that count no more.
   - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
 - Table: `renewal_claim`
-  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`
+  - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`, `claim_id` uuid NULL (hub migration `20261228224638_renewal_claim_id`)
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
+    `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer
 - Table: `quota_unopened`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `failed_at`
@@ -3003,7 +3013,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Since ADR-818 §6 amendment 2026-12-17: an upload's naming has the hub's time of its write as `seen_at`, and a measurement that names the same account leaves it as it is; it is the only naming that makes the next upload of that account the same login (`agent_hub.subscriptions.accounts.same`).
   - Since then, against the newer naming winning below: a measurement of the account an upload named leaves that row, a measurement of another account replaces it, and an upload replaces a stored naming also when its `seen_at` is ahead of the hub's time.
   - Since 2026-12-28, for both kinds: a record other than a person's primary one makes an own login a duplicate only while its naming is of its current version (`version` 1, or `seen_at` not before the record's `updated_at`), so a logged-out record blocks nobody (`agent_hub.subscriptions.accounts.NAMED_NOW`, ADR-081 §8).
-  - A measurement names such a record only from one minute after a new version on, and also over an upload's naming of the same account.
+  - A measurement that names the copy it read (`quota.read_copy`) names the record only while the stored record is that copy, with the version's time as `seen_at` whatever the device's clock says; it replaces every naming but an upload's of the same account of a person's primary record.
+  - One without it (an older runner) names such a record only from one minute after a new version on; both also over an upload's naming of the same account.
+  - A device's renewal or re-seal, a transfer and a key rotation keep the login, so `seen_at` of a naming of the current version moves on with the new version (`accounts.login_renewed`, `accounts.logins_kept`).
   - Notes: the account behind each Claude subscription record as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
 - Table: `subscription_transfer`
   - Columns: `id` PK, `org_id` → `org`, `started_by` → `principal`, `direction` CHECK in (`to_org`,`to_user`), `filter` (at most 200 characters), `items` (1 to 200), `done`, `failed`, `created_at`, `updated_at`; index (`org_id`, `created_at` DESC, `id` DESC)

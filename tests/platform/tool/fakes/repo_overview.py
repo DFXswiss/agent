@@ -23,6 +23,11 @@
   repair of ignored test runs for `main`, a repository that is not listed and a new rule beyond `RULES_MAX` are
   `400 params_invalid`, whose pointer `repos(hub).refused` keeps. As in the hub
   (`agent_hub.automerge.mergerules`), the default without a stored rule and an unchanged rule write nothing.
+- `GET /v1/orgs/{org}/merge-owners` (members): the persons whose pull requests the hub merges at once
+  (`repos(hub).owners`; ADR-695, addendum of 2026-12-28).
+- `PUT /v1/orgs/{org}/merge-owners` (admins, else `403`): one person on or off; a person `repos(hub).admins` does not
+  name is `400 params_invalid` at `/person_id` when named on. As in the hub (`agent_hub.automerge.owners`), an
+  unchanged save writes nothing.
 """
 
 from __future__ import annotations
@@ -62,6 +67,10 @@ class Repos:
     """The merge rules as `GET /v1/orgs/{org}/merge-rules` answers them."""
     refused: list[str] = field(default_factory=list)
     """The pointer of every merge rule refused with `400`, in order: the tool prints the refusal without it."""
+    owners: list[Json] = field(default_factory=list)
+    """The merge owners as `GET /v1/orgs/{org}/merge-owners` answers them."""
+    admins: list[str] = field(default_factory=list)
+    """The persons the fake takes as admins of the organization for a merge owner."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -128,6 +137,39 @@ def install(hub: HubFake) -> None:
     _install_pulls(hub, role)
     _install_ignores(hub, role)
     _install_merge_rules(hub, role)
+    _install_merge_owners(hub, role)
+
+
+def _install_merge_owners(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The routes of the merge owners (module docstring)."""
+
+    def answer() -> Json:
+        return {"owners": repos(hub).owners, "total": len(repos(hub).owners)}
+
+    def owners(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer())
+
+    def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) != "admin":
+            return 403, {"error": "forbidden"}
+        person, merges = body["person_id"], body["merges"]
+        if merges and person not in repos(hub).admins:
+            return 400, {"error": "params_invalid", "detail": {"pointers": ["/person_id"]}}
+        stored = next((item for item in repos(hub).owners if item["person_id"] == person), None)
+        if (stored is None and merges) or (stored is not None and stored["merges"] != merges):
+            others = [item for item in repos(hub).owners if item is not stored]
+            saved = {
+                "person_id": person,
+                "merges": merges,
+                "counts": merges,
+                "set_by": request.user,
+                "set_at": "2026-12-28T12:00:00.000Z",
+            }
+            repos(hub).owners = [*others, saved]
+        return 200, answer()
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", owners)
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/merge-owners", put)
 
 
 def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:

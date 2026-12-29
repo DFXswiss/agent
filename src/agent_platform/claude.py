@@ -34,9 +34,10 @@ scope and the usage endpoint refuses it as well: its account is never named, so 
 organization's account is neither refused here nor recognised by a measurement - an accepted residual risk (ADR-081
 section 8). When the hub answers `409
 subscription_duplicate_account` (the account is already a subscription of one of the user's organizations) the result
-is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then stores nothing for that
-token or that account (no profile read, no hub write) until Claude Code is signed in with another account; `service
-install` syncs once first and installs nothing for such an account.
+is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then sends nothing for that
+token or that account (no profile read, no hub write) until Claude Code is signed in with another account or
+`ASK_AGAIN_S` have passed: the organization may have logged that subscription out since, so the hub is asked again;
+`service install` syncs once first and installs nothing for such an account.
 
 `claude setup-token` runs the local program in a pseudo-terminal (`agent_runner.login.pty`); the program opens the
 browser itself and finishes through its own localhost callback, so the user only approves. The token is read from the
@@ -81,6 +82,8 @@ SETUP_TOKEN = "setup_token"
 _TOKEN_RE = re.compile(r"[!-~]{1,4096}")
 SETUP_TIMEOUT_S = 600.0
 WATCH_INTERVAL_S = 300
+ASK_AGAIN_S = 3600
+"""How long `watch` keeps a refused account from the hub, counted in its rounds, before it asks once more."""
 PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
 PROFILE_ENV = "AGENT_PLATFORM_ANTHROPIC_PROFILE_URL"
 DUPLICATE = "subscription_duplicate_account"
@@ -363,18 +366,19 @@ def watch(
 ) -> dict[str, Any]:
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
     than a lost pairing are reported on stderr (codes only). An account the hub refused as a duplicate is reported
-    once; then that token and that account are no longer sent (module docstring)."""
-    runs = stored = 0
+    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring)."""
+    runs = stored = asked = 0
     refused: Refusal | None = None
     while iterations is None or runs < iterations:
         if runs:
             (sleep or time.sleep)(interval)
         runs += 1
+        known = refused if (runs - asked) * interval < ASK_AGAIN_S else None
         try:
             account = open_account()
             try:
                 upkeep(account)
-                result = connect(account, environ, replace=False, only_changed=True, refused=refused)
+                result = connect(account, environ, replace=False, only_changed=True, refused=known)
             finally:
                 account.close()
             stored += 1 if result["stored"] else 0
@@ -387,11 +391,13 @@ def watch(
                 continue
             found = error.detail["refusal"]
             assert isinstance(found, Refusal)
+            if known is None or found.account_ref != known.account_ref:
+                asked = runs  # the hub refused it in this round
             if refused is None or found.account_ref != refused.account_ref:
                 print(
                     f"agent-platform: claude sync stopped ({DUPLICATE}): the account of this computer's Claude Code is"
                     " already a subscription of one of your organizations; nothing is stored until Claude Code is"
-                    " signed in with another account",
+                    " signed in with another account or the organization no longer uses this one",
                     file=sys.stderr,
                 )
             refused = found

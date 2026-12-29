@@ -167,7 +167,6 @@
   "involved.none": "Kein Task und keine Session dieser Workgroup hat an diesem Pull Request gearbeitet.",
   "involved.older": "Dieser Hub erfasst noch nicht, wer an einem Pull Request gearbeitet hat.",
   "involved.truncated": "Der Hub hat nur einen Teil der Liste geschickt: Weitere Tasks oder Sessions haben an diesem Pull Request gearbeitet.",
-  "involved.rest": "Hier nicht gezeigt: {count} Tasks.",
   "involved.all.title": "Tasks und Sessions, die an {name} gearbeitet haben",
   "involved.all.search": "Tasks durchsuchen",
   "involved.all.failed": "Die Tasks, die an diesem Pull Request gearbeitet haben, konnten nicht gelesen werden.",

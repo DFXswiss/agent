@@ -334,6 +334,19 @@ def test_whose_pull_request_it_is_is_an_entry_an_admins_merge_order_lifts() -> N
     assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "ordered_by_admin")
 
 
+def test_an_owners_pull_request_shows_whose_it_is_at_its_author_and_its_protected_paths() -> None:
+    """The owner's decision of 2026-12-28 (`agent_hub.automerge.owners`): the stored rules keep the word `by_owner` with
+    `not_admin` and `protected_path`, and both entries show `from_owner`, met; a member's protected path stays open."""
+    rules = rules_of(tree.FEATURE, not_admin=("pass", tree.BY_OWNER), protected_path=("pass", tree.BY_OWNER))
+    found = answer(source(rules=rules))
+    author = path_of(found, "by_admin")[-1]
+    assert (author["state"], author["found"]["code"]) == (tree.MET, "from_owner")
+    paths = path_of(found, "protected_paths")[-1]
+    assert (paths["state"], paths["found"]["code"]) == (tree.MET, "from_owner")
+    held = path_of(answer(source(rules=rules_of(tree.FEATURE, protected_path=("fail", None)))), "protected_paths")[-1]
+    assert (held["state"], held["found"]["code"]) == (tree.OPEN, "paths_protected")
+
+
 def test_a_blocker_is_an_entry_of_the_review_that_names_it_and_never_of_the_other() -> None:
     harms = tuple((place, "regression") for place in range(1, 13))
     found = answer(

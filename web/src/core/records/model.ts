@@ -575,13 +575,6 @@ export const isPullNote = (value: unknown): value is PullNote =>
   isUuid(value.task_id) &&
   isTime(value.at);
 
-/** The findings in the page's order: merge blockers first, then the to-dos, then the hints; each class by position. */
-export function blockersFirst(findings: readonly Finding[]): Finding[] {
-  return [...findings].sort(
-    (a, b) => FINDING_CLASSES.indexOf(a.class) - FINDING_CLASSES.indexOf(b.class) || a.position - b.position,
-  );
-}
-
 /** Whether `todo` was left by the pull request `repo#number` (its pull request of origin), compared without case; a
  *  pull request without a named repository is no match. */
 export const leftBy = (todo: Todo, repo: string, number: number): boolean =>

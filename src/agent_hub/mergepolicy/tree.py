@@ -42,6 +42,7 @@ from agent_hub.automerge.conditions import (
     class_reason,
     classed,
     method_of,
+    owned,
 )
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.mergepolicy import constraints
@@ -403,6 +404,9 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "merge_method": method_of,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
+BY_OWNER = "by_owner"
+"""The word kept with `not_admin` and `protected_path` of a pull request of a person whose pull requests the hub merges
+at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
 
 
 def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
@@ -416,16 +420,21 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
             word = inputs.unread or "not_read_yet"
         elif rule.code == "release_gate":
             word = inputs.release_gate
+        if rule.code == "protected_path" and facts is not None and owned(facts) and facts.protected is not False:
+            word = BY_OWNER  # a protected path holds no owner's pull request (`conditions.owned`)
         rules.append([rule.code, rule.outcome, word])
     if found.stage == FEATURE and facts is not None:
         # the class is the authorization of the feature stage, not one of its rules (`assess`); while the hub merges
-        # every finished pull request by itself it holds nothing (`Conditions.self_merge`)
+        # every finished pull request by itself it holds nothing (`Conditions.self_merge`), nor for an owner's
         holds = classed(facts)
         word = facts.change_class if holds else class_reason(facts)
-        lifted = "not_applicable" if inputs.conditions.self_merge is True else "fail"
+        lifted = "not_applicable" if inputs.conditions.self_merge is True or owned(facts) else "fail"
         rules.append(["not_eligible", "pass" if holds else lifted, word])
         # whose pull request it is authorizes the merge as the class does (`assess.AUTHORIZING`)
-        rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
+        if owned(facts):
+            rules.append([NOT_ADMIN, "pass", BY_OWNER])
+        else:
+            rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
     return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
 
 
@@ -485,7 +494,7 @@ FOUND: frozenset[str] = frozenset(
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
         "duties_asked", "approvals_reached", "approvals_short",
-        "from_admin", "from_member", "ordered_by_admin",
+        "from_admin", "from_member", "ordered_by_admin", "from_owner",
         "switch_on", "switch_off", "account_set", "account_missing", "not_set_off", "set_off",
         "quiet_over", "quiet_waits",
         "not_frozen", "frozen", "facts_fresh", "facts_waiting", "same_commit", "new_commit", "policy_current",
@@ -784,7 +793,8 @@ class Tree:
     def files(self) -> Node:
         found = [self.migrations()]
         if self.stage == FEATURE:
-            found.append(self.rule("protected_path", "paths_free", "paths_protected", link=FILES))
+            owner = {BY_OWNER: "from_owner"}
+            found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
             found.append(self.change_class())
         return group("files", found)
 
@@ -872,9 +882,10 @@ class Tree:
         return group("extra", entries)
 
     def author(self) -> Node:
-        """Whether the pull request comes from an admin (`agent_hub.automerge.admins`), or an admin's merge order covers
+        """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull
+        requests the hub merges at once (`from_owner`, `agent_hub.automerge.owners`), or an admin's merge order covers
         it; without either a person merges it."""
-        found = self.rule(NOT_ADMIN, "from_admin", "from_member")
+        found = self.rule(NOT_ADMIN, "from_admin", "from_member", words={BY_OWNER: "from_owner"})
         if found.state == OPEN and self.source.ordered:
             return Node(found.kind, MET, "ordered_by_admin", read_at=self.source.now)
         return found

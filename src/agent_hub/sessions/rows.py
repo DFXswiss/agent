@@ -48,6 +48,10 @@ pull requests linked to the task (`hub.pr_link`, a device's and a person's links
 without an outcome (open, or nothing reported; `agent_hub.contexts.store`): a client shows a task's links from these
 counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and never filters the links of the whole
 workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
+`serving_org_id` is sent only for a hosted orchestrator (ADR-320) that failed for want of an access while an
+organization of its owner serves it: that organization, as the last access decision of its main session found it
+(`agent_hub.models.access.POOL`). A login of one of its subscriptions continues the task, never the owner's own access
+(ADR-371 section 1).
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
 `model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
@@ -240,7 +244,11 @@ _TASK_COLUMNS_REST = (
     " WHERE k.task_id = t.id AND k.ended_at IS NULL),"
     " t.estimate_seconds, t.remaining_seconds,"
     " t.spent_seconds,"
-    " t.start_date, t.due_date, t.sprint_id, t.points"
+    " t.start_date, t.due_date, t.sprint_id, t.points,"
+    f" CASE WHEN t.state = 'failed' AND t.agent_profile->>'name' = '{ORCHESTRATOR}'"
+    " AND t.state_reason IN ('model_access_unavailable', 'combination_unavailable') THEN"
+    " (SELECT a.cause->>'pool_org' FROM hub.session_access a WHERE a.session_id = (SELECT s.id FROM hub.session s"
+    " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END"
 )
 TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
@@ -421,9 +429,11 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
     issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 : base + 21]
-    start, due, sprint, points = row[base + 21 :]
+    start, due, sprint, points, serving = row[base + 21 :]
     if combination is not None:
         found["combination"] = combination
+    if serving is not None:
+        found["serving_org_id"] = serving
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:

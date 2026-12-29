@@ -119,6 +119,8 @@ BOUNDS: dict[str, str] = {
     # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.STORED_MAX` rules (`RULES_MAX` an admin saves and
     # `SEEDED_MAX` the migrations seeded, ADR-3826) and `REPOS_MAX` repositories
     "/v1/orgs/{org}/merge-rules": "capped:110",
+    # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
+    "/v1/orgs/{org}/merge-owners": "capped:100",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",

@@ -40,7 +40,16 @@ from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_quota import announce, as_central
-from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
+from tests.platform.hub.models.test_subscription_summary import (
+    FIXTURES,
+    FORGED,
+    PRIMARY,
+    VIEW,
+    _epoch,
+    _fixture,
+    _limit,
+    _record,
+)
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
@@ -50,6 +59,8 @@ PROGRAM = "0193002d-0000-7000-8000-0000000000b1"
 """The writer's own subscription login of the second program."""
 FURTHER = "0193002d-0000-7000-8000-0000000000b2"
 """A further login of the writer of that program."""
+FURTHER_FORGED = "0193002d-0000-7000-8000-0000000000b3"
+"""A further login of that program whose stored signature does not verify."""
 OFF = "multi_agent_switched_off"
 """A switch no hub has: `enabled` answers false for it, as for `multi_agent` switched off."""
 
@@ -459,6 +470,27 @@ def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and
     assert _requests(writer) == 0
 
 
+@ONE
+def test_a_further_record_of_either_program_that_does_not_verify_is_in_the_workspace(keys: Keys, one: bool) -> None:
+    """One rule for both programs and both forms of the answer: a further record no use releases is `view` while it
+    verifies and `workspace` when it does not."""
+    _scene(keys)
+    writer = keys.bill.meter.scene.writer
+    for record, forged in ((VIEW, False), (FORGED, True)):
+        _record(keys.bill.meter, writer, record, forged=forged)
+    for record, forged in ((FURTHER, False), (FURTHER_FORGED, True)):
+        _program_record(keys, record=record, forged=forged)
+    for variant in ("general", "fable"):
+        rows = _rows(_answer(writer, one), variant)
+        found = {key: (rows[key]["verdict"], rows[key]["category"]) for key in (VIEW, FURTHER, FORGED, FURTHER_FORGED)}
+        assert found == {
+            VIEW: ("verified", "view"),
+            FURTHER: ("verified", "view"),
+            FORGED: ("unverifiable", "workspace"),
+            FURTHER_FORGED: ("unverifiable", "workspace"),
+        }
+
+
 def test_the_verdict_judges_the_kinds_of_both_programs_own_subscriptions() -> None:
     """The kinds the verdict rule judges are the first program's subscription and every family's own login the summary
     reads (`store.FAMILY_KINDS`), so no row of `program_rows` escapes the rule."""
@@ -485,6 +517,15 @@ def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(
     assert [value for value in found if 5000 < value < 10_000] == [bound] * lists
     last = re.findall(r'"rank": \{\s*"type": "integer",\s*"minimum": 0,\s*"maximum": (\d+)', text)
     assert [int(value) for value in last] == [bound - 1] * ranks
+
+
+def test_the_contract_bounds_the_consumption_with_every_subscription_of_the_answer() -> None:
+    """`quota_percent` of the usage is a sum over the subscriptions of the answer: its maximum is the most subscriptions
+    (`usage.MAX_ANSWER`) with the most percent of each."""
+    contract = json.loads((FIXTURES.parents[2] / "api" / "subscriptions-usage.response.json").read_text())
+    percent = contract["$defs"]["percent"]["maximum"]
+    [number, _null] = contract["$defs"]["quota_percent"]["oneOf"]
+    assert number["maximum"] == usage.MAX_ANSWER * percent
 
 
 @ONE

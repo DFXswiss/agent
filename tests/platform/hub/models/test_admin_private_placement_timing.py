@@ -92,6 +92,9 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.access_cases import unpinned
 from tests.platform.hub.scheduler.test_reach import crossing
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
+
 REALISTIC = 1
 """The sessions one request leaves in the common case: the task whose placement a person changes waits alone, an
 owner who stores a model credential has one task that failed for want of it, a report names one conflict of a task

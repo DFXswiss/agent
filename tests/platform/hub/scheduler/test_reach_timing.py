@@ -76,6 +76,9 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
 )
 from tests.platform.hub.tasks.support import Desk
 
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
+
 BOUND = 0.1
 """ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
 FAILED_NOW = 3000

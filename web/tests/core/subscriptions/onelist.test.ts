@@ -18,6 +18,7 @@ import {
   readById,
   removeById,
   sealedRecords,
+  writeById,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -333,6 +334,24 @@ describe('a write at a hub of any age', () => {
     expect(await putKnown(context, PATH, put)).toBe('stored');
     expect(sent()).toHaveLength(asks);
     expect(sent().at(-1)).toEqual(Object.keys(put).filter((field) => !(left as readonly string[]).includes(field)));
+  });
+
+  it.each([
+    [[], 1, ['compared', 'expected_sig', 'same_login']],
+    [['same_login'], 2, ['compared', 'expected_sig']],
+    [['same_login', 'compared'], 3, ['expected_sig']],
+    [['same_login', 'compared', 'expected_sig'], 4, []],
+  ] as const)('by the ID still compares what the hub knows, without the fields %j', async (unknown, asks, known) => {
+    const client = new FakeClient();
+    client.on('PUT /v1/subscriptions/p', (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await writeById(context, 'p', { record: 'r' }, true, { version: 1, sig: 's', compared });
+    expect(client.calls).toHaveLength(asks);
+    expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
   });
 
   it('is asked once without such a field, and every other refusal stands', async () => {

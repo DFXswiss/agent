@@ -2790,6 +2790,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["repository", "base", "before_merge_after", "before_pulls", "merge_after", "pulls"],
     },
+    "org.merge_owner": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "before_merges": [{"type": "boolean"}],
+            "merges": [{"type": "boolean"}],
+        },
+        "required": ["person_id", "before_merges", "merges"],
+    },
     "org.pull_overview": {
         "properties": {
             "before_count": [{"type": "integer", "minimum": 0, "maximum": 50}],
@@ -3396,7 +3406,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "origin": [
                 {
                     "type": "string",
-                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside"],
+                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside", "owner"],
                 }
             ],
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
@@ -3770,6 +3780,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.members_count": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
+    "read.org.merge_owners": {"properties": {}, "required": []},
     "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
