@@ -8,15 +8,18 @@ subscription by its ID, the primary record of the owner without one). The subscr
 device that renews them, in an item of its own beside their readings:
 
 - a report with a need writes the row; `since` - since when the subscription needs something - stays while the row
-  exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
+  exists (but for `unreadable`, below), `cause`, `blocker` and `fetched_at` follow the report. A report older than the
+  row changes nothing;
 - a report without a need that is not older than the row removes it: the subscription is measurable again (a new
   login, a renewal, a refresh token that worked). A reading that worked removes `login_incomplete` whatever the time of
   either report (`store`, `read`): it proves that the login completed, and a device tells that its need ended only once.
 - a reading its provider refused without a need of the device writes the hub's own cause `unreadable` with the blocker
   `manual` (`refused`): such a subscription is never without a need, its owner is told like for every other blocker, and
-  `since` is the first refusal however often it is read again. A more specific need stands, a reading that worked ends
-  it (`read`). A device that renews a second-program record reports `unavailable` without a need when its renewal
-  worked; that says nothing about the reading and leaves this cause alone.
+  `since` is the start of the refusal however often it is read again, by the rule of `agent_hub.subscriptions.order` in
+  whatever order the reports arrive: a late reading that worked between two refusals moves it to the newest one
+  (`RESTART`). A more specific need stands, a reading that worked ends it (`read`). A device that renews a
+  second-program record reports `unavailable` without a need when its renewal worked; that says nothing about the
+  reading and leaves this cause alone.
 - a need with a blocker means only a person can go on (a check for humans, a login with the owner's own way, a
   mailbox): when the blocker is new for the row, the owner gets the account-level notification `subscription.attention`
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
@@ -52,6 +55,7 @@ from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
+from agent_hub.subscriptions import order
 from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNSHOWN
 from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 
@@ -86,6 +90,12 @@ CLEAR_REPORTED = f"{CLEAR} AND cause <> '{UNREADABLE}'"
 """Ends the need a device reported, never the hub's own one: the report has no reading that worked."""
 CLEAR_READ = f"{CLEAR_WORKED} AND cause IN ('{UNREADABLE}', '{INCOMPLETE}')"
 """After a reading of the second program that worked: its device reports every other need, and its end, apart."""
+RESTART = (
+    "UPDATE hub.subscription_need SET since = fetched_at WHERE credential_id = %(id)s AND owner_id = %(owner)s"
+    f" AND cause = '{UNREADABLE}' AND " + order.interrupts(order.AT, start="since", newest="fetched_at")
+)
+"""After a reading that worked but came late: the refusal starts again with the newest one, as the kept reading's does
+(`agent_hub.subscriptions.order`)."""
 REFUSED = (
     "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
     f" SELECT c.id, c.owner_id, '{UNREADABLE}', '{MANUAL}', %(fetched)s, %(fetched)s, %(device)s"
@@ -174,6 +184,8 @@ def store(
     record = record_of(connection, owner, subscription)
     if record is None:
         return []
+    if readable:
+        connection.execute(RESTART, {"id": record, "owner": owner, "at": fetched_at})
     if need is None:
         connection.execute(CLEAR_WORKED if readable else CLEAR_REPORTED, (record, owner, fetched_at))
         return []
@@ -241,7 +253,9 @@ def unlisted(connection: Connection, now: datetime, records: Sequence[UUID]) -> 
 
 
 def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datetime) -> None:
-    """A reading of a second-program record that worked ends the hub's own need of it and `login_incomplete`."""
+    """A reading of a second-program record that worked ends the hub's own need of it and `login_incomplete`; a late one
+    between two refusals moves the start of the hub's own need (`RESTART`)."""
+    connection.execute(RESTART, {"id": record, "owner": owner, "at": fetched_at})
     connection.execute(CLEAR_READ, (record, owner, fetched_at))
 
 

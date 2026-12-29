@@ -154,6 +154,15 @@ PLACE = (int, int)
 """The types of `place`, for the cursor of a page."""
 
 
+class Reading(dict[str, Any]):
+    """The newest reading of a record, with the fields every answer shows. `since` is the start of its refusal (None for
+    one that worked): no answer shows it as a field, `need_of` takes it."""
+
+    def __init__(self, shown: dict[str, Any], since: datetime | None = None) -> None:
+        super().__init__(shown)
+        self.since = None if since is None else format_time(since)
+
+
 def _refusal(connection: Connection, user: UUID) -> tuple[datetime, datetime, UUID] | None:
     """The refusal of the reading that is kept with its owner: its start, its newest one and the device of that one."""
     return connection.execute(
@@ -161,63 +170,65 @@ def _refusal(connection: Connection, user: UUID) -> tuple[datetime, datetime, UU
     ).fetchone()
 
 
-def _primary_reading(connection: Connection, user: UUID) -> dict[str, Any] | None:
+def _primary_reading(connection: Connection, user: UUID) -> Reading | None:
     refusal = _refusal(connection, user)
     if refusal is not None:
-        return {
-            "fetched_at": format_time(refusal[1]),
-            "device_id": str(refusal[2]),
-            "unreadable": True,
-            "windows": [],
-        }
+        since, newest_refusal, device = refusal
+        return further_reading(None, True, newest_refusal, device, since)
     windows = quota_rows(connection, user)
     if not windows:
         return None
     newest = windows[0]  # newest fetch first
     found = [item for item in windows if item["device_id"] == newest["device_id"]]
-    return {
-        "fetched_at": newest["fetched_at"],
-        "device_id": newest["device_id"],
-        "unreadable": False,
-        "windows": [
-            {key: item[key] for key in ("window", "used_percent", "resets_at", "severity")}
-            for item in sorted(found, key=lambda item: str(item["window"]))
-        ],
-    }
+    return Reading(
+        {
+            "fetched_at": newest["fetched_at"],
+            "device_id": newest["device_id"],
+            "unreadable": False,
+            "windows": [
+                {key: item[key] for key in ("window", "used_percent", "resets_at", "severity")}
+                for item in sorted(found, key=lambda item: str(item["window"]))
+            ],
+        }
+    )
 
 
 FURTHER_READINGS = (
-    "SELECT credential_id, windows, unreadable, fetched_at, device_id FROM hub.subscription_quota WHERE {where}"
+    "SELECT credential_id, windows, unreadable, fetched_at, device_id, unreadable_since"
+    " FROM hub.subscription_quota WHERE {where}"
 )
 
 
-def further_reading(windows: Any, unreadable: bool, fetched_at: datetime, device: UUID) -> dict[str, Any]:
+def further_reading(
+    windows: Any, unreadable: bool, fetched_at: datetime, device: UUID, since: datetime | None = None
+) -> Reading:
     """A stored reading of a further subscription (the columns of `FURTHER_READINGS` after its ID) as every reader
-    gets it; also the prepared candidate lists of the access decision, which read the same columns in their statement
-    (`agent_hub.models.candidate_rows`)."""
-    return {
+    gets it; also the prepared candidate lists of the access decision, which read the same columns but the last in their
+    statement (`agent_hub.models.candidate_rows`). `since`: the start of a refusal, that of `fetched_at` without one."""
+    shown = {
         "fetched_at": format_time(fetched_at),
         "device_id": str(device),
         "unreadable": unreadable,
         "windows": [] if windows is None else list(windows),
     }
+    return Reading(shown, (since or fetched_at) if unreadable else None)
 
 
-def _further_readings(connection: Connection, where: str, value: UUID | list[UUID]) -> dict[UUID, dict[str, Any]]:
+def _further_readings(connection: Connection, where: str, value: UUID | list[UUID]) -> dict[UUID, Reading]:
     return {
-        row[0]: further_reading(row[1], row[2], row[3], row[4])
+        row[0]: further_reading(row[1], row[2], row[3], row[4], row[5])
         for row in connection.execute(FURTHER_READINGS.format(where=where), (value,)).fetchall()
     }
 
 
-def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool) -> dict[str, Any] | None:
+def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool) -> Reading | None:
     """The newest reading of one subscription record, as `rows_for` gives it (ADR-103 section 2)."""
     if primary:
         return _primary_reading(connection, owner)
     return _further_readings(connection, "credential_id = %s", record).get(record)
 
 
-def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, Reading]:
     """The newest readings of further subscription records in one read, by record (as `reading_of` gives each; a
     record without one is missing): the lists of many subscriptions of other owners read them at once."""
     if not records:
@@ -225,7 +236,7 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
 
 
-def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, str, bool]]) -> dict[UUID, dict[str, Any]]:
+def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, str, bool]]) -> dict[UUID, Reading]:
     """The newest readings of any subscription records, by record (as `reading_of` gives each; a record without one is
     missing), each given with its owner, its kind and whether it is the primary one. Where a reading is kept is
     decided here alone: that of the first program's primary record with its owner (`_primary_reading`), that of every
@@ -245,7 +256,7 @@ PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", need.UNREADABLE, need
 
 
 def need_of(
-    stored: dict[str, Any] | None, reading: dict[str, Any] | None, blocked: datetime | None = None
+    stored: dict[str, Any] | None, reading: Reading | None, blocked: datetime | None = None
 ) -> dict[str, Any] | None:
     """What a record needs (module docstring), derived by the hub once for every client (owner rule 2026-12-10: no
     client infers a state); None when nothing:
@@ -257,9 +268,10 @@ def need_of(
       an answered request that shows its current version works after the block - unless the block is confirmed
       (`agent_hub.models.limits`, "A record that works again") -, never a reset. It is never stored, so it ends with
       the block;
-    - else, for a reading its provider refused and that came without a need, a login by its owner since the first
-      refusal (cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone (`403`), so the
-      record may still work, or an older device reported it, which names no need. It is the hub's own stored need
+    - else, for a reading its provider refused and that came without a need, a login by its owner since the start of the
+      refusal (`Reading.since`; cause `unreadable`, blocker `manual`): the usage endpoint refused the reading alone
+      (`403`), so the record may still work, or an older device reported it, which names no need. It is the hub's own
+      stored need
       (`need.refused`), or derived from the reading for one from before the hub stored it. A need the device reported
       wins, also while the platform's own login runs (blocker null) or after it stopped at a check for humans
       (`human_check`). The hub cannot see whether the sealed record still holds a token, so this need also stands for a
@@ -273,7 +285,7 @@ def need_of(
         return stored
     if reading is None or not reading["unreadable"]:
         return None
-    return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading["fetched_at"]}
+    return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading.since}
 
 
 def blocked_since(found: Sequence[limits.Limit]) -> datetime | None:
@@ -564,7 +576,7 @@ class FamilyRecord:
 
     family: str
     identity: Identity
-    reading: dict[str, Any] | None
+    reading: Reading | None
     failure: dict[str, Any] | None = None
     """Why its newest measurement gave no reading (`outcomes.beside`)."""
     need: dict[str, Any] | None = None
@@ -573,7 +585,8 @@ class FamilyRecord:
 FAMILY_RECORDS = (
     "SELECT "
     + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
-    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at, n.cause, n.blocker, n.since"
+    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, q.unreadable_since, x.cause, x.failed_at, n.cause,"
+    " n.blocker, n.since"
     " FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
@@ -595,17 +608,8 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     found = []
     for row in connection.execute(FAMILY_RECORDS, (list(outcomes.UNSHOWN), owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
-        windows, unreadable, fetched, device, failed, failed_at, cause, blocker, since = row[width:]
-        reading = (
-            None
-            if fetched is None
-            else {
-                "fetched_at": format_time(fetched),
-                "device_id": str(device),
-                "unreadable": unreadable,
-                "windows": [] if windows is None else list(windows),
-            }
-        )
+        windows, unreadable, fetched, device, start, failed, failed_at, cause, blocker, since = row[width:]
+        reading = None if fetched is None else further_reading(windows, unreadable, fetched, device, start)
         named = None if failed is None else {"cause": str(failed), "at": format_time(failed_at)}
         failure = outcomes.beside(named, reading)
         wanted = None if cause is None else need.body(cause, blocker, since)

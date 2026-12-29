@@ -73,8 +73,22 @@ class Reports:
         assert self.meter.status("quota", body, self.meter.low) == ("ok", None)
 
     def forget(self) -> None:
-        for table in ("subscription_quota", "quota_snapshot", "quota_unreadable"):
+        for table in ("subscription_quota", "quota_snapshot", "quota_unreadable", "subscription_need"):
             self.meter.execute(f"DELETE FROM hub.{table}")
+
+    def listed(self) -> Json:
+        """The subscription as its owner's list shows it."""
+        [row] = self.writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+        found: Json = row
+        return found
+
+    def asked_since(self) -> str | None:
+        """Since when the list names a need of the refused reading, None without one."""
+        need = self.listed()["need"]
+        if need is None:
+            return None
+        assert need["cause"] == "unreadable"
+        return str(need["since"])
 
     def kept(self) -> tuple[Any, list[int]]:
         """The start of the refusal, None without one, and the use of the windows that are shown."""
@@ -98,10 +112,12 @@ def test_the_reports_count_by_their_time_in_every_order(
     reports, expected = CASES[case]
     subscription = Reports(meter, subscription_kind, named)
     found = {}
+    asked = {}
     for arrived in permutations(reports):
         for minute, worked in arrived:
             subscription.report(minute, worked)
         found[arrived] = subscription.kept()
+        asked[arrived] = subscription.asked_since()
         subscription.forget()
     newest = max(minute for minute, worked in reports if worked) if any(worked for _, worked in reports) else 0
     wanted = {}
@@ -109,6 +125,8 @@ def test_the_reports_count_by_their_time_in_every_order(
         start = expected(arrived)
         wanted[arrived] = (None, [newest]) if start is None else (subscription.at(start), [])
     assert found == wanted
+    # the need its owner is shown starts with the kept refusal
+    assert asked == {key: None if since is None else format_time(since) for key, (since, _used) in wanted.items()}
 
 
 @each_kind()
@@ -125,16 +143,21 @@ def test_a_further_refusal_between_leaves_the_newest_as_the_start(
     assert subscription.kept() == (subscription.at(4), [])
     subscription.report(5, REFUSED)
     assert subscription.kept() == (subscription.at(4), [])
+    assert subscription.asked_since() == format_time(subscription.at(4))
 
 
 @each_kind()
 @EITHER
 def test_the_list_names_the_newest_refused_reading(meter: Meter, subscription_kind: str, named: bool) -> None:
+    """And the need since the start of the refusal, also for a reading from before the hub stored its need."""
     subscription = Reports(meter, subscription_kind, named)
     subscription.report(1, REFUSED)
     subscription.report(3, REFUSED)
-    [row] = subscription.writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
-    assert (row["reading"]["unreadable"], row["reading"]["fetched_at"]) == (True, format_time(subscription.at(3)))
+    reading = subscription.listed()["reading"]
+    assert (reading["unreadable"], reading["fetched_at"]) == (True, format_time(subscription.at(3)))
+    assert subscription.asked_since() == format_time(subscription.at(1))
+    meter.execute("DELETE FROM hub.subscription_need")
+    assert subscription.asked_since() == format_time(subscription.at(1))
 
 
 def test_a_refusal_of_the_hub_before_the_column_stays_usable(meter: Meter) -> None:

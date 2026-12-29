@@ -3047,7 +3047,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
     The row is written only by a report later than the record's `updated_at`, and never for a record a reading of which worked or whose ID was removed before (`row_history`); the job needs `fetched_at` more than 120 s after `updated_at`.
     A reading that worked ends the row whatever its time, and each pass of the job ends the rows that count no more.
-  - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
+  - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the start of the refusal, and the first reading that works ends the row.
+    It follows the rule named at `quota_unreadable`: a late reading that worked, from `since` or after it but before `fetched_at`, sets `since` to `fetched_at`, the only change of `since` in a row that stays.
 - Table: `renewal_claim`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`, `claim_id` uuid NULL (hub migration `20261228224638_renewal_claim_id`)
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).

@@ -433,7 +433,9 @@ def _rewait(
 ) -> Applied:
     """The current state again: a changed wait of the same quota pause is stored and the task derived again. A report
     older than the stored change of the wait (`wait_at`) changes nothing, as in `agent_hub.models.outbox.session_wait`:
-    a repeated report never brings back a wait the hub changed or cleared since (`agent_hub.models.moves.wait`)."""
+    a repeated report never brings back a wait the hub changed or cleared since (`agent_hub.models.moves.wait`). The
+    one exception: with a device clock that runs ahead by more than the time between the pause and the hub's change, a
+    repeated report can still bring the old wait back."""
     applied = Applied(changed=False, state=session.state)
     if session.state != SUSPENDED or reason != MODEL_QUOTA:
         return applied
