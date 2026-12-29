@@ -314,7 +314,7 @@ def judged(decision: Decision | None, request: Pinned, origin: str, refused: str
     if refused is not None:
         return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
     if decision.assessed_sha == request.head_sha and admitted(decision, origin):
-        return Assessment(True, request.head_sha, VERSION, decision.method, ())
+        return Assessment(True, request.head_sha, VERSION, decision.method, (), owned=decision.owned)
     reason = decision.blockers[0] if decision.blockers else withheld(decision.verdict, _from_admin(decision))
     head = decision.assessed_sha if decision.assessed_sha is not None else ""
     return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
@@ -388,7 +388,8 @@ class HubAssessor:
             # (ADR-1822)
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
-            return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
+            owned = found.provenance.get("from_owner") is True  # the merge owner's exemption was lifted
+            return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), (), owned=owned)
         own = found.stage != "feature" or any(found.provenance.get(name) is True for name in AUTHORS)
         reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))

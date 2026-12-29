@@ -23,8 +23,14 @@ organization that is not private the person who created it, while that person is
   resolved_conflicts) may name a task whose owner is not such a person. A member's or another admin's session that
   pushed to, rebased or fixed the owner's pull request makes it nobody's, so the pull request keeps today's rules
   (`admins`, protected paths); a second task of the owner does not. The hub's own acts write no row and never count.
-  The rows cannot see a push that a person with write access makes directly on GitHub, outside the platform: such a
-  commit still counts as the owner's (ADR-695, addendum of 2026-12-28).
+  The rows name a push or rebase only once its device found the pull request, for a task without one of its own up to
+  two days later; so every push and rebase of a session is also tied to its repository, branch and head when the
+  operation succeeds (`hub.core_head_write`, `agent_hub.automerge.heads`), and such a write of anybody else to the
+  branch or the head makes the pull request nobody's at once. A write whose device named no head (an older runner)
+  holds the exemption of every pull request of the organization opened since `RESOLVE_WINDOW` before it until its
+  involvement row attributes it (`HEAD_FREE`; ADR-695, addendum of 2026-12-29). The rows cannot see a push that a person
+  with write access makes directly on GitHub, outside the platform: such a commit still counts as the owner's (ADR-695,
+  addendum of 2026-12-28).
 - **Outside the core repositories** only (a) counts, through the names of the links (`OUTSIDE`, as `admins.OUTSIDE`).
   A pull request there that no platform task created has no row of the hub at all, so the hub cannot decide it and
   never merges it at once, even when the owner opened it on github.com.
@@ -106,8 +112,40 @@ _BY_TASK: LiteralString = (
 `core_pull_task_pull`."""
 _WROTE: LiteralString = "COALESCE(bool_and(" + _TASK + "), true)"
 """No task of anybody else wrote to it."""
+RESOLVE_WINDOW: LiteralString = "interval '2 days'"
+"""How long a device waits before it takes the pull request of another task for a push or rebase whose own task names
+none (`agent_runner.contexts.involvement.RESOLVE_WINDOW`): a write from that long before the pull request was opened
+may be the one its first head came from."""
+
+
+def _owner_task(task: LiteralString) -> LiteralString:
+    """The task `task` (an SQL expression) belongs to such a person, as `_TASK` asks it of a writing row."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.task tk JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id"
+        " AND mo.person_id = tk.owner_id JOIN hub.org_member om ON om.org_id = mo.org_id"
+        " AND om.principal_id = mo.person_id WHERE tk.id = " + task + _COUNTS + ")"
+    )
+
+
+HEAD_FREE: LiteralString = (
+    "(SELECT NOT EXISTS (SELECT 1 FROM hub.core_head_write hw WHERE hw.repo_id = c.repo_id AND hw.branch = c.head"
+    " AND hw.at >= c.created_at - " + RESOLVE_WINDOW + " AND NOT hw.open AND NOT " + _owner_task("hw.task_id") + ")"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_head_write hh WHERE hh.repo_id = c.repo_id AND hh.head_sha = c.head_sha"
+    " AND NOT hh.open AND NOT " + _owner_task("hh.task_id") + ")"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_head_write ho WHERE ho.org_id = c.org_id AND ho.open"
+    " AND ho.at >= c.created_at - " + RESOLVE_WINDOW + " AND NOT " + _owner_task("ho.task_id") + ")"
+    " FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
+)
+"""The heads of the core pull request `p` (with `org_id`, `repo_id` and `number`; its row `c` by the unique key
+`(repo_id, number)`, so a caller's narrower projection of the row serves) are known to be no write of anybody else
+(module docstring, "Written by somebody else"; `agent_hub.automerge.heads`): no push or rebase of a task of anybody else
+published a head on its branch since `RESOLVE_WINDOW` before it was opened, nor its current head, and no such write of
+the organization from that time on is still open - a device that names no head (an older runner) leaves the hub unable
+to know which pull request it changed, so the exemption waits until its involvement row attributes it. Three ranges of
+the partial indexes `core_head_write_branch`, `core_head_write_head` and `core_head_write_open`, each row's task by the
+keys of `_TASK`."""
 CORE: LiteralString = (
-    "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
+    "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
     + ") ELSE "
     + _ACCOUNT
@@ -115,11 +153,14 @@ CORE: LiteralString = (
     + _WROTE
     + " END FROM "
     + _BY_TASK
+    + ") AND "
+    + HEAD_FREE
     + ")"
 )
 """Whether the core pull request `p` (its row of `hub.core_pull`) is such a person's (module docstring, (a) and (b)):
 every task that wrote to it is such a person's, and a task created it or the author is such a person's account; the
-range of `_BY_TASK`, then the keys above."""
+range of `_BY_TASK`, then the keys above; and its heads are no write of anybody else (`HEAD_FREE`), probed only for a
+pull request the rows of `_BY_TASK` find to be such a person's (`AND` ends at the first false)."""
 ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
@@ -127,6 +168,8 @@ ADMIN_OR_OWNER: LiteralString = (
     + _ACCOUNT
     + " AND "
     + _WROTE
+    + " AND "
+    + HEAD_FREE
     + " END FROM "
     + _BY_TASK
     + ")"
@@ -157,6 +200,32 @@ NAMED_SINCE: LiteralString = (
 `OUTSIDE` reads them, the task and the setting by their keys. A build held for a person before the naming is built
 again once (`agent_hub.records.outside_merge.BUILD_DUE`); one held after it, a fork or a base outside the list, stays
 with that person."""
+
+_LIVE: LiteralString = (
+    "SELECT "
+    + CORE
+    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""Whether the core pull request `repo` `number` of the organization `org` is such a person's now (`CORE`): the
+repository by `core_repo_listed_name`, the pull request by its unique key; no row for a pull request the hub does not
+keep."""
+_LIVE_OUTSIDE: LiteralString = (
+    "SELECT " + OUTSIDE + " FROM hub.pull_record_pull p WHERE p.org_id = %(org)s AND p.repo = %(repo)s"
+    " AND p.number = %(number)s"
+)
+"""The same of a pull request outside the core repositories (`OUTSIDE`), by `pull_record_pull_key`."""
+
+
+def holds(connection: Connection, *, org: UUID, repo: str, number: int, outside: bool = False) -> bool:
+    """Whether the pull request is such a person's at this statement (`CORE`, `OUTSIDE` outside the core repositories):
+    the merge executor asks it right before it writes a merge whose assessment lifted the exemption, and at every look
+    at such a merge in GitHub's merge queue (`agent_hub.merging.executor`); a pull request the hub does not keep is
+    nobody's."""
+    statement = _LIVE_OUTSIDE if outside else _LIVE
+    found = connection.execute(statement, {"org": org, "repo": repo, "number": number}).fetchone()
+    return found is not None and found[0] is True
+
 
 _LIST: LiteralString = (
     "SELECT mo.person_id, mo.ended_at IS NULL, mo.ended_at IS NULL AND COALESCE(om.kind = 'user' AND om.role = 'admin'"

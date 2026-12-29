@@ -141,6 +141,7 @@ from typing import Any
 import psycopg
 
 from agent_runner import registry
+from agent_runner.contexts import involvement
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
@@ -1492,6 +1493,9 @@ class Pipeline:
             status = "duplicate" if result.get("existing") is True else "succeeded"
             answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": result}
             transition: dict[str, Any] = {"operation_id": op.id, "state": "succeeded", "result_event_id": event_id}
+            head = involvement.written(op.type, op.org_id, op.params, result)
+            if head is not None:  # the head a push or rebase published (ADR-695 addendum of 2026-12-29)
+                transition["written"] = head
             fields: dict[str, object] = {"state": "succeeded", "result": result}
         else:
             code = known_code(failure.code)

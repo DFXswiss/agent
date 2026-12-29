@@ -435,6 +435,8 @@
   "reason.task_closed": "Keine offene Aufgabe der Arbeitsgruppe hält eine Verknüpfung dieses Pull Requests, die Auto-Merge noch nehmen würde.",
   "reason.no_merge_account": "Die Arbeitsgruppe hat kein Merge-Konto.",
   "reason.link_conditions": "Eine Verknüpfung dieses Pull Requests hat eigene Bedingungen, die Auto-Merge prüft.",
+  "reason.link_opened": "Eine Aufgabenverknüpfung dieses Pull Requests ist wieder offen; Auto-Merge dieser Verknüpfung entscheidet ihn.",
+  "reason.owner_changed": "Die Ausnahme für den Merge-Owner gilt nicht mehr; der Hub prüft den Head erneut.",
   "reason.pull_unknown": "Der Hub führt diesen Pull Request für die Arbeitsgruppe nicht mehr.",
   "reason.lease_expired": "Ein Merge-Versuch wurde unterbrochen; der Merge wartet auf den nächsten Versuch.",
   "reason.facts_pending": "Der Hub liest die Fakten dieses Heads noch; der Merge wartet und wird danach beurteilt.",

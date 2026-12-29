@@ -646,6 +646,8 @@ core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
+core_head_write: corepulls | operation_id:uuid org_id:uuid task_id:uuid repo_id:uuid branch:clear head_sha:code
+  open:flag at:time
 core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clear seen_sha:code seen_at:time
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
@@ -882,6 +884,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
+  owner_exempt:flag
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number

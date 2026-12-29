@@ -16,10 +16,14 @@ account, or whose task ended, has no link auto-merge would still take and so was
   merge), the conditions of a link that names none of its own (`conditions.Conditions` with `self_merge` and
   `review2_after`), the switch and the merge account of the organization's default workgroup (`hub.org.default_wg`,
   `hub.auto_merge_release`), `conditions.first_missing` and `conditions.ready_wanted`. An `off` of any link of the pull
-  request holds it (`merging.requests.off_at`), a release base too (`RELEASE`). A finished draft gets the hub's Ready
+  request holds it (`merging.requests.off_at`), a release base too (`RELEASE`), and so do the conditions of a link
+  that outlived its task (`merging.requests.CONDITIONS`: required approvals, a quiet time, named checks;
+  `link_conditions`), which this path does not judge. A finished draft gets the hub's Ready
   (`agent_hub.operations.readying.ordered`, once per head key); a head that misses nothing is handed to the merge
   executor (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `KEY` of the
-  head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head, assessment).
+  head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head, assessment) and
+  asks again for a link that is open again, the merge account and a link's conditions (`merging.requests.owner_hold`)
+  and for the merge owner's authority right before the write (`merging.executor._owner_gone`).
 - **Once per head** (`head_asked`): while a request of the head waits or runs, after it merged, after a person's cancel
   and after a refusal of exactly the head (`LASTING`, `store.HEAD_REFUSALS`, the distinction a link's decision makes)
   this path asks nothing more for it, and a link's decision orders nothing for it either (`store._HELD`), also when a
@@ -166,6 +170,8 @@ ROW: LiteralString = (
     + owners.CORE
     + ", (SELECT count(*) FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(r.full_name)"
     " AND m.number = p.number AND m.head_sha = p.head_sha AND m.origin = 'owner'), "
+    + merge_requests.CONDITIONS.format(number="p.number")
+    + ", "
     + review_columns.NAMED
     + " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.org o ON o.id = p.org_id"
@@ -176,9 +182,10 @@ ROW: LiteralString = (
 """Everything one decision reads (module docstring, "The same decision"), by the keys of the pull request: its kept
 facts with `holds.FACTS` and the check runs of its head (as `hubfacts._KEPT_MANY`), the default workgroup's switch and
 merge account (as `merging.requests.COORDINATOR_HOLD`), an `off` of any of its links, an open link, whether its head
-needs no request (`head_asked`), whether it is an owner's, the requests of this path its head had and its review
-columns (`review_columns.NAMED`)."""
-_COLUMNS = 24
+needs no request (`head_asked`), whether it is an owner's, the requests of this path its head had, whether a link of it
+keeps conditions of its own (`merging.requests.CONDITIONS`, also of a closed task: required approvals, a quiet time or
+named checks, which this path does not judge) and its review columns (`review_columns.NAMED`)."""
+_COLUMNS = 25
 """The columns of `ROW` before its review columns."""
 
 
@@ -225,7 +232,7 @@ def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str
     )
 
 
-WAITS_FOR_THE_HUB = frozenset(
+WAITS_FOR_THE_HUB = frozenset(  # `link_conditions` waits for a person: the link's conditions or a new link
     {"checks", "checks_pending", "review2", "facts", "frozen", "duplicate", "executor_unavailable", "draft", "busy"}
 )
 """The reasons after which the hub goes on by itself once they pass (`merged_by` `hub`), `busy` among them (the
@@ -278,7 +285,7 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
     row = tuple(found)
     (_org, _wg, repo, base, head, _pull, built_head, facts, checks_read, failure, built_at, source_at, changed_at,
      reader, read_error, read_failure, checks, enabled, account, off, linked, asked,
-     owned, attempts) = row[:_COLUMNS]  # fmt: skip
+     owned, attempts, conditioned) = row[:_COLUMNS]  # fmt: skip
     records = review_columns.records()
     read = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     if owned is not True or linked or asked or not hubfacts.decidable(read, now, records=records):
@@ -286,7 +293,9 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
         # the head first
         return False, None
     built = cast(datetime | None, built_at)
-    held = "off" if off else "release_base" if released(str(base)) else None
+    # a link's own conditions survive its task: this path judges none of them, so they hold it as the executor's
+    # final check does (`merging.requests.owner_hold`)
+    held = "off" if off else "release_base" if released(str(base)) else "link_conditions" if conditioned else None
     if held is not None:
         _told(connection, row, number, held, now)
         return False, built

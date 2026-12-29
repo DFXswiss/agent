@@ -34,6 +34,15 @@
   reads them as well (`_blocked`). A merge blocker any review recorded there, also since the assessment, ends the
   request `assessment_failed` with the blocker `merge_blockers`; a review that has recorded nothing yet holds nothing
   here.
+- **A merge owner's exemption** (ADR-695, addendum of 2026-12-29): an assessment that lifted it (`Assessment.owned`,
+  of every origin) binds the write to that person's authority now. The second check asks it once more, last before the
+  write (`_owner_gone`, `owners.holds`), and the request keeps that it rests on it (`owner_exempt`), so each look at it
+  in the merge queue asks it as well. An ended merge owner, a person who is no admin any more or a head written by
+  somebody else puts the request back to `queued` without an attempt with the reason `owner_changed` (taken out of the
+  merge queue first), and its next claim assesses the head again under the rules of everybody else.
+- **A link of an owner's pull request** (origin `requests.OWNER`): the checks also ask what `requests.owner_hold`
+  judges - a link that auto-merge would take again (`link_opened`, the link decides), the default workgroup's merge
+  account and the conditions of a link that survives its task (`link_conditions`).
 - **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
   `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
@@ -90,7 +99,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.automerge import release_hold
+from agent_hub.automerge import owners, release_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
@@ -324,10 +333,36 @@ def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
 
 
 def _handoff_held(connection: Connection, row: tuple[Any, ...]) -> str | None:
-    """What holds a merge the orchestration handed over (`requests.coordinator_hold`); None for every other origin."""
+    """What holds a merge the orchestration handed over (`requests.coordinator_hold`) or the hub's merge of an owner's
+    pull request no task links (`requests.owner_hold`: a link that is open again, the merge account, a link's own
+    conditions); None for every other origin."""
+    if row[ORIGIN] == requests.OWNER:
+        return requests.owner_hold(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
     if row[ORIGIN] != requests.COORDINATOR:
         return None
     return requests.coordinator_hold(connection, org=row[ORG], wg=row[WG], repo=row[REPO], number=row[NUMBER])
+
+
+OWNER_CHANGED = "owner_changed"
+"""The reason of a request whose assessment lifted a merge owner's exemption while that person's authority no longer
+holds the pull request (`_owner_gone`): back to `queued` without an attempt, so its next claim assesses the head again
+under the rules of everybody else; never written on the exemption."""
+_EXEMPT = "SELECT owner_exempt FROM hub.merge_request WHERE id = %s"
+_EXEMPT_SET = "owner_exempt = %s"
+
+
+def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None) -> bool:
+    """Whether the request used a merge owner's exemption - `owned` from the assessment in hand, else (None) the
+    request's `owner_exempt` of its write - and that person's authority no longer holds its pull request now
+    (`owners.holds`: an ended merge owner, a person who is no admin any more, a head written by somebody else). One probe
+    of the primary key, then the owner's fact by the keys of the pull request only for such a request."""
+    if owned is None:
+        found = connection.execute(_EXEMPT, (row[ID],)).fetchone()
+        owned = found is not None and found[0] is True
+    if not owned:
+        return False
+    outside = row[ORIGIN] == requests.OUTSIDE
+    return not owners.holds(connection, org=row[ORG], repo=str(row[REPO]), number=int(row[NUMBER]), outside=outside)
 
 
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
@@ -396,6 +431,10 @@ def _settle(
     connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, reasons: tuple[str, ...] = ()
 ) -> None:
     if reason == REQUEUED:
+        _requeue(connection, row, reason, now, attempt=False)
+    elif reason == OWNER_CHANGED:
+        # decided again from the start under the rules of everybody else, never refused for it (`_owner_gone`)
+        _update(connection, row, _EXEMPT_SET, (False,))
         _requeue(connection, row, reason, now, attempt=False)
     elif reason == "cancelled":
         _end(connection, row, "cancelled", reason, now)
@@ -753,11 +792,16 @@ def _cleared(
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         elif reason is None and assessment is not None and _blocked(connection, fresh):
             reason, reasons = FAILED, (BLOCKED,)
+        elif reason is None and assessment is not None and _owner_gone(connection, fresh, assessment.owned):
+            reason = OWNER_CHANGED  # the exemption it was assessed on is no longer the person's: assessed again
         if reason is not None:
             _settle(connection, fresh, reason, now, reasons)
             return reason
         if assessment is not None:
-            _update(connection, fresh, "lease_until = %s", (now + timedelta(seconds=LEASE_SECONDS),))
+            # the write follows: whether it rests on a merge owner's exemption, checked again at every look in GitHub's
+            # merge queue (`_look`)
+            until = now + timedelta(seconds=LEASE_SECONDS)
+            _update(connection, fresh, "lease_until = %s, " + _EXEMPT_SET, (until, assessment.owned))
         return None
 
 
@@ -820,6 +864,8 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
             reason = revalidate(connection, found, clock(), assessor)
             if reason is None and _blocked(connection, found):
                 reason = FAILED
+            elif reason is None and _owner_gone(connection, found, None):
+                reason = OWNER_CHANGED  # taken out of the merge queue and assessed again (`_out_of_queue`)
         if reason is None and writer.queued(request):
             return ENQUEUED
     taken = _take(pool, clock, row)

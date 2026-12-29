@@ -453,7 +453,8 @@ def assessed(pool: Any, request: Pinned, now: datetime, criteria: merge_engine.C
         return Assessment(False, "", merge_engine.VERSION, None, (refused,), blockers=(refused, *codes))
     if merge_engine.passes(found, request, request.origin):
         method = found.provenance.get("merge_method")
-        return Assessment(True, request.head_sha, merge_engine.VERSION, method, ())
+        owned = found.provenance.get("from_owner") is True  # the merge owner's exemption was lifted
+        return Assessment(True, request.head_sha, merge_engine.VERSION, method, (), owned=owned)
     reason = codes[0] if codes else _withheld(found)
     return Assessment(False, found.head_sha or "", merge_engine.VERSION, None, (reason,), blockers=codes or (reason,))
 

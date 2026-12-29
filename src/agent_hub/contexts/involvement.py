@@ -14,7 +14,8 @@ retries while the operation's registration or its last transition is still on it
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
 row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
 sealed anew, as a retry does; the stored body stays - is `replayed`; the operation's ID with another tag or role is
-`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
+`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A row and its replay end the open head of the operation that its
+`succeeded` transition left (`agent_hub.automerge.heads.attributed`, ADR-695 addendum of 2026-12-29). A new row of
 `github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
@@ -61,6 +62,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.automerge import heads
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
@@ -226,6 +228,8 @@ def register(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
+    # the write is attributed now: an open head of it (an older runner named none) ends (`automerge.heads`)
+    heads.attributed(connection, operation_id)
     if stored is None:
         _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True

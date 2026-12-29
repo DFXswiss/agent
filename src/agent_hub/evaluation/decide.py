@@ -323,6 +323,9 @@ class Decision:
     `records_decide` is on), so this one is stale and nobody may act on it."""
     rules: dict[str, Any] | None = field(default=None, compare=False)
     """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`), None when it failed."""
+    owned: bool = field(default=False, compare=False)
+    """The assessment found the pull request to be a merge owner's and lifted that person's exemption (provenance
+    `from_owner`); not stored, the merge executor reads it (`engine.judged`, `executor._owner_gone`)."""
 
     def ready(self) -> str | None:
         """The head when the decision found it ready, as `agent_hub.attention.pulls` reads it: nothing is open, or only
@@ -412,6 +415,7 @@ def decision_of(
         method=method if isinstance(method, str) else None,
         stage=found.stage,
         rules=rules,
+        owned=found.provenance.get("from_owner") is True,
     )
 
 

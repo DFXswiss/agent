@@ -13,7 +13,8 @@ operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
-`by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section 2.5),
+`by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section 2.5), on `succeeded`
+of a push or rebase the head it published or an open row (`written`, `agent_hub.automerge.heads`),
 the audit row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the
 operation's stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
 ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the
@@ -40,6 +41,7 @@ from uuid import UUID
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.automerge import heads
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.operations import reviews
@@ -182,6 +184,18 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     )
     if body.state in RELEASES_SLOT:
         reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
+    if body.state == "succeeded":
+        # the head a push or rebase published, or that the hub does not know it (`agent_hub.automerge.heads`)
+        heads.published(
+            connection,
+            operation=operation,
+            org=org,
+            task=task,
+            kind=kind,
+            written=body.written,
+            given="written" in body.model_fields_set,
+            at=item.now,
+        )
     append_audit(
         connection,
         AuditRow(

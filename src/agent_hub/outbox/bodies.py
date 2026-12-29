@@ -414,19 +414,37 @@ class VmStateBody(Strict):
         return self
 
 
+class WrittenHead(Strict):
+    """The head a succeeded `github.push` or `github.rebase` published on a listed core repository of the core
+    organization (`agent_hub.automerge.heads`): the repository, the branch and the head, in the clear as the device names
+    a pull request of such a repository in its involvement rows (ADR-1137 section 6)."""
+
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
+    branch: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    head_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
+
+
+class NoHead(Strict):
+    """`{}`: the write named no listed core repository of the core organization, or moved nothing."""
+
+
 class OperationTransitionBody(Strict):
-    """`operation_transition` with the fields each state requires (contract `oneOf`)."""
+    """`operation_transition` with the fields each state requires (contract `oneOf`); `written` only on `succeeded`
+    (`agent_hub.automerge.heads`)."""
 
     operation_id: Uuid7
     state: Literal["executing", "succeeded", "failed", "expired"]
     error_code: OperationErrorCode | None = None
     retryable: bool | None = None
     result_event_id: Uuid7 | None = None
+    written: WrittenHead | NoHead | None = None
     at: Time
 
     @model_validator(mode="after")
     def _fields_of_the_state(self) -> OperationTransitionBody:
-        _absent_not_null(self, ("error_code", "retryable", "result_event_id"))
+        _absent_not_null(self, ("error_code", "retryable", "result_event_id", "written"))
+        if self.written is not None and self.state != "succeeded":
+            raise ValueError("only a succeeded write names its head")
         given = {name for name in ("error_code", "retryable", "result_event_id") if getattr(self, name) is not None}
         required, allowed = {
             "executing": (set(), set()),

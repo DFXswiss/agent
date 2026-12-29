@@ -318,6 +318,40 @@
             "result_event_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
+            "written": {
+              "description": "github.push and github.rebase only (ADR-695 addendum of 2026-12-29, agent_hub.automerge.heads): the head the write published on a listed core repository of the core organization, or {} for none; absent when the device cannot say",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+                    },
+                    "branch": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    },
+                    "head_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    }
+                  },
+                  "required": [
+                    "repo",
+                    "branch",
+                    "head_sha"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": false
+                }
+              ]
+            },
             "at": {
               "$ref": "../common.json#/$defs/time"
             }

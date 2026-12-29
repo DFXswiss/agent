@@ -1,0 +1,44 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["org_id", "uuid"],
+    ["task_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["branch", "text"],
+    ["head_sha", "text"],
+    ["open", "boolean"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["operation_id"],
+  "indexes": [
+    "(repo_id, branch, at) WHERE (NOT open)",
+    "(repo_id, head_sha) WHERE (NOT open)",
+    "(org_id, at) WHERE open"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "branch"
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the head a succeeded push or rebase of a session published, or that the hub does not know it yet (ADR-695,",
+      "addendum of 2026-12-29, migration 20261229120000_owner_head_writes)"
+    ],
+    "primary_key": [
+      "one per operation"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID and the branch of a listed core repository of the core organization, which the device",
+      "names in the clear as for its involvement rows (ADR-1137 section 6)"
+    ],
+    "indexes": [
+      "the writes to a branch and to a head of a repository, and the open writes of an organization",
+      "(agent_hub.automerge.owners.HEAD_FREE)"
+    ],
+    "writer": [
+      "a row with a head is never changed; an open row is deleted, kept in row_history, once its involvement row",
+      "attributes the write (agent_hub.contexts.involvement.register)"
+    ]
+  }
+}

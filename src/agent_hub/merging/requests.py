@@ -103,6 +103,8 @@ REASON_TEXTS: dict[str, str] = {
     "task_closed": "No open task of the workgroup holds a link that auto-merge would still take.",
     "no_merge_account": "The workgroup has no merge account.",
     "link_conditions": "A link of the pull request has conditions of its own, which auto-merge judges.",
+    "link_opened": "A task link of the pull request is open again; auto-merge of that link decides it.",
+    "owner_changed": "The merge owner's exemption no longer holds; the hub assesses the head again.",
     "pull_unknown": "The hub no longer keeps the pull request linked to the workgroup.",
     "not_open": "The pull request is not open.",
     "base_mismatch": "The base of the pull request changed.",
@@ -658,6 +660,52 @@ conditions of its own - of every session, task and workgroup, as an opt-out hold
 link auto-merge would take counts only in the
 listed, coordinated repository (`PULL`): an unlisted row of the same name keeps its old task links. A link's conditions
 count in every row of the name, as `PULL_OFF` takes an opt-out: a link tagged before the listing still asks for them."""
+
+
+CONDITIONS = (
+    "EXISTS (SELECT 1 FROM hub.pr_link_auto_merge a JOIN hub.pr_link l ON l.wg_id = a.wg_id AND l.epoch = a.epoch"
+    " AND l.tag = a.tag AND l.outcome IS DISTINCT FROM 'merged'"
+    " WHERE a.repo_id IN (SELECT o.id FROM hub.core_repo o WHERE o.org_id = r.org_id AND o.full_name = r.full_name)"
+    " AND a.number = {number}"
+    " AND (COALESCE((a.conditions ->> 'github_approvals')::integer, 0) > 0"
+    " OR COALESCE((a.conditions ->> 'quiet_minutes')::integer, 0) > 0"
+    " OR COALESCE(a.conditions -> 'checks', '[]'::jsonb) <> '[]'::jsonb))"
+)
+"""Whether a link of the core pull request `{number}` of the repository `r` that is not `merged` has conditions of its
+own - required approvals, a quiet time or named checks - of every session, task and workgroup, also of a task that was
+closed since: the probe of `COORDINATOR_HOLD`, by `pr_link_auto_merge_by_pull`."""
+OWNER_HOLD = (
+    f"SELECT EXISTS (SELECT 1 FROM {OPEN_LINK.format(repo='r.id', number='%(number)s')}),"
+    " EXISTS (SELECT 1 FROM hub.auto_merge_release s JOIN hub.credential k ON k.id = s.identity_id"
+    " JOIN hub.github_enablement g ON g.identity_id = k.id AND g.wg_id = s.wg_id"
+    " WHERE s.wg_id = %(wg)s AND k.kind = 'github' AND k.owner_kind = 'org' AND k.owner_id = r.org_id), "
+    + CONDITIONS.format(number="%(number)s")
+    + " FROM hub.core_repo r"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""What `owner_hold` judges, in one statement by the keys of the pull request: whether any workgroup has a link of it
+that auto-merge would take (`OPEN_LINK`, of every workgroup: the link decides then), whether the request's workgroup -
+the organization's default one - has its merge account, and the link conditions (`CONDITIONS`), the probes of
+`COORDINATOR_HOLD`."""
+OWNER_HELD = {0: "link_opened", 1: "no_merge_account", 2: "link_conditions"}
+"""The reason of each column of `OWNER_HOLD` that holds the merge, in their order."""
+
+
+def owner_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> str | None:
+    """Why the hub's merge of an owner's pull request no task links (`OWNER`) may not be written, None when nothing
+    holds it (ADR-695, addendum of 2026-12-29): `link_opened` when a link auto-merge would take appeared since the
+    handover - that link decides the pull request, with its own conditions -, `no_merge_account`, and `link_conditions`
+    when a link that outlived its task still asks for approvals, a quiet time or checks, which this path does not judge.
+    The executor asks it with every check, also at each look in GitHub's merge queue."""
+    row = connection.execute(OWNER_HOLD, {"org": org, "wg": wg, "repo": repo, "number": number}).fetchone()
+    if row is None:
+        return "pull_unknown"
+    opened, account, conditions = row
+    if opened:
+        return OWNER_HELD[0]
+    if not account:
+        return OWNER_HELD[1]
+    return OWNER_HELD[2] if conditions else None
 
 
 def coordinator_hold(connection: Connection, *, org: UUID, wg: UUID, repo: str, number: int) -> str | None:

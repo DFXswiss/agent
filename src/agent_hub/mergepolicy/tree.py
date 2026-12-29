@@ -138,6 +138,8 @@ PLACES: Mapping[str, str] = {
     "order_ended": "last_attempt",
     "task_closed": "last_attempt",
     "link_conditions": "last_attempt",
+    "link_opened": "last_attempt",  # an owner's merge a link that is open again takes over (ADR-695)
+    "owner_changed": "same_policy",  # a merge owner's exemption that no longer holds: assessed again (ADR-695)
     "github_refused": "last_attempt",
     "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     "not_found": "last_attempt",

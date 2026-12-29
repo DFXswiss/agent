@@ -63,6 +63,13 @@ resolved the same way at once; the waits are counted apart from the failed attem
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
 rebase that found the branch up to date, a second read) is `skipped` at once.
 
+**The head of a write** (ADR-695, addendum of 2026-12-29): a push or rebase is also tied to its repository, branch and
+head when it succeeds, without waiting for its pull request: the `succeeded` transition of the operation names
+`written` (`written`, `agent_runner.operations.pipeline`) - the repository, branch and head for a listed core
+repository of the core organization of the hub's newest list in this process (`LAST_CORE`), `{}` for any other or an
+up-to-date rebase, and nothing while the process has no list yet, which leaves the write open at the hub until its
+involvement row below attributes it (`agent_hub.automerge.heads`).
+
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
 older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
 hour), as long as it takes - never given up for a state of the hub, like `prlinks`; a workgroup without a key ->
@@ -165,6 +172,32 @@ device), its listed repositories - its core repositories and those its installat
 absent: none). Only the hub's answer gives it; the device has no default of its own."""
 NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 """The roles whose row names the head of a pull request outside the core repositories (module docstring)."""
+LAST_CORE: list[Core] = []
+"""The hub's newest answer of `core_repos` in this process (at most one), for `written`: empty until a round read it."""
+
+
+def written(kind: str, org_id: str, params: dict[str, Any], result: dict[str, Any]) -> dict[str, str] | None:
+    """What the `succeeded` transition of a push or rebase names of the head it published (`written`, ADR-695 addendum
+    of 2026-12-29, `agent_hub.automerge.heads`): `{repo, branch, head_sha}` for a listed core repository of the core
+    organization (`_core_repo`, as the involvement rows name such a repository in the clear), `{}` for any other
+    repository or a rebase that found the branch up to date, None - the field is left out - for another type or while
+    this process has no answer of the hub's list yet (`LAST_CORE`), so the hub keeps the write open until its
+    involvement row attributes it."""
+    if kind not in BRANCHED or not LAST_CORE:
+        return None
+    core = LAST_CORE[0]
+    if kind == "github.rebase":
+        if result.get("up_to_date") is True:
+            return {}
+        repo, head = _text(result.get("upstream")), _sha(result.get("new_sha"))
+    else:
+        repo, head = _text(params.get("repo")), _sha(result.get("sha")) or _sha(params.get("commit_sha"))
+    branch = _text(params.get("branch"))
+    if repo is None or branch is None or head is None:
+        return None  # nothing the hub could tie: it keeps the write open
+    if org_id != core[0] or repo.lower() not in core[1] or repo.lower() in core[3]:
+        return {}
+    return {"repo": repo, "branch": branch, "head_sha": head}
 
 
 async def core_repos(env: ContextEnv) -> Core | str:
@@ -178,12 +211,14 @@ async def core_repos(env: ContextEnv) -> Core | str:
     except HubRefusal as refused:
         why = f"code={refused.code}"
     else:
-        return (
+        core: Core = (
             cast(str | None, answer["org_id"]),
             frozenset(cast(list[str], answer["repositories"])),
             answer.get("all_repositories") is True,
             frozenset(cast(list[str], answer.get("reached", []))),
         )
+        LAST_CORE[:] = [core]  # for `written`
+        return core
     env.line(f"pr_involvement_core_repos_retry {why}")
     return why
 
