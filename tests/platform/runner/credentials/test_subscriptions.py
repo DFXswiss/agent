@@ -249,10 +249,12 @@ def _offer(hub: SubscriptionHub, record: str, kind: str, version: int, *, at: fl
 
 async def _read(env: Env, record: str, kind: str, *, primary: bool) -> int | None:
     """Read the record under its owner (`primary`) or by its ID; the version this device caches there then."""
+    code = None
     try:
         await (cache.fetch(env.context, ALICE, kind) if primary else subscriptions.fetch(env.context, record, kind))
     except RecordRefused as refused:
-        assert refused.code == "version_conflict"
+        code = refused.code
+    assert code in {None, "version_conflict"}
     async with env.pool.connection() as conn:
         if primary:
             own = await cache.cached(conn, ALICE, kind)
@@ -291,6 +293,40 @@ def test_no_version_of_an_ended_generation_is_taken_again(store_dsn: str, kind: 
             await conn.execute("DELETE FROM runner.subscription_cache")
         assert await then(4, -10) is None
         assert await then(2, 40) == 2
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("before", [[(1, 0.0)], [(5, 0.0), (1, 10.0)]], ids=["first", "second"])
+@pytest.mark.parametrize("seen", [True, False], ids=["removal-seen", "removal-missed"])
+def test_a_reset_to_the_version_held_begins_a_generation_as_well(
+    store_dsn: str, kind: str, primary: bool, before: list[tuple[int, float]], seen: bool
+) -> None:
+    """The record was removed and stored again while version 1 was held. No version signed before that login is taken,
+    neither one of the same version nor a higher one, and the removal need not have been read."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+
+        async def then(version: int, at: float) -> tuple[int | None, bool]:
+            """The version held after the hub offered this one, and whether it was refused."""
+            refused = env.log().count("code=version_conflict")
+            _offer(hub, record, kind, version, at=at, primary=primary)
+            held = await _read(env, record, kind, primary=primary)
+            return held, env.log().count("code=version_conflict") > refused
+
+        for version, at in before:
+            assert await then(version, at) == (version, False)
+        if seen:
+            del hub.served[record]
+            env.hub.records.pop((ALICE, kind), None)
+            assert await _read(env, record, kind, primary=primary) is None
+        assert await then(1, 30) == (1, False)
+        assert [await then(1, before[-1][1]), await then(4, 20)] == [(1, True), (1, True)]
+        assert await then(2, 40) == (2, False)
 
     run(store_dsn, body)
 

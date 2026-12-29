@@ -4177,10 +4177,14 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A device that missed the removal holds the former login at a higher version.
   It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
   The time that login was signed is the start of the record's present generation (`cache.former`, `runner.subscription_generation`): any version signed before it is refused as a rollback, also a higher one, for example version 4 of the former login after a reset from version 5 to 1.
+  A login signed later at the very version the device holds, or held last, begins a generation as well: every write signs a higher version, so it was stored again, for example from version 1 to 1.
   The start is kept by the record ID for both caches, through a restart, a purge and this device's own writes, and only the next reset moves it on.
   It ends when the record is really gone: neither cache has held it, and the hub has served no former version of it, for 90 days (`cache.prune_generations`, task `retention`).
   A record that was never stored again has none, so different clocks refuse nothing there.
   This device signs no version of a record earlier than the start of its generation (`cache.sealer`).
+  A login a person asks for over a version this device refused as a rollback keeps the words of the login the device holds, and none without one: it never signs a former release anew (`credentials/program_records.py`, `_previous`).
+  When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
+  A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
   Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
   When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
   When an author's clock was ahead as it signed a former version, a hub that serves this version, set back or on purpose, can put it in the place of a newer login of the record; nothing else on the device tells the two apart.

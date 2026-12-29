@@ -310,7 +310,7 @@ def signature(record: object) -> str | None:
     return found if isinstance(found, str) else None
 
 
-def stored_again(held: Mapping[str, Any], found: Mapping[str, Any]) -> bool:
+def stored_again(held: Mapping[str, Any], found: Mapping[str, Any], *, same_version: bool = False) -> bool:
     """`found`, a verified subscription record at a lower version than the cached `held` of the same ID, is no older
     version of it: the record was removed and stored again, which begins at version 1. Its author signed it later
     (`ts` of the signed header), and every write of a record signs a higher version, so a hub that answers with a
@@ -320,13 +320,14 @@ def stored_again(held: Mapping[str, Any], found: Mapping[str, Any]) -> bool:
     the record; one that was ahead when it signed a former version lets a hub that serves this version, by mistake, set
     back or on purpose, put it in the place of a newer login of the same record. It is still a record a permitted
     author of the owner signed, never another one's. What such a login begins is a generation of the record, whose
-    start `former` keeps."""
+    start `former` keeps; with `same_version` one at the version of `held` counts too, which no version refuses."""
     now = found["header"]
     if now["kind"] not in SUBSCRIPTION_KINDS:
         return False
     before = held["header"]
     same = (before["id"], before.get("kind")) == (now["id"], now["kind"])
-    return bool(same and now["version"] < before["version"] and now["ts"] > before["ts"])  # one fixed form of time
+    lower = now["version"] < before["version"] or (same_version and now["version"] == before["version"])
+    return bool(same and lower and now["ts"] > before["ts"])  # one fixed form of time
 
 
 def _generation_id(record: Mapping[str, Any]) -> str | None:
@@ -337,7 +338,9 @@ def _generation_id(record: Mapping[str, Any]) -> str | None:
 
 async def lock_generation(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> None:
     """One change of what this device holds of the record at a time, in whichever cache, until the caller's transaction
-    ends; taken before any row of the caches, so nobody waits in a circle."""
+    ends; taken before any row of the caches, so nobody waits in a circle. One exception: a record that gives way to
+    another ID (`gives_way`) is noted as gone without the lock of its own ID. Two owners who swap their records while
+    both are stored again could wait for each other then; the store ends one of the two, which is read again."""
     record_id = _generation_id(record)
     if record_id is not None:
         await conn.execute(
@@ -357,9 +360,10 @@ async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
     version. It is refused like a rollback. Every record is judged here in the transaction that caches it, first.
 
     A record that was stored again after a login held here, under its owner, by its ID or before it left a cache
-    (`stored_again`), begins a generation with the time it was signed. A login of a generation before the present one
-    begins none again: the other cache may still hold it while later versions of the present one arrive. The start only
-    moves on. Without one, no time is compared."""
+    (`stored_again`), begins a generation with the time it was signed, also at the version of that login: every write
+    signs a higher one, so a later one at the same version is no write over it. A login of a generation before the
+    present one begins none again: the other cache may still hold it while later versions of the present one arrive.
+    The start only moves on. Without one, no time is compared."""
     record_id = _generation_id(record)
     if record_id is None:
         return False
@@ -379,7 +383,8 @@ async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
     before = [cast(dict[str, Any], row[0]) for row in await cur.fetchall()]
     if gone_ts is not None:
         before.append({**header, "version": gone_version, "ts": gone_ts})
-    if any(stored_again({"header": held}, record) and (began is None or held["ts"] >= began) for held in before):
+    present = [held for held in before if began is None or held["ts"] >= began]
+    if any(stored_again({"header": held}, record, same_version=True) for held in present):
         await conn.execute(
             "INSERT INTO runner.subscription_generation (id, began) VALUES (%s, %s)"
             " ON CONFLICT (id) DO UPDATE SET began = EXCLUDED.began, changed_at = now()",

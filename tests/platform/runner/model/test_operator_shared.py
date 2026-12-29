@@ -1334,7 +1334,7 @@ def test_a_login_stored_again_after_a_renewal_enters_the_pool_at_its_lower_versi
         pool = await operator.refreshed(context)
         assert pool is not None
         name = "sub-" + record
-        await gateways.hand_over(context, record, 6, token(8), ends, hub.served[record].record["header"]["ts"])
+        await gateways.hand_over(context, record, 6, token(8), ends, at=hub.served[record].record["header"]["ts"])
         assert (pool.current(name), pool.handed_over[name]) == ((token(8), (0, 0, 6, 0)), 6)
         if purged:
             del hub.served[record]
@@ -1351,7 +1351,7 @@ def test_a_login_stored_again_after_a_renewal_enters_the_pool_at_its_lower_versi
                 assert pool.current(name) == (None if purged else (token(8), (0, 0, 6, 0)))
                 assert pool.handed_over[name] == 6
         if later:  # the next renewal is one of the new login, at its own version
-            await gateways.hand_over(context, record, 2, token(10), ends, hub.served[record].record["header"]["ts"])
+            await gateways.hand_over(context, record, 2, token(10), ends, at=hub.served[record].record["header"]["ts"])
             assert (pool.current(name), pool.handed_over[name]) == ((token(10), (0, 0, 2, 1)), 2)
 
     run(store_dsn, body)

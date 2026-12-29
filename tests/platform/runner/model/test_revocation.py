@@ -564,8 +564,8 @@ def test_a_renewal_on_this_device_reaches_the_bound_sessions_first(store_dsn: st
 def test_a_hand_over_names_when_the_replaced_login_was_signed(monkeypatch: Any) -> None:
     handed: list[tuple[Any, ...]] = []
 
-    async def hand_over(_context: Any, *args: Any) -> None:
-        handed.append(args)
+    async def hand_over(_context: Any, *args: Any, at: str | None = None) -> None:
+        handed.append((*args, at))
 
     monkeypatch.setattr(gateways, "hand_over", hand_over)
     renewer = renewal.Renewer(context=SimpleNamespace(log=io.StringIO()))

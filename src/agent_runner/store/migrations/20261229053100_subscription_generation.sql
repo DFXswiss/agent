@@ -3,12 +3,12 @@
 --
 -- A record removed and stored again under its ID begins at version 1 again. A version of the generation before may be
 -- higher, so the versions alone cannot tell it: `began` is the signed time (`ts`) of the login that was taken in place
--- of a higher version, and no version signed before it is taken again. One row serves both caches
+-- of a higher or the same version, and no version signed before it is taken again. One row serves both caches
 -- (`runner.credential_cache` under the owner, `runner.subscription_cache` by the ID), so it holds whichever of them is
 -- filled, emptied or written, and through a restart. NULL: the record was never stored again, and no time is compared.
 --
--- `gone_version` and `gone_ts` name the latest signed login that left a cache: a record that comes back at a lower
--- version and was signed later begins a generation as well.
+-- `gone_version` and `gone_ts` name the latest signed login that left a cache: a record that comes back at a lower or
+-- the same version and was signed later begins a generation as well.
 -- `changed_at` is when the row was written last or a former version of the record was last served and refused: the row
 -- goes 90 days later once neither cache holds the record (`credentials.cache.prune_generations`).
 -- The signed times are texts in the one fixed form of the signed header, compared as they are. IDs, versions and times

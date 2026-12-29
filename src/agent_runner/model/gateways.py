@@ -1472,7 +1472,7 @@ def subscribe(context: Any) -> None:
 
 
 async def hand_over(
-    context: Any, record_id: str, version: int, token: str, expires_at: str | None = None, at: str | None = None
+    context: Any, record_id: str, version: int, token: str, expires_at: str | None = None, *, at: str | None = None
 ) -> None:
     """A renewal of this device (`quota.renewal`, module docstring): the new token of the shared subscription
     `sub-<record_id>` becomes the pool's entry with the identity of the record version that will hold it and its end

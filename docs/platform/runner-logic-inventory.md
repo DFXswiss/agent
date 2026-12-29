@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 93 | 24 | 93 | 210 |
 | total | 425 | 69 | 111 | 605 |
 
-605 items in 1063 modules; 544 modules decide nothing (their line in the module table names why).
+605 items in 1065 modules; 546 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -117,6 +117,7 @@ On 2026-12-28 #3726 added the module line of `src/agent_runner/github/person_act
 On 2026-12-28 the item CR-60 (the account check of an automatic login, which #3379, 32aeedb0e, added and the inventory had missed) was added with the verdict "moves" to WP-25, and the module lines of `program_records.py` and `program_account.py` name it now.
 The figures were counted again with it, MQ-56 of #3714 and the module lines no count above included: 605 items, 1062 module lines, of which 543 name no item.
 On 2026-12-29 the module line of `src/agent_runner/operations/ci_rerun.py`, which names no item, was added (ADR-889): 605 items, 1063 module lines, of which 544 name no item.
+On 2026-12-29 #4265 added the module lines of `src/agent_runner/quota/reading.py` and `src/agent_runner/quota/replaced.py`, neither of which names an item: 605 items, 1065 module lines, of which 546 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -3165,8 +3166,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: policy-check
-  - Where: `src/agent_runner/credentials/cache.py` `author_key` (216), `eligible` (208), `verify_record` (241)
-  - Decides: that a record counts only when authored by the owner, the owner's active agent, an eligible device or a certified platform device.
+  - Where: `src/agent_runner/credentials/cache.py` `author_key` (216), `eligible` (208), `verify_record` (241), `former`, `GENERATION_KEEP_DAYS`
+  - Decides: that a record counts only when authored by the owner, the owner's active agent, an eligible device or a certified platform device, and that no version signed before a subscription was stored again counts, for 90 days after the device held the record last: a check against the hub that serves it.
   - Package: -
 - ID: CR-47
   - Risk: medium
@@ -3746,7 +3747,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, measure-decide
-  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`; `src/agent_runner/relay/runs.py` `Runs.run_pass`, `Meter`
+  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`, `quota_key`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`; `src/agent_runner/relay/runs.py` `Runs.run_pass`, `Meter`
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
     It holds a placed test run to the models and the token limit the hub bound to it, with at most `PARALLEL` requests at once and a grant that ends with the run and after `LIFETIME` (ADR-2970).
@@ -3768,8 +3769,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide
-  - Where: `src/agent_runner/quota/unopened.py` `failed`, `refused` (`AFTER_S`, `AGAIN_S`); `src/agent_runner/quota/claims.py` `allowed` (`USE_S`)
-  - Decides: when a record of a subscription login that does not open here, or that this device refuses while it fetches it, is a lasting failure (300 s after the first one) and how often it says so (once per hour); that a claim the hub gave more than 60 s ago is not used (#3714).
+  - Where: `src/agent_runner/quota/unopened.py` `failed`, `refused` (`AFTER_S`, `AGAIN_S`); `src/agent_runner/quota/need.py` `told` (`REPEAT_S`); `src/agent_runner/quota/claims.py` `allowed` (`USE_S`)
+  - Decides: when a record of a subscription login that does not open here, or that this device refuses while it fetches it, is a lasting failure (300 s after the first one) and how often it says so (once per hour); that a login that never completed is reported again every 900 s; that a claim the hub gave more than 60 s ago is not used (#3714).
     It stays because only the device sees these facts: whether its keys and its copy of the logs open the record, whether a synchronisation it waits for ended that, and how long it slept between the hub's answer and its request to the provider.
     What follows is the hub's: it elects the device that reads and renews, counts the reports (`src/agent_hub/usage/polling.py`) and gives the claim to one device (`src/agent_hub/credentials/claims.py`).
   - Package: -
@@ -6428,6 +6429,10 @@ covers that.
   - Items: MQ-49, MQ-50, MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
+- Module: `src/agent_runner/quota/reading.py`
+  - Items: none - the time and the signature of the record a measurement read
+- Module: `src/agent_runner/quota/replaced.py`
+  - Items: none - tells a login stored again by its signature and drops what was kept of the former one
 - Module: `src/agent_runner/quota/refusals.py`
   - Items: MQ-49, MQ-51
 - Module: `src/agent_runner/quota/renewal.py`
