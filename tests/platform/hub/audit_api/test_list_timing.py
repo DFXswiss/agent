@@ -442,8 +442,8 @@ def _changed(owner: psycopg.Connection[Any], change: tuple[str, str], values: di
 class Bench:
     """Asks and keeps the time of every request at the hub."""
 
-    def __init__(self, volume: Volume, monkeypatch: pytest.MonkeyPatch) -> None:
-        app = volume.watch.hub.app
+    def __init__(self, watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+        app = watch.hub.app
         assert app.middleware_stack is not None
         self.hub_time = HubTime(app.middleware_stack)
         monkeypatch.setattr(app, "middleware_stack", self.hub_time)
@@ -548,13 +548,31 @@ def test_a_slow_request_is_told_with_its_statements_commit_and_waits() -> None:
     ]
 
 
+def test_a_request_over_the_bound_is_kept_with_its_connections_and_waits(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a bound of 0 every request is a slow one: each is kept with its statements, `COMMIT` among them, the
+    connection of each and what that one waited for."""
+    monkeypatch.setattr(sys.modules[__name__], "BOUND", 0)
+    bench = Bench(watch, monkeypatch)
+    bench.ask("an admin", watch.admin, f"/v1/orgs/{watch.mine.id}/audit", {"limit": "1"})
+    assert len(bench.slow) == len(bench.over["an admin"]) == RUNS
+    for slow in bench.slow:
+        own = [item for item in slow.spent if item.owner.startswith("GET ")]
+        assert "COMMIT" in {item.text for item in own}
+        assert all(item.connection is not None for item in own)
+        assert sum(item.seconds for item in own) <= slow.seconds
+        assert slow.waits
+        assert all(found is not None and found.text().startswith("cause=") for found in slow.waits)
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(4800 if PRODUCTION else 1200)
 def test_every_request_and_statement_of_the_audit_list_stays_within_100_ms(
     volume: Volume, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, "hub.audit", *COUNTS, "hub.event", "hub.task", "hub.session", "hub.wg", "hub.wg_access")
-    bench = Bench(volume, monkeypatch)
+    bench = Bench(volume.watch, monkeypatch)
     try:
         _measure(bench, volume, owner)
     finally:
