@@ -4256,6 +4256,9 @@ An entry under `models` opens no access: Codex's models are listed there with th
   The same is asked again right before every request of a write, a repeated one as well (`cache.checked`): when a withdrawal or a reset was read since the write was sealed, it is not sent, and the writer reads the record again and seals anew, as after a `version_conflict`.
   A primary record of the second program that is read by its ID is cached under its owner, except where this device learnt of the owner's record or its deletion after that read began (`subscriptions._as_primary`, `cache.settled`).
   A `404` for a record by its ID also ends the copy under its owner: the owner is read again, and without an answer the copy goes all the same (`subscriptions._gone_at_owner`).
+  An answer that does not verify counts as none, whatever ID it names, and only the copy of that record goes, never one that replaced it meanwhile.
+  No read of the record that began before the device learnt of the deletion, by its ID or by its owner, enters a cache any more (`cache.dropped`).
+  Before an opened login serves, and before an entry of the pool is kept on, the device asks once more whether a cache still holds this very login and none newer is known (`cache.serves`).
   The locks of the reads by an ID are never those of an owner (`cache._record_lock`), so no record holds a read up by an ID it was given.
   Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.
   Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it at a version above the write.
