@@ -253,7 +253,11 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     refs = (head.get("ref"), base.get("ref"))
     if not all(branch_valid(ref) for ref in refs):
         raise ops.invalid()
-    found = {"head_ref": str(refs[0]), "head_sha": ops.text(head.get("sha"), ops.SHA_RE), "base_ref": str(refs[1])}
+    found: dict[str, Any] = {
+        "head_ref": str(refs[0]),
+        "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
+        "base_ref": str(refs[1]),
+    }
     if name.lower() != repo.lower():
         found["fork"] = ops.text(name, ops.REPO_RE)
     if (named := ops.repo_id(head_repo)) is not None:

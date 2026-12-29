@@ -127,7 +127,16 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
             began = time.perf_counter()
             found.add(
                 await store.pull_of_branch(
-                    conn, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True, head_repo_id=UP
+                    conn,
+                    TASK,
+                    REPO,
+                    BRANCH,
+                    at=now,
+                    others=others,
+                    timed=not others,
+                    open_only=True,
+                    head_repo=REPO,
+                    head_repo_id=UP,
                 )
             )
             took.append((time.perf_counter() - began) * 1000)
@@ -175,6 +184,7 @@ async def plans(ck: Any, now: datetime) -> list[str]:
                 others=others,
                 timed=not others,
                 open_only=True,
+                head_repo=REPO,
                 head_repo_id=UP,
             )
     return explaining.plans

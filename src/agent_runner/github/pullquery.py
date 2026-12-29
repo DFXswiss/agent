@@ -10,8 +10,9 @@ operation. The answer is the same as before:
 
 - the pull request in REST's form (`rest`): `number`, `title`, `state` (`MERGED` is REST's `closed`), `draft`,
   `html_url`, `mergeable` (`MERGEABLE` true, `CONFLICTING` false, `UNKNOWN` null), `mergeable_state` (GitHub's
-  `mergeStateStatus` in lower case, REST's word), `head` and `base` (`ref`, `sha`); `body` is null, as a brief answer
-  has none;
+  `mergeStateStatus` in lower case, REST's word), `head` and `base` (`ref`, `sha`), the head with `repo.id`, GitHub's
+  ID of the repository of the head (`headRepository.databaseId`, absent where GitHub names none), which only this
+  device's plain result keeps (`pulls.head_repo`); `body` is null, as a brief answer has none;
 - the state of the head's checks (`checks_state`): the newest check run of every name of the head commit
   (`filterBy: {checkType: LATEST}`, REST's default `filter=latest`) and the newest status of every context, judged by
   `merge.checks_state` as REST's lists are.
@@ -41,7 +42,7 @@ PAGE = 100
 QUERY = (
     f"query {NAME}($owner: String!, $name: String!, $number: Int!) {{ repository(owner: $owner, name: $name) {{"
     " pullRequest(number: $number) { number title state isDraft url mergeable mergeStateStatus"
-    " headRefName headRefOid baseRefName baseRefOid"
+    " headRefName headRefOid headRepository { databaseId } baseRefName baseRefOid"
     " commits(last: 1) { nodes { commit { oid"
     f" checkSuites(first: {PAGE}) {{ pageInfo {{ hasNextPage }} nodes {{"
     f" checkRuns(first: {PAGE}, filterBy: {{checkType: LATEST}}) {{ pageInfo {{ hasNextPage }}"
@@ -100,11 +101,19 @@ def rest(node: object) -> dict[str, Any] | None:
             "html_url": _text(node.get("url")),
             "mergeable": MERGEABLE[mergeable],
             "mergeable_state": merge_state.lower(),
-            "head": {"ref": _text(node.get("headRefName")), "sha": _sha(node.get("headRefOid"))},
+            "head": {"ref": _text(node.get("headRefName")), "sha": _sha(node.get("headRefOid")), **_repo(node)},
             "base": {"ref": _text(node.get("baseRefName")), "sha": _sha(node.get("baseRefOid"))},
         }
     except ValueError:
         return None
+
+
+def _repo(node: dict[str, Any]) -> dict[str, Any]:
+    """`{repo: {id}}` of the head, GitHub's ID of the repository of the head as REST names it (`head.repo.id`, which
+    `pulls.head_repo` keeps); `{}` where the answer names none (a deleted fork's head repository is null)."""
+    found = node.get("headRepository")
+    named = ops.repo_id({"id": found.get("databaseId")} if isinstance(found, dict) else None)
+    return {} if named is None else {"repo": {"id": named}}
 
 
 def _page(value: object) -> list[Any] | None:

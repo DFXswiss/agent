@@ -402,29 +402,120 @@ def test_a_fork_write_takes_the_forks_pull_request_known_only_from_a_read(rig: R
     run(rig, body)
 
 
-def test_rows_stored_before_the_id_name_no_pull_request_by_guess(rig: Rig) -> None:
-    """Rows stored before this runner kept `head_repo_id`: a push or rebase without it is skipped at once
-    (`head_unknown`), never linked by its branch name; a creation or read without it counts for no write, so a new push
-    waits for a pull request that names its repository's ID. A read the hub's mirror or a GraphQL query answered names
-    no ID either and counts the same. The creation and the read themselves are registered as before."""
+def test_a_takeover_known_only_from_a_read_without_an_id_takes_the_push(rig: Rig) -> None:
+    """Red at c69fb2cd (Review 1 of #4439, F1): a task takes over a core pull request of another task, device or person
+    and knows it only from a read the hub answered (its brief state or its mirror, which name no ID of the head's
+    repository); its push to the repository itself names its ID. Where one side names no ID the names decide as on
+    develop: the read counts for a write to the repository itself, so the push is `pushed` and owns the pull request
+    (`readying.OWNING_ROLES`); a push to a fork of the same branch name still never takes it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(), {"head": {"ref": BRANCH, "sha": "a" * 40}}, head=None)
+        pushed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40}, {"sha": "b" * 40}
+        )
+        forked = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "c" * 40},
+            {"sha": "c" * 40, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 3
+        assert roles(ck)[pushed] == (session_id(1), tag(), "pushed")
+        assert (await states(ck))[forked] == "pending"
+
+    run(rig, body)
+
+
+def test_rows_stored_before_the_ids_link_as_before(rig: Rig) -> None:
+    """Rows stored before this runner kept `head_repo_id`: a pull request created before the update, then a push and a
+    rebase after it (with the ID) and before it (without), are linked exactly as on develop, by the names; so is a
+    fork's creation without an ID and a push to that fork after the update, and a write to the fork never takes the
+    upstream pull request of its branch name."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         create = {"repo": REPO, "head": BRANCH, "base": "develop"}
-        created = await op(ck, "github.create_pull_request", create, {"number": 544}, head=None)
-        read = await op(ck, "github.get_pull_request", pull(), {"head": {"ref": BRANCH, "sha": "a" * 40}}, head=None)
-        old_push = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, head=None)
-        old_rebase = await op(
-            ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}, {"upstream": REPO}, head=None
-        )
-        new_push = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40})
+        await op(ck, "github.create_pull_request", create, {"number": 544}, head=None)
+        writes = [
+            await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, head=None),
+            await op(
+                ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}, {"upstream": REPO}, head=None
+            ),
+            await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40}, {"sha": "b" * 40}),
+            await op(ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}, {"upstream": REPO}),
+        ]
         assert await involvement.round(ck.contexts) == 5
+        assert [roles(ck)[write][1:] for write in writes] == [
+            (tag(), "pushed"),
+            (tag(), "rebased"),
+            (tag(), "pushed"),
+            (tag(), "rebased"),
+        ]
+        other = "feature/y"
+        await op(
+            ck, "github.create_pull_request", {**create, "head": other}, {"number": 545, "fork": MEMBER_FORK}, head=None
+        )
+        to_fork = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": other, "commit_sha": "c" * 40},
+            {"sha": "c" * 40, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        upstream = await op(ck, "github.push", {"repo": REPO, "branch": other, "commit_sha": "d" * 40}, head=None)
+        assert await involvement.round(ck.contexts) == 3
+        assert roles(ck)[to_fork][1:] == (tag(545), "pushed")
+        assert (await states(ck))[upstream] == "pending"  # the fork's pull request is no write to the repository
+
+    run(rig, body)
+
+
+def test_a_fork_renamed_after_a_read_keeps_its_pull_request(rig: Rig) -> None:
+    """Review 2 of #4423, finding 1, for a read: the task read the member's #545 of the fork `member/old` (the read
+    names the fork's ID), the fork was renamed, and the push to `member/new` names the same ID: it names #545."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(545), {"head": {"ref": BRANCH, "sha": "a" * 40}}, head=MEMBER_ID)
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "fork": "member/new"},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[pushed] == (session_id(1), tag(545), "pushed")
+
+    run(rig, body)
+
+
+def test_two_different_ids_never_match_whatever_the_names(rig: Rig) -> None:
+    """Where the write and the candidate both name an ID, the IDs decide: the member deleted the fork of #545 and made a
+    new one of the same name (another ID), and the repository itself was made anew under its name after the read of
+    #544. Neither the creation nor the read takes a write of the same name and branch with another ID."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        create = {"repo": REPO, "head": BRANCH, "base": "develop"}
+        await op(ck, "github.create_pull_request", create, {"number": 545, "fork": MEMBER_FORK}, head=MEMBER_ID)
+        await op(ck, "github.get_pull_request", pull(544), {"head": {"ref": "other", "sha": "a" * 40}})
+        to_fork = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "fork": MEMBER_FORK},
+            head=FORK_ID,
+        )
+        upstream = await op(
+            ck, "github.push", {"repo": REPO, "branch": "other", "commit_sha": "c" * 40}, {"sha": "c" * 40}, head=4004
+        )
+        assert await involvement.round(ck.contexts) == 4
         found = await states(ck)
-        assert (found[created], found[read]) == ("done", "done")
-        assert (found[old_push], found[old_rebase], found[new_push]) == ("skipped", "skipped", "pending")
-        assert set(roles(ck)) == {created, read}
-        for skipped in (old_push, old_rebase):
-            assert any(f"reason=head_unknown operation_id={skipped}" in line for line in ck.lines)
+        assert (found[to_fork], found[upstream]) == ("pending", "pending")
 
     run(rig, body)
 
@@ -720,7 +811,16 @@ def test_the_store_knows_a_closed_pull_request_from_its_own_facts(rig: Rig) -> N
         async def named(branch: str, *, open_only: bool = True) -> int | None:
             async with ck.contexts.sessions.transaction() as conn:
                 return await store.pull_of_branch(
-                    conn, TASK, REPO, branch, at=now, others=False, timed=True, open_only=open_only, head_repo_id=UP
+                    conn,
+                    TASK,
+                    REPO,
+                    branch,
+                    at=now,
+                    others=False,
+                    timed=True,
+                    open_only=open_only,
+                    head_repo=REPO,
+                    head_repo_id=UP,
                 )
 
         async def outcome(operation: str, at: datetime) -> None:
@@ -762,7 +862,16 @@ def test_a_read_issue_and_a_pull_request_found_open_are_observations_too(rig: Ri
         async def named(branch: str) -> int | None:
             async with ck.contexts.sessions.transaction() as conn:
                 return await store.pull_of_branch(
-                    conn, TASK, REPO, branch, at=now, others=False, timed=True, open_only=True, head_repo_id=UP
+                    conn,
+                    TASK,
+                    REPO,
+                    branch,
+                    at=now,
+                    others=False,
+                    timed=True,
+                    open_only=True,
+                    head_repo=REPO,
+                    head_repo_id=UP,
                 )
 
         await op(ck, CREATE, {"repo": REPO, "head": "issue"}, {"number": 741})

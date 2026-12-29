@@ -1499,7 +1499,8 @@ class Pipeline:
             except CryptoError:
                 failure = OperationFailed("size_exceeded", message="The result is too large.")
         if failure is None:
-            assert result is not None and shown is not None
+            assert result is not None
+            assert shown is not None
             status = "duplicate" if result.get("existing") is True else "succeeded"
             answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": shown}
             transition: dict[str, Any] = {"operation_id": op.id, "state": "succeeded", "result_event_id": event_id}

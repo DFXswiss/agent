@@ -62,11 +62,13 @@ request never takes a new task's push); without one it is `skipped`. A back-fill
 resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
 rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head lies in
-the repository the write moved counts, by GitHub's immutable ID of that repository (`store.pull_of_branch` with
-`head_repo_id`, the write's plain `result.head_repo_id`), never by a name a rename changes: a branch of a fork never
-names the pull request of the same branch name in the repository the fork belongs to, nor the reverse. A push or rebase
-whose result names no ID (stored before the ID was kept, or GitHub named none) is `skipped` at once (`head_unknown`):
-no link is better than a wrong one, which would count as the merge owner's write.
+the repository the write moved counts (`store.pull_of_branch` with `head_repo`, the push's `fork` or the rebased fork,
+and `head_repo_id`, the write's plain `result.head_repo_id`): where the write and the candidate both name GitHub's
+immutable ID of the repository of the head, the IDs decide, so a renamed fork keeps its pull request and two different
+IDs never match, whatever the names; where either names none, the names decide as before the IDs were kept (a creation
+by the repository of its head, a read or a merge preparation only for a write to the repository itself). So a branch
+of a fork never names the pull request of the same branch name in the repository the fork belongs to, nor the reverse,
+and no write links less than before the IDs were kept.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -146,42 +148,7 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
                 if await store.own_creation(conn, touch.operation_id):
                     return "own_creation"
     elif touch.type in BRANCHED:
-        repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
-        branch, role = _text(params.get("branch")), BRANCHED[touch.type]
-        if repo is None or branch is None:
-            return "params"
-        # GitHub's ID of the repository the write moved: only a pull request of its head counts, never one of a name
-        moved = _number(result.get("head_repo_id"))
-        if moved is None:
-            return "head_unknown"  # stored before the ID was kept, or GitHub named none: no link, never a guessed one
-        # the task's own pull request first; another task's only once the wait is over, the one nearest the push
-        others = env.now() - touch.created_at > RESOLVE_WINDOW
-        timed = core[2] and not _core_repo(core, touch, repo)
-        async with env.sessions.transaction() as conn:
-            # outside, a pull request closed before the push never takes its head (a branch name used again)
-            number = await store.pull_of_branch(
-                conn,
-                touch.task_id,
-                repo,
-                branch,
-                at=touch.created_at,
-                others=False,
-                timed=timed,
-                open_only=timed,
-                head_repo_id=moved,
-            )
-            if number is None and others:
-                number = await store.pull_of_branch(
-                    conn,
-                    touch.task_id,
-                    repo,
-                    branch,
-                    at=touch.created_at,
-                    others=True,
-                    open_only=timed,
-                    head_repo_id=moved,
-                )
-        return repo, number, role
+        return await _branched(env, touch, core)
     else:
         repo, number = _text(params.get("repo")), _number(params.get("number"))
         if touch.type == "github.comment":
@@ -194,6 +161,34 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
         async with env.sessions.transaction() as conn:
             if await store.read_before(conn, touch, repo, number):
                 return "read_before"
+    return repo, number, role
+
+
+async def _branched(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | None, str] | str:
+    """`target` of a push or rebase (`BRANCHED`): the pull request of its branch whose head lies in the repository the
+    write moved (module docstring), or the reason it names none."""
+    params, result = touch.params, touch.result
+    repo = _text(result.get("upstream")) if touch.type == "github.rebase" else _text(params.get("repo"))
+    branch, role = _text(params.get("branch")), BRANCHED[touch.type]
+    # the repository the write moved, as `written` names it, and GitHub's ID of it where the result names one: only a
+    # pull request of its head counts, by the IDs where both sides name one, else by the names
+    moved = _text(params.get("repo")) if touch.type == "github.rebase" else _text(result.get("fork")) or repo
+    if repo is None or branch is None or moved is None:
+        return "params"
+    head: dict[str, Any] = {"head_repo": moved, "head_repo_id": _number(result.get("head_repo_id"))}
+    # the task's own pull request first; another task's only once the wait is over, the one nearest the push
+    others = env.now() - touch.created_at > RESOLVE_WINDOW
+    timed = core[2] and not _core_repo(core, touch, repo)
+    async with env.sessions.transaction() as conn:
+        # outside, a pull request closed before the push never takes its head (a branch name used again)
+        at = touch.created_at
+        number = await store.pull_of_branch(
+            conn, touch.task_id, repo, branch, at=at, others=False, timed=timed, open_only=timed, **head
+        )
+        if number is None and others:
+            number = await store.pull_of_branch(
+                conn, touch.task_id, repo, branch, at=at, others=True, open_only=timed, **head
+            )
     return repo, number, role
 
 

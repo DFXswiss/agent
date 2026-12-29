@@ -368,9 +368,8 @@ REFERENCES: dict[str, tuple[str, ...]] = {
 `workvm.full_suite`, `contexts.store`, `github.watch` with `MOVED`, `ci.area`, ...) or read from the
 plain column in Python (`contexts.involvement`, `reviews.store`): numbers, SHAs, branch and repository names, run IDs,
 flags such as `up_to_date`, a pull request's state `open` or `closed` (#2439), the A38 check's `{run, head}` -
-references, never content. Of `head` only `ref` and `sha`
-(`references`); `head_repo_id` is `DEVICE_ONLY`. Every other type keeps `{}`. A key read in SQL that is not listed
-here fails
+references, never content. Of `head` only `ref` and `sha` (`references`); `head_repo_id` is `DEVICE_ONLY`. Every
+other type keeps `{}`. A key read in SQL that is not listed here fails
 `test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext`, one `contexts.involvement` reads
 `test_every_result_key_the_involvement_reads_is_kept_in_plaintext`."""
 

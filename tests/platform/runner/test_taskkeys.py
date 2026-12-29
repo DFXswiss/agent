@@ -191,8 +191,9 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
 
 def test_the_id_of_the_heads_repository_stays_in_the_plain_column_alone() -> None:
     """`head_repo_id` (`records.DEVICE_ONLY`, Review 2 of #4423): the plain `result` column keeps it for the five types
-    `contexts.store.pull_of_branch` matches by it; the session's answer, the event and the sealed result never name it
-    (`records.stripped`), so no contract and no older guest, hub or runner sees a key it does not know."""
+    `contexts.store.pull_of_branch` matches by it where both sides name one; the session's answer, the event and the
+    sealed result never name it (`records.stripped`), so no contract and no older guest, hub or runner sees a key it
+    does not know."""
     for kind in (
         "github.push",
         "github.rebase",
@@ -234,13 +235,14 @@ def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
         ("github.create_pull_request", "number"),
         ("github.create_pull_request", "existing"),
         ("github.rebase", "upstream"),
-        ("github.push", "head_repo_id"),  # `involvement.target`: the repository of the head, by its GitHub ID
+        ("github.push", "fork"),  # `involvement._branched`: the repository the push moved, by its name
+        ("github.push", "head_repo_id"),  # the same by its GitHub ID, which decides where both sides name one
         ("github.rebase", "head_repo_id"),  # the same (Review 2 of #4423)
         ("github.push", "sha"),  # `involvement.head_of`
         ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),
     }
-    readers = (involvement.target, involvement.head_of, involvement.register)
+    readers = (involvement.target, involvement._branched, involvement.head_of, involvement.register)
     source = "".join(inspect.getsource(reader) for reader in readers)
     assert set(re.findall(r'result\.get\("([a-z_]+)"\)', source)) == {key for _kind, key in read}
     assert sorted(pair for pair in read if pair[1] not in records.REFERENCES.get(pair[0], ())) == []
