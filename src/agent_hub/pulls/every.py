@@ -20,8 +20,8 @@ KONZEPT E-101) and works out nothing:
   one without them.
 
 `total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a kind,
-alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters and before the first
-complete pass, when a page goes on by `more` and `next` alone. `uncounted` names the repositories of the setting without
+alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters and while no
+repository has a current count, when a page goes on by `more` and `next` alone. `uncounted` names the repositories of the setting without
 a current read, whose pull requests no row holds. The filters are the hub's, checked by the route: `kind`, `repo` (an
 entry of the setting, any case, else `404 not_found`), `state`, `next`, the scope `wg` and `person` (`overview.scope`),
 `person=none` (without a responsible task), `age` (`AGES`: open for longer than a day, a week or 30 days; while the
