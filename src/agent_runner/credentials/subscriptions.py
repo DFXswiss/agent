@@ -70,7 +70,7 @@ one program ever meets a record of the other. What differs:
 - For both programs alike, a login no person chose the account of is stored only over a record of the same account
   (`same_account`, `check_account`).
 
-One record is read and written at the hub one after the other on this device (`cache._fetch_lock`, by record ID).
+One record is read and written at the hub one after the other on this device (`cache._record_lock`).
 
 `CredentialUnavailable` reasons: `key_missing` (no `CK` epoch held), `invalid` (a record that does not verify or open),
 `refused <code>` (the hub refused the write), `no_address` and `address_unread` (`addresses.named`: a login without its
@@ -309,10 +309,9 @@ async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:
 async def verify(
     context: Any, record_id: str, owner: str, record: object, kind: str = KIND
 ) -> tuple[dict[str, object], bytes]:
-    """The checked header and the author's key (`RecordRefused` otherwise). No record has the ID of its owner: the two
-    name the locks of a read, the record's and then the owner's (`_fetched`), which would wait for itself."""
+    """The checked header and the author's key (`RecordRefused` otherwise)."""
     header, key = await cache.verify_record(context, owner, kind, record)
-    if header["id"] != record_id or record_id == owner:
+    if header["id"] != record_id:
         raise RecordRefused("header_invalid")
     return header, key
 
@@ -333,7 +332,7 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
     cached under its owner (module docstring)."""
     found: Subscription | None = None
     owner: str | None = None
-    async with cache._fetch_lock(context, record_id, kind):
+    async with cache._record_lock(context, record_id, kind):
         asked = cache.asking(context)
         try:
             answer = await cache._sync(context).client.request("GET", _target(record_id))
@@ -374,7 +373,7 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
     after a `404` (the owner's next list drops it from the cache)."""
     async with AsyncExitStack() as locks:
         for entry in SUBSCRIPTIONS:
-            await locks.enter_async_context(cache._fetch_lock(context, record_id, entry.kind))
+            await locks.enter_async_context(cache._record_lock(context, record_id, entry.kind))
         asked = cache.asking(context)
         try:
             answer = await cache._sync(context).client.request("GET", _target(record_id))
@@ -778,7 +777,7 @@ async def put_sealed(
     write = functools.partial(addresses.write, send, owner=owner)
     call = functools.partial(cache.send_expecting, write, out, sig, renewed=renewed)
     # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
-    async with cache._fetch_lock(context, record_id, kind):
+    async with cache._record_lock(context, record_id, kind):
         before = await cache.before_write(context, record)
         try:
             answer = await cache._transient(context, call, delays, sleep, "write")

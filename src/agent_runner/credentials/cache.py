@@ -307,15 +307,26 @@ def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
     `current_slot` reads the hub and purges on its `404` under it. So a read's answer never changes the cache after a
     later read or write did. Not under it: `cache.replace` (its compare-and-swap on the cached ID decides), `purge`
     called by others, and the listeners of a purge or a stored record. A fetch by its ID that caches a primary record
-    of the second program under its owner takes this lock of the owner inside its own (`subscriptions._fetched`), never
-    the other way round. `put` reads its slot before it takes the lock
+    of the second program under its owner takes this lock of the owner inside its own (`_record_lock`,
+    `subscriptions._fetched`), never the other way round. `put` reads its slot before it takes the lock
     (`current_slot` takes it for its own read, the caller's `slot` may fetch). Not re-entrant: nothing that holds it
     fetches or reads a slot."""
+    return _lock(context, owner, kind)
+
+
+def _record_lock(context: Any, record_id: str, kind: str) -> asyncio.Lock:
+    """The one lock of the reads and writes of a record by its ID (`agent_runner.credentials.subscriptions`). It is
+    never the lock of an owner, whatever ID a record has: whoever stores one chooses its ID, also that of a person or
+    an organization, and two reads would wait for each other's lock then."""
+    return _lock(context, f"record:{record_id}", kind)
+
+
+def _lock(context: Any, name: str, kind: str) -> asyncio.Lock:
     found = getattr(context, FETCHES, None)
     if not isinstance(found, dict):
         found = {}
         setattr(context, FETCHES, found)
-    return cast(dict[tuple[str, str], asyncio.Lock], found).setdefault((owner, kind), asyncio.Lock())
+    return cast(dict[tuple[str, str], asyncio.Lock], found).setdefault((name, kind), asyncio.Lock())
 
 
 def signature(record: object) -> str | None:

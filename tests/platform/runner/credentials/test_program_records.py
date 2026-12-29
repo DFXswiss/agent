@@ -931,15 +931,26 @@ def test_a_read_by_an_id_never_undoes_an_overlapping_read_of_the_owner(
     run(store_dsn, body)
 
 
-def test_a_record_with_the_id_of_its_owner_is_refused_and_holds_no_read_up(store_dsn: str) -> None:
-    """The locks of a read are named by the record and by its owner: such a record would wait for its own read."""
+@pytest.mark.parametrize("crossed", [False, True])
+def test_no_id_of_a_record_holds_a_read_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, crossed: bool) -> None:
+    """A record may have the ID of its owner, and two records may have the ID of each other's owner. Both reads hold the
+    lock of their record when they take the one of its owner: no read waits for itself or for the other."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
-        hub.add(login("present"), owner=ORG_A, kind=PROGRAM_KIND, primary=True, record_id=ORG_A)
+        owners = {ORG_A: ALICE, ALICE: ORG_A} if crossed else {ORG_A: ORG_A, ALICE: ALICE}
+        for record, owner in owners.items():
+            hub.add(login("present"), owner=owner, kind=PROGRAM_KIND, primary=True, record_id=record)
+        both, verify = asyncio.Barrier(len(owners)), subscriptions.verify
+
+        async def together(*args: Any) -> Any:
+            await both.wait()
+            return await verify(*args)
+
+        monkeypatch.setattr(subscriptions, "verify", together)
         async with asyncio.timeout(20):
-            for _again in range(2):
-                with pytest.raises(RecordRefused, match="header_invalid"):
-                    await subscriptions.fetch(env.context, ORG_A, PROGRAM_KIND)
+            reads = [subscriptions.fetch(env.context, record, PROGRAM_KIND) for record in owners]
+            found = await asyncio.gather(*reads)
+        assert [(one.id, one.owner) for one in found if one is not None] == list(owners.items())
 
     run(store_dsn, body)
 
