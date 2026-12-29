@@ -202,8 +202,10 @@ def _requested(desk: Desk, session: str) -> list[tuple[str, str | None]]:
 
 def _no_vm_on_its_way(desk: Desk, idle: Actor, busy: Actor) -> None:
     """No new session joins a VM that is made for an earlier one any more (ADR-3028, `sessionvms.AWAIT`), so the load
-    decides again: both devices report at the later time, `idle` with the lower score."""
-    desk.hub.clock.advance(sessionvms.AWAIT.total_seconds())
+    decides again: both devices report at the later time, `idle` with the lower score. One second past the limit: the
+    successor of an ended start is placed a tick after the clock (`failover.successor`), so at exactly the limit its VM
+    is still awaited."""
+    desk.hub.clock.advance(sessionvms.AWAIT.total_seconds() + 1)
     desk.online(idle, load=(1, 1))
     desk.online(busy, load=(90, 20))
 

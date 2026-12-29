@@ -57,8 +57,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   and whose address nobody names carries `address_unknown` (`need.with_address`), one without a token as well; a
   record whose login never completed carries `login_incomplete` instead of any other cause, read from the hub again
   for each report (`need.reread`) and reported again every `need.REPEAT_S`; when that read finds a login stored again
-  under the same ID and version, it is measured in the same round as a new version is (`stored_again`). A version the
-  address round has not judged yet is attended to and measured after the next one (`need.waits`).
+  under the same ID and version (`stored_again`), no missing login is reported for it, and it is measured as a new
+  version is. A login the address round has not judged yet is attended to and measured after the next one
+  (`need.waits`).
 """
 
 from __future__ import annotations
