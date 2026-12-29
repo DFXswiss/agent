@@ -54,6 +54,7 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
   subscription that opens, has an address to sign in with and no own mailbox.
   Every other one is `unchanged` with its
   reason (`primary`, `unverifiable`, `no_email`, `mailbox_present`).
+  A subscription opens by the rule of `subscriptions list` (ADR-1892); one this version of the tool shows but cannot write, because a later version added a field, is `unchanged` `shown_only`: its new password could not be stored.
 - `get_mailaccounts` once; a candidate's address is compared with every address of every mail account, exactly and
   ignoring case.
   No match is `unchanged` `no_match`, two mail accounts with the address are `unchanged` `ambiguous`.

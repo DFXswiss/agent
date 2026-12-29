@@ -1,7 +1,7 @@
 """A check that ended in a fault of the platform runs again (contracts/changes/CI-RETRY.md): by the hub's retry
 schedule that the runner hands to the controller (`Controller._ask_retry`, `Controller._again`), and by a person's new
-manual command for a check whose run ended `error` (`Controller._order_again`). The runner's socket and GitHub are the
-in-memory doubles of `test_controller.py`."""
+manual command for a check whose run ended `error` or a heavy one whose run ended `failure`
+(`Controller._order_again`). The runner's socket and GitHub are the in-memory doubles of `test_controller.py`."""
 
 from __future__ import annotations
 
@@ -811,8 +811,7 @@ def test_after_a_restart_a_new_command_runs_a_heavy_check_again_whatever_its_end
     """Decision on Review 1 round 6 of #1061 (the escape hatch of #889, `test_start_rule.py`): after a restart of the
     controller a person's new command runs a heavy check again whatever its end - under its next key, so a runner that
     still keeps the old key within the hour never joins the old end and the command is not lost. Within one run of the
-    controller a new command runs again only a check that ended `error` (`test_a_new_command_never_runs_a_failure_or_a
-    _success_again`)."""
+    controller a new command never runs a success again (`test_a_new_command_never_runs_a_success_again`)."""
     keys: dict[str, str] = {}
     control, link0, github, clock, orders = _ordered(tmp_path)
     for body in link0.ops("check"):
@@ -2622,10 +2621,9 @@ def test_after_a_restart_a_new_command_never_runs_a_light_failure_again(tmp_path
     assert _statuses(github2, "agent/unit")[-1][0] == "failure"
 
 
-@pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])
-def test_a_new_command_never_runs_a_failure_or_a_success_again(tmp_path: Path, state: str) -> None:
+def test_a_new_command_never_runs_a_success_again(tmp_path: Path) -> None:
     control, link, github, clock, orders = _ordered(tmp_path)
-    link.finish("ck-000000000001", state)
+    link.finish("ck-000000000001")
     link.finish("ck-000000000002")
     clock[0] += 10.0
     _tick(control)
@@ -2634,4 +2632,28 @@ def test_a_new_command_never_runs_a_failure_or_a_success_again(tmp_path: Path, s
         clock[0] += 10.0
         _tick(control)
     assert len(link.ops("check")) == 2
-    assert _statuses(github, "agent/unit")[-1][0] in {"success", "failure"}
+    assert _statuses(github, "agent/unit")[-1][0] == "success"
+
+
+@pytest.mark.parametrize("names", [("unit",), ()], ids=["named", "every heavy check"])
+@pytest.mark.parametrize("state", ["failed", "timed_out"])
+def test_a_new_command_runs_a_heavy_check_that_failed_again_once(
+    tmp_path: Path, state: str, names: tuple[str, ...]
+) -> None:
+    """Without a restart of the controller, under the next key; the light check that failed too is not ordered."""
+    control, link, github, clock, orders = _ordered(tmp_path)
+    link.finish("ck-000000000001", state)
+    link.finish("ck-000000000002", state)
+    clock[0] += 10.0
+    _tick(control)
+    assert _statuses(github, "agent/unit")[-1][0] == "failure"
+    clock[0] += 10.0
+    _tick(control)
+    assert len(link.ops("check")) == 2  # nothing runs again without a new command
+    orders.append(Order(2, 7, SHA, names, 2_000_100.0))
+    for _ in range(3):
+        clock[0] += 10.0
+        _tick(control)
+    assert [body["check"]["name"] for body in link.ops("check")][2:] == ["unit"]
+    assert link.ops("check")[-1]["key"] == f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")

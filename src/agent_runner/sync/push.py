@@ -38,8 +38,8 @@ Answer handling:
   `session_transition` also with `from=<the hub's state> to=<the reported state>` (states of the closed list and codes
   only, never content), raises `runner.alert outbox_item_rejected …` or `runner.alert session_transition_rejected …`
   and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
-  `session_transition` the session's full current state follows as a new item (`sync.resync`), so a refusal never
-  leaves the hub's state wrong for good.
+  `session_transition` the session's full current state follows as a new item, or the refused body without its nulls
+  (`sync.resync`), so a refusal never leaves the hub's state wrong for good.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's
@@ -200,6 +200,8 @@ class Pusher:
         self.wall = wall
         # items the hub acknowledged as `rejected` since the daemon started (metric and alert, HOT-44)
         self.rejected = 0
+        # whether the hub takes a null model and version of a session transition (`SyncRuntime.take`)
+        self.transition_resets = False
         # the starts that wait until the hub took their `vm_ready` (ADR-2928)
         self.confirmations = Confirmations(lambda: client.request("GET", STATE_TARGET))
         self._answer_times: deque[float] = deque(maxlen=HEDGE_WINDOW)
@@ -627,7 +629,7 @@ class Pusher:
         for session_id, body in refused.items():
             try:
                 async with self.pool.connection() as conn, conn.transaction():
-                    found = await resync.body(conn, body, self.wall())
+                    found = await resync.body(conn, body, self.wall(), self.transition_resets)
                     if found is not None:
                         await outbox.enqueue(conn, self.storage_key, resync.SESSION_TRANSITION, found)
             except (psycopg.Error, ValueError) as error:

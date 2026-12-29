@@ -5204,8 +5204,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Bedingung, den Schalter dort einzuschalten, wo er aus ist, ist die Abnahme nach ADR-1774 Abschnitt 6.
     Ohne geeignetes Gerät mit Platz wartet der Subagent dann ohne Gerät mit Grund oder wird abgelehnt, nie auf einem vollen oder ungeeigneten Gerät; solange der Schalter aus ist, gilt der Stand oben.
     Offen bleiben ein später platzierter Subagent (nächster Versuch, wartender Subagent) auf dem Gerät des Elternteils (Protokoll des Runners), die geteilte Task-VM einer Testgruppe, der dedizierte Mac und ältere Runner ohne `capacity.move` (ADR-1774 Abschnitt 5, V5).
-    Nachtrag (Pull Request #1988, Lücke V5 (d), Abweichung, die der Owner entscheidet): Ein Review-Subagent mit eigenem Programm ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)) kommt nie auf das Gerät des Elternteils, weil dessen Runner ein behaltenes Kind aus der Antwort der Registrierung startet, die kein Programm nennt.
-    Offen, bis die Antwort das Programm unter einem Runner-Feature nennt und der Runner das Kind damit startet.
+    Nachtrag (Pull Request #4288, Lücke V5 (d) geschlossen): Ein Review-Subagent mit eigenem Programm ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), zweiter Nachtrag vom 2026-12-29) kommt auf das Gerät des Elternteils wie auf jedes andere, für beide Programme.
+    Beim zweiten Programm gilt das, sobald dessen Runner `child.program` gemeldet hat, denn die Antwort der Registrierung nennt das Programm nur einem solchen Runner.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.

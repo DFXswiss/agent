@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["model_id", "text"],
+    ["label", "text"]
+  ],
+  "primary_key": ["model_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the name of each model of the catalog, read with the rows that name a model (KONZEPT E-101, migration 20261229060700_model_name)"
+    ]
+  }
+}

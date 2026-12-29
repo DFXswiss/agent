@@ -1284,6 +1284,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
             " triggers and the job analysis.session_figures (20261226123000_session_figures)",
         ),
+        "model_name": (
+            "3c",
+            "one row per model with its name in the catalog of the configuration, written by the job models.names"
+            " (20261229060700_model_name)",
+        ),
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
@@ -1950,9 +1955,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "renewal_handover": (
             "kept",
-            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
-            " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
-            " 20261211140635_renewal_handover, central/renewals.py)",
+            "never deleted: the writer may insert a row, set its confirmation (confirmed_at, confirmed_by, outcome,"
+            " confirmed_generation) once and the kind of a row without one once, nothing else; every step is audited"
+            " (renewal_handover.put, renewal_handover.confirm; 20261211140635_renewal_handover,"
+            " 20261229075000_renewal_generation, 20261229090300_renewal_proof, central/renewals.py)",
         ),
         "minted_handover": (
             "kept",

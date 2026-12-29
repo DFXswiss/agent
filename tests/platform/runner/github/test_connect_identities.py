@@ -711,6 +711,105 @@ def test_a_release_changed_during_a_reconnect_is_kept(
     run(store_dsn, gh, body)
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["named", "empty-slot"])
+def test_an_account_connected_meanwhile_is_never_replaced(
+    store_dsn: str, gh: GitHub, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """The connection decides on the primary record it reads first: the one the request names, or none yet. Another
+    connection stores its own account right after that read. The login was never meant for that record, so the first
+    write already leaves it as it is."""
+
+    async def body(env: Env) -> None:
+        request: Json = {"token": OCTO_REPO}
+        if named:
+            env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO))
+            request["identity_id"] = primary(env)["header"]["id"]
+        other = make_record(kit.github_body(token=OTHER))
+        read = cache.current_slot
+
+        async def replaced(context: Any, owner: str, kind: str) -> tuple[int, str, str | None]:
+            found = await read(context, owner, kind)
+            env.hub.records[(ALICE, "github")] = other
+            return found
+
+        monkeypatch.setattr(cache, "current_slot", replaced)
+        (answer,) = await connect(env, request)
+        assert answer == {"step": "failed", "code": "upstream_error"}
+        assert "github_connect store_failed reason=refused code=request_invalid" in env.log()
+        assert primary(env) == other
+        assert [r for r in env.hub.requests if r.method == "PUT"] == []
+        assert hub(env).identities == {}
+
+    run(store_dsn, gh, body)
+
+
+HELD_BY_OTHER = "double-other-token"  # `kit.ACCOUNTS`: the account 102
+
+SAME_ID_CASES: dict[str, tuple[Json, Json, bool]] = {
+    # the record the connection decides on, what takes its place under the same ID, whether the connection still stores
+    "another-account": ({}, {"token": HELD_BY_OTHER}, False),
+    "one-that-does-not-open": ({}, {"token": HELD_BY_OTHER, "epoch": 2}, False),
+    "the-same-account": ({}, {"token": OCTO}, True),
+    "another-account-over-an-unreadable-one": ({"author": "bob"}, {"token": HELD_BY_OTHER}, False),
+    "an-unreadable-one-over-an-unreadable-one": ({"author": "bob"}, {"token": HELD_BY_OTHER, "author": "bob"}, False),
+    "the-same-account-over-an-unreadable-one": ({"author": "bob"}, {"token": OCTO}, True),
+}
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "chosen"])
+@pytest.mark.parametrize("when", ["before-the-slot", "before-the-write"])
+@pytest.mark.parametrize("case", SAME_ID_CASES)
+def test_an_account_stored_under_the_same_id_is_replaced_only_by_an_order(  # noqa: PLR0917 - the cases
+    store_dsn: str, gh: GitHub, monkeypatch: pytest.MonkeyPatch, case: str, when: str, named: bool
+) -> None:
+    """Without `identity_id` the connection replaces the primary record because it holds the same account. Another
+    connection then stores another account under the very ID, before the write reads the record again or right before
+    it arrives: that account stays. The owner's request that names the record replaces whatever account it holds."""
+    before, after, kept = SAME_ID_CASES[case]
+
+    async def body(env: Env) -> None:
+        def record(version: int, *, token: str = OCTO, **how: Any) -> Json:
+            return make_record(kit.github_body(token=token), version=version, record_id=record_id, **how)
+
+        record_id = uuid7()
+        env.hub.records[(ALICE, "github")] = record(1, **before)
+        other = record(2, **after)
+        if when == "before-the-write":
+            original, pending = env.hub.put, [True]
+
+            def put(owner: str, kind: str, sent: Any) -> tuple[int, dict[str, Any]]:
+                if pending:
+                    pending.clear()
+                    env.hub.records[(ALICE, "github")] = other
+                return original(owner, kind, sent)
+
+            env.hub.put = put  # type: ignore[method-assign,assignment]
+        else:
+            write = connect_store._put_primary
+
+            async def replaced(*args: Any) -> str:
+                env.hub.records[(ALICE, "github")] = other
+                return await write(*args)
+
+            monkeypatch.setattr(connect_store, "_put_primary", replaced)
+        request: Json = {"token": OCTO_REPO, "identity_id": record_id} if named else {"token": OCTO_REPO}
+        (answer,) = await connect(env, request)
+        assert hub(env).identities == {}
+        if named or kept:
+            assert answer == done("octo-user", record_id)
+            assert primary(env)["header"]["version"] == 3
+            stored = await primary_body(env)
+            # the release of the account it replaces is kept, never the one of another account
+            use = {"wgs": [kit.RELEASED_WG]} if kept else None
+            assert (stored["token"], stored["user_id"], stored.get("use")) == (OCTO_REPO, 101, use)
+            return
+        assert answer == {"step": "failed", "code": "upstream_error"}
+        assert "github_connect store_failed reason=refused code=request_invalid" in env.log()
+        assert primary(env) == other
+
+    run(store_dsn, gh, body)
+
+
 def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(store_dsn: str, gh: GitHub) -> None:
     """The pinned read of the primary record (`_primary_slot`): a record that does not verify on this device is
     replaced with its version and ID, carrying nothing, as `cache.current_slot` does."""
@@ -722,6 +821,31 @@ def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(stor
         assert answer == done("octo-user", record_id)
         assert primary(env)["header"]["version"] == 2
         assert "use" not in await primary_body(env)
+
+    run(store_dsn, gh, body)
+
+
+@pytest.mark.parametrize(("release_wg", "expected"), [(None, None), (WG_WAITING, {"wgs": [WG_WAITING]})])
+def test_a_reconnect_over_an_older_version_never_signs_a_withdrawn_release_anew(
+    store_dsn: str, gh: GitHub, release_wg: str | None, expected: Json | None
+) -> None:
+    """The owner withdrew the release with version 2, which this device holds, and the hub serves version 1 again. The
+    device refuses it, so the reconnect goes over it and carries neither its release nor its signing key."""
+
+    async def body(env: Env) -> None:
+        former = {**kit.github_body(token=OCTO, released=(kit.RELEASED_WG,)), "signing_key": b64u_encode(new_seed())}
+        released = make_record(former)
+        record_id = str(released["header"]["id"])
+        withdrawn = make_record(kit.github_body(token=OCTO, released=None), version=2, record_id=record_id)
+        env.hub.records[(ALICE, "github")] = withdrawn
+        await cache.fetch(env.context, ALICE, "github")
+        env.hub.records[(ALICE, "github")] = released
+        request: Json = {"token": OCTO_REPO} if release_wg is None else {"token": OCTO_REPO, "release_wg": release_wg}
+        (answer,) = await connect(env, request)
+        assert answer == done("octo-user", record_id)
+        assert primary(env)["header"]["version"] == 2
+        stored = await primary_body(env)
+        assert (stored["token"], stored.get("use"), "signing_key" in stored) == (OCTO_REPO, expected, False)
 
     run(store_dsn, gh, body)
 

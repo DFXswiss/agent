@@ -209,12 +209,10 @@ class ExecutorResolver:
         return families.Secret(secret, {"owner_id": org, provision.ACCOUNT_FIELD: account})
 
     async def _record(self, record_id: str, kind: str) -> subscriptions.Subscription | str:
-        """The further subscription `record_id` of `kind`, cached or fetched; the reason when there is none to open."""
-        async with store_session(self.context.pool) as conn:
-            found = await subscriptions.cached(conn, record_id, kind)
+        """The further subscription `record_id` of `kind`, cached or fetched, never a login this executor knows a newer
+        one of (`subscriptions.present`); the reason when there is none to open."""
         try:
-            if found is None:
-                found = await subscriptions.fetch(self.context, record_id, kind)
+            found = await subscriptions.present(self.context, record_id, kind)
         except Exception:
             return orders.UNREADABLE
         return orders.ABSENT if found is None or found.primary else found
@@ -226,7 +224,7 @@ class ExecutorResolver:
             return found
         try:
             async with subscriptions.opened(self.context, found) as body:
-                # `owner_secret` gives none for a further record of the first program (it is no own access)
+                # `owner_secret` also refuses a login of the second program without its account, which cannot be sent
                 token = provision.owner_secret(kind, body) if kind == ORG_KIND else body.get("token")
                 use, expires = body.get("use"), body.get("expires_at")
                 account = provision.owner_account(kind, body)

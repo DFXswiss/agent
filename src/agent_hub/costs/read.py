@@ -52,6 +52,7 @@ from agent_hub.costs.attribution import responsible
 from agent_hub.costs.periods import Span
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.models.names import label_sql
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -174,7 +175,7 @@ _MODEL_SPLIT = (
 """The computed (`c`) and the real (`r`) split per model."""
 _MODELS = (
     " SELECT nullif(coalesce(c.key, r.key), ''), coalesce(c.tokens, 0), coalesce(c.amount, 0), coalesce(r.amount, 0),"
-    f" count(*) OVER (){_MODEL_SPLIT}"
+    f" {label_sql('coalesce(c.key, r.key)')}, count(*) OVER (){_MODEL_SPLIT}"
     " ORDER BY coalesce(c.key, r.key) = '', {key} {direction}, coalesce(c.amount, 0) DESC, coalesce(r.amount, 0) DESC,"
     " coalesce(c.key, r.key) LIMIT %(models)s"
 )
@@ -225,8 +226,8 @@ _LISTED = {
     pages.MODELS: (
         "SELECT coalesce(c.key, r.key) AS id, coalesce(c.key, r.key) = '' AS ends, {key} AS k,"
         " coalesce(c.amount, 0) AS a, coalesce(r.amount, 0) AS b, md5(coalesce(c.key, r.key)) AS token,"
-        " coalesce(c.tokens, 0) AS tokens, coalesce(c.amount, 0) AS computed, coalesce(r.amount, 0) AS real"
-        f"{_MODEL_SPLIT}"
+        " coalesce(c.tokens, 0) AS tokens, coalesce(c.amount, 0) AS computed, coalesce(r.amount, 0) AS real,"
+        f" {label_sql('coalesce(c.key, r.key)')} AS label{_MODEL_SPLIT}"
     ),
 }
 """The lists of a page (`pages.read`), each in the order of the whole answer (`_PEOPLE`, `_TASKS`, `_MODELS`)."""
@@ -238,7 +239,7 @@ _READ: dict[str, tuple[str, ...]] = {
         *_PARTS_READ,
         *("held", "tokens"),
     ),
-    pages.MODELS: ("tokens", "computed", "real"),
+    pages.MODELS: ("tokens", "computed", "real", "label"),
 }
 """The columns a page reads of each list after its `pages.FIXED` ones, in the order its rows take them."""
 _SORTS = {pages.PEOPLE: PEOPLE_SORTS, pages.TASKS: TASK_SORTS, pages.MODELS: MODEL_SORTS}
@@ -282,7 +283,7 @@ _FIGURES = {
     "series": (_SERIES, 4),
 }
 """The statements of every whole answer with their number of columns (`gather`)."""
-_MODELS_WIDTH = 5
+_MODELS_WIDTH = 6
 _PEOPLE_WIDTH = 4 + len(COMPUTED) + len(REAL)
 _TASKS_WIDTH = 8 + len(COMPUTED) + len(REAL)
 _PAGE_WIDTH = _TASKS_WIDTH + 3
@@ -509,10 +510,11 @@ def _models(rows: Sequence[Sequence[Any]], tokens_total: int, limit: int | None 
 
 
 def _model_row(row: Sequence[Any], tokens_total: int) -> dict[str, Any]:
-    """An entry of `models` of `(model, tokens, computed, real, ...)`."""
-    model, tokens, computed, real = row[:4]
+    """An entry of `models` of `(model, tokens, computed, real, label, ...)`."""
+    model, tokens, computed, real, label = row[:5]
     return {
         "model_id": model or None,
+        "model_label": label,
         "tokens": int(tokens),
         "computed_micro_usd": int(computed),
         "share": share(int(computed), tokens_total),

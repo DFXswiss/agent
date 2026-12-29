@@ -18,7 +18,12 @@ task, the same for both:
   for no release (refused, in need of a login) last.
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
 
-`program` reads and writes nothing else: the decision about the session's access stays the walk's."""
+While no organization has one, the orchestrator walks its owner's own accesses like every session, so those decide by
+the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program.
+
+`combination` is asked at the creation (`agent_hub.agents.pinning`) and again before the next attempt of an orchestrator
+that failed for want of an access and never worked, unless a person, an admin or a named model decided its program
+(`agent_hub.sessions.rechoice`). It only reads: the decision about the session's access stays the walk's."""
 
 from __future__ import annotations
 
@@ -30,7 +35,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import combinations
+from agent_hub.agents import choice, combinations
+from agent_hub.agents.combinations import Combination
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
@@ -133,6 +139,17 @@ class Pool:
 
     def __bool__(self) -> bool:
         return bool(self.items)
+
+
+def combination(connection: Connection, asked: choice.Asked) -> Combination:
+    """The combination the hub chooses for the hosted orchestrator `asked` names (module docstring), always `by_hub`: a
+    subscription of the program `program` finds, else what the owner's own accesses give a new task."""
+    found = program(connection, asked.user, asked.wg, asked.root_key, asked.now)
+    if found is None:
+        return choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+    chosen = combinations.find(found, BY_PROGRAM[found].family, combinations.SUBSCRIPTION)
+    assert chosen is not None  # both programs run on a subscription
+    return replace(chosen, by_hub=True)
 
 
 def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: datetime) -> str | None:

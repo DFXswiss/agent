@@ -185,6 +185,15 @@ def shared_record(
             raise body
         yield body
 
+    @asynccontextmanager
+    async def store(_pool: Any) -> AsyncIterator[Any]:
+        yield None
+
+    async def superseded(_conn: Any, _record: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(subscriptions, "session", store)
+    monkeypatch.setattr(cache, "superseded", superseded)
     monkeypatch.setattr(subscriptions, "cached", cached_of)
     monkeypatch.setattr(subscriptions, "fetch", fetched)
     monkeypatch.setattr(subscriptions, "opened", opened_record)
@@ -312,9 +321,9 @@ def org_header(monkeypatch: pytest.MonkeyPatch, outcome: tuple[str, dict[str, An
         if isinstance(outcome, Exception):
             raise outcome
         record_id, body = outcome
-        yield {"id": record_id}, body
+        yield {"header": {"id": record_id}}, body
 
-    monkeypatch.setattr(cache, "opened_header", fake)
+    monkeypatch.setattr(cache, "opened_copy", fake)
     without_program_records(monkeypatch)
     return asked
 

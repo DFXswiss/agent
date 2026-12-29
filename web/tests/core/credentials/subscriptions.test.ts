@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { formatTime } from '../../../src/core/encoding/time';
 import { openRequest } from '../../../src/core/crypto/request';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import {
@@ -21,17 +22,19 @@ import {
   mirrorOfUse,
   newSubscriptionId,
   openSubscription,
+  primaryLoginDevices,
   providerOfKind,
   readingOf,
   removeSubscription,
   labelSubscription,
+  setSubscriptionMailbox,
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { blockOrg, logsIncomplete, type OrgsState } from '../../../src/core/store/slices/orgs';
+import { blockOrg, logsIncomplete, type OrgsState, setLog } from '../../../src/core/store/slices/orgs';
 import { openAddress } from '../../../src/core/crypto/subaddress';
 import { memberKey, ownedEntry } from '../../ui/addresses-world';
 import { actor, TS } from '../log/world';
@@ -307,6 +310,53 @@ describe('loadSubscriptions', () => {
 });
 
 describe('the login', () => {
+  it.each([
+    {
+      program: 'claude' as const,
+      older: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
+      feature: 'subscriptions.own_words',
+    },
+    {
+      program: 'openai' as const,
+      older: ['login.program', 'subscriptions.addresses'],
+      feature: 'login.program_options',
+    },
+  ])(
+    'chooses for the primary login of $program the first online device that keeps its record',
+    async ({ program, older, feature }) => {
+      const { t } = await world();
+      const others = [await actor('sub-second'), await actor('sub-third')];
+      for (const other of others) await t.world.admitDevice(t.me, other, [t.wg]);
+      setLog(t.store, t.org, t.world.log!);
+      const [first, second, third] = [t.device.id, ...others.map(({ id }) => id)].sort() as [string, string, string];
+      const row = (device: string, keeps: boolean, online = true) => ({
+        device_id: device,
+        kind: 'platform',
+        org_id: t.org,
+        wg_ids: [t.wg],
+        online,
+        last_seen_at: null,
+        features: keeps ? [...older, feature] : older,
+      });
+      const found = async (...devices: object[]) => {
+        t.client.on('GET /v1/me/devices', () => ({ devices }));
+        const { devices: offered, preselected, cause } = await primaryLoginDevices(t.context, program);
+        return [offered.map(({ device }) => device), preselected, cause];
+      };
+      expect(await found(row(first, true), row(second, true))).toEqual([[first, second], first, null]);
+      expect(await found(row(first, false), row(second, true), row(third, true))).toEqual([
+        [second, third],
+        second,
+        null,
+      ]);
+      // only an offline one keeps it: no device is online, and none is called outdated
+      expect(await found(row(first, false), row(second, true, false))).toEqual([[second], null, null]);
+      expect(await found(row(first, false), row(second, false))).toEqual([[], null, 'device_outdated']);
+      const missing = { ...row(first, true), features: ['login.cli_missing', feature] };
+      expect(await found(missing)).toEqual([[], null, 'login_cli_missing']);
+    },
+  );
+
   it('chooses an online device that announced subscriptions and sends the subscription', async () => {
     const { t } = await world();
     const item = (features: string[], online: boolean) => ({
@@ -494,6 +544,43 @@ describe('changes', () => {
     expect((await hub.opened(A)).use).toEqual(orgs(...theirs));
   });
 
+  it.each(KINDS)('of a $kind reach no login that replaced the one they read', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    const pool = { pool: true, orgs: [] };
+    const changes = [
+      () => labelSubscription(t.context, A, { name: 'New' }),
+      () => labelSubscription(t.context, A, { note: 'New' }),
+      () => setSubscriptionUse(t.context, A, NOBODY, pool),
+      () => setSubscriptionMailbox(t.context, A, null),
+      () => logoutSubscription(t.context, A),
+    ];
+    /** Creates the record anew and writes it until it has `version`. */
+    const create = async (version: number, extra: Record<string, unknown>) => {
+      hub.rows.delete(A);
+      for (let write = 0; write < version; write += 1) await hub.add(A, login(extra), { kind });
+    };
+    for (const change of changes)
+      for (const [version, email] of [
+        [2, 'team@example.com'],
+        [1, 'team@example.com'],
+        [3, 'other@example.com'],
+      ] as const) {
+        await create(2, {});
+        const sent = hub.puts.length;
+        hub.meanwhile = () => create(version, { email, name: 'Newer' });
+        hub.failPut = [new HubError('version_conflict', 409)];
+        await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+        expect(hub.puts).toHaveLength(sent + 1);
+        expect(await hub.opened(A)).toEqual(login({ email, name: 'Newer' }));
+      }
+    // a later version of the same account is the same login, renewed or renamed meanwhile
+    await create(2, {});
+    hub.meanwhile = () => create(3, { email: 'Team@example.com', name: 'Newer' });
+    hub.failPut = [new HubError('version_conflict', 409)];
+    await labelSubscription(t.context, A, { note: 'New' });
+    expect(await hub.opened(A)).toEqual(login({ email: 'Team@example.com', name: 'Newer', note: 'New' }));
+  });
+
   it.each(KINDS)('of a $kind are sealed again under its kind with the mirror of its use', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;
@@ -519,9 +606,12 @@ describe('changes', () => {
     // logged out it keeps what its owner set: the name and whom it serves
     const use = { pool: false, orgs: [t.org] };
     await setSubscriptionUse(t.context, A, NOBODY, use);
+    expect(hub.puts.some(({ body: sent }) => 'logout' in sent)).toBe(false);
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', use });
-    expect(hub.puts.at(-1)!.body.use).toEqual(use);
+    // the hub, which cannot open the record, is told that the login ended
+    expect(hub.puts.at(-1)!.body).toMatchObject({ use, logout: true });
+    expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
     const kinds = hub.puts.map((put) => (put.body.record as Sealed).header as Record<string, unknown>);
     expect(new Set(kinds.map((header) => header.kind))).toEqual(new Set([kind]));
   });
@@ -556,14 +646,95 @@ describe('changes', () => {
       [true, undefined, false],
       [true, undefined, false],
     ]);
-    // a logout is one, and names the account again
+    expect(hub.puts.some(({ body: sent }) => 'logout' in sent)).toBe(false);
+    // a logout is none either: the hub is told so, and an older one, which takes it for a login, gets the account again
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', note: 'for reviews', mailbox });
     expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
+    expect(hub.puts.at(-1)!.body.logout).toBe(true);
     expect(hub.puts.at(-1)!.body.address).toBeDefined();
     expect(hub.rows.get(A)!.primary).toBe(true);
     const writes = t.client.calls.filter(({ method }) => method === 'PUT').map(({ target }) => target);
     expect(new Set(writes)).toEqual(new Set([`/v1/me/credentials/${kind}`]));
+  });
+
+  it.each(KINDS)('of a $kind are signed no earlier than the version they replace', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    const own = formatTime(t.clock.now);
+    const [earlier, later] = [formatTime(t.clock.now - 60_000), formatTime(t.clock.now + 3_600_000)];
+    const signed = () => ((hub.rows.get(A)!.record as Sealed).header as { ts: string }).ts;
+    // by its ID a release withdrawn, by its kind a new name of the login of the own sessions
+    const changes = [
+      [false, () => setSubscriptionUse(t.context, A, orgs(ORG), NOBODY)],
+      [true, () => labelSubscription(t.context, A, { name: 'New' })],
+    ] as const;
+    for (const [primary, change] of changes)
+      for (const [ts, expected] of [
+        [earlier, own],
+        [later, later],
+      ] as const) {
+        hub.rows.clear();
+        const content = login({ name: 'Old', ...(!primary && { use: orgs(ORG) }) });
+        await hub.add(A, content, { kind, primary });
+        const record = await sealed(t, { id: A, kind, body: content, ts });
+        hub.rows.set(A, { ...hub.rows.get(A)!, record });
+        await change();
+        expect(signed()).toBe(expected);
+        expect(hub.rows.get(A)!.version).toBe(2);
+      }
+  });
+
+  it.each(KINDS)('of the $kind of the own sessions repeat only over the login they read', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    const put = `PUT /v1/me/credentials/${kind}`;
+    const stored = t.client.routes.get(put)!;
+    let meanwhile: (() => Promise<HubError>) | null = null;
+    // another writer comes first, and the hub refuses the write
+    t.client.on(put, async (sent, target) => {
+      const next = meanwhile;
+      meanwhile = null;
+      if (next !== null) throw await next();
+      return stored(sent, target);
+    });
+    const [conflict, primary] = [new HubError('version_conflict', 409), { kind, primary: true }];
+    const sigOf = () => (hub.rows.get(A)!.record as Sealed).sig;
+    const sent = () => t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
+    const create = async (id: string, extra: Record<string, unknown>) => {
+      hub.rows.clear();
+      await hub.add(id, login(extra), primary);
+    };
+    const label = () => labelSubscription(t.context, A, { note: 'New' });
+    for (const change of [label, () => logoutSubscription(t.context, A)]) {
+      // renewed meanwhile: each write names the signature of the record it read
+      await create(A, { name: 'Old' });
+      const signatures = [...sent(), sigOf()];
+      meanwhile = async () => {
+        await hub.add(A, login({ name: 'Renewed' }), primary);
+        signatures.push(sigOf());
+        return conflict;
+      };
+      await change();
+      expect(sent()).toEqual(signatures);
+      expect((await hub.opened(A)).name).toBe('Renewed');
+      // deleted and created again: the same ID and version, another login
+      await create(A, { name: 'Old' });
+      meanwhile = async () => {
+        await create(A, { name: 'Newer' });
+        return conflict;
+      };
+      await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+      expect(sent()).toHaveLength(signatures.length + 1);
+      expect(await hub.opened(A)).toEqual(login({ name: 'Newer' }));
+      // another record in its place, which the hub names by its ID
+      await create(A, { name: 'Old' });
+      meanwhile = async () => {
+        await create(B, { name: 'Newer' });
+        return new HubError('request_invalid', 400, { pointers: ['/record/header/id'] });
+      };
+      await expect(change()).rejects.toMatchObject({ code: 'not_found' });
+      expect(sent()).toHaveLength(signatures.length + 2);
+      expect(await hub.opened(B)).toEqual(login({ name: 'Newer' }));
+    }
   });
 
   it.each(KINDS)('of the $kind of the own sessions get a first name once every device knows it', async (one) => {

@@ -720,7 +720,8 @@ def test_a_new_token_keeps_the_words_and_the_mailbox_of_the_login_it_replaces(
     tool: Tool, hub: HubFake, account: User, program: Program
 ) -> None:
     kind = program.kind
-    old = {**login_of(kind), "name": "Seat", "note": "team", "mailbox": BOX}
+    use = {"pool": False, "orgs": [account.id]}
+    old = {**login_of(kind), "name": "Seat", "note": "team", "use": use, "mailbox": BOX}
     hub.credentials[(account.id, kind)] = {"record": sealed(hub, account, old, kind=kind), "version": 1}
     new = {**login_of(kind), "token": "another-token", "email": "new@example.com"}
     user = _open_account(tool)
@@ -733,6 +734,7 @@ def test_a_new_token_keeps_the_words_and_the_mailbox_of_the_login_it_replaces(
         **new,
         "name": "Seat",
         "note": "team",
+        "use": use,
         "mailbox": BOX,
     }
 

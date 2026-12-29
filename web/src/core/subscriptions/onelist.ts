@@ -270,41 +270,43 @@ export async function readById(context: RequestsContext, id: string, second: boo
 }
 
 /** The fields of a write by the record's ID an older hub may not know and that may be left out, the newest one first:
- *  `same_login` came last there (PR-4098), so a hub that knows the other keeps comparing by it. */
-const NEWER_BY_ID: readonly string[] = ['same_login', 'compared'];
+ *  `same_login` came after `compared` there (PR-4098) and `logout` last (SUBSCRIPTION-LOGOUT-BY-ID-SAID), so a hub that
+ *  knows the others keeps comparing by them. */
+const NEWER_BY_ID: readonly string[] = ['logout', 'same_login', 'compared'];
+
+/** What a write of a subscription says of its login, which the hub cannot see in the sealed record. */
+export type Said = Readonly<{ same_login: true }> | Readonly<{ logout: true }>;
+/** Only the owner's words or the use changed. */
+export const SAME_LOGIN: Said = { same_login: true };
+/** The login ended: no task continues for it. */
+export const LOGOUT: Said = { logout: true };
 
 /** Writes a new version of a subscription by its ID, only over the record `only` names (its signature, and the other
  *  record it was compared with). A hub that does not compare the signature stores nothing (`putKnown`,
- *  `signature_hub_outdated`). `sameLogin`: only the owner's words or the use changed, which the hub cannot see in the
- *  sealed record. */
+ *  `signature_hub_outdated`). The hub takes every new version for a new login unless the write says otherwise
+ *  (`said`); one from before `logout` takes a logout for one as well. */
 export async function writeById(
   context: RequestsContext,
   id: string,
   body: Readonly<Record<string, unknown>>,
-  sameLogin: boolean,
   { sig, compared }: Only,
+  said?: Said,
 ): Promise<void> {
-  const put = {
-    ...body,
-    expected_sig: sig,
-    ...(compared !== undefined && { compared }),
-    ...(sameLogin && { same_login: true }),
-  };
+  const put = { ...body, expected_sig: sig, ...(compared !== undefined && { compared }), ...said };
   await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
 }
 
 /** Writes a new version of the user's primary record of either provider by its `kind`, the one route the hub takes it
  *  on, only over the record with the signature `sig`, as `writeById`: a hub that does not compare it stores nothing.
- *  By the kind the hub takes every new version for a new login unless the write says `same_login` (only the owner's
- *  words changed). */
+ *  `said` as there. */
 export async function writePrimary(
   context: RequestsContext,
   kind: string,
   body: Readonly<Record<string, unknown>>,
   sig: string,
-  sameLogin: boolean,
+  said?: Said,
 ): Promise<void> {
-  const put = { ...body, expected_sig: sig, ...(sameLogin && { same_login: true }) };
+  const put = { ...body, expected_sig: sig, ...said };
   await putKnown(context, `/v1/me/credentials/${kind}`, put);
 }
 

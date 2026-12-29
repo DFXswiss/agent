@@ -45,6 +45,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import UUID7_RE
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.models.names import label_sql
 
 Connection = psycopg.Connection[Any]
 Place = involvement.Place
@@ -84,14 +85,15 @@ _ROWS = (
 read. One row of each part always comes (`nth`), without its columns when it was not chosen, so that a part whose rows
 are all left out still says how many there are (`found`)."""
 _SESSIONS = (
-    "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at, s.early"
-    " FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
+    "SELECT t.id, s.id, s.parent_session_id, s.depth, s.state, s.model_id, s.created_at, s.ended_at,"
+    f" {label_sql('s.model_id')}, s.early FROM unnest(%s::uuid[]) AS t(id) CROSS JOIN LATERAL ("
     "(SELECT o.id, o.parent_session_id, o.depth, o.state, o.model_id, o.created_at, o.ended_at, true AS early"
     " FROM hub.session o WHERE o.task_id = t.id ORDER BY o.created_at, o.id LIMIT %s)"
     " UNION ALL SELECT n.id, n.parent_session_id, n.depth, n.state, n.model_id, n.created_at, n.ended_at, false"
     " FROM hub.session n WHERE n.id = ANY(%s::uuid[]) AND n.task_id = t.id) s"
 )
-"""The oldest sessions of each task and those the listed rows name (`early` false; a session may come twice)."""
+"""The oldest sessions of each task and those the listed rows name (`early` false; a session may come twice), each
+as `involvement._SESSIONS` names it."""
 _REVIEWS = (
     "SELECT p.wg_id, p.epoch, p.tag, r.at, r.id, r.task_id, r.session_id"
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag) CROSS JOIN LATERAL ("
@@ -173,7 +175,7 @@ def _sessions(
     early: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
     other: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
     for row in connection.execute(_SESSIONS, (list(tasks), SESSIONS_MAX + 1, list(named))).fetchall():
-        (early if row[8] else other)[row[0]].append(row)
+        (early if row[-1] else other)[row[0]].append(row)
     found: dict[UUID, tuple[list[dict[str, Any]], bool]] = {}
     for task in tasks:
         oldest = sorted(early[task], key=lambda row: (row[6], row[1]))

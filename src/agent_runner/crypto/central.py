@@ -27,6 +27,13 @@ central executor, one item each):
   `CK` inside.
 - **Signature.** `Ed25519_sender(P || "central-renewal\\0" || canonical(fields + {"sealed"}))`, which the hub checks
   without any key and the central executor checks again with the sender's key from its own verified platform log.
+- **Generation.** `generation = hex(SHA-256(P || "central-renewal-generation\\0" || base_record.sig))`: the record the
+  renewal replaces, exactly. A record that is deleted and created again under its ID counts its versions from the start,
+  so the ID and the version alone name renewals of two logins. The generation stays the same for one renewal, however
+  often it is sealed, and is signed beside the fields: `generation_sig = Ed25519_sender(P ||
+  "central-renewal-generation-sig\\0" || canonical(fields + {"generation", "sealed"}))`. The form above stays as it is,
+  so an executor of an older release opens the copy too; one that knows the generation also checks that the opened
+  `base_record` yields it.
 
 **A minted GitHub token handed over** (ADR-538 section 6, step P4; 04-crypto.md section 4.15h). A runner device hands
 each row of `runner.github_minted` - the owner and the SHA-256 of a token it minted through the device flow, never the
@@ -63,6 +70,8 @@ LABEL_RENEWAL = b"central-renewal\x00"
 CERT_KEYS = frozenset({"cert", "sig"})
 CERT_BODY_KEYS = frozenset({"device", "seq", "v"})
 RENEWAL_KEYS = frozenset({"base_record", "record"})
+LABEL_GENERATION = b"central-renewal-generation\x00"
+LABEL_GENERATION_SIG = b"central-renewal-generation-sig\x00"
 LABEL_MINTED = b"central-minted\x00"
 LABEL_MINTED_REF = b"central-minted-ref\x00"
 MINTED_KEYS = frozenset({"token_sha256"})
@@ -148,6 +157,32 @@ def open_renewal(recipient_kem: X25519PrivateKey, fields: dict[str, object], *, 
         if not isinstance(found[name], dict):
             fail("header_invalid")
     return found
+
+
+def renewal_generation(base_record: object) -> str:
+    """The generation of a renewal, from the signature of the record it replaces (module docstring; `header_invalid` for
+    a record without one)."""
+    sig = base_record.get("sig") if isinstance(base_record, dict) else None
+    if not isinstance(sig, str):
+        fail("header_invalid")
+    return hashlib.sha256(P + LABEL_GENERATION + b64u_decode(sig, 64)).hexdigest()
+
+
+def _generation_text(fields: dict[str, object], generation: str, sealed: str) -> bytes:
+    b64u_decode(sealed)
+    return P + LABEL_GENERATION_SIG + canonical({**fields, "generation": _digest(generation), "sealed": sealed})
+
+
+def sign_generation(sender: Ed25519PrivateKey, fields: dict[str, object], generation: str, *, sealed: str) -> str:
+    """The handing device's signature that the copy `sealed` is one of this generation (module docstring)."""
+    return b64u_encode(ed25519_sign(sender, _generation_text(fields, generation, sealed)))
+
+
+def verify_generation(
+    sender_sig_public: bytes, fields: dict[str, object], generation: str, *, sealed: str, sig: object
+) -> None:
+    """The handing device's signature over the generation (`signature_invalid`); the hub checks it without any key."""
+    ed25519_verify_b64u(sender_sig_public, sig, _generation_text(fields, generation, sealed))
 
 
 # -- a minted GitHub token handed over to a central executor ---------------------------------------------------------

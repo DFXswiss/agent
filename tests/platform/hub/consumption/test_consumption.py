@@ -893,7 +893,8 @@ def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
 
 def test_the_tasks_at_work_are_read_in_portions(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191: no statement reads more than `AT_WORK` sessions; a task with several of them, running and ended, is
-    named once, one whose last session ended before `SETTLED` or that never had one is not."""
+    named once, one whose last session ended before `SETTLED` or that never had one is not. Each cursor walks an index
+    row by row: a sort, a bitmap or a scan of the table would read all of them for the first portion."""
     assert f"FETCH {figures.AT_WORK} FROM at_work" == figures._NEXT_AT_WORK
     monkeypatch.setattr(figures, "_NEXT_AT_WORK", "FETCH 2 FROM at_work")
     both, running, ended, old, _empty = (add_task(watch) for _ in range(5))
@@ -905,15 +906,19 @@ def test_the_tasks_at_work_are_read_in_portions(watch: Watch, monkeypatch: pytes
         state = "working" if end is None else "stopped"
         add_session(watch, task, created=timedelta(hours=2), ended=end, state=state)
     portions: list[int] = []
+    plans: list[str] = []
 
     class Seen:
-        """The connection of the job, the size of each portion noted."""
+        """The connection of the job, the plan of each cursor and the size of each portion noted."""
 
         def __init__(self, connection: Any) -> None:
             self.transaction = connection.transaction
             self._execute = connection.execute
 
         def execute(self, statement: str, *values: Any, **named: Any) -> Any:
+            if statement.startswith("DECLARE at_work"):
+                plan = self._execute(f"EXPLAIN {statement}", *values, **named).fetchall()
+                plans.append("\n".join(line for (line,) in plan))
             answer = self._execute(statement, *values, **named)
             if statement == figures._NEXT_AT_WORK:
                 portions.append(answer.rowcount)
@@ -923,6 +928,12 @@ def test_the_tasks_at_work_are_read_in_portions(watch: Watch, monkeypatch: pytes
         found = figures.at_work(cast(Any, Seen(connection)), watch.hub.clock())
     assert found == sorted(UUID(task) for task in (both, running, ended))
     assert portions == [2, 1, 0, 2, 1, 0]
+    of_running, of_ended = plans
+    # both indexes hold only the sessions that run
+    assert "using session_wg_active " in of_running or "using session_wg_vm_active " in of_running, of_running
+    assert "using session_wg_ended " in of_ended, of_ended
+    for plan in plans:
+        assert not any(whole in plan for whole in ("Sort", "Seq Scan", "Bitmap", "Hash")), plan
 
 
 def test_a_batch_is_bounded_by_its_tasks_and_their_live_entities(monkeypatch: pytest.MonkeyPatch) -> None:

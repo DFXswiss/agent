@@ -28,7 +28,7 @@ from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA, WG
-from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _tick
+from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _statuses, _tick
 
 START = "01930000-0000-7000-8000-000000000001"
 OTHER = "01930000-0000-7000-8000-000000000002"
@@ -839,15 +839,64 @@ def _lints(link: FakeLink) -> int:
     return sum(name == "lint" for _number, _sha, name in _started(link))
 
 
+@pytest.mark.parametrize("state", ["failed", "timed_out"])
+def test_a_plain_start_runs_a_heavy_check_that_failed_again_once(tmp_path: Path, state: str) -> None:
+    """DFXswiss/backend#7169 on 2026-12-29: the hub showed three starts `taken`, and no run and no status came."""
+    control, link, _github, clock, logs = _ended(tmp_path, state, HEAVY_DEFINITION)
+    first = _lint_keys(link)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 4)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == len(first) + 1
+    assert "ci.check_ordered_again number=7 check=lint" in logs
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
+@pytest.mark.parametrize("definition", [HEAVY_DEFINITION, DEFINITION], ids=["heavy", "light"])
+def test_a_plain_start_runs_a_cancelled_check_again_once(tmp_path: Path, definition: bytes, restart: bool) -> None:
+    """Used-up credit ends a check `cancelled` while its head is followed: its status is `error`, so a start runs it."""
+    control, link, github, clock, _logs = _ended(tmp_path, "cancelled", definition)
+    assert _statuses(github, "agent/lint")[-1][0] == "error"
+    first = _lint_keys(link)
+    _ticks(control, clock, 3)
+    assert _lint_keys(link) == first  # nothing runs it again by itself
+    if restart:
+        control, _link, _github, clock, _more = _controller(tmp_path)
+        control.link, control.github = link, github
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 4)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == len(first) + 1
+
+
+def test_after_a_restart_a_plain_start_runs_a_light_check_cancelled_under_its_first_key(tmp_path: Path) -> None:
+    """No command ordered it, so only the ledger's `cancelled` end keeps the start from joining the ended key."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    _ticks(control, clock, 3)
+    begun = [body["check"]["name"] for body in link.ops("check")]
+    link.finish(f"ck-{begun.index('lint') + 1:012x}", "cancelled", reason="credit_exhausted")
+    _ticks(control, clock, 2)
+    first = _lint_keys(link)
+    again, _link, _github, clock, _more = _controller(tmp_path)
+    again.link, again.github = link, github
+    _ticks(again, clock, 3)
+    assert _lint_keys(link) == first  # restored as ended
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(again, clock, 4)
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == len(first) + 1
+
+
 @pytest.mark.parametrize("definition", [HEAVY_DEFINITION, DEFINITION])
 @pytest.mark.parametrize("state", ["failed", "timed_out", "passed"])
 def test_a_rerun_runs_an_ended_check_again_whatever_its_end(tmp_path: Path, state: str, definition: bytes) -> None:
-    """A start of the same name runs no check that failed or passed again; a rerun does, once and under a new key."""
+    """A plain start runs no check that passed and no light one that failed again; a rerun does, once and under a new
+    key."""
     control, link, _github, clock, logs = _ended(tmp_path, state, definition)
     assert _lints(link) == 1
-    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
-    _ticks(control, clock, 3)
-    assert _lints(link) == 1
+    if definition == DEFINITION or state == "passed":
+        link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+        _ticks(control, clock, 3)
+        assert _lints(link) == 1
     link.hub.starts[OTHER] = rerun()
     _ticks(control, clock, 4)
     assert _lints(link) == 2

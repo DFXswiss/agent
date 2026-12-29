@@ -27,6 +27,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import open_owner_address, seal_address, seal_owner_address
 from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, wait_for
@@ -1008,7 +1009,9 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     # the owner's words are no new login, the logout is none of them
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
     assert said == [True, True, True, False]
-    # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
+    # the hub is told that the login ended; one that does not know the word takes it for a new login, so it brings the
+    # account's address all the same (ADR-1892 section 6e)
+    assert [put.get("logout", False) for put in state_of(hub).kind_puts] == [False, False, False, True]
     assert ["address" in put for put in state_of(hub).kind_puts] == [False, False, False, True]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (removed["status"], removed["revoke_at"]) == ("removed", page)
@@ -1221,7 +1224,8 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
     """Review 2 of #4258: the first write meets `version_conflict`. A renewal of the login is written over with the
     owner's words kept; a record created again under the same ID for another account, and one that does not open, stay
     as they are, although their ID and signature are the ones the hub holds by then."""
-    own_login(hub, account, kind, name="Seat")
+    words: Json = {"name": "Seat", "use": {"pool": False, "orgs": [account.id]}}
+    own_login(hub, account, kind, **words)
     row = hub.credentials[(account.id, kind)]
     login, rid = held(hub, account, kind), row["record"]["header"]["id"]
     version = 1 if meanwhile == "created-again" else 2
@@ -1240,7 +1244,7 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
         return 409, {"error": "version_conflict"}
 
     hub.hooks[("PUT", f"/v1/me/credentials/{kind}")] = conflict
-    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name != "name"}
+    new = {name: value for name, value in {**login, "token": "new-token"}.items() if name not in words}
     writer = Account.open(Home.from_env(tool.env))
     try:
         if meanwhile == "renewed":
@@ -1252,7 +1256,7 @@ def test_a_login_by_its_kind_is_repeated_only_over_a_later_version_of_the_record
     finally:
         writer.close()
     if meanwhile == "renewed":
-        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, "name": "Seat"})
+        assert (sent[1]["expected_sig"], held(hub, account, kind)) == (again["sig"], {**new, **words})
     else:
         assert (len(sent), hub.credentials[(account.id, kind)]["record"]) == (1, again)
 
@@ -1304,17 +1308,19 @@ def test_a_login_by_its_kind_is_never_signed_before_the_one_it_replaces(
     assert signed == AHEAD if stored_as in {"ahead", "closed"} else BEHIND < signed <= now_ms_text()
 
 
+@BOTH
 def test_a_pasted_login_whose_address_misses_an_organization_names_what_is_stored(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, program: Program
 ) -> None:
     acme, key = team(tool, "Acme"), subaddresses.Opener.key
     monkeypatch.setattr(
         subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
     )
-    argv = ("credentials", "set-subscription", "--family", "openai", "--email", "gpt@example.com")
+    family = BY_KIND[program.kind].family
+    argv = ("credentials", "set-subscription", "--family", family, "--email", "gpt@example.com")
     code, out = tool.run(*argv, stdin="pasted-token")
-    assert (code, out["stored"], out["version"], out["kind"]) == (1, True, 1, PROGRAM_KIND)
-    rid = hub.credentials[(account.id, PROGRAM_KIND)]["record"]["header"]["id"]
+    assert (code, out["stored"], out["version"], out["kind"]) == (1, True, 1, program.kind)
+    rid = hub.credentials[(account.id, program.kind)]["record"]["header"]["id"]
     assert out["addresses_incomplete"] == [{"id": rid, "orgs": [acme], "cause": "no_key"}]
 
 
@@ -1599,6 +1605,9 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     logged_out = tool.run("subscriptions", "logout", "--id", record_id)[1]
     assert (logged_out["status"], logged_out["revoke_at"]) == ("not_logged_in", page)
     assert stored(hub, account, record_id) == kept
+    # the hub cannot open the record: each write says what became of the login, the one after a conflict as well
+    said = [(put.get("same_login"), put.get("logout")) for put in state_of(hub).puts]
+    assert said == [*[(True, None)] * 3, *[(None, True)] * 2]
     state_of(hub).conflicts = 2
     assert tool.run("subscriptions", "rename", "--id", record_id, "--name", "X")[1]["hub_error"] == "version_conflict"
     for argv in (

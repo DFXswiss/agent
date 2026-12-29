@@ -265,7 +265,7 @@ LOGIN_REASONS = frozenset(f"{entry.family}_{state}" for entry in SUBSCRIPTIONS f
 """The findings of the own subscription logins, one of each state per registered provider, which `fallback.own_to_dfx`
 covers (ADR-081 section 1)."""
 RENEWED = "oauth_login"
-"""The kind of a login a device renews before its token expires."""
+"""The kind of a login a device renews before its token expires, while it holds its refresh token."""
 
 
 def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
@@ -323,18 +323,21 @@ def finding(check: str, reason: str) -> dict[str, str]:
 
 
 def _expired(body: dict[str, Any]) -> bool:
-    """A login that must be made again: without a token, or with one that expired and that no device renews. A token
-    copied from a program's local login (`LOGIN_TOKEN`) always names its expiry."""
-    if not body.get("token"):  # logged out: the record keeps its name and use and holds no login
+    """A checked login that must be made again: without a token, or with one that expired and that no device renews - it
+    renews a login of `RENEWED` that holds its refresh token (`agent_runner.quota.renewal.renewable`). A token copied
+    from a program's local login (`LOGIN_TOKEN`) always names its expiry; any other one without an expiry counts."""
+    if "token" not in body:  # logged out: the record keeps its name and use and holds no login
         return True
-    if body.get("kind") == RENEWED or ("expires_at" not in body and body.get("kind") != LOGIN_TOKEN):
+    if "expires_at" not in body:
+        return body.get("kind") == LOGIN_TOKEN
+    if body.get("kind") == RENEWED and "refresh_token" in body:
         return False
-    expires = _time(body.get("expires_at"))
-    return expires is None or expires <= datetime.now(UTC)
+    return parse_time(body["expires_at"]) <= datetime.now(UTC)
 
 
 def _state(body: dict[str, Any] | None, *, serves: bool) -> str | None:
-    """What keeps the login of one own record from serving a session (`STATES`), None when nothing does."""
+    """What keeps the login of one own record (`OwnRecord.login`) from serving a session (`STATES`), None when nothing
+    does."""
     if body is None:
         return UNREADABLE
     if _expired(body):
@@ -350,9 +353,8 @@ def _logins(account: Account) -> list[dict[str, Any]]:
     states = {entry.family: MISSING for entry in SUBSCRIPTIONS}
     unused: dict[str, list[str]] = {entry.family: [] for entry in SUBSCRIPTIONS}
     for record in subscriptions.own_records(account, BY_KIND):
-        state = _state(record.body, serves=record.serves())
-        if record.body is not None:
-            record.body.clear()
+        state = _state(record.login(), serves=record.serves())
+        record.clear()
         if state is None:
             return []
         family = BY_KIND[record.kind].family

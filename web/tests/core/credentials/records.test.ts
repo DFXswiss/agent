@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { parseJson } from '../../../src/core/encoding/json';
+import { formatTime } from '../../../src/core/encoding/time';
 import { openCredential } from '../../../src/core/crypto/credential';
 import type { Sealed } from '../../../src/core/crypto/signed';
 import { openOwnerAddress } from '../../../src/core/crypto/subaddress';
@@ -20,6 +21,7 @@ import {
   ownKeys,
   putCredential,
   sealRecord,
+  storeCredential,
   summarize,
   validBody,
 } from '../../../src/core/credentials/records';
@@ -467,25 +469,31 @@ describe('putCredential', () => {
     }
   });
 
-  it.each([
+  const LOGINS = [
     ['claude_subscription', SUBSCRIPTION],
     ['openai_subscription', { token: 'program-token', email: 'program@example.com' }],
-  ] as const)('replaces only the record it read, at an older hub none (%s)', async (kind, body) => {
+  ] as const;
+
+  it.each(LOGINS)('replaces only the record it read, at an older hub none (%s)', async (kind, body) => {
     const t = await credWorld();
     const [get, put] = [`GET /v1/me/credentials/${kind}`, `PUT /v1/me/credentials/${kind}`];
     t.client.on(get, () => ({ record: t.hub.records.get(kind)!.record }));
     const first = await seed(t, kind, body);
-    let again: Sealed | null = null;
+    const again: Sealed[] = [];
     t.client.on(put, async (sent) => {
       // deleted and created again since it was read: the same ID and the same version, another record
-      again ??= await seed(t, kind, body);
+      if (again.length === 0) again.push(await seed(t, kind, body));
       if ((sent as { expected_sig?: string }).expected_sig !== t.hub.records.get(kind)!.record.sig)
         throw new HubError('version_conflict', 409);
       return t.hub.put(kind, sent as never);
     });
-    expect(await putCredential(t.context, kind, body)).toBe(2);
+    expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('subscription_replaced');
     const sigs = () => t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
-    expect(sigs()).toEqual([first.sig, again!.sig]);
+    expect(sigs()).toEqual([first.sig]);
+    expect(t.hub.records.get(kind)!.record).toBe(again[0]);
+    // asked for anew, it replaces the login that is there now
+    expect(await putCredential(t.context, kind, body)).toBe(2);
+    expect(sigs()).toEqual([first.sig, again[0]!.sig]);
     // a hub that does not know the field; at its refusal the record is created again once more
     const { sig } = t.hub.records.get(kind)!.record;
     let other: Sealed | null = null;
@@ -503,23 +511,38 @@ describe('putCredential', () => {
     expect(sigs().slice(3)).toEqual([undefined]);
   });
 
-  it('keeps the name of the login it replaces with the permission for the own sessions', async () => {
+  it.each(LOGINS)('expects the version of the record it read, not the one of the list (%s)', async (kind, body) => {
     const t = await credWorld();
-    const kind = 'openai_subscription';
+    await seed(t, kind, body, { version: 4 });
+    const listed = t.hub.list();
+    // stored again after the list was read: a list of version 4, a record of version 1
+    await seed(t, kind, body);
+    t.client.on('GET /v1/me/credentials', () => listed);
     t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
     t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
-    const login = { token: 'program-token', email: 'program@example.com' };
+    expect(await putCredential(t.context, kind, body)).toBe(2);
+    expect(t.client.of(`PUT /v1/me/credentials/${kind}`)).toHaveLength(1);
+  });
+
+  it.each(SUBSCRIPTION_KINDS)('gives the new login no permission the old one lacked (%s)', async (kind) => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    const login = NEW_LOGIN[kind];
     const nobody = { pool: false, orgs: [] };
-    for (const [former, use] of [
-      [{ name: 'Seat' }, { use: { pool: false, orgs: [t.me.id] } }],
-      [{ name: 'Seat', use: nobody }, { use: nobody }],
-      [{}, {}],
-    ] as const) {
+    const own = { pool: false, orgs: [t.me.id] };
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const stored = () => openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
+    const serves = async () => !('ownSessions' in (await stored()).summary);
+    const formers = [{ name: 'Seat' }, { note: 'n' }, { name: 'Seat', use: nobody }, { name: 'Seat', use: own }, {}];
+    for (const former of formers) {
       await seed(t, kind, { ...login, ...former });
-      await putCredential(t.context, kind, login);
-      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
-      const { body } = await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
-      expect(body).toEqual({ ...login, ...former, ...use });
+      const before = await serves();
+      expect(await storeCredential(t.context, kind, login)).toEqual({ version: 2, ownSessions: before });
+      expect(await serves()).toBe(before);
+      // one with a name or a note that serves its owner without a use says so from now on; any other stays without
+      const said = 'use' in former || Object.keys(former).length === 0 || !before ? {} : { use: own };
+      expect((await stored()).body).toEqual({ ...login, ...former, ...said });
     }
     // the request itself names none: it would end the mark of the primary record
     const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
@@ -532,12 +555,12 @@ describe('putCredential', () => {
       const t = await credWorld();
       t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
       t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
-      const words = { name: 'Seat', note: 'team', mailbox: MAILBOX };
+      const words = { name: 'Seat', note: 'team', mailbox: MAILBOX, use: { pool: false, orgs: [t.me.id] } };
       await seed(t, kind, { ...NEW_LOGIN[kind], ...words });
       const next = { ...NEW_LOGIN[kind], token: 'another-token', email: 'new@example.com' };
       expect(await putCredential(t.context, kind, next)).toBe(2);
       const stored = await openCredential(t.credKey, t.hub.records.get(kind)!.record, t.me.identity.sigPublic());
-      expect(parseJson(stored)).toEqual({ ...next, ...words, use: { pool: false, orgs: [t.me.id] } });
+      expect(parseJson(stored)).toEqual({ ...next, ...words });
     },
   );
 
@@ -557,7 +580,7 @@ describe('putCredential', () => {
           ? new HubError('version_conflict', 409)
           : new HubError('request_invalid', 400, { pointers: ['/record/header/id'] });
       });
-      expect(await codeOf(() => putCredential(t.context, kind, NEW_LOGIN[kind]))).toBe('version_conflict');
+      expect(await codeOf(() => putCredential(t.context, kind, NEW_LOGIN[kind]))).toBe('subscription_replaced');
       expect(another.header.id).not.toBe(first.header.id);
       expect(t.hub.records.get(kind)!.record).toEqual(another);
       expect(t.client.of(put)).toHaveLength(1);
@@ -605,6 +628,101 @@ describe('putCredential', () => {
     expect(sent.record.header.id).toMatch(/^[0-9a-f-]{36}$/);
     t.hub.records.set('mailbox', { record: { header: { id: 7 } } as never, version: 3, epoch: 1, updated_at: TS });
     expect(await putCredential(t.context, 'mailbox', MAILBOX)).toBe(4);
+  });
+
+  /** The world with the routes of a subscription's record by its kind. */
+  async function subscriptionWorld(kind: (typeof LOGINS)[number][0]) {
+    const t = await credWorld();
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+      const found = t.hub.records.get(kind);
+      if (found === undefined) throw new HubError('not_found', 404);
+      return { record: found.record };
+    });
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    return t;
+  }
+
+  it.each(LOGINS)('repeats only over a continuation of the login it read (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const put = `PUT /v1/me/credentials/${kind}`;
+    const [none, closed] = [null, { key: Secret.random() }];
+    const other = { ...body, email: 'other@example.com' };
+    type State = readonly [content: object, version: number, options?: { readonly key: Secret }] | null;
+    /** Stores `before`, and `now` right before the first write reaches the hub; the outcome and the writes sent. */
+    const raced = async (before: State, now: State) => {
+      const store = async (state: State) => {
+        t.hub.records.clear();
+        if (state !== null) await seed(t, kind, state[0], { version: state[1], ...state[2] });
+      };
+      await store(before);
+      let first = true;
+      t.client.on(put, async (sent) => {
+        if (!first) return t.hub.put(kind, sent as never);
+        first = false;
+        await store(now);
+        throw new HubError('version_conflict', 409);
+      });
+      const sent = t.client.of(put).length;
+      const code = await codeOf(() => putCredential(t.context, kind, body));
+      return [code, t.hub.records.get(kind)?.version ?? 0, t.client.of(put).length - sent];
+    };
+    // renewed meanwhile: the new login replaces the renewed one
+    expect(await raced([body, 2], [body, 3])).toEqual(['none', 4, 2]);
+    // another account, or created anew in the same or a lower version: it stays as it is
+    expect(await raced([body, 2], [other, 3])).toEqual(['subscription_replaced', 3, 1]);
+    expect(await raced([body, 2], [body, 2])).toEqual(['subscription_replaced', 2, 1]);
+    expect(await raced([body, 2], [body, 1])).toEqual(['subscription_replaced', 1, 1]);
+    // one that does not open shows no continuation
+    expect(await raced([body, 2, closed], [body, 3])).toEqual(['subscription_replaced', 3, 1]);
+    expect(await raced([body, 2], [body, 3, closed])).toEqual(['subscription_replaced', 3, 1]);
+    // a first login never turns into a replacement, and a removed one is not created again
+    expect(await raced(none, [body, 1])).toEqual(['subscription_replaced', 1, 1]);
+    expect(await raced([body, 2], none)).toEqual(['not_found', 0, 1]);
+    expect(await raced(none, none)).toEqual(['none', 1, 2]);
+  });
+
+  it.each(LOGINS)('signs no login before the one it replaces (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const own = formatTime(t.clock.now);
+    const [earlier, later] = [formatTime(t.clock.now - 60_000), formatTime(t.clock.now + 3_600_000)];
+    const signed = async () => {
+      await putCredential(t.context, kind, body);
+      return (t.hub.records.get(kind)!.record.header as { ts: string }).ts;
+    };
+    expect(await signed()).toBe(own);
+    await seed(t, kind, body, { ts: earlier });
+    expect(await signed()).toBe(own);
+    // signed by a clock that ran ahead, also when it does not open here
+    await seed(t, kind, body, { ts: later });
+    expect(await signed()).toBe(later);
+    await seed(t, kind, body, { ts: later, key: Secret.random() });
+    expect(await signed()).toBe(later);
+    // a time nobody signed counts for nothing
+    const record = await seed(t, kind, body);
+    const forged = { ...record, header: { ...record.header, ts: later } };
+    t.hub.records.set(kind, { record: forged as never, version: 1, epoch: 1, updated_at: TS });
+    expect(await signed()).toBe(own);
+  });
+
+  it('signs a record of another kind at the own time', async () => {
+    const t = await credWorld();
+    await seed(t, 'mailbox', MAILBOX, { ts: formatTime(t.clock.now + 3_600_000) });
+    await putCredential(t.context, 'mailbox', MAILBOX);
+    expect(t.hub.records.get('mailbox')!.record.header).toMatchObject({ version: 2, ts: formatTime(t.clock.now) });
+  });
+
+  it.each(LOGINS)('writes nothing over a stored login without a signature to compare (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const put = `PUT /v1/me/credentials/${kind}`;
+    const record = await seed(t, kind, body);
+    for (const sig of [undefined, null, '', 'AAAA']) {
+      t.hub.records.set(kind, { record: { ...record, sig } as never, version: 1, epoch: 1, updated_at: TS });
+      expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('signature_invalid');
+    }
+    expect(t.client.of(put)).toHaveLength(0);
+    // a first login needs none
+    t.hub.records.delete(kind);
+    expect(await putCredential(t.context, kind, body)).toBe(1);
   });
 });
 

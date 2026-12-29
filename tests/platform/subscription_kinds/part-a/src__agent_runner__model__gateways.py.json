@@ -2,7 +2,7 @@
   "source": "src/agent_runner/model/gateways.py",
   "why": "The gateway opens an access by comparing with one provider.",
   "found": {
-    "provider": 6,
+    "provider": 5,
     "value": 4
   }
 }

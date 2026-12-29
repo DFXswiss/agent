@@ -105,23 +105,14 @@ class AddressWriter:
                 self.line(f"addresses_failed owner={owner} error={type(exc).__name__}")
 
     async def _held(self, owner: str) -> dict[str, Subscription]:
-        """Every subscription record of the owner this device caches, by ID. One both caches hold is taken from the
-        primary one, whatever the versions: the pollers read that login, and the other copy may be the one before it,
-        also at a higher version. Not when the copy by ID is newer and no longer marked as the primary one: the owner
-        chose its use meanwhile, it is measured as a further one, and it would wait for its judgment (`need.waits`)
-        until the owner's copy is read again."""
+        """Every subscription record of the owner this device caches, by ID, each as the login the pollers measure
+        (`subscriptions.one_copy_each`): any other one would leave that login waiting for its judgment
+        (`need.waits`)."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
-                found |= {item.id: item for item in await subscriptions.cached_of(conn, owner, kind)}
-                primary = await cache.cached(conn, owner, kind)
-                if primary is not None:
-                    version, record = primary
-                    record_id = str(record["header"]["id"])
-                    copy = found.get(record_id)
-                    if copy is not None and not copy.primary and subscriptions.newer(copy, int(version), record):
-                        continue
-                    found[record_id] = Subscription(record_id, owner, True, int(version), record)
+                copies = await subscriptions.cached_of(conn, owner, kind)
+                found |= subscriptions.one_copy_each(owner, await cache.cached(conn, owner, kind), copies)
         return found
 
     async def _owner(self, owner: str, now: float) -> None:

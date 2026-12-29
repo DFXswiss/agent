@@ -544,11 +544,12 @@ def test_a_comparison_that_does_not_fit_leaves_github_s_own_list(compared: Any, 
     [
         {"head": {"sha": HEAD, "ref": "x", "repo": {"full_name": "dev-one/app"}}},
         {"head": {"sha": HEAD, "ref": "x", "repo": None}},
+        {"changed_files": hubfacts.COMPARE_FILES},
         {"changed_files": hubfacts.COMPARE_FILES + 1},
         {"changed_files": None},
         {"base": {"ref": "develop", "repo": {"full_name": REPO}}},
     ],
-    ids=["fork", "fork-gone", "many", "unknown-count", "no-base"],
+    ids=["fork", "fork-gone", "full-page", "many", "unknown-count", "no-base"],
 )
 def test_no_comparison_is_asked_for_a_fork_or_a_long_list(change: dict[str, Any]) -> None:
     github = GitHub(world())

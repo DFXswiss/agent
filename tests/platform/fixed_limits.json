@@ -539,6 +539,9 @@
    "MAX_DETAIL_KEYS": "answer",
    "MAX_POINTS": "page"
   },
+  "src/agent_hub/analysis/starts.py": {
+   "DEVICES_MAX": "page"
+  },
   "src/agent_hub/analysis/request.py": {
    "MAX_DAYS": "page",
    "MAX_DETAIL_DEVICES": "answer"
@@ -1869,6 +1872,9 @@
    "NAME_MAX": "size"
   },
   "src/agent_runner/queries/analysis_api.py": {
+   "MAX_CORES": "integer",
+   "MAX_DEVICES": "page",
+   "MAX_DEVICE_NAME": "size",
    "MAX_SPAN": "time",
    "COUNT_MAX": "integer",
    "DEFAULT_LIMIT": "page",
@@ -2895,11 +2901,11 @@
    "STORED_MAX": "setting"
   },
   "src/agent_hub/automerge/hubdecide.py": {
-   "ASKED_LIMIT": "size",
+   "FINISHED_WINDOW_LIMIT": "page",
+   "LIVE_LIMIT": "page",
    "SCAN_LIMIT": "size",
-   "TRIED_MAX": "size",
-   "TRIED_PULLS_MAX": "size",
-   "UNLINKED_ASKED_LIMIT": "size"
+   "UNLINKED_ASKED_LIMIT": "size",
+   "WAITING_MAX": "size"
   },
   "src/agent_hub/automerge/owners.py": {
    "OWNERS_MAX": "setting"
@@ -4154,6 +4160,8 @@
    "/properties/points/maxItems": "page"
   },
   "contracts/api/device-workgroup-operations.response.json": {
+   "/anyOf/2/properties/refused_starts/maxItems": "page",
+   "/anyOf/3/properties/devices/maxItems": "page",
    "/anyOf/0/properties/operations/maxItems": "page",
    "/anyOf/1/properties/groups/maxItems": "page"
   },
@@ -4273,6 +4281,7 @@
   },
   "contracts/api/me-credentials-rotate.request.json": {
    "/properties/records/maxItems": "answer",
+   "/properties/replaced/maxItems": "answer",
    "/properties/wraps/maxItems": "answer"
   },
   "contracts/api/me-devices.response.json": {
@@ -5167,6 +5176,9 @@
    "/properties/threshold/maximum": "integer"
   },
   "contracts/common.json": {
+   "/$defs/refused_vm_start/properties/cpus/maximum": "integer",
+   "/$defs/test_vm_device/properties/test_vm_cpus/items/maximum": "integer",
+   "/$defs/test_vm_device/properties/test_vm_cpus/maxItems": "answer",
    "/$defs/agent_gen/maximum": "integer",
    "/$defs/agent_profile/properties/operations/maxItems": "answer",
    "/$defs/capacity_reasons/maxItems": "answer",
@@ -5445,6 +5457,8 @@
    "/$defs/output_list_tasks/properties/tasks/maxItems": "answer",
    "/$defs/output_list_workgroup_operations/anyOf/0/properties/operations/maxItems": "page",
    "/$defs/output_list_workgroup_operations/anyOf/1/properties/groups/maxItems": "page",
+   "/$defs/output_list_workgroup_operations/anyOf/2/properties/refused_starts/maxItems": "page",
+   "/$defs/output_list_workgroup_operations/anyOf/3/properties/devices/maxItems": "page",
    "/$defs/output_list_workgroups/properties/workgroups/maxItems": "answer",
    "/$defs/output_read_skill/oneOf/0/properties/next_offset/anyOf/0/maximum": "integer",
    "/$defs/output_read_skill/oneOf/0/properties/skills/maxItems": "answer",

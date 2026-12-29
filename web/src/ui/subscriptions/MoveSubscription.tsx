@@ -3,7 +3,8 @@
 // for one of an organization the user moved there (`MoveBack`). Both ask first: a move changes who manages and uses the
 // subscription. A move that ended half-way is started again with the same button, which goes on with it.
 // A login that could not be compared with some of the organization's records of its provider names them after the move
-// (`NotComparedNote`), until the user closes that.
+// (`NotComparedNote`), until the user closes that; so does a way back that left the user's own sessions without a login
+// of its provider.
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { moveBack, type Moved, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
@@ -51,18 +52,25 @@ function MoveForm({
       setBusy(false);
       return;
     }
-    if (done.notCompared.length > 0) setMoved(done);
+    if (done.notCompared.length > 0 || done.noOwnLogin) setMoved(done);
     else onMoved();
   };
   // moved: the caller reads its list again once the user closed what is left to say
   if (moved !== null)
     return (
       <div className="flex flex-col gap-2" role="group" aria-label={label} data-testid="submove">
-        <NotComparedNote
-          text={t('subscription-login.org.not-compared.move')}
-          items={moved.notCompared}
-          testId="submove.not-compared"
-        />
+        {moved.noOwnLogin && (
+          <p role="status" data-testid="submove.no-own-login">
+            {t('subscription-login.move.no-own-login')}
+          </p>
+        )}
+        {moved.notCompared.length > 0 && (
+          <NotComparedNote
+            text={t('subscription-login.org.not-compared.move')}
+            items={moved.notCompared}
+            testId="submove.not-compared"
+          />
+        )}
         <button type="button" className={BUTTON} onClick={onMoved} data-testid="submove.close">
           {t('subscription-login.close')}
         </button>

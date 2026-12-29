@@ -52,11 +52,11 @@ Merge order: after #92
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
     selfmerge._BOUND[0] = before
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()
 
@@ -233,8 +233,8 @@ def held_now(checkpoints: Checkpoints) -> tuple[bool, bool]:
 
 
 def again(checkpoints: Checkpoints) -> int:
-    """The hub's next look at the pull request, after what it remembers of the last one (`hubdecide.TRIED`)."""
-    hubdecide.TRIED.clear()
+    """The hub's next look at the pull request, after what it remembers of the last one (`hubdecide.WAITING`)."""
+    hubdecide.WAITING.clear()
     return hub_pass(checkpoints)
 
 

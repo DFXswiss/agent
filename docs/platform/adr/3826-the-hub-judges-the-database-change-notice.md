@@ -108,7 +108,7 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, and point 7 is 
    GitHub lists the files of a pull request since the merge base of its base and its head.
    A base that moves during a build can bring another merge base, with an ordinary file swapped for a migration while the number of files, the added and deleted lines and the definition of the checks stay the same.
    A build whose base the notice's rule selects therefore compares, where its last read names another base SHA than its first, the new base's SHA with the head (`GET …/compare/{base}...{head}`) and raises `Moved` unless that comparison names exactly the files it judged, by name, old name and state (`hubfacts._files_moved`).
-   A comparison that does not read, names another number of files or cannot name them all on its one page (more than 300 files) moves the build as well; the next build reads the new list.
+   A comparison that does not read, names another number of files or cannot name them all on its one page (300 counted files or 300 entries or more, third amendment) moves the build as well; the next build reads the new list.
    The comparison of two SHAs is kept for good (`SETTLED`), so it costs one request per new base and head, and only such a build asks it: a base that did not move, a cut list (judged as the worst case already) and every other build read nothing more.
 3. **Kept facts carry the version of the judged evidence (new, point 7).**
    Facts that a hub before the current judgement kept as green may say green where the current build holds the head.
@@ -144,7 +144,7 @@ Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
 
 ## Third amendment of 2026-12-29: the states of a changed file, and the view of the conditions
 
-On the findings of Review 2 of #4245.
+On the findings of Review 2 of #4245, Reviews 1 and 2 of #4264 and Review 1 of #4277.
 Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
 
 1. **A file proves itself only in a form GitHub sends (amends point 2).**
@@ -153,9 +153,29 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    A renamed or copied file without its old name (absent, null, empty or of another kind) may hide a migration renamed away, since the notice reads the old name too; before, a missing key read as an old name and both sides of the comparison proved the files.
    An old name on another state, and an unknown state, say what GitHub does not and prove nothing either; the hub keeps a key of a file only where GitHub sent it, so a form GitHub sends is never held.
    A list that names a path twice proves no file, since GitHub lists each path once (`_formed_files`); a new file at the old path of a renamed one is two paths and proves its files.
+   The one exception is a type change (a regular file to a symbolic link or back): git splits it into a removal and an addition of the same path, and GitHub lists both entries while `changed_files` counts the path once (`TYPE_CHANGED`).
+   GitHub's documentation does not state this; it is observed on 2026-12-29 by GitHub's public API.
+   pingdotgg/t3code#7171 has `changed_files` 1 with two entries, `removed` and `added` of one path, in its file list and in the comparison of its base and head.
+   yotamleo-org/Himmel#3867 has `changed_files` 52 with 55 entries for 52 paths in both.
+   In both, the added and deleted lines of the entries add up to the pull request's figures.
+   A type change combined with a rename, such as a symbolic link replaced by the content of a deleted file, comes as the removal of the path and a rename (or copy) onto it (`_remade`).
+   So a path may stand twice exactly when one entry is `removed` and the other `added`, `renamed` or `copied` to it; every other repetition (the same state twice, three entries, a pair with another state) stays out of form.
+   The hub facts count the observed pair of `removed` and `added` as one file (`_file_count`) in three places that set a list against `changed_files`: the read of `GET /pulls/{n}/files` (`changed_files`), the comparison that stands in for it (`_file_facts`), and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
+   How GitHub counts a removal with a rename or copy onto the same path is not observed: the read of the list counts it as two, so neither answer makes a complete list look cut, and the comparison of a moved base accepts one or two for it (`_remade_count`), so a count that differs only there does not move the build.
+   A comparison of `COMPARE_FILES` (300) or more entries proves no completeness, whatever it holds: its full page may be cut, even between the two entries of a pair, and still agree with GitHub's count.
+   It never stands in for the paginated list, and it moves a build whose base moved, as elsewhere in the repository.
+   A pull request of 300 counted files or more asks no comparison for its files; one of fewer whose comparison has 300 entries or more (a type change is two entries and one file) asks it and then falls back; both are read page by page.
+   The comparison of the same pair asked only for the merge base (`declared.merge_base`) takes no file from its page and is asked whatever the count.
+   Not covered: `rules/pull_text.markdown_only` still compares the plain length, since it must give the device's answer for the same input (`test_text_parity`); there a type change makes the list look one entry longer, which holds no pull request.
+   The notice judges both entries, so a type change of a migration needs the line.
+   A renamed or copied entry whose old name is its own name says what no rename or copy is and is out of form (`_formed`).
+   The entries of a list are not judged against each other: git's detection of renames and copies lists a file split in two as two renames from one path, files swapped as crossing renames, a chain of renames, a new file or a symbolic link at the old path of a renamed one, and a copy of a file that is changed as well.
+   Both sides are compared entry by entry and the notice reads every name, so no rule between entries adds safety.
    A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
 2. **The view reads the facts as the enforcement does (amends point 3).**
    The view of the merge conditions takes each key of the kept facts it reads (`merging.conditions.VIEWED`) exactly as the facts have it: absent where they lack it, a JSON null as null.
    The enforcement reads a key with null as present, so dropped nulls showed constraints as held that the enforcement refuses.
 3. **A new version (amends point 4).**
    The judgement accepts less than before, so the version is new (`login-form-file-states` after `login-form-formed-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
+   The type change of point 1 takes one more (`login-form-type-changes`): a list one file short behind the second entry of a type change was read before and is cut now, so the judgement accepts less there as well.
+   The full comparison page of point 1 takes another (`login-form-full-pages`): a page of 300 entries or more stood in for the list before and proves nothing now.

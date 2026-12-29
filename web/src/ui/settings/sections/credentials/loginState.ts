@@ -22,18 +22,25 @@ export const loginExpired = ({ expiresAt }: LoginSummary, now: number): boolean 
 export const loginEnded = (summary: LoginSummary, now: number): boolean =>
   summary.relogin !== null || loginExpired(summary, now);
 
+/** The summary of the own login of `kind`, absent without one that opened. */
+const ownLogin = (entries: readonly CredentialEntry[], kind: SubscriptionKind): LoginSummary | undefined =>
+  entries
+    .map(({ summary }) => summary)
+    .find((summary): summary is LoginSummary => summary !== null && 'origin' in summary && summary.kind === kind);
+
+/** The address of the account of the own login of `kind`, null without one. */
+export const loginEmail = (entries: readonly CredentialEntry[], kind: SubscriptionKind): string | null =>
+  ownLogin(entries, kind)?.email ?? null;
+
 /** The state of the own login of `kind` at `now` (Unix ms); `mailbox`: its opened record holds a mailbox of its own;
- *  `email`: the address of its account, null without one. */
+ *  `unused`: its stored use leaves the own sessions out. */
 export function loginState(
   entries: readonly CredentialEntry[],
   kind: SubscriptionKind,
   now: number,
-): LoginState & { readonly mailbox: boolean; readonly email: string | null } {
-  const own = entries
-    .map(({ summary }) => summary)
-    .find((summary): summary is LoginSummary => summary !== null && 'origin' in summary && summary.kind === kind);
+): LoginState & { readonly mailbox: boolean; readonly unused: boolean } {
   return {
-    email: own?.email ?? null,
+    unused: ownLogin(entries, kind)?.ownSessions === false,
     mailbox: entries.some(({ summary }) => summary?.kind === kind && 'mailbox' in summary && summary.mailbox === true),
     stored: entries.some((entry) => entry.kind === kind && entry.status === 'verified'),
     ended: entries.some(

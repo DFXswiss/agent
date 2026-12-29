@@ -405,6 +405,26 @@ describe('rotateCredentialKey', () => {
     expect(await rotateCredentialKey(again.context)).toMatchObject({ status: 'rotated', epoch: 2 });
   });
 
+  it('signs a subscription no earlier than the version it replaces, every other record at the own time', async () => {
+    const t = await credWorld();
+    const kind = 'openai_subscription';
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    await unassign(t);
+    t.clock.now = T0 + 3600_000;
+    // signed by a clock that ran ahead
+    const later = { ts: formatTime(t.clock.now + 3600_000) };
+    await seed(t, kind, PROGRAM_LOGIN, later);
+    await seed(t, 'claude_subscription', SUBSCRIPTION, later);
+    await seed(t, 'mailbox', MAILBOX, later);
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', records: 3 });
+    const signed = t.hub.rotations[0]!.records.map(({ header }) => [header.kind, header.ts]);
+    expect(Object.fromEntries(signed)).toEqual({
+      [kind]: later.ts,
+      claude_subscription: later.ts,
+      mailbox: formatTime(t.clock.now),
+    });
+  });
+
   it('re-encrypts a login token of the agent tool unchanged, with its expiry (ADR-056 section 7)', async () => {
     const t = await credWorld();
     await seed(t, 'claude_subscription', LOGIN_TOKEN);
@@ -417,6 +437,46 @@ describe('rotateCredentialKey', () => {
     const key = await unwrapKey(t.me.identity.kem, slot, mine.wrap as string);
     const [record] = rotation!.records;
     expect(parseJson(await openCredential(key, record!, t.me.identity.sigPublic()))).toEqual(LOGIN_TOKEN);
+  });
+
+  it.each([
+    ['claude_subscription', SUBSCRIPTION],
+    ['openai_subscription', PROGRAM_LOGIN],
+  ])('never writes over a login stored again meanwhile, and rotates at an older hub (%s)', async (kind, login) => {
+    const served = async () => {
+      const world = await credWorld();
+      world.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: world.hub.records.get(kind)!.record }));
+      return world;
+    };
+    const t = await served();
+    const first = await seed(t, kind, login);
+    await unassign(t);
+    const next = { ...login, token: 'test-program-login-not-real-0203' };
+    let again: unknown = null;
+    t.client.on('POST /v1/me/credentials/rotate', async (body) => {
+      // deleted and stored again since it was read: the same ID and the same version, another login
+      again ??= await seed(t, kind, next);
+      const { replaced } = body as { replaced: { sig: string }[] };
+      if (replaced[0]!.sig !== t.hub.records.get(kind)!.record.sig) throw new HubError('version_conflict', 409);
+      return t.hub.rotate(body as never);
+    });
+    await expect(rotateCredentialKey(t.context)).rejects.toMatchObject({ code: 'version_conflict' });
+    expect(t.hub.records.get(kind)!.record).toBe(again);
+    expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', records: 1 });
+    const sent = t.client.of('POST /v1/me/credentials/rotate').map((call) => call.body as { replaced?: unknown });
+    expect(sent.map((body) => body.replaced)).toEqual([
+      [{ id: (first.header as { id: string }).id, sig: first.sig }],
+      [{ id: (first.header as { id: string }).id, sig: (again as unknown as { sig: string }).sig }],
+    ]);
+    const u = await served();
+    await seed(u, kind, login);
+    await unassign(u);
+    u.client.on('POST /v1/me/credentials/rotate', (body) => {
+      if ('replaced' in (body as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      return u.hub.rotate(body as never);
+    });
+    expect(await rotateCredentialKey(u.context)).toMatchObject({ status: 'rotated', records: 1 });
+    expect(u.client.of('POST /v1/me/credentials/rotate')).toHaveLength(2);
   });
 
   it('is blocked by a record it cannot open: nothing is deleted or rotated, the notice comes once', async () => {

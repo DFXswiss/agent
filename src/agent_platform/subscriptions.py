@@ -39,9 +39,10 @@ measure only). The token is created on the device and never printed here.
   provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
   asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
-  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
-  selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
-  user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true`, which adds no `next` of its own: the selection
+  skips the own login only on a device that opens the organization's one for the session, and elsewhere it still serves.
+  Apart from them, under `shared` (ADR-703): every subscription of another owner the user's sessions may use (the
+  operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
   then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
@@ -198,6 +199,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -206,8 +208,13 @@ from agent_platform import devicereq, subaddresses, sublist, subsummary, vnc, we
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
+    MAILBOX_FIELDS,
     MAILBOX_KEYS,
+    MAILBOX_OPTIONAL,
     MAX_ORGS,
+    OAUTH_FIELDS,
+    OAUTH_OPTIONAL,
+    PROGRAM_SUBSCRIPTION_FIELDS,
     valid_mailbox,
     valid_program_subscription,
     valid_use,
@@ -301,6 +308,8 @@ class LoginForm:
     """Only a hub with the feature `multi_agent` on takes it."""
     plan: Callable[[dict[str, Any]], str | None]
     """The plan an opened login names, read only where this provider names it; None when it names none."""
+    admits: Callable[[dict[str, Any]], bool]
+    """Whether a body is exactly what the contract of this provider's records allows."""
 
 
 def _stored_plan(body: dict[str, Any]) -> str | None:
@@ -309,10 +318,21 @@ def _stored_plan(body: dict[str, Any]) -> str | None:
     return plan
 
 
+def _full_login(body: dict[str, Any]) -> bool:
+    return contract_body(body)
+
+
 LOGIN_FORMS = {
-    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan),
+    "claude": LoginForm(
+        "claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan, _full_login
+    ),
     "openai": LoginForm(
-        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, plan_of
+        PROGRAM_LOGIN,
+        (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN),
+        PROGRAM_REVOKE_AT,
+        True,
+        plan_of,
+        valid_program_subscription,
     ),
 }
 """The login of each provider family of the registry (`agent_runner.subscription_kinds`)."""
@@ -474,14 +494,64 @@ def contract_body(body: object) -> bool:
     """Exactly what `contracts/credentials/claude_subscription.json` allows, every constraint of it: an object, its
     required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
     time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
-    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
-    every other operation keeps the lenient `valid_body`, which keeps the fields of a later version."""
+    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body.
+    The commands that only show a login and the opening of the rotation of `CK` check the same but for a field a later
+    version added and for the own mailbox, which may be any body of `contracts/credentials/mailbox.json` (`readable`);
+    every other operation keeps the lenient `valid_body`, which keeps such a field."""
     return (
         isinstance(body, dict)
         and all(name in body for name in REQUIRED)
         and set(body) <= set(CONTRACT)
         and all(CONTRACT[name](value) for name, value in body.items())
     )
+
+
+NAMED_FIELDS = frozenset(CONTRACT) | PROGRAM_SUBSCRIPTION_FIELDS
+"""Every field the contract of any kind names."""
+NAMED_INSIDE = {"use": frozenset({"pool", "orgs"}), "mailbox": MAILBOX_FIELDS | MAILBOX_OPTIONAL}
+"""The fields inside the parts of a body, for every kind alike; those of `mailbox` are the ones of
+`contracts/credentials/mailbox.json` (`any_mailbox`)."""
+NAMED_IN_MAILBOX = {"use": frozenset({"wgs"}), "oauth": OAUTH_FIELDS | OAUTH_OPTIONAL}
+
+
+def _only_named(found: dict[str, Any], parts: dict[str, frozenset[str]]) -> None:
+    """Replaces each of `parts` in `found` by a copy with its named fields alone."""
+    for part, names in parts.items():
+        if isinstance(value := found.get(part), dict):
+            found[part] = {name: item for name, item in value.items() if name in names}
+
+
+def named_part(body: dict[str, Any]) -> dict[str, Any]:
+    """The body without the fields no contract names, those a later version added, also inside `use` and `mailbox`. One
+    that only the contract of another kind names stays, so the check of the own kind refuses it."""
+    found = {name: value for name, value in body.items() if name in NAMED_FIELDS}
+    _only_named(found, NAMED_INSIDE)
+    if isinstance(box := found.get("mailbox"), dict):
+        _only_named(box, NAMED_IN_MAILBOX)
+    return found
+
+
+def any_mailbox(admits: Callable[[dict[str, Any]], bool], body: dict[str, Any]) -> bool:
+    """Whether `admits` allows the `named_part` of the body, whose own mailbox may be any `valid_mailbox`: `add-many`
+    stored such ones (with `name`, `smtp_host` or `oauth`, say) before it took the fields of the contract alone, and
+    their logins work."""
+    found = named_part(body)
+    if "mailbox" in found:
+        box = found.pop("mailbox")
+        if not isinstance(box, dict) or not valid_mailbox(box):
+            return False
+    return admits(found)
+
+
+def readable(kind: str, body: dict[str, Any]) -> bool:
+    """Whether a caller that only shows or judges a login may read this body: but for its mailbox (`any_mailbox`) its
+    `named_part` is exactly what the contract of the signed `kind` allows, so never the login of another kind."""
+    return any_mailbox(login_form(kind).admits, body)
+
+
+def writable(kind: str, body: dict[str, Any]) -> bool:
+    """Whether a command that changes a login takes this body (`open_own` without `added`)."""
+    return valid_program_subscription(body) if kind == PROGRAM_KIND else valid_body(body)
 
 
 # --- the hub's list and records ---
@@ -608,13 +678,15 @@ def open_own(
     *,
     org: str | None = None,
     kind: str = KIND,
+    added: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
     organization (ADR-1892), whose signed `kind` and body are of the program the caller expects; `Unverifiable`
     otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
     `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
     (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
-    caller lacks is `epoch_stale`, every other author `author_not_writer`."""
+    caller lacks is `epoch_stale`, every other author `author_not_writer`. With `added` a field a later version added
+    refuses no body and any valid mailbox passes (`any_mailbox`): only for a caller that never writes it."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -641,10 +713,28 @@ def open_own(
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    valid = valid_program_subscription if kind == PROGRAM_KIND else valid_body
-    if not isinstance(body, dict) or not valid(body):
+    takes = partial(writable, kind)
+    if not isinstance(body, dict) or not (any_mailbox(takes, body) if added else takes(body)):
         raise Unverifiable("params_invalid")
     return checked, body
+
+
+def open_shown(
+    account: Account,
+    record_id: str,
+    answer: dict[str, Any],
+    keys: dict[int, bytes],
+    *,
+    kind: str,
+    org: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`open_own` for a command that only shows the login: of either kind it opens exactly a `readable` body, so one
+    with a field a later version added too; `Unverifiable` with `params_invalid` for any other. The caller names the
+    kind: none stands for the other."""
+    header, body = open_own(account, record_id, answer, keys, org=org, kind=kind, added=True)
+    if not readable(kind, body):
+        raise Unverifiable("params_invalid")
+    return header, body
 
 
 OWN_SESSIONS = "own_sessions"
@@ -667,9 +757,19 @@ class OwnRecord:
     body: dict[str, Any] | None
     mirror: dict[str, Any] | None = None
 
+    def login(self) -> dict[str, Any] | None:
+        """The body for a caller that only shows or judges the login: None also when the contract of the signed kind
+        does not allow it (`readable`), so never the login of another kind."""
+        return self.body if self.body is not None and readable(self.kind, self.body) else None
+
+    def clear(self) -> None:
+        """Forgets what the record holds."""
+        if self.body is not None:
+            self.body.clear()
+
     def use(self) -> dict[str, Any]:
         """Whom the record serves by its use: the sealed one, else the hub's mirror of it, else nobody."""
-        for use in (None if self.body is None else self.body.get("use"), self.mirror):
+        for use in (None if self.body is None else named_part(self.body).get("use"), self.mirror):
             if use is not None and valid_use(use):
                 return dict(use)
         return {"pool": False, "orgs": []}
@@ -704,12 +804,16 @@ def _mirrored_use(account: Account, row: dict[str, Any], seen: sublist.Seen | No
     return dict(use) if isinstance(use, dict) else None
 
 
-def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]:
+def own_records(
+    account: Account, kinds: Collection[str], stored: dict[str, dict[str, Any]] | None = None
+) -> Iterator[OwnRecord]:
     """Every own record of `kinds`, opened one after the other: those of the list and those only `own_addresses` names,
     because the list leaves out a record before its first measurement and one of an unknown account. Whether a record
     is the primary one says the hub's answer for it, and whom one without a sealed use serves its confirmed mirror
-    (`_mirrored_use`). One removed since the list is passed over; the caller clears the body."""
-    entries: dict[str, dict[str, Any]] = {}
+    (`_mirrored_use`). One removed since the list is passed over; the caller clears the body. `stored` receives the
+    address entries of the list (`listing`) before the first record, for a caller that only shows them; one that
+    decides by an address reads it after the record (`OwnRecord`)."""
+    entries: dict[str, dict[str, Any]] = {} if stored is None else stored
     listed_rows, _shared = listing(account, entries)
     rows = {str(row["id"]): row for row in listed_rows if row["kind"] in kinds}
     found = {record_id: str(row["kind"]) for record_id, row in rows.items()}
@@ -722,7 +826,7 @@ def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]
         header: dict[str, Any] | None = None
         body: dict[str, Any] | None = None
         with contextlib.suppress(Unverifiable):
-            header, body = open_own(account, record_id, answer, keys, kind=kind)
+            header, body = open_own(account, record_id, answer, keys, kind=kind, added=True)
         primary, seen, row = answer.get("primary") is True, sublist.seen(answer.get("record")), rows.get(record_id)
         mirror = None
         if not primary and row is not None and body is not None and "use" not in body:
@@ -819,11 +923,16 @@ def _entry(
     meta: dict[str, Any],
     keys: dict[int, bytes],
     resigner: Resigner,
-    versions: dict[str, tuple[int, str]] | None = None,
+    versions: dict[str, tuple[int, str]],
+    *,
+    exact: bool,
+    shown_only: set[str],
 ) -> dict[str, Any] | None:
     """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
-    when it opened and its body passes `contract_body`. Whether it is the primary one, which decides its use and its
-    name, is what the hub answers with the opened record: the row was read before, and the mark may have ended since."""
+    when it opened (`open_shown`), with `exact` only when its contract allows its body exactly; `shown_only` its ID
+    when it opened but no command that changes a login takes its body (`writable`). Whether it is the
+    primary one, which decides its use and its name, is what the hub answers with the opened record: the row was read
+    before, and the mark may have ended since."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
@@ -835,22 +944,23 @@ def _entry(
         **_reading(meta),
     }
     try:
-        header, body = open_own(account, meta["id"], answer, keys, kind=meta["kind"])
+        header, body = open_shown(account, meta["id"], answer, keys, kind=meta["kind"])
     except Unverifiable as error:
         # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
         # `next` only when it re-signs this record (a replaced agent of the user wrote it)
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
-    if versions is not None and (second or contract_body(body)):
-        # only a body the contract allows exactly is admitted to the address writers (ADR-1892); `open_own` opens no
-        # other one of the second provider
+    if not exact or login_form(meta["kind"]).admits(body):
+        # only a body the contract allows exactly is admitted to the address writers (ADR-1892)
         versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
+    if not writable(meta["kind"], body):
+        shown_only.add(str(meta["id"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     status = _status(meta, body, unreadable)
     if status == UNCHECKED:
         entry["code"] = meta[sublist.UNREAD]
-    use = body.get("use")
+    use = named_part(body).get("use")
     if use is None and not primary:  # the mirror counts only for the record that was opened
         use = _mirrored_use(account, meta, sublist.seen(answer.get("record")))
     entry.update(
@@ -983,15 +1093,17 @@ def overview(
     versions: dict[str, tuple[int, str]] | None = None,
     *,
     needs: bool = False,
+    shown_only: set[str] | None = None,
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations' names and the titles of `shared` are not read (the callers that need the own
     entries only: `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's
     `address` of each shared row (`_shared_groups`); `versions` the version of the verified header and the signature
-    of every own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    of every own record whose body its contract allows exactly (`subaddresses.store` names both in each write).
     With `versions` the `email` of an own entry is the one its record names alone: the stored one comes from the list,
     which was read before the record and may speak of a former record of the same ID and version.
+    `shown_only` receives the IDs of the own records that are shown but not changed here (`_entry`).
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
     (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
     the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""
@@ -1001,7 +1113,10 @@ def overview(
     opener, owner = subaddresses.Opener(account), subaddresses.Owner(account.user_id, keys)
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     seen: dict[str, tuple[int, str]] = {} if versions is None else versions
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
+    exact = versions is not None
+    closed: set[str] = set() if shown_only is None else shown_only
+    read = (_entry(account, meta, keys, resigner, seen, exact=exact, shown_only=closed) for meta in found)
+    entries = [entry for entry in read if entry is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account
         if versions is None and entry.get("email") is None and entry["id"] in seen:
@@ -1221,6 +1336,7 @@ def _seal_put(
     named: dict[str, Any] | None = None,
     primary: bool = False,
     same_login: bool = False,
+    logout: bool = False,
     after: object = None,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
@@ -1228,7 +1344,8 @@ def _seal_put(
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
-    so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
+    so there is a stored version. The write says whether its login is the stored one or ended (`same_login`, `logout`,
+    `sublist.store`).
     The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use.
     `after` is the `ts` of the version it replaces, before which it is never signed (`sublist.signed_at`).
     The answer is the hub's with the signature of the record written (`sig`)."""
@@ -1247,7 +1364,7 @@ def _seal_put(
     own_kind = kind if primary and org is None else None
     if own_kind is None and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login)
+    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login, logout=logout)
     return {**stored, "sig": record["sig"]}
 
 
@@ -1802,9 +1919,10 @@ class Addressed(NamedTuple):
 
 def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> Addressed:
     """The account of a write that changes the login of the user's own primary record of either provider - a logout -,
-    and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores only
-    with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or names
-    since, else the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
+    and its `address` and `addresses`: a hub from before the word `logout` takes the write for a new login
+    (`sublist.store`), and none stores it without its account's address (ADR-1892 section 6e). `email` is the one the
+    record named before the change or names since, else the stored one is read; a record whose account nobody names is
+    refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
@@ -1954,6 +2072,7 @@ def change(
     released: bool = False,
     only: sublist.Seen | None = None,
     compared: sublist.Compared | None = None,
+    ends: bool = False,
 ) -> dict[str, Any]:
     """Open the own subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1968,7 +2087,8 @@ def change(
     that, and only over a later version of the record it opened first (`continues`); another record under the ID is
     never changed (`REPLACED`). `only`: the change is made to the record in this state alone, in every attempt;
     `compared`: and only while that other record is in its state (`sublist.Compared`). `_own_addresses` decides how the
-    address an edit gives to a record that named none is stored."""
+    address an edit gives to a record that named none is stored. `ends`: the edit ends the login (`logout`), which the
+    hub is told."""
     opened: ReadRecord | None = None
     for _attempt in range(2):
         answer = fetch(account, record_id)
@@ -2015,6 +2135,7 @@ def change(
                 named=named,
                 primary=primary,
                 same_login=same,
+                logout=ends,
                 after=header["ts"],
             )
         except PlatformError as error:
@@ -2076,7 +2197,7 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         revoke_at[0] = PROGRAM_REVOKE_AT
 
     try:
-        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit, ends=True)
     except PlatformError as error:
         # the logout is stored when only addresses are due: where its login is revoked is said all the same
         subaddresses.add_stored(error, status="not_logged_in", revoke_at=revoke_at[0], **fallback)

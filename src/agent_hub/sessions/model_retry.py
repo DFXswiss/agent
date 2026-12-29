@@ -10,7 +10,9 @@ owner's preference walks), with prompts pending: a new main session whose first
 transition `requested` carries `model_access_unavailable` and takes over the undelivered prompts
 (`agent_hub.sessions.prompts`), exactly as the attempt after a refusal for lack of capacity (`agent_hub.sessions.retry`,
 whose rules decide: newest main session of an open task, not stopped by the user, prompts pending). The task continues
-by itself; nobody repeats the instruction.
+by itself; nobody repeats the instruction. A task whose program the hub chose while nobody had an access is continued by
+a login of either program, and the hub chooses its program again before the attempt (`agent_hub.sessions.rechoice`), on
+the scheduler's worker and never in the request of the write.
 
 - `after_credential(connection, owner, kind, now, effects)` runs in the transaction that stores the credential (the
   credential row is no lock of the tasks area; the tasks are locked one by one, oldest failure first). It creates each
@@ -27,20 +29,21 @@ by itself; nobody repeats the instruction.
   after a growing back-off, at most `MAX_RETRIES` times per write. A write that leaves nothing marks an open row of the
   owner done.
 - `after_org_credential(connection, org, kind, now, effects)` runs in the transaction that stores a login of an
-  organization's own subscription, or a use that releases it further: the hosted orchestrators of its members run on
-  those (`model_kinds.pooled`), so it marks every active member who has one that failed for want of an access and
-  creates no attempt itself; the worker continues them right after the answer as the rest of a member's own write. The
-  mark names the kind as the organization's (`ORG_KIND`), so the login continues no other task of the member.
+  organization's own subscription, or a use or a transfer that releases it further: the hosted orchestrators of its
+  members run on those (`model_kinds.pooled`), so it marks every active member who has one that failed for want of an
+  access and creates no attempt itself; the worker continues them right after the answer as the rest of a member's own
+  write. The mark names the kind as the organization's (`ORG_KIND`), so the login continues no other task of the
+  member.
 - `after_own_record(connection, owner, kind, now, effects)` runs in the transaction that stores a login in a person's
-  own record by its ID, or a use that releases it further: it marks the owner while one of the owner's tasks failed for
-  want of an access and creates no attempt itself; the worker continues those the record serves by its use
-  (`model_kinds.released`).
+  own record by its ID, or a use or a transfer that releases it further: it marks the owner while one of the owner's
+  tasks failed for want of an access and creates no attempt itself; the worker continues those the record serves by
+  its use (`model_kinds.released`).
 - `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
   lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a
-  credential write that left tasks writes a mark: a key rotation, a device's renewal of a stored login, an org-owned
-  subscription moving to a user or the re-seal of an org's key moves the credential's `updated_at` but writes none, so
-  none of them continues a task that already waits.
+  credential write that left tasks writes a mark: a key rotation, a device's renewal of a stored login, a transfer
+  after which a subscription serves nobody new or the re-seal of an org's key moves the credential's `updated_at` but
+  writes none, so none of them continues a task that already waits.
 - The worker and the job mark a row done once no task remains after its cursor, no task it remembers as raised waits
   for a retry and no write came during their pass (`writes`); the row is never deleted (KONZEPT E-66).
 - All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
@@ -334,17 +337,21 @@ def _continue(
     connection: Connection, owner: UUID, kind: str, now: datetime, effects: Effects
 ) -> tuple[int, bool, bool]:
     """Of the `IN_REQUEST` oldest failures of the owner's tasks waiting for model access lock those `kind` serves and
-    create their attempts; their number, whether a further task may wait for `kind` (one it serves is among the rest of
-    the `RETRY_BATCH + 1` read, or more wait than were read), and whether another login serves one of those read: one of
-    another kind, or for a hosted orchestrator `kind` does not serve one of its organization. The hosted orchestrators
-    of the rest are judged only when nothing else there leaves a mark already."""
+    create their attempts, except those of tasks whose program the hub chooses again; their number, whether a further
+    task may wait for `kind` (one it serves is among the rest of the `RETRY_BATCH + 1` read, or more wait than were
+    read), and whether another login serves one of those read: one of another kind, or for a hosted orchestrator `kind`
+    does not serve one of its organization. The hosted orchestrators of the rest are judged only when nothing else there
+    leaves a mark already."""
     lock_owner(connection, owner)
     started = 0
     found = connection.execute(FAILED_SQL, (owner, RETRY_BATCH + 1)).fetchall()
     served = [kind in model_kinds.accepted(facts) for _task, _session, facts in found]
-    fitting = [(row, place) for place, (row, fits) in enumerate(zip(found, served, strict=True)) if fits]
-    asked = [row for row, place in fitting if place < IN_REQUEST]
-    rest = [row for row, place in fitting if place >= IN_REQUEST]
+    # a task whose program the hub chooses again (`agent_hub.sessions.rechoice`) is the worker's: the choice reads every
+    # access of both programs, and the request makes none
+    here = [place < IN_REQUEST and not facts.get("open") for place, (_task, _session, facts) in enumerate(found)]
+    fitting = [(row, now_here) for row, fits, now_here in zip(found, served, here, strict=True) if fits]
+    asked = [row for row, now_here in fitting if now_here]
+    rest = [row for row, now_here in fitting if not now_here]
     more = len(found) > RETRY_BATCH or any(not facts.get("hosted") for _task, _session, facts in rest)
     judged = asked if more else asked + rest
     pool = model_kinds.pooled(connection, {session: facts for _task, session, facts in judged}, since_start=True)
@@ -569,8 +576,9 @@ def catch_up(context: Any) -> int:
     of `continue_later`), and runs one pass of each owner as the worker does
     (`continue_later`: at most `RETRY_BATCH` tasks from the mark's cursor; while more remain it queues the owner on the
     worker, and the job's next run continues it as well). Nothing else starts an attempt here: a credential whose
-    `updated_at` moved without a write that left tasks (a key rotation, an org-owned subscription moving to a user, the
-    re-seal of an org's key) wrote no mark. Run by the job `scheduler.reschedule` every 15 s. The number created."""
+    `updated_at` moved without a write that left tasks (a key rotation, a transfer after which a subscription serves
+    nobody new, the re-seal of an org's key) wrote no mark. Run by the job `scheduler.reschedule` every 15 s. The
+    number created."""
     with transaction(context.pool) as connection:
         found = connection.execute(CATCH_UP_SQL, (_Cursor.last, CATCH_UP_BATCH)).fetchall()
     _Cursor.last = UUID(str(found[-1][0])) if len(found) == CATCH_UP_BATCH else _FIRST

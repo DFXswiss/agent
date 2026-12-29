@@ -954,7 +954,8 @@ def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_stat
     assert recipe == "\tcd web && npm ci --no-audit --no-fund && npm run build:check"
     package = json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["scripts"]
     assert package["lint"] == "eslint . --max-warnings 0 && prettier --check ."
-    assert package["typecheck"].startswith("tsc ")
+    # with a memory limit of its own: Node's default on a machine with 8 GiB is too small for the type check
+    assert package["typecheck"] == "node --max-old-space-size=4096 node_modules/typescript/bin/tsc -b --noEmit"
     # every project of the Vitest configuration, no --project filter: the node project holds the listed web
     # consistency tests, the ui project the UI tests of scripts/light_consistency.py
     assert package["test:coverage"].startswith("vitest run --coverage")
@@ -1461,8 +1462,11 @@ def test_the_check_ends_before_the_limit_of_the_job() -> None:
     env = step_env()
     wait, judge = int(env["ORDER_WAIT_SECONDS"]), int(env["JUDGE_SECONDS"])
     seconds = 60 * job["timeout-minutes"]
-    # the checks of the lists (16 to 18 s) run beside the wait, and the last fifth is for the post
-    assert max(wait, 18) + 10 <= judge * 4 / 5
+    # the checks of the lists run beside the wait, and the last fifth is for the post; 32 s were too short for them at
+    # the head of #4093, so they have twice that and more
+    assert max(wait, 2 * 32) + 10 <= judge * 4 / 5
+    # an older run whose checks take as long as the former limit still ends within the wait
+    assert wait > 32 + 10
     assert judge <= seconds - 20
     assert judge + CLOSING_SECONDS <= seconds - 10
 

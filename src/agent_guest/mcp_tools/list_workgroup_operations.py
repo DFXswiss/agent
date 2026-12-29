@@ -14,5 +14,9 @@ TOOL = read_tool(
     "list_workgroup_operations",
     "Return the operations of every task of this session's workgroup (workgroup_id: only this one), "
     "newest first, optionally filtered by period, type or state, or with group_by type their counts "
-    "per type, state and error code instead; page with before.",
+    "per type, state and error code instead; page with before. view refused_starts: why VM starts of "
+    "the workgroup (work VMs, test.run) got no VM instead - the hub's last reason, the cores asked, "
+    "need and free of disk and memory and all cores of the asking device; null where the hub kept nothing. "
+    "view devices: which devices take its test VMs now and with how many cores. view goes without "
+    "type, state and group_by.",
 )

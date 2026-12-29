@@ -95,6 +95,7 @@ const session = (id: string, parent: string | null, model: string | null = 'clau
   depth: parent === null ? 0 : 1,
   state: 'stopped',
   model_id: model,
+  model_label: model === null ? null : 'Claude Opus 5.5',
   created_at: at(0),
   ended_at: null,
 });
@@ -144,6 +145,7 @@ describe('readInvolvement', () => {
       [TASK, 'idle', ['created', 'reviewed']],
     ]);
     const [second, first] = found.tasks;
+    expect(first!.sessions.map((s) => s.modelLabel)).toEqual(['Claude Opus 5.5', null, 'Claude Opus 5.5']);
     expect(first!.sessions.map((s) => [s.sessionId, s.kind, s.parentSessionId, s.modelId])).toEqual([
       [SESSION, 'main', null, 'claude-opus-5-5'],
       [REVIEW_1, 'subagent', SESSION, null],

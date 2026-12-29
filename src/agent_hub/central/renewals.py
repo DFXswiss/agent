@@ -2,7 +2,8 @@
 section 4.16a, 04-crypto.md section 4.15c).
 
 A renewal of a further subscription holds the provider's new refresh token until the hub confirmed the record's next
-version (ADR-092 section 2); the device that asked the provider keeps it in `runner.subscription_renewal` until then.
+version (ADR-092 section 2); the device that asked the provider keeps it in a table of its own store until then
+(`runner.subscription_renewal` or `runner.program_renewal`, by the kind of the subscription).
 Once the measurement of the owner is central (`agent_hub.usage.polling.central_for`), the hub accepts that write only
 from the measuring device (`agent_hub.subscriptions.routes`), which is a central executor. So the runner device hands
 every such row over: sealed to the device key of each central executor ("sealed to the central executor" of ADR-538
@@ -10,36 +11,62 @@ section 1 before step P5) and signed with its own device key. The hub stores cip
 holds a key; it checks the signature with the sender's public key.
 
 - **Hand over** (`hand_over`, `POST /v1/device/renewal-handovers`, any active platform device that may read the
-  owner's records): `{subscription_id, owner_id, base_version, items: [{device, seq, sealed, sig}]}` -> `{handed,
-  confirmed, outcome}`, `seq` the certification of the executor (its `device_certify` in the platform log) whose keys
-  the sender sealed to. `handed` false: the measurement of this owner is not central (no central executor that takes
-  the measurement is eligible for the owner), or the record is gone, primary or another owner's - nothing is stored and
-  the device writes the renewal itself, as before. Otherwise every item for a central executor of the owner whose
-  `seq` is that executor's valid certification and whose signature verifies is stored once per sender, record,
-  replaced version, executor and certification (`executor_seq`; the same again changes nothing; an item for any other
-  device or for an older certification is passed over). So an executor certified again under the same device ID with
-  new keys gets a new copy beside the one sealed to its old keys, which it could only refuse. A request without any
-  such item is `400 params_invalid` (the sender reads the central certificates and the platform log again).
+  owner's records): `{subscription_id, owner_id, base_version, generation, items: [{device, seq, sealed, sig,
+  generation_sig}]}` -> `{handed, confirmed, outcome}`, `seq` the certification of the executor (its
+  `device_certify` in the platform log) whose keys the sender sealed to. `handed` false: the measurement of this owner
+  is not central (no central executor that takes the measurement is eligible for the owner), or the record is gone,
+  primary or another owner's - nothing is stored and the device writes the renewal itself, as before. A record of
+  another kind than `records.SUBSCRIPTION`, or of an unknown one (below), goes only to an executor that announced
+  `central.program_renewal`: an older runner knows no such row, so without one the answer is `handed` false as well
+  and nothing is stored - `handed` true always means that an executor can be listed the row. Otherwise every item for
+  a central
+  executor of the owner whose `seq` is that executor's valid certification and whose signatures verify is stored once
+  per sender, record, replaced version, generation (below), executor and certification (`executor_seq`; the same again
+  changes nothing; an item for any other device or for an older certification is passed over). So an executor certified
+  again under the same device ID with new keys gets a new copy beside the one sealed to its old keys, which it could
+  only refuse. A request without any such item is `400 params_invalid` (the sender reads the central certificates and
+  the platform log again).
   `confirmed` (`_settled`): a central executor confirmed this renewal with `written`, `gone` or `superseded` (that
   `outcome`), or the newest copy of every executor (its highest `executor_seq`) is refused (`refused`); null until
   then, also while one copy is refused and another - of another executor or of the same executor's newer
   certification - is still open: the sender deletes its row only when confirmed. Audit `renewal_handover.put
   {subscription, base_version, executors}` for a request that stored a copy.
+- **The generation** of a renewal is the digest of the signature of the record it replaces (`crypto.renewal_generation`,
+  signed by the sender). A record deleted and created again under its ID reaches its old versions again, so the ID and
+  the version alone name renewals of two logins: every copy, every confirmation and every answer is of one generation.
+  A **request without one** comes from a runner of an older release. Its copies are kept apart (`generation` null) and
+  it is told how they ended only while no record of this ID was ever removed (`records.removed`): then a version of it
+  exists once, and so does its renewal. Once one was removed, nobody can tell which login the request means, and it is
+  never told `confirmed`: the device keeps its row, perhaps the only copy of a refresh token, until its runner is
+  updated and names the generation. A copy that is there already is not stored again. `generation` and the
+  `generation_sig` of every item come together or not at all: anything else is `400 params_invalid` at `/generation`,
+  whoever the renewal is for.
 - **For the executor** (`listed`, the field `central.renewals` of `GET /v1/device/state`): the hand-overs addressed to
-  it and sealed to its valid certification that nobody confirmed, oldest first, at most `PAGE`.
+  it and sealed to its valid certification that nobody confirmed, oldest first, at most `PAGE`. A copy keeps the kind
+  its record had when it was handed over (`kind`), whatever became of the record or its ID.
+- **The kind** (`_kind`) is known before anything is stored, because it decides who gets the renewal. It is the present
+  record's when the generation is that record's, and else the one an earlier copy of the generation was stored with.
+  Without either it is the present record's as well, unless a removed record of the same ID was of another kind: then
+  the renewal may be of that one and the kind is unknown (null). Such a copy goes only to an executor that takes every
+  kind. A copy stored without a kind gets it with the next hand-over that knows it; a copy that has one is not
+  locked, and those that change are locked in the order of `confirm` (`_LOCKED`).
 - **Confirm** (`confirm`, `POST /v1/device/renewal-handovers/confirm`, the executor that holds the copy - addressed to
   it and sealed to its valid certification, else `404 not_found`):
   `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists),
   `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the
   executor at the hub's platform-log head: its sender is decertified, the signature or the seal fails, or the sealed
   records are not the ones the fields name). `written`, `gone` and `superseded` confirm every open hand-over of the
-  same sender, record and replaced version, so no other executor writes it again; `refused` confirms only the
-  executor's own copy, so one executor whose copy does not open never closes a copy another one can still write. The
+  same sender, record, replaced version and generation, so no other executor writes it again; `refused` confirms only
+  the executor's own copy, so one executor whose copy does not open never closes a copy another one can still write. The
   sender is told to reconcile. Audit `renewal_handover.confirm {subscription,
   base_version, sender, outcome}`; a confirmation again changes nothing.
+- **The proof of a confirmation** (`confirmed_generation`, migration `20261229090300_renewal_proof`): a confirmation
+  names the generation it ends, and the trigger `renewal_handover_proof` skips one that does not on a row with a
+  generation. The hub code of before confirms by sender, record and version alone, so while it runs beside this one or
+  after a rollback its late confirmation of one login would end the renewal of the next.
 
-Nothing is ever deleted (E-66): a confirmed hand-over keeps its row; the hub inserts a row and sets its confirmation
-once, nothing else, and the writer has no DELETE.
+Nothing is ever deleted (E-66): a confirmed hand-over keeps its row; the hub inserts a row, sets its confirmation once
+and gives a row without a kind its kind once, nothing else, and the writer has no DELETE.
 """
 
 from __future__ import annotations
@@ -60,26 +87,96 @@ from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import features
 from agent_hub.errors import HubError
 from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
-KIND = records.SUBSCRIPTION
 PAGE = 8
 MAX_ITEMS = 8
 REFUSED = "refused"
 OUTCOMES = ("written", "gone", "superseded", REFUSED)
-NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, "confirmed": False, "outcome": None}
+OPEN: dict[str, bool | str | None] = {"confirmed": False, "outcome": None}
+NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, **OPEN}
+_OTHER_KIND = (
+    "SELECT EXISTS (SELECT 1 FROM hub.row_history WHERE table_name = 'credential' AND op = 'delete'"
+    " AND row_key ->> 'id' = %s AND old_values ->> 'kind' <> %s)"
+)
+"""Whether a record of an ID was removed that was of another kind: one probe of the partial index over the removed
+credential records (`records.removed`)."""
+_LOCKED = (
+    "WITH own AS (SELECT id FROM hub.renewal_handover"
+    " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND {rows} ORDER BY id FOR UPDATE) "
+)
+"""The copies of one hand-over a statement changes, locked by their ID: the one order of every statement that changes
+several of them, so a hand-over and a confirmation at the same time wait for each other and never deadlock."""
 
 
-def _recipients(connection: Connection, device: UUID, owner: UUID, root_key: bytes) -> list[UUID]:
+def _kind(
+    connection: Connection,
+    device: UUID,
+    found: records.Identity,
+    base_version: int,
+    generation: str | None,
+) -> str | None:
+    """The kind of the renewal of the record ID of `found`, None when nobody can tell it (module docstring)."""
+    if generation is not None:
+        if generation == crypto.renewal_generation({"sig": b64u_encode(found.sig)}):
+            return found.kind
+        row = connection.execute(
+            "SELECT kind FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
+            " AND generation = %s AND kind IS NOT NULL LIMIT 1",
+            (device, found.id, base_version, generation),
+        ).fetchone()
+        if row is not None:
+            return str(row[0])
+    ambiguous = connection.execute(_OTHER_KIND, (str(found.id), found.kind)).fetchone()
+    return None if cast(tuple[bool], ambiguous)[0] else found.kind
+
+
+def _recipients(connection: Connection, device: UUID, owner: UUID, kind: str | None, root_key: bytes) -> list[UUID]:
     """The central executors that take the measurement and are eligible for the owner (a user's `CK`, or an
-    organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender."""
-    return [
-        found
-        for found in store.measuring(connection, root_key)
-        if found != device and writes_for(connection, found, owner, root_key)
+    organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender; for a record of
+    another kind than `records.SUBSCRIPTION`, or of an unknown one, only those that announced
+    `features.PROGRAM_RENEWAL` (module docstring), the condition of `listed`."""
+    found = [
+        executor
+        for executor in store.measuring(connection, root_key)
+        if executor != device and writes_for(connection, executor, owner, root_key)
     ]
+    return found if kind == records.SUBSCRIPTION else store.taking(connection, found, features.PROGRAM_RENEWAL)
+
+
+def _verify(sender_key: bytes, item: Mapping[str, Any], generation: str | None, **names: Any) -> None:
+    """The sender's signatures of one item for the renewal `names` tells (`crypto.renewal_fields`): of the sealed
+    renewal and of the generation, where it names one."""
+    try:
+        fields = crypto.renewal_fields(**names)
+        crypto.verify_renewal(sender_key, fields, sealed=item["sealed"], sig=item["sig"])
+        if generation is not None:
+            crypto.verify_generation(sender_key, fields, generation, sealed=item["sealed"], sig=item["generation_sig"])
+    except CryptoError as error:
+        raise HubError(error.code) from None
+
+
+def _name_kind(
+    connection: Connection,
+    renewal: tuple[UUID, UUID, int, str | None],
+    there: Sequence[tuple[UUID, int]],
+    kind: str | None,
+) -> int:
+    """Give `kind` to the copies of `renewal` (sender, record, replaced version, generation) that were stored before
+    without one, of the executors and certifications `there`; how many got it."""
+    if not there or kind is None:
+        return 0
+    own = _LOCKED.format(
+        rows="generation IS NOT DISTINCT FROM %s AND kind IS NULL"
+        " AND (executor_id, executor_seq) IN (SELECT * FROM unnest(%s::uuid[], %s::bigint[]))"
+    )
+    return connection.execute(
+        own + "UPDATE hub.renewal_handover h SET kind = %s FROM own WHERE h.id = own.id",
+        (*renewal, [recipient for recipient, _seq in there], [seq for _recipient, seq in there], kind),
+    ).rowcount
 
 
 def hand_over(
@@ -90,40 +187,47 @@ def hand_over(
     subscription: UUID,
     owner: UUID,
     base_version: int,
+    generation: str | None = None,
     items: Sequence[Mapping[str, Any]],
     now: datetime,
 ) -> dict[str, bool | str | None]:
     """`POST /v1/device/renewal-handovers` (module docstring)."""
+    if any((item.get("generation_sig") is None) != (generation is None) for item in items):
+        raise HubError("params_invalid", detail={"pointers": ["/generation"]})
     if not store.is_platform_device(connection, device) or not holds(connection, device, owner, root_key):
         raise HubError("forbidden")
-    found = records.load_identity(connection, subscription, KIND)
-    recipients = _recipients(connection, device, owner, root_key)
-    if found is None or found.owner.id != owner or found.primary or not recipients:
+    found = records.load_subscription(connection, subscription)
+    if found is None or found.owner.id != owner or found.primary:
+        recorder.unchanged()
+        return dict(NOT_CENTRAL)
+    kind = _kind(connection, device, found, base_version, generation)
+    recipients = _recipients(connection, device, owner, kind, root_key)
+    if not recipients:
         recorder.unchanged()
         return dict(NOT_CENTRAL)
     sender_key = records.device_key(connection, device)
     taken = added = 0
-    for item in items:
+    there: list[tuple[UUID, int]] = []  # the copies stored before, by executor and certification
+    for item in sorted(items, key=lambda item: str(item["device"])):  # one order for two requests at once
         recipient = UUID(item["device"])
         seq = certified_seq(connection, recipient, root_key) if recipient in recipients else None
         if seq is None or item["seq"] != seq:
             continue  # another device, or sealed to another certification of this executor than its valid one
-
-        try:
-            fields = crypto.renewal_fields(
-                sender=str(device),
-                recipient=str(recipient),
-                subscription=str(subscription),
-                owner=str(owner),
-                base_version=base_version,
-            )
-            crypto.verify_renewal(sender_key, fields, sealed=item["sealed"], sig=item["sig"])
-        except CryptoError as error:
-            raise HubError(error.code) from None
+        _verify(
+            sender_key,
+            item,
+            generation,
+            sender=str(device),
+            recipient=str(recipient),
+            subscription=str(subscription),
+            owner=str(owner),
+            base_version=base_version,
+        )
         inserted = connection.execute(
             "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
-            " base_version, sealed, sig, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-            " ON CONFLICT (device_id, subscription_id, base_version, executor_id, executor_seq)"
+            " base_version, sealed, sig, created_at, kind, generation, generation_sig)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (device_id, subscription_id, base_version, generation, executor_id, executor_seq)"
             " DO NOTHING RETURNING id",
             (
                 uuid7(),
@@ -136,12 +240,19 @@ def hand_over(
                 b64u_decode(item["sealed"]),
                 b64u_decode(item["sig"], 64),
                 now,
+                kind,
+                generation,
+                None if generation is None else b64u_decode(item["generation_sig"], 64),
             ),
         ).fetchone()
         taken += 1
-        added += inserted is not None
+        if inserted is None:
+            there.append((recipient, seq))
+        else:
+            added += 1
     if not taken:
         raise HubError("params_invalid")
+    added += _name_kind(connection, (device, subscription, base_version, generation), there, kind)
     if added:
         _audit(
             connection,
@@ -154,20 +265,25 @@ def hand_over(
         )
     else:
         recorder.unchanged()
-    return {"handed": True, **_settled(connection, device, subscription, base_version)}
+    settled = _settled(connection, device, subscription, base_version, generation)
+    if generation is None and settled["confirmed"] and records.removed(connection, found.owner, subscription):
+        settled = dict(OPEN)  # it may be the end of another login's renewal (module docstring)
+    return {"handed": True, **settled}
 
 
 def _settled(
-    connection: Connection, device: UUID, subscription: UUID, base_version: int
+    connection: Connection, device: UUID, subscription: UUID, base_version: int, generation: str | None
 ) -> dict[str, bool | str | None]:
-    """How the copies of one hand-over ended (module docstring): the first outcome that ended the renewal, else
-    `refused` once the newest copy of every executor (its highest certification `executor_seq`) is refused, else not
-    confirmed - a copy one executor refused while another is open, or while a newer copy of the same executor (sealed
-    to the keys of its new certification) is open, is no answer for the sender, which then keeps its row."""
+    """How the copies of one hand-over, all of one generation, ended (module docstring): the first outcome that ended
+    the renewal, else `refused` once the newest copy of every executor (its highest certification `executor_seq`) is
+    refused, else not confirmed - a copy one executor refused while another is open, or while a newer copy of the same
+    executor (sealed to the keys of its new certification) is open, is no answer for the sender, which then keeps its
+    row."""
     rows = connection.execute(
         "SELECT executor_id, outcome FROM hub.renewal_handover"
-        " WHERE device_id = %s AND subscription_id = %s AND base_version = %s ORDER BY executor_seq, created_at, id",
-        (device, subscription, base_version),
+        " WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
+        " AND generation IS NOT DISTINCT FROM %s ORDER BY executor_seq, created_at, id",
+        (device, subscription, base_version, generation),
     ).fetchall()
     ended = next((row[1] for row in rows if row[1] not in (None, REFUSED)), None)
     newest = {row[0]: row[1] for row in rows}  # the last row of an executor is its newest copy
@@ -186,12 +302,19 @@ def _audit(connection: Connection, now: datetime, device: UUID, action: str, **d
 def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict[str, object]]:
     """The hand-overs addressed to `executor` and sealed to its valid certification that nobody confirmed, oldest
     first, at most `PAGE` (module docstring): a copy sealed to the keys of an older certification of the same device ID
-    does not open there and is not listed."""
+    does not open there and is not listed, and neither is a copy stored with another kind than `records.SUBSCRIPTION`,
+    or with none, while the executor does not announce `features.PROGRAM_RENEWAL` (its runner went back to an older
+    release)."""
     seq = certified_seq(connection, executor, root_key)
     rows = connection.execute(
-        "SELECT id, device_id, subscription_id, owner_id, base_version, sealed, sig FROM hub.renewal_handover"
-        " WHERE executor_id = %s AND executor_seq = %s AND confirmed_at IS NULL ORDER BY created_at, id LIMIT %s",
-        (executor, seq, PAGE),
+        "SELECT h.id, h.device_id, h.subscription_id, h.owner_id, h.base_version, h.sealed, h.sig,"
+        " h.generation, h.generation_sig"
+        " FROM hub.renewal_handover h"
+        " WHERE h.executor_id = %s AND h.executor_seq = %s AND h.confirmed_at IS NULL"
+        " AND (h.kind = %s"
+        " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = h.executor_id AND %s = ANY(d.features)))"
+        " ORDER BY h.created_at, h.id LIMIT %s",
+        (executor, seq, records.SUBSCRIPTION, features.PROGRAM_RENEWAL, PAGE),
     ).fetchall()
     return [
         {
@@ -202,6 +325,7 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
             "base_version": int(row[4]),
             "sealed": b64u_encode(bytes(row[5])),
             "sig": b64u_encode(bytes(row[6])),
+            **({} if row[7] is None else {"generation": row[7], "generation_sig": b64u_encode(bytes(row[8]))}),
         }
         for row in rows
     ]
@@ -214,25 +338,26 @@ def confirm(
     `404 not_found` for a copy the confirming executor does not hold: one addressed to another device, or one sealed to
     an older certification of this device ID (its keys of then)."""
     row = connection.execute(
-        "SELECT device_id, subscription_id, base_version FROM hub.renewal_handover"
+        "SELECT device_id, subscription_id, base_version, generation FROM hub.renewal_handover"
         " WHERE id = %s AND executor_id = %s AND executor_seq = %s",
         (handover, executor, certified_seq(connection, executor, root_key)),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    sender, subscription, base_version = cast(tuple[UUID, UUID, int], row)
+    sender, subscription, base_version, generation = cast(tuple[UUID, UUID, int, str | None], row)
     if outcome == REFUSED:
         # a refusal closes only the executor's own copy: another executor's copy may still open (module docstring)
         changed = connection.execute(
-            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s"
-            " WHERE id = %s AND confirmed_at IS NULL",
-            (now, executor, outcome, handover),
+            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
+            " confirmed_generation = %s WHERE id = %s AND confirmed_at IS NULL",
+            (now, executor, outcome, generation, handover),
         ).rowcount
     else:
         changed = connection.execute(
-            "UPDATE hub.renewal_handover SET confirmed_at = %s, confirmed_by = %s, outcome = %s"
-            " WHERE device_id = %s AND subscription_id = %s AND base_version = %s AND confirmed_at IS NULL",
-            (now, executor, outcome, sender, subscription, base_version),
+            _LOCKED.format(rows="generation IS NOT DISTINCT FROM %s AND confirmed_at IS NULL")
+            + "UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
+            " confirmed_generation = %s FROM own WHERE h.id = own.id",
+            (sender, subscription, base_version, generation, now, executor, outcome, generation),
         ).rowcount
     if changed:
         _audit(

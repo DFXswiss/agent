@@ -182,10 +182,10 @@ WARM_LOCK_TIMEOUT: LiteralString = "10ms"
 """The longest the warm-up waits for the lock of one table (`warm_part`)."""
 
 
-WARM_BATCH = 40
+WARM_BATCH = 4
 """The tables of the schema `hub` one statement of the warm-up plans (`warm_part`): every statement of the hub stays
-within 100 ms (ADR-1191), and one statement over all of them took 100.3 and 101.0 ms while twenty connections were
-warmed on one CPU (`test_pool`, 2026-12-24); parts of 40 took at most 14.4 ms with the pool's three workers at once."""
+within 100 ms (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from the
+disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
 
 
 _WARM_TABLES: LiteralString = (

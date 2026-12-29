@@ -341,7 +341,8 @@ class ProgramQuotaPoller:
     async def _held(self, owner: str, now: float) -> list[Subscription]:
         """The owner's records this device caches: the one under the owner and the kind, fetched from the hub at most
         once per `POLL_S` when it is not cached here or its last fetch was refused, and - towards a hub that takes their
-        readings (`by_id`) - every one by its ID (module docstring)."""
+        readings (`by_id`) - every one by its ID (module docstring); a record both caches hold is measured as the login
+        the address round judges (`subscriptions.one_copy_each`)."""
         async with store_session(self.context.pool) as conn:
             current = await cache.cached(conn, owner, KIND)
         unread = current is None or (owner, KIND) in cache.refused(self.context)
@@ -351,14 +352,11 @@ class ProgramQuotaPoller:
                 current = await cache.again(self.context, owner, KIND)
             except Exception as exc:
                 self.line(f"program_credential_fetch_failed owner={owner} error={type(exc).__name__}")
-        found: dict[str, Subscription] = {}
+        copies: list[Subscription] = []
         if self.named:
             async with store_session(self.context.pool) as conn:
-                found = {item.id: item for item in await subscriptions.cached_of(conn, owner, KIND)}
-        if current is not None:
-            version, record = current
-            record_id = str(record["header"]["id"])
-            found[record_id] = Subscription(record_id, owner, True, int(version), record)
+                copies = await subscriptions.cached_of(conn, owner, KIND)
+        found = subscriptions.one_copy_each(owner, current, copies)
         return [found[record_id] for record_id in sorted(found)]
 
     async def _due(self, item: Subscription, now: float) -> None:

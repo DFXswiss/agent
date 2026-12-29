@@ -1436,16 +1436,17 @@ def test_a_right_changed_within_a_search_shows_no_row_written_after_its_start(
 def test_a_task_in_one_of_many_workgroups_gets_its_total_from_one_step(
     watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A member of 101 workgroups asks for the rows of a task in one of them, whose only one is older than
-    `TARGET_SCAN` others. Once the time of the page has passed before the newest rows of the task are found, the
-    request goes down the rows asked for: they lie in one workgroup, so it reaches their end and names their number,
-    which those newest rows would not settle. Without `wg` it does not get through the workgroups and names none."""
+    """A member of 101 workgroups asks for the rows of a task in one of them, or for the own ones, whose only one is
+    older than `TARGET_SCAN` others. Once the time of the page has passed before the newest rows of the task are found,
+    the request goes down the rows asked for: they lie in one range, so it reaches their end and names their number,
+    which those newest rows would not settle. Without a filter it does not get through the workgroups and names none."""
     wgs = [UUID(new_id()) for _ in range(walk.RANGES)]
     admit(watch, owner, wgs, wgs)
-    task = new_id()
+    task, member = new_id(), UUID(watch.member.id)
     with owner.cursor() as cursor:
         for n in range(TARGET_SCAN + 1):
-            row = (BASE + n, watch.now(), watch.admin.id, "user", "task.close", watch.mine.id, wgs[1] if n else wgs[0])
+            who, wg = (watch.admin.id, wgs[1]) if n else (watch.member.id, wgs[0])
+            row = (BASE + n, watch.now(), who, "user", "task.close", watch.mine.id, wg)
             cursor.execute(SEED, (*row, task, None, None, None, "{}"))
 
     def answered(**more: Any) -> tuple[list[int], int | None, str | None]:
@@ -1463,12 +1464,56 @@ def test_a_task_in_one_of_many_workgroups_gets_its_total_from_one_step(
         return [row["seq"] for row in page["rows"]], page.get("total"), page["next_before"]
 
     monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
-    assert answered(wg=wgs[0]) == ([], None, query.encode_before(BASE + 1))
+    assert answered(wg=wgs[0]) == answered(actor=member) == ([], None, query.encode_before(BASE + 1))
     monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
-    assert answered(wg=wgs[0]) == ([BASE], 1, None)
+    assert answered(wg=wgs[0]) == answered(actor=member) == ([BASE], 1, None)
     rows, total, following = answered()
     assert (rows, total) == ([], None)
     assert following is not None
+
+
+def test_an_admin_gets_the_total_of_a_task_in_many_workgroups_from_the_rows_asked_for(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The oldest row of a task lies in one workgroup, `TARGET_SCAN` newer ones in others. While the rows name at most
+    `RANGES` workgroups the newest ones decide, and they do not settle how many lie in the first one. With one more the
+    request goes down the rows asked for, however much time is left, and names their number when it reaches their end or
+    finds more than `TASK_MAX`. When its time ends before that, `total` is absent, also behind a full page."""
+    wgs, first = [UUID(new_id()) for _ in range(walk.RANGES + 1)], BASE + 1000
+    admit(watch, owner, wgs, [])
+    few, many = new_id(), new_id()
+    with owner.cursor() as cursor:
+        for task, base, others in ((few, BASE, wgs[1:-1]), (many, first, wgs[1:])):
+            for n in range(TARGET_SCAN + 1):
+                wg = others[n % len(others)] if n else wgs[0]
+                row = (base + n, watch.now(), watch.admin.id, "user", "task.close", watch.mine.id, wg, task)
+                cursor.execute(SEED, (*row, None, None, None, "{}"))
+    newest = [first + TARGET_SCAN - n for n in range(50)]
+
+    def answered(task: str, **more: Any) -> tuple[list[int], int | None, str | None]:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            page = list_audit(
+                connection,
+                UUID(watch.mine.id),
+                UUID(watch.admin.id),
+                filters={"task": UUID(task), **more},
+                before=None,
+                limit=50,
+                window=Window(),
+                counted_task=True,
+            )
+        return [row["seq"] for row in page["rows"]], page.get("total"), page["next_before"]
+
+    for seconds in (60, 0):
+        monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
+        assert answered(few, wg=wgs[0]) == ([], None, query.encode_before(BASE + 1))
+        assert answered(few, action="wg.archive") == ([], None, query.encode_before(BASE + 1))
+        assert answered(many, wg=wgs[0]) == ([first], 1, None)
+        assert answered(many, action="wg.archive") == ([], 0, None)
+        assert answered(many) == (newest, query.TASK_MAX + 1, query.encode_before(newest[-1]))
+    monkeypatch.setattr(walk, "PLACE", 1)
+    monkeypatch.setattr(walk, "PLACES", 60)  # the one step reads 60 rows: more than the page, fewer than a total says
+    assert answered(many) == (newest, None, query.encode_before(newest[-1]))
 
 
 @pytest.mark.usefixtures("crowded")

@@ -44,11 +44,11 @@ UNCLASSED = {"change_class": "none"}
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
     selfmerge._BOUND[0] = before
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()
 
@@ -165,11 +165,11 @@ def test_a_finished_draft_is_taken_out_of_draft(checkpoints: Checkpoints, record
     assert store.READIED in [row[0] for row in hub_rows(checkpoints)]
     assert requests(checkpoints) == 0
     # the same head is readied once
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 0
     assert len(recorded) == 1
     # the reader sees it out of draft: the merge is handed over at once
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     finished(checkpoints, facts(**UNCLASSED))
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = false WHERE number = %s", NUMBER)
     assert hub_pass(checkpoints) == 1
@@ -203,7 +203,7 @@ def test_a_ready_that_ended_without_the_write_is_tried_again_without_a_device(
     before = state_of(checkpoints)[4]
     monkeypatch.setattr(readying, "failed", lambda *_args, **_options: ended)
     monkeypatch.setattr(readying, "attempts", lambda *_args, **_options: attempts)
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     hub_pass(checkpoints)
     assert len(recorded) == (2 if again else 1)
     assert state_of(checkpoints)[4] == before  # still marked: the next look finds the new attempt
@@ -228,13 +228,13 @@ def test_a_failed_ready_is_tried_again_only_while_the_head_still_wants_it(
     monkeypatch.setattr(readying, "failed", lambda *_args, **_options: "failed")
     monkeypatch.setattr(readying, "attempts", lambda *_args, **_options: 1)
     finished(checkpoints, facts(**UNCLASSED, draft=True, changes_requested=True))
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 0
-    assert hubdecide.TRIED != {}  # decided, and rolled back
+    assert any(entry.again for entry in hubdecide.WAITING.values())  # decided, and rolled back: it waits
     assert len(recorded) == 1
     assert state_of(checkpoints)[4] == before  # still marked: a later pass looks again
     finished(checkpoints, facts(**UNCLASSED, draft=True))
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     hub_pass(checkpoints)
     assert len(recorded) == 2
 
@@ -249,7 +249,7 @@ def test_a_working_session_does_not_hold_an_admins_draft(
     hub_pass(checkpoints)
     assert len(recorded) == 1
     # out of draft: the merge is handed over in the next pass, the session still at work
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     finished(checkpoints, facts(**UNCLASSED))
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = false WHERE number = %s", NUMBER)
     assert hub_pass(checkpoints) == 1
@@ -401,7 +401,7 @@ def test_an_admins_order_merges_a_members_pull_request(
     assert hub_pass(checkpoints) == 0
     [(task,)] = checkpoints.outbox.desk.rows("SELECT DISTINCT task_id::text FROM hub.pr_link")
     assert order(checkpoints, person_id=owner(checkpoints, task), repo=OTHER)[0] == 200
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     hub_pass(checkpoints)
     assert (len(recorded), requests(checkpoints)) == ((1, 0) if draft else (0, 1))
 
@@ -504,7 +504,7 @@ def test_a_draft_whose_session_still_runs_review_2_is_taken_out_of_draft_once_it
     unreviewed(checkpoints, "missing")
     hub_pass(checkpoints)
     assert recorded == []  # nothing but the checks is left to wait for, so the draft stays until they passed
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     finished(checkpoints, facts(**UNCLASSED, draft=True, review2="missing"))
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET draft = true WHERE number = %s", NUMBER)
     unreviewed(checkpoints, "missing")

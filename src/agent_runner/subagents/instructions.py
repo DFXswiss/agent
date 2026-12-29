@@ -102,7 +102,8 @@ async def add(
     """Record an instruction once (a repeated call keeps the first row); `requested_model` is the model the child of
     a request that named a `model_id` starts on, kept with its first instruction (`requested_model`): the model the
     hub decided for it (`controller.Subagents.start_child`; for a child whose parent runs on another device the
-    model its entry lists, `remote.Remote._start`, `0079_remote_children`)."""
+    model its entry lists, `remote.Remote._start`, `0079_remote_children`); the empty text is the program's default, as
+    in `starts_on`."""
     await conn.execute(
         "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, actor_id,"
         " created_at, delivered_at, requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s)"
@@ -111,23 +112,26 @@ async def add(
     )
 
 
-async def starts_on(conn: AsyncConnection[Any], operation_id: str, model: str) -> None:
+async def starts_on(conn: AsyncConnection[Any], operation_id: str, model: str | None) -> None:
     """The model a child the hub placed beside its parent starts on (`remote.Remote._start`): its request was recorded
-    before the hub placed it, without a model (`requested_model`)."""
+    before the hub placed it, without a model (`requested_model`). None, the program's default in place of a model its
+    provider retired, is kept as the empty text: the operation's parameter then no longer names the child's model."""
     await conn.execute(
-        "UPDATE runner.subagent_instruction SET requested_model = %s WHERE operation_id = %s", (model, operation_id)
+        "UPDATE runner.subagent_instruction SET requested_model = %s WHERE operation_id = %s",
+        (model or "", operation_id),
     )
 
 
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
-    """The model the child of a `subagent.request` that named a `model_id` runs on, None for a request that named
-    none: the `requested_model` kept with its first instruction, whether or not an operation row of the request is
-    there - the model the hub decided for it, which may stand in place of the requested one (the base's model of
-    Review 2, ADR-1882 amendment of 2026-12-23), kept by its start; for a child placed here for a parent on another
-    device, which has no operation row here, the model its start took (ADR-631 section 7, HOT-31; since migration
+    """The model the child of a `subagent.request` that named a `model_id` runs on, None for a request that named none
+    and for a child the hub started on its program's default instead (the empty text, `add`, `starts_on`): the
+    `requested_model` kept with its first instruction, whether or not an operation row of the request is there - the
+    model the hub decided for it, which may stand in place of the requested one (the base's model of Review 2,
+    ADR-1882 amendment of 2026-12-23), kept by its start; for a child placed here for a parent on another device,
+    which has no operation row here, the model its start took (ADR-631 section 7, HOT-31; since migration
     `0079_remote_children`) -, else, for a local child whose row keeps none (started before 2026-12-23), its
-    operation's parameter on the parent's device; None as well when neither is there (such a row whose operation row
-    is gone)."""
+    operation's parameter on the parent's device; None as well when neither is there (such a row whose operation row is
+    gone)."""
     cursor = await conn.execute(
         "SELECT COALESCE(i.requested_model, o.params->>'model_id') FROM runner.subagent_instruction i"
         " LEFT JOIN runner.operation o ON o.id = i.operation_id"
@@ -136,7 +140,7 @@ async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | No
         (child_id,),
     )
     row = await cursor.fetchone()
-    return None if row is None else row[0]
+    return None if row is None else row[0] or None
 
 
 async def get(conn: AsyncConnection[Any], operation_id: str) -> Instruction | None:

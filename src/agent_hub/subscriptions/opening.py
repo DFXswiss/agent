@@ -3,7 +3,8 @@
 
 - **What opens an access** (`Opening`): the credential key of its owner (`credentials.eligibility.owners_by_device`, the
   rule of the access decision, `eligible_owners`), the feature its record needs of the runner (`shared.Release.needs`)
-  and, for a record the operator's pool alone releases, a platform device (`shared.Release.only_pooled`). `places` says
+  and, for a record the operator's pool alone releases, a platform device (`shared.Release.only_pooled`). A caller that
+  judged the record per kind of device names the kinds it verifies on (`verdict.where`). `places` says
   which of some devices open which access, and `serving` which of them a new child on some accesses may go to
   (`agent_hub.agents.combinations.Combination.devices`) - an empty set where no device takes one: the access serves
   nobody then, it is never "every device".
@@ -52,6 +53,8 @@ class Opening:
     owner: str
     needs: str | None = None
     pooled: bool = False
+    where: verdict.Where = verdict.ANYWHERE
+    """The kinds of devices its record verifies on, everywhere for a caller that judged it once."""
     orgs: frozenset[str] | None = None
     """The organizations whose sessions the record serves, one of which the session has to be served for on the device
     (`Machine.serves`); None for an own access, which serves its owner's sessions everywhere."""
@@ -62,7 +65,7 @@ class Opening:
         alone for those that have it through the operator's pool."""
         ways = ((release.named, False), (release.pooled, True))
         return frozenset(
-            cls(str(release.owner), release.needs(), pooled, frozenset(orgs)) for orgs, pooled in ways if orgs
+            cls(str(release.owner), release.needs(), pooled, orgs=frozenset(orgs)) for orgs, pooled in ways if orgs
         )
 
 
@@ -82,7 +85,8 @@ class Machine:
         key is `places`' to ask."""
         if access.orgs is not None and access.orgs.isdisjoint(self.serves):
             return False
-        return (access.needs is None or access.needs in self.opens) and (self.platform or not access.pooled)
+        opens = access.needs is None or access.needs in self.opens
+        return opens and (self.platform or not access.pooled) and access.where.on(self.platform)
 
 
 _MACHINE = (

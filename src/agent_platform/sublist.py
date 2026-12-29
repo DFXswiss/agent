@@ -132,6 +132,17 @@ def _own_second(account: Account) -> dict[str, Any] | None:
         return None
 
 
+def holds_primary(account: Account, kind: str) -> bool:
+    """The user has a primary record of `kind`, also one no list names yet (before its first measurement)."""
+    try:
+        account.call("GET", f"{CREDENTIALS}/{kind}")
+    except PlatformError as error:
+        if _hub_error(error) != "not_found":
+            raise
+        return False
+    return True
+
+
 def _own_changed(account: Account) -> dict[str, Any]:
     """`updated_at` of the user's own login of the second provider as an older hub names it in its list of the user's
     records; nothing when it cannot be read, which only costs the place in the order (module docstring)."""
@@ -238,23 +249,32 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def store(
-    account: Account, record_id: str, put: dict[str, Any], *, own_kind: str | None = None, same_login: bool = False
+    account: Account,
+    record_id: str,
+    put: dict[str, Any],
+    *,
+    own_kind: str | None = None,
+    same_login: bool = False,
+    logout: bool = False,
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
     cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
-    the use changed. `put_over` leaves out what an older hub does not know, never the signature."""
+    the use changed, and `logout` when the login ended; every other version is a new login to the hub. `put_over` leaves
+    out what an older hub does not know, never the signature."""
     said = {**put, "same_login": True} if same_login and "address" not in put else put
+    if logout and not same_login:
+        said = {**put, "logout": True}
     if own_kind is not None:
         return put_over(account, f"{CREDENTIALS}/{segment(own_kind)}", said)
     return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
 
 
-NEWER = ("compared", "same_login")
+NEWER = ("logout", "compared", "same_login")
 """The fields of a write by the record's kind an older hub may not know, the newest one first. `expected_sig` is none of
 them (`put_over`)."""
-NEWER_BY_ID = ("same_login", "compared")
-"""The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps
-comparing by them."""
+NEWER_BY_ID = ("logout", "same_login", "compared")
+"""The same of a write by the record's ID, which took `same_login` after `compared` (PR-4098) and `logout` last
+(SUBSCRIPTION-LOGOUT-BY-ID-SAID): a hub that knows the others keeps comparing by them."""
 SIGNATURE_OUTDATED = "signature_hub_outdated"
 """The reason of a refused write over a stored record at a hub that does not compare its signature (`put_over`)."""
 

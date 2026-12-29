@@ -64,7 +64,6 @@ from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
     SUBSCRIPTION_KINDS,
-    USER,
     Identity,
     identity_of,
     load_identity,
@@ -353,14 +352,35 @@ def rows_for(
     return found
 
 
-UPSERT_READING = (
-    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
-    " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND NOT c.is_primary"
-    " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
-    " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
+_INSERT_READING = (
+    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id,"
+    " unreadable_since) SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s,"
+    " CASE WHEN %(unreadable)s THEN %(fetched)s::timestamptz END FROM hub.credential c"
 )
+_REPLACING = (
+    " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
+    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id, unreadable_since ="
+)
+_WHERE_NEWER = " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
+_FIRST_REFUSAL = (
+    " CASE WHEN EXCLUDED.unreadable AND hub.subscription_quota.unreadable"
+    " THEN COALESCE(hub.subscription_quota.unreadable_since, hub.subscription_quota.fetched_at)"
+    " ELSE EXCLUDED.unreadable_since END"
+)
+_NEWER_READING = _REPLACING + _FIRST_REFUSAL + _WHERE_NEWER
+"""A newer reading replaces the stored one. `unreadable_since` is the first refusal in a row: a further refusal keeps
+it - of a row from before the column (migration `20261229030002_subscription_quota_unreadable_since`) the time of the
+reading it holds -, and a reading that worked ends it, as `hub.quota_unreadable` does for a reading kept with its
+owner. The hub before the column writes neither: after a rollback the column stays as this hub left it, so where a good
+reading and a new refusal came under that hub, the refusal counts from the older start until the next good reading."""
+_FURTHER_READING = (
+    _INSERT_READING
+    + " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND NOT c.is_primary"
+)
+UPSERT_READING = _FURTHER_READING + _NEWER_READING
+CARRIED_READING = _FURTHER_READING + _REPLACING + " EXCLUDED.unreadable_since" + _WHERE_NEWER
+"""The reading its owner kept (`carry`): its time is already the first refusal in a row. A refusal the record holds from
+before it was the primary one is no part of that row, since a reading that worked may lie between them."""
 
 
 def store_reading(
@@ -371,10 +391,12 @@ def store_reading(
     windows: list[dict[str, Any]] | None,
     fetched_at: datetime,
     device: UUID,
+    carried: bool = False,
 ) -> None:
-    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable."""
+    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `carried` the one
+    its owner kept until now (`CARRIED_READING`)."""
     connection.execute(
-        UPSERT_READING,
+        CARRIED_READING if carried else UPSERT_READING,
         {
             "id": subscription,
             "owner": owner,
@@ -392,8 +414,12 @@ def carry(
     """A person's record of `kind` is no primary one any more (`records.unmark`), or left its owner in a transfer for
     `holder`, who owns it now: what is kept by its owner is kept with
     the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
-    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading."""
+    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading and the limit an
+    older runner reported of it (`limits.carry_reported`), which ends with the owner."""
     limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
+    if by_owner(kind, True):
+        limits.carry_reported(connection, owner, record_id, now, org=holder)
+        limits.end_reported(connection, owner, now)
     reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
     if reading is not None:
         store_reading(
@@ -403,6 +429,7 @@ def carry(
             windows=None if reading["unreadable"] else reading["windows"],
             fetched_at=datetime.fromisoformat(reading["fetched_at"]),
             device=UUID(reading["device_id"]),
+            carried=True,
         )
 
 
@@ -414,34 +441,29 @@ _READ_BACK = (
     " ON CONFLICT DO NOTHING"
 )
 _UNREADABLE_BACK = (
-    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %(owner)s, q.fetched_at, q.device_id"
-    " FROM hub.subscription_quota q WHERE q.credential_id = %(id)s AND q.unreadable ON CONFLICT DO NOTHING"
+    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %(owner)s,"
+    " COALESCE(q.unreadable_since, q.fetched_at), q.device_id FROM hub.subscription_quota q"
+    " WHERE q.credential_id = %(id)s AND q.unreadable ON CONFLICT DO NOTHING"
 )
-"""The newest reading of a record, kept by its owner from now on (`carry_back`)."""
+"""The newest reading of a record, kept by its owner from now on (`carry_back`); a refused one with the first
+refusal in a row."""
 
 
 def carry_back(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
     """The other way of `carry`: a record of `kind` came back to the person `owner` as the primary one. The marks of a
     used-up quota that hold (`limits.carry_back`) and, where the owner keeps the reading (`by_owner`), the newest
-    reading of the record take the place of what an earlier primary record left with the owner."""
+    reading of the record take the place of what an earlier primary record left with the owner, the limit an older
+    runner reported of that one among them (`limits.end_reported`)."""
     limits.carry_back(connection, record_id, limits.own_key(owner, KIND_FAMILIES.get(kind)), now)
     if by_owner(kind, True):
+        limits.end_reported(connection, owner, now)
         outcomes.forget(connection, owner=owner, kind=kind)
         names = {"owner": owner, "id": record_id}
         connection.execute(_READ_BACK, names)
         connection.execute(_UNREADABLE_BACK, names)
 
 
-_UPSERT_PROGRAM_READING = (
-    "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
-    " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
-)
-_NEWER_READING = (
-    " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
-    " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
-)
+_UPSERT_PROGRAM_READING = _INSERT_READING + " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
 UPSERT_RECORD_READING = _UPSERT_PROGRAM_READING + "c.id = %(id)s" + _NEWER_READING
 """The reading of exactly the owner's record of a further program an item names (`subscription_id` with `family`)."""
 UPSERT_FAMILY_READING = _UPSERT_PROGRAM_READING + "c.is_primary" + _NEWER_READING
@@ -565,15 +587,29 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     return found
 
 
+POOL = "pool"
+"""The operator's pool among those a record serves (`serves`); every other one is an ID."""
+_SERVES = (
+    "SELECT COALESCE(u.pool, false), COALESCE(u.orgs, '[]'::jsonb),"
+    " CASE WHEN c.is_primary AND c.owner_kind = 'user' THEN c.owner_id::text END FROM hub.credential c"
+    " LEFT JOIN hub.subscription_use u ON u.credential_id = c.id WHERE c.id = %s"
+)
+
+
+def serves(connection: Connection, record_id: UUID) -> frozenset[str]:
+    """Whom a stored subscription of either program serves: the organizations and the person its mirrored use names, the
+    pool (`POOL`), and its person while it is that person's primary record. Nobody for a record that is not there."""
+    row = connection.execute(_SERVES, (record_id,)).fetchone()
+    if row is None:
+        return frozenset()
+    pool, orgs, person = row
+    return frozenset([*map(str, orgs), *([POOL] if pool else []), *([person] if person else [])])
+
+
 def releases_further(connection: Connection, found: Identity, *, pool: bool, orgs: Sequence[str]) -> bool:
-    """Whether a use releases the record `found` to someone the stored mirror does not name: the pool, an organization
-    or the person. A person's primary record serves the person already. Read before `set_use` replaces the mirror."""
-    stored = "SELECT pool, orgs FROM hub.subscription_use WHERE credential_id = %s"
-    row = connection.execute(stored, (found.id,)).fetchone()
-    pooled, before = (False, set[str]()) if row is None else (bool(row[0]), {str(org) for org in row[1]})
-    if found.primary and found.owner.kind == USER:
-        before.add(str(found.owner.id))
-    return (pool and not pooled) or not before.issuperset(orgs)
+    """Whether a use releases the record `found` to someone it does not serve yet (`serves`): the pool, an organization
+    or the person. Read before `set_use` replaces the mirror."""
+    return not serves(connection, found.id).issuperset([*orgs, *([POOL] if pool else [])])
 
 
 def set_use(
