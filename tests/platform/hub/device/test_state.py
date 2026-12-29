@@ -432,6 +432,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
+        # ML-18: this hub takes the scope of a work start and names it in a placement's order
+        "work_start_scope": True,
         "report_vm_assignment": True,
         "report_job_disk": True,
         "transition_resets": True,

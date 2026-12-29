@@ -78,6 +78,9 @@ def test_the_cap_follows_the_contract_of_the_device_state() -> None:
     purpose = jsonschema.Draft202012Validator(_active("report_vm_purpose"))
     purpose.validate(work_cap.REPORT_VM_PURPOSE)
     assert not purpose.is_valid(False)
+    scope = jsonschema.Draft202012Validator(_active("work_start_scope"))
+    scope.validate(work_cap.WORK_START_SCOPE)
+    assert not scope.is_valid(False)
 
 
 def test_the_start_cap_holds_for_work_only_with_the_switch_of_all() -> None:

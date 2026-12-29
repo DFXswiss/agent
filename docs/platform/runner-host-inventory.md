@@ -332,7 +332,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
 - Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
   - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
 - Switches, as `src/agent_hub/features.json` holds them at `develop` 7d69364: `vm_launcher`, `central_images`, `guest_hub_link`, `ci_check_anywhere` and `placement_free_figure` on in `dev`, `stg`, `prd` and `local`; `child_anywhere` on in `dev`, `stg` and `prd`, off in `local`; `placed_test_runs` on in `local` only; `work_vm_anywhere` off everywhere.
-  - Since then `work_vm_anywhere` is on in `dev` (the owner's order of 2026-12-26) and in `stg` and `prd` (the owner's decision of 2026-12-29, #4319, `develop` fda60518), off in `local`; see package ML-18.
+  - Since then the owner's order of 2026-12-26 and the owner's decision of 2026-12-29 with #4319 (`develop` fda60518) changed `work_vm_anywhere`; its current values are only in `src/agent_hub/features.json`, and the acceptance run is not evidenced (package ML-18).
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: steps 4 and 5 of the second part of ML-05 (step 3 merged since, see above) and ML-07 to ML-13.
   - The rest of ML-06 after its second part and #3176 has no merged code, and no open pull request builds it (the open pull requests read on 2026-12-27 at `develop` 90ac40e).
@@ -570,7 +570,12 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, a placed test VM keeps its cores: pull request #4329 ([contracts/changes/ML-18-PLACED-TEST-VM-CORES.md](../../contracts/changes/ML-18-PLACED-TEST-VM-CORES.md)), found by Review 2 of #4319
     - the target judges no one-core rule of its own: the session's device and the hub's admission cap an ordinary work VM, and the test VM of a `test.run` the hub places with its cores starts there (`agent_runner/workvm/placed_target.py`)
     - the target holds a placed VM to the bound it gives a test VM, not to the default limit of work VMs (`Settings.largest`, `HUB_SIZED_SCOPES`)
-    - the hub gives a runner below version 179 or unknown no placed work VM, new or resumed, and places nothing for its sessions (`KEPT_DISK_VERSION`, the raise files `runner_raises/PR-4329.json` of the kind `rule`)
+    - the hub gives a runner below version 179 or unknown no placed work VM, new or resumed, and places nothing for its sessions (`KEPT_DISK_VERSION` until #4367 raised it, the raise files `runner_raises/PR-4329.json` of the kind `rule`)
+  - Covered by, a placed start keeps whether it is a test VM or an ordinary work VM: pull request #4367 ([contracts/changes/ML-18-PLACED-VM-SCOPE.md](../../contracts/changes/ML-18-PLACED-VM-SCOPE.md)), found by Review 2 of #4329
+    - the source names the scope of its work start, and the hub lifts the one-core rule only for a start named the test VM while its `test.run` runs (`agent_hub/capacity/starts.py` `_exempt`)
+    - the source holds a waiting start to the cap again before each poll and before it takes a placement (`WorkVms._central_start`)
+    - the placement keeps the scope (hub migration `20261229121500_work_placement_scope`), and the target holds an ordinary placed VM to the cap and the bound of its work VMs again and samples a placed test VM as `test_run` (`WorkVms.placed_within`, `placed_scopes`)
+    - the hub gives a runner below `KEPT_DISK_VERSION` or unknown no placed work VM, new or resumed (the raise files `runner_raises/PR-4367.json` of the kind `rule`)
   - Covered by, vault items and SSH keys stay with the organization's own devices: pull request #3778 (rule E-62, ADR-101 section S1c)
     - the hub places a work VM of a session on an own device only on own devices of that organization (`agent_hub/workplace/store.py` `eligible`)
     - the runner opens no item and forwards no key for a VM on a device its verified membership log does not prove an own one (`WorkVms.credentials_allowed`), with the raise files `runner_raises/PR-3778.json` of the kind `rule` (E-89)
@@ -585,7 +590,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - the acceptance run on `dev` with three devices (#2236 names it): no record of it is found, so it is not evidenced and stays left
       - in `dev` the switch went on first, as the means of that run, by the owner's order of 2026-12-26
       - the run was named as the condition for `stg` and `prd`; by the owner's decision of 2026-12-29 the switch went on there without it, with #4319 (`develop` fda60518, after its repair #4329, `develop` b5c565ce), so it is no condition of the switch any more
-      - merged into `develop` or `staging` is not live in production: that takes the release into `main`, its rollout and runners of version 179 or newer (`KEPT_DISK_VERSION`)
+      - merged into `develop` or `staging` is not live in production: that takes the release into `main`, its rollout and runners of `KEPT_DISK_VERSION` or newer (since #4367 its raise file `runner_raises/PR-4367.json`)
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
   - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the hub, then the runner; the minimum does not rise (ADR-1932), because the hub places a start elsewhere only between devices that announce the feature, so no older runner gets an order it carries out wrongly

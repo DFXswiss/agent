@@ -42,8 +42,9 @@ from tests.platform.hub.capacity.test_work_start_placed_timing import (
     HELD,
     PLACEMENTS,
     REPORT,
+    body,
 )
-from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
+from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded
 from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene

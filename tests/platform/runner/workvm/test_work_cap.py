@@ -122,6 +122,32 @@ def test_the_purpose_comes_from_the_scope_alone() -> None:
     assert {scope for scope in ("task", "session", "browser", "run", "ci", "login") if ONE.holds(scope)} == set(SCOPES)
 
 
+def test_the_scope_of_a_work_start_is_named_only_to_a_hub_that_takes_it() -> None:
+    """contracts/changes/ML-18-PLACED-VM-SCOPE.md: a work start names its scope only while the device state carries
+    `work_start_scope` true, and never a scope the contract does not know."""
+    assert work_cap.names_scope({"work_start_scope": True})
+    for desired in ({"work_start_scope": "true"}, {"work_start_scope": False}, {}, None):
+        assert not work_cap.names_scope(desired), desired
+    for scope in ("task", "session", "browser", "run"):
+        assert work_cap.start_scope(scope, True) == {"scope": scope}
+        assert work_cap.start_scope(scope, False) == {}
+    for scope in ("ci", "login", "placed", ""):
+        assert work_cap.start_scope(scope, True) == {}
+
+
+def test_what_a_placed_vm_is_for_follows_its_order_and_the_hub() -> None:
+    """The order's scope decides; an order without one is an ordinary work VM from a hub that names scopes, and the VM
+    of #4329 (None: the bound of the test VMs alone) from one before them; an unknown scope is never a test VM."""
+    assert work_cap.placed_scope({"scope": "run"}, True) == "run"
+    assert work_cap.placed_scope({"scope": "session"}, True) == "session"
+    assert work_cap.placed_scope({}, True) == work_cap.ORDINARY == "task"
+    assert work_cap.placed_scope({}, False) is None
+    for odd in ("ci", "placed", 1, ["run"]):
+        assert work_cap.placed_scope({"scope": odd}, True) == "task", odd
+    assert work_cap.purpose(work_cap.placed_scope({"scope": "run"}, True) or "") == "test_run"
+    assert work_cap.purpose(work_cap.placed_scope({}, True) or "") == "work"
+
+
 def test_the_sentences_are_printable_and_actionable() -> None:
     refused = work_cap.refusal(1, "the resource declaration ci.sh:2 (cpus=8 memory=16GiB) asks for 8")
     assert "exactly 1 CPU core" in refused
