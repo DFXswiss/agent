@@ -9,12 +9,14 @@ state - for sessions of other devices and of this one, by the same path -, and t
    granted (`WorkVms.obtain` with `hub_placed`: one check, no second ticket). A VM that does not fit now is reported
    `refused` with its reason. From the start a report `alive` every `REPORT_SECONDS` keeps the lease, also while the VM
    boots. The order says what the VM is for (`scope`, `work_cap.placed_scope`; without it an ordinary work VM, while
-   the hub names scopes at all): the first start of an ordinary one is held to the hub's cap (`work_max_cpus`) and to
-   the bound of this device's work VMs, as on its session's device (`WorkVms.placed_within`); the test VM of a
-   `test.run` keeps the cores of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device
-   gives a test VM (`Settings.largest`). A VM that does not pass is reported `refused` with the reason. Its samples name
-   the purpose of that scope (`WorkVms.placed_scopes`), so a placed test VM counts as a test VM. The order of a hub
-   before the scopes names none: its VM keeps the bound of the test VMs alone (#4329).
+   the hub names scopes at all): an ordinary one is held to the hub's cap (`work_max_cpus`) and to the bound of this
+   device's work VMs, as on its session's device (`WorkVms.placed_within`), before it is obtained, at every try of its
+   admission, right before its boot and at every resume of its kept disk; the test VM of a `test.run` keeps the cores
+   of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device gives a test VM
+   (`Settings.largest`). A VM that does not pass is reported `refused` with the reason, a refused resume keeps its disk.
+   Its samples name the purpose of that scope from its first row on (`WorkVms.placed_scopes`), after a restart by the
+   order the hub lists (`WorkVms.placed_orders`), so a placed test VM counts as a test VM. The order of a hub before
+   the scopes names none: its VM keeps the bound of the test VMs alone (#4329).
 2. **Accepted, then started**: `accepted` once the VM runs, then the VM is handed to `Calls.add` (its calls and
    long-lived processes come over the stream `calls`, joined at the hint `work.call`), then `started`: the source opens
    the stream only after it.
@@ -228,6 +230,9 @@ class PlacedTarget:
         if self.clearing is None or self.clearing.done():
             self.clearing = asyncio.ensure_future(self._pass())
         listed = self.listed = {str(order["placement_id"]): order for order in orders}
+        names = self.workvms.deps.names_scope()
+        scopes = {placement: work_cap.placed_scope(order, names) for placement, order in listed.items()}
+        self.workvms.placed_orders = {placement: scope for placement, scope in scopes.items() if scope is not None}
         self.over = {placement: left for placement, left in self.over.items() if placement in listed}
         self.kept = listed.keys() - self.over.keys()
         for placement, task in list(self.tasks.items()):
@@ -481,16 +486,14 @@ class PlacedTarget:
             self.owned[placement] = holder.id
             if again:
                 await self._named(placement, str(order.get("state")), order[KEPT])
-                vm = await self._again(placement, holder)
+                vm = await self._again(placement, holder, scope)
             else:
                 await self._anew(placement)
                 looked = True
                 self.workvms.placed_within(scope, cpus)
-                vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True)
+                vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True, placed_as=scope)
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
                 await records.update(self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED)
-            if scope is not None:
-                self.workvms.placed_scopes[vm.id] = scope
             self.owned[placement] = vm.id
             await self._serve(placement, order, holder, vm)
         except OperationFailed as refused:
@@ -608,11 +611,14 @@ class PlacedTarget:
             await asyncio.wait({stop}, timeout=self.pause)
         return judged()
 
-    async def _again(self, placement: str, holder: LocalSession) -> WorkVm:
-        """The kept disk of the placement runs again with its task volume open, never without the organization's credit;
-        one that is no longer here ends the placement (`DISK_GONE`). A VM that runs before this attempt started it was
-        not stopped - its stop failed, or a restart found it running -, so its jobs still run although its session
-        counts them as lost: it stops first, and while its end is not confirmed the start is refused."""
+    async def _again(self, placement: str, holder: LocalSession, scope: str | None) -> WorkVm:
+        """The kept disk of the placement runs again with its task volume open, never without the organization's credit
+        and never past the checks of its order's `scope` (`WorkVms.placed_within`: a cap that came while it was stopped
+        refuses the resume, and the disk stays, `carry`); one that is no longer here ends the placement (`DISK_GONE`).
+        Its samples name the purpose of that scope from the resume on (`WorkVms.placed_scopes`). A VM that runs before
+        this attempt started it was not stopped - its stop failed, or a restart found it running -, so its jobs still
+        run although its session counts them as lost: it stops first, and while its end is not confirmed the start is
+        refused."""
         workvms = self.workvms
         if not await self._taken_up(placement):
             raise OperationFailed("workvm_unavailable")  # stopped or withdrawn: `carry` goes by that
@@ -625,6 +631,9 @@ class PlacedTarget:
                 raise OperationFailed("workvm_unavailable")
         if vm is not None and vm.state == "stopped":
             workvms.check_credit(holder)
+            workvms.placed_within(scope, vm.cpus)
+            if scope is not None:
+                workvms.placed_scopes[vm.id] = scope
             disk = vm.id
             workvms.placed_resumes.add(disk)
             try:

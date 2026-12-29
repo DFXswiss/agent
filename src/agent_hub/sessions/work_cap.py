@@ -28,8 +28,8 @@ older hub refuses.
 
 `work_start_scope` tells the runner that this hub takes the scope of a work start (`POST /v1/device/work-start`,
 `scope`) and names it in the orders of a placement (`work_placements`, `scope`): the runner names it only while the
-device state carries the field, and as the target of a placement takes an order without it for an ordinary work VM only
-then (contracts/changes/ML-18-PLACED-VM-SCOPE.md).
+device state carries the field (and asks once more without it when a hub refuses it), and as the target of a placement
+takes an order without it for an ordinary work VM only then (contracts/changes/ML-18-PLACED-VM-SCOPE.md).
 """
 
 from __future__ import annotations

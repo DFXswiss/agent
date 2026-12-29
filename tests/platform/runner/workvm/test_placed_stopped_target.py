@@ -24,6 +24,7 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.work_cap import Cap
 
 from .kit import World
 from .test_placed_vm import AWAY, OTHER, Reports, carrier, lost, nothing_left, order, over, started, until, world
@@ -145,6 +146,65 @@ def test_a_stopped_placement_keeps_its_disk_and_starts_from_it(world: World) -> 
             assert attempts(reports, event) == [None, FIRST]
         assert attempts(reports, "ended") == [FIRST]
         assert target.kept == set()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_cap_that_comes_while_an_ordinary_vm_is_stopped_refuses_its_resume_and_keeps_the_disk(world: World) -> None:
+    """Review 2 of #4367: a resume checked nothing of its order's scope, so an ordinary work VM above the cap that came
+    while it was stopped started again. The resume is refused with `vm_size_invalid`, the disk stays, and a resume after
+    the cap is gone starts it."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+        vms.deps.names_scope = lambda: True
+        reports = Reports()
+        target = carrier(vms, reports)
+        ordinary = {"cpus": 2, "scope": "task"}
+        target.follow([{**order(), **ordinary}])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        reports.script["alive"] = ["stopped"]
+        await over(target)
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        await told(target, {**kept("placed", FIRST), **ordinary})
+        assert reports.life()[2:] == [("refused", "vm_size_invalid")]
+        assert (await row(vms, vm)).state == "stopped"
+        assert (target.kept, target.over) == ({PLACEMENT}, {})
+        vms.deps.work_max_cpus = lambda: None
+        await told(target, {**kept(attempt=FIRST), **ordinary})
+        target.follow([{**kept("placed", SECOND), **ordinary}])
+        await until(lambda: reports.life().count(("started", None)) == 2)
+        assert (await row(vms, vm)).state == "running"
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_stopped_test_vm_resumes_with_its_cores_under_the_cap(world: World) -> None:
+    """The test VM of a `test.run` keeps its cores: the cap of the session scopes refuses no resume of it, and its
+    samples name `test_run` again."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.reconciled = True
+        vms.deps.names_scope = lambda: True
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.settings = dataclasses.replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        run = {"cpus": 2, "scope": "run"}
+        target.follow([{**order(), **run}])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        reports.script["alive"] = ["stopped"]
+        await over(target)
+        vms.placed_scopes.clear()
+        target.follow([{**kept("placed", FIRST), **run}])
+        await until(lambda: reports.life().count(("started", None)) == 2)
+        assert vms.placed_scopes == {vm.id: "run"}
+        await told(target)
         await nothing_left(world, target, vm)
 
     world.run(body)

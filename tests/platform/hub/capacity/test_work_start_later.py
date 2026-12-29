@@ -2410,6 +2410,28 @@ def test_a_ticket_is_queued_once_and_a_refusal_is_never_replaced_by_a_poll(monke
     assert next(iter(pending.values())).until == math.inf
 
 
+def test_a_waiting_poll_is_judged_with_the_scope_of_the_newest_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4367: the standing polls of a test run's ticket merge into the one that waits, which kept the scope
+    of the first. A poll without a scope (a runner on stale device state) followed by one that names `run` is judged as
+    the test VM's; a refusal kept for the ticket keeps its action and takes the newest scope as well."""
+    pending: OrderedDict[later.Key, later.Entry] = OrderedDict()
+    monkeypatch.setattr(later, "_pending", pending)
+    monkeypatch.setattr(later, "_waiting", {})
+    monkeypatch.setattr(later, "_drain", {"drain": Future()})  # a drain that takes nothing
+    context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
+
+    def asked(action: Any, scope: str | None) -> starts.Request:
+        named = {} if scope is None else {"scope": scope}
+        return starts.Request(session_id=session, ticket="0" * 16, cpus=4, kind="work", action=action, **named)
+
+    later.queue(context, device, asked("poll", None))
+    later.queue(context, device, asked("poll", "run"))
+    assert [entry.req.scope for entry in pending.values()] == ["run"]
+    later.queue(context, device, asked("refuse", "run"))
+    later.queue(context, device, asked("poll", None))
+    assert [(entry.req.action, entry.req.scope) for entry in pending.values()] == [("refuse", None)]
+
+
 def test_a_start_judged_in_its_request_names_no_time(scene: Moves) -> None:
     """A judgement made in the request, as the fixture `work_starts_judged_in_their_request` puts it back for these
     tests, answers with the reason of a wait and names no time; on the hub's own path no request judges."""

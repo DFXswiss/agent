@@ -241,8 +241,8 @@ def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
 )
 def test_a_runner_takes_part_in_placed_work_vms_from_its_version_on(version: int | None, takes_part: bool) -> None:
     """From `KEPT_DISK_VERSION` (#4367) on: a runner from 141 up to 178 keeps the disks, but its target refuses a placed
-    VM above one core while the one-core rule is on, also the test VM of a `test.run`; one of 179 names no scope of its
-    work start and holds a waiting start to the cap no more once it is placed."""
+    VM above one core while the one-core rule is on, also the test VM of a `test.run`; one of 179 or 180 names no scope
+    of its work start and holds a waiting start to the cap no more once it is placed."""
     assert runner_version.keeps_disks(version) is takes_part
 
 

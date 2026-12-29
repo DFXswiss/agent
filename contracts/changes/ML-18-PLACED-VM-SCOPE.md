@@ -11,22 +11,24 @@ The hub exempted every start of a session while one of its `test.run` operations
 - `POST /v1/device/work-start` (`contracts/api/device-work-start.request.json`): a start of the kind `work` may name `scope`, one of `task`, `session`, `browser` and `run`.
   `run` is the test VM of one `test.run`, every other scope an ordinary work VM; the hub refuses `scope` on another kind (`request_invalid`).
 - Device state (`contracts/api/device-state.response.json`): `work_start_scope` (always true) says that the hub takes `scope` and names it in its orders.
-  A runner names `scope` only while the device state carries it, so an older hub never gets a field it refuses.
+  A runner names `scope` only while the device state carries it, and asks once more without it when a hub refuses the field (Behaviour).
 - `work_placements`: an order may name `scope`, the scope of the request that placed it.
-- Hub migration `20261229121500_work_placement_scope`: the column `hub.work_placement.scope`, NULL where none was named.
+- Hub migration `20261229121500_work_placement_scope`: the column `hub.work_placement.scope`, NULL where none was named (a placement of the previous hub code; a start without `scope` is no longer placed).
 
 ## Behaviour
 
 - The hub lifts the one-core rule (`agent_hub.capacity.starts._exempt`) only for a start whose source names it `run`, and only while the session's `test.run` runs (`_test_running`); neither alone lifts it.
-  An absent scope of a runner of `KEPT_DISK_VERSION` or newer is an ordinary work VM.
-  A runner below that version names no scope and gets no placed work VM: its start is judged by `_test_running` alone, as before, and its own device holds every ordinary start to the cap at each try.
-- The session's device holds a start of a hub ticket to the hub's cap of its scope again before each poll and before it takes a placement whose VM does not run yet (`WorkVms._central_start`).
-  A cap that came while the ticket waited ends the start with `vm_size_invalid`; the ticket closes and an unstarted placement ends.
+- A start without `scope`, from any runner version, is one of an older runner: it is judged by `_test_running` alone, as before, and never placed on another device or through a placement (`dispatch`); its own device holds its ordinary starts to the cap at each try.
+  A ticket the hub placed earlier whose poll names no scope is settled as one of a caller without `work.placed` (`_foreign`): its unstarted placement is withdrawn and the ticket judged anew, a running one is answered on.
+  The worker judges a waiting ticket with the `unready` and the `scope` of its newest poll (`agent_hub.capacity.later.queue`).
+- The session's device holds a start of a hub ticket to the hub's cap of its scope again before each poll and after it recorded a placement whose VM does not run yet (`WorkVms._central_start`, `placed_source.take`).
+  A cap that came while the ticket waited ends the start with `vm_size_invalid`; the ticket closes, and a recorded placement, the first one included, is ended by the source itself (`cancel`), also when its VM started meanwhile.
   A placed VM that runs already is held as one of the device that booted when the cap came: it takes no new job above the cap (`WorkVms.drained`).
-- The target holds the first start of an ordinary placed VM to the cap (`vm_size_invalid`) and to the bound of its work VMs (`limit_exceeded`), and a placed test VM to the bound of its test VMs (`WorkVms.placed_within`); it reports a VM that does not pass `refused` with that reason.
+- A hub that refuses a request naming `scope` with `400 request_invalid` (a hub before this change) is asked the same once more without it; the ticket names no scope from then on, and a refusal of that request ends the start (`WorkVms._ask_hub`, `service.HubLink.start_request`).
+- The target holds an ordinary placed VM to the cap (`vm_size_invalid`) and to the bound of its work VMs (`limit_exceeded`), and a placed test VM to the bound of its test VMs (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission, right before the boot and at every resume of its kept disk.
+  It reports a VM that does not pass `refused` with that reason; a refused resume keeps the disk, and a test VM keeps its cores.
   An order without `scope` from a hub that sends `work_start_scope` is an ordinary work VM; from a hub before it the VM keeps the bound of the test VMs alone, as since #4329.
-  A resumed placement starts its kept disk without these checks: a stopped VM is always an ordinary one, since a test VM is never stopped, and the session's device resumes none above the cap (`WorkVms.drained`).
-- The target samples a placed VM with the purpose of its order's scope (`WorkVms.placed_scopes`, `agent_runner.metrics.workvm.purpose_of`), so a placed test VM is sampled `test_run`, recorded in `hub.test_vm` and counted as a test VM.
+- The target samples a placed VM with the purpose of its order's scope from its first row on (`WorkVms.placed_scopes`, `agent_runner.metrics.workvm.purpose_of`), after a restart of the runner by the scope of the order the hub lists (`WorkVms.placed_orders`), so a placed test VM is sampled `test_run`, recorded in `hub.test_vm` and counted as a test VM.
 
 ## Versions
 
@@ -44,7 +46,7 @@ The hub exempted every start of a session while one of its `test.run` operations
 - New hub, new runners: every start names its scope; the hub, the source and the target hold an ordinary work VM to the cap and let only a test VM of a running `test.run` keep its cores.
 - Older hub, new runner as the source: the device state carries no `work_start_scope`, so the runner names no scope, and the older hub judges as before; the runner still holds a waiting start to the cap of its scope again before each poll and before it takes a placement.
 - Older hub, new runner as the target: an order without `scope` from a hub without `work_start_scope` keeps the bound of the test VMs alone, as since #4329, so a test VM that hub places with its cores still starts.
-- Each request names the scope anew from the device state the runner holds at that moment, and the hub keeps no scope with the ticket, so a ticket that waits through a restart of the hub keeps its word.
-- A runner of 181 that still held the device state of an older hub when the new hub answered its poll would name no scope there, and its test VM above the cap would be refused for that start (`impossible`, reason `cap`); with the deploy order above no runner of 181 runs before the new hub.
-- A hub that goes back to a version before this change refuses a request that still names `scope` (`request_invalid`) until the runner has read the device state without `work_start_scope`; this ends at most the start that waits at that moment.
+- Each request names the scope anew from the device state the runner holds at that moment (none once the hub refused it for the ticket), and the hub keeps no scope with the ticket, so a ticket that waits through a restart of the hub keeps its word.
+- A runner of 181 that still holds the device state of an older hub names no scope to the new hub: its start is judged as one of an older runner, a test VM of a running `test.run` keeps its cores, and nothing of it is placed.
+- A hub that goes back to a version before this change refuses a request that still names `scope` (`request_invalid`); the runner asks the same ticket once more without it and goes on as with an older hub, so no start is lost.
 - No disk is lost: a migration adds only a column that may be NULL, and a stopped placement keeps its disk on every path above.

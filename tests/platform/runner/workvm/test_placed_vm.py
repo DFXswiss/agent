@@ -496,16 +496,25 @@ def test_an_ordinary_placed_vm_above_the_bound_of_work_vms_is_refused(world: Wor
 @pytest.mark.parametrize("cpus", [2, 12])
 def test_a_placed_test_vm_named_so_starts_under_the_cap_and_is_sampled_as_one(world: World, cpus: int) -> None:
     """The order names the test VM (`scope` `run`): it starts with its cores under the cap of the session scopes, and
-    its metric samples name the purpose `test_run` (to-do 01a2c18b), until its end takes the entry out."""
+    its metric samples name the purpose `test_run` (to-do 01a2c18b) from its first row on, while it boots, until its
+    end takes the entry out (Review 2 of #4367: the purpose was recorded only after the boot)."""
 
     async def body(vms: WorkVms) -> None:
         vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
         vms.deps.names_scope = lambda: True
         vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        boot, booting = vms._boot, []
+
+        async def sampled(vm: records.WorkVm, phases: dict[str, float]) -> records.WorkVm:
+            booting.extend(workvm_metrics.purpose_of(vms, row) for row in await records.live(vms.deps.db))
+            return await boot(vm, phases)
+
+        vms._boot = sampled  # type: ignore[method-assign]
         reports = Reports()
         target = carrier(vms, reports)
         target.follow([{**order(cpus=cpus), "scope": "run"}])
         await until(lambda: ("started", None) in reports.life())
+        assert booting == ["test_run"]
         (vm,) = await records.live(vms.deps.db)
         assert (vm.scope, vm.cpus) == (PLACED_SCOPE, cpus)
         assert vms.placed_scopes == {vm.id: "run"}
@@ -516,6 +525,57 @@ def test_a_placed_test_vm_named_so_starts_under_the_cap_and_is_sampled_as_one(wo
         await over(target)
 
     world.run(body)
+
+
+def test_a_placed_test_vm_is_sampled_as_one_after_a_restart_of_the_runner(world: World) -> None:
+    """Review 2 of #4367: the purpose lived only in memory, so after a restart the VM was sampled `work`. The hub's
+    list names the order's scope again, and the samples take it from there (`WorkVms.placed_orders`)."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        named = {**order(cpus=2), "scope": "run"}
+        target.follow([named])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        vms.placed_scopes.clear()  # what a new daemon holds in memory
+        vms.placed_orders.clear()
+        target.follow([named])
+        assert workvm_metrics.purpose_of(vms, vm) == "test_run"
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+def test_an_ordinary_placed_vm_is_refused_when_the_cap_comes_while_it_is_prepared(world: World) -> None:
+    """Review 2 of #4367: the target checked the order's scope only before the admission, whose tries and the boot
+    checked the scope `placed` alone. A cap that comes after the VM's row was written ends the start before the VM
+    boots: nothing started, nothing is left."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        insert = vms._insert
+
+        async def capped(row: records.WorkVm) -> records.WorkVm:
+            inserted = await insert(row)
+            vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+            return inserted
+
+        vms._insert = capped  # type: ignore[method-assign]
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=2), "scope": "task"}])
+        await over(target)
+        assert reports.life() == [("refused", "vm_size_invalid")]
+        assert await records.live(vms.deps.db) == []
+        assert "clone" not in {name for name, _ in world.calls}
+
+    world.run(body)
+    assert world.instances == {}
 
 
 @pytest.mark.parametrize("named", [True, False])

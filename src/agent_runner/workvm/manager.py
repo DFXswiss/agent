@@ -264,8 +264,6 @@ GRANT_YIELD = "grant_yield"
 """The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
 PLACED = "placed"
 """The hub's answer to a work start whose VM it placed on a device it chose (`Deps.placed`, ML-18)."""
-PLACED_RUNNING = "running"
-"""The `placement_state` of an answer `PLACED` whose VM runs on its target (`placed_source.RUNNING`)."""
 NO_ANSWER = ""
 """The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
 PLACED_REFUSED = "placed_refused"
@@ -732,6 +730,9 @@ class Waiter:
     """The scope of the VM it starts (`RUN_SCOPE` for the test VM of a `test.run`): its polls name it to the hub
     (`work_cap.start_scope`), and each poll and each placement it takes is held to the hub's cap of that scope again
     (`WorkVms._central_start`); None: a start without one (a login VM, a stopped VM that starts again)."""
+    unscoped: bool = False
+    """The hub refused a poll of its ticket that named the scope and took it without (`ScopeRefused`, a hub before
+    `work_start_scope` while this runner still held a newer device state): its further polls name none."""
 
 
 class NotPlaced(Exception):
@@ -851,6 +852,12 @@ class HubImpossible(OperationFailed):
     """The hub's final answer `impossible` to a work start, with the hub's sentence, as `Deps.start_request` raises it
     (`service.HubLink`). It ends the start like every other refusal, except one this device could not take
     (`Waiter.elsewhere`): there the device's own checks name the reason (`WorkVms._ask_hub`)."""
+
+
+class ScopeRefused(OperationFailed):
+    """The hub refused a work start that named `scope` as `400 request_invalid` (`service.HubLink.start_request`): a
+    hub before `work_start_scope` refuses the unknown field so. The same ticket asks once more without it
+    (`WorkVms._ask_hub`); a refusal of that request ends the start as every other one."""
 
 
 class NoRoom(OperationFailed):
@@ -1704,10 +1711,14 @@ class WorkVms:
         """The placed VMs in which their source opened a browser (`placed_target`): like the VMs of `OWNED_SCOPES` they
         belong to that browser session, whose own idle time the source keeps, so `idle` and `idle_pass` leave them."""
         self.placed_scopes: dict[str, str] = {}
-        """What each placed VM (`PLACED_SCOPE`) is for, by the scope its order names (`work_cap.placed_scope`), set by
-        `placed_target` when it obtains or starts the VM again: its samples name the purpose of that scope
-        (`agent_runner.metrics.workvm`), which takes an entry out once it reported the VM's end. Kept in memory as the
-        placements are: a restart stops every placed VM, and its next start sets the entry again."""
+        """What each placed VM (`PLACED_SCOPE`) is for, by the scope its order names (`work_cap.placed_scope`), set
+        before its first row is written (`obtain`, `placed_as`) and by `placed_target` before it starts the VM again:
+        its samples name the purpose of that scope (`agent_runner.metrics.workvm`), which takes an entry out once it
+        reported the VM's end."""
+        self.placed_orders: dict[str, str] = {}
+        """The scope each order of the hub's last list of placements names, by placement (`placed_target.follow`): after
+        a restart, which empties `placed_scopes`, a placed VM's samples take the purpose from the order of its
+        placement (`WorkVm.placement`) again."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -2271,6 +2282,17 @@ class WorkVms:
         self.within_cap(scope, cpus)
         self._within_largest(scope, cpus)
 
+    async def _placed_boots(self, vm: WorkVm, placed_as: str | None) -> None:
+        """Right before the boot of a VM the hub placed here, the checks of its order's scope once more
+        (`placed_within`): a cap that came while it waited for its admission or was prepared ends the start before the
+        VM boots, and its row goes as after a start that failed (`_boot`)."""
+        try:
+            self.placed_within(placed_as, vm.cpus)
+        except OperationFailed:
+            await self._remove(vm, reason="failed")
+            self.allocated.pop(vm.id, None)
+            raise
+
     async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
         """The checks before a start whose `obtain` follows: those of `check_new`, but where the hub may place the VM
         on another device (`_asks_hub`) only those of the request - what this device lacks refuses nothing before
@@ -2351,6 +2373,7 @@ class WorkVms:
         hub_placed: bool = False,
         wait: bool = True,
         credentials: Callable[[], bool] = lambda: False,
+        placed_as: str | None = None,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
@@ -2358,7 +2381,10 @@ class WorkVms:
         device cannot take now is asked of the hub first (`_elsewhere`), but never one the hub placed here
         (`hub_placed`). `credentials`: whether a request that waits for the VM names a vault item or an SSH key, asked
         once the VM runs. A VM whose device may not have one (`credentials_allowed`) is returned with its task volume
-        closed: the request is refused with that reason, and whoever uses the VM opens the volume first."""
+        closed: the request is refused with that reason, and whoever uses the VM opens the volume first. `placed_as`:
+        what the order of a VM the hub placed here says it is for (`work_cap.placed_scope`), held to its checks
+        (`placed_within`) at every try of the admission and right before the boot, and named in its samples from its
+        first row on (`placed_scopes`)."""
         self.within_cap(scope, cpus)
         start = partial(
             self._obtain,
@@ -2370,6 +2396,7 @@ class WorkVms:
             triggered_by=triggered_by,
             kind=kind,
             hub_placed=hub_placed,
+            placed_as=placed_as,
         )
         vm: WorkVm | None = None
         asks = kind == WORK and not hub_placed and self._asks_hub(session)
@@ -2482,9 +2509,15 @@ class WorkVms:
         triggered_by: str | None = None,
         kind: str = WORK,
         hub_placed: bool = False,
+        placed_as: str | None = None,
     ) -> WorkVm:
         """`image`: the ready image, or empty for a start this device cannot take now (`_elsewhere`): it gets its VM
-        from the hub on another device or ends `NotPlaced`, and takes nothing here."""
+        from the hub on another device or ends `NotPlaced`, and takes nothing here. `placed_as`: as `obtain`."""
+
+        def placed(vm_id: str) -> None:
+            """The purpose of a placed VM from its first row on, before any sample reads it (`placed_scopes`)."""
+            if placed_as is not None:
+                self.placed_scopes[vm_id] = placed_as
 
         async def from_pool() -> WorkVm | None:
             pooled = await self._from_pool(
@@ -2497,6 +2530,7 @@ class WorkVms:
                 triggered_by=triggered_by,
             )
             if pooled is not None:
+                placed(pooled.id)
                 self._allocate(pooled.id, scope)
             return pooled
 
@@ -2562,11 +2596,13 @@ class WorkVms:
             fit otherwise, the oldest stopped VM its disk - neither while the volume of the slot homes is away: the
             deletion would count as done while the disk stays out of sight (`volume_away`). Every try checks the hub's
             cap again (ADR-1836): a start that waited in the queue while the cap came takes nothing and fails with
-            `vm_size_invalid` before it claims a slot. A start without an image (`_elsewhere`) takes nothing here."""
+            `vm_size_invalid` before it claims a slot, a VM the hub placed here the checks of its order's scope
+            (`placed_within`). A start without an image (`_elsewhere`) takes nothing here."""
             if waiter.elsewhere:
                 raise NotPlaced
             while True:
                 self.within_cap(scope, cpus)
+                self.placed_within(placed_as, cpus)
                 pooled = await from_pool()
                 if pooled is not None:
                     return pooled
@@ -2585,6 +2621,7 @@ class WorkVms:
                         if slot is not None and fits and disk:
                             row = build(slot)
                             waiter.workvm_id = row.id
+                            placed(row.id)
                             inserted = await self._insert(row)
                             self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)
                             # it boots: the next one sees its cores taken and its memory settling
@@ -2620,6 +2657,7 @@ class WorkVms:
         async with self._handed_over(vm):
             try:
                 if vm.state == "starting":
+                    await self._placed_boots(vm, placed_as)
                     vm = await self._boot(vm, phases)
             except BaseException as error:  # a long wait whose start then failed is reported as well
                 if phases["queue"] > SLOW_QUEUE_SECONDS:
@@ -2758,16 +2796,16 @@ class WorkVms:
             await self._end_poll(waiter, request, send)
 
     def _named(self, waiter: Waiter) -> dict[str, str]:
-        """The field `scope` of a poll of the waiter's ticket while the hub takes it (`work_cap.start_scope`)."""
-        return work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
+        """The field `scope` of a poll of the waiter's ticket while the hub takes it (`work_cap.start_scope`), none once
+        the hub refused it for this ticket (`Waiter.unscoped`)."""
+        return {} if waiter.unscoped else work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
 
     async def _take_placed(self, waiter: Waiter, answer: Mapping[str, Any], placed: PlacedSource) -> WorkVm | None:
         """Take the placement of the answer `PLACED` (`placed_source.PlacedSource.take`), held to the cap of the
-        waiter's scope first unless its VM runs already: a VM that runs is held as one of this device
+        waiter's scope once it is recorded unless its VM runs already: a refusal then ends exactly that placement on the
+        way out (`_end_poll`), also one whose VM starts in that moment; a VM that runs is held as one of this device
         (`_still_within_cap`)."""
-        if answer.get("placement_state") != PLACED_RUNNING:
-            self._still_within_cap(waiter)
-        return await placed.take(self, waiter, answer)
+        return await placed.take(self, waiter, answer, held=lambda: self._still_within_cap(waiter))
 
     def _still_within_cap(self, waiter: Waiter) -> None:
         """A start of a hub ticket is held to the hub's cap of its scope again before each poll and before it takes a
@@ -2822,7 +2860,9 @@ class WorkVms:
     ) -> str | Mapping[str, Any]:
         """The hub's answer to one request of the ticket. Its `impossible` ends the start with the hub's sentence, but
         one this device could not take as every end without a VM (`_without_vm`). A hub that takes the request and never
-        answers holds such a start no longer than one that cannot be reached (`_hub_time`)."""
+        answers holds such a start no longer than one that cannot be reached (`_hub_time`). A hub that refuses the
+        field `scope` (`ScopeRefused`) is asked the same once more without it, and the ticket names it no more
+        (`Waiter.unscoped`); a refusal of that request ends the start."""
         limit = asyncio.timeout(self._hub_time(waiter))
         try:
             async with limit:
@@ -2832,6 +2872,12 @@ class WorkVms:
                 raise
             waiter.silent_since = waiter.silent_since or self.deps.now()
             raise NotPlaced from None
+        except ScopeRefused:
+            if "scope" not in body:
+                raise
+            waiter.unscoped = True
+            self.deps.log(f"runner.workvm scope_refused ticket={waiter.ticket}")
+            return await self._ask_hub(waiter, {name: value for name, value in body.items() if name != "scope"}, send)
         except HubImpossible as ended:
             if waiter.elsewhere:
                 raise await self._without_vm(waiter, ended) from None

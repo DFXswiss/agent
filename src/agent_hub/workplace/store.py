@@ -119,12 +119,12 @@ A target that is of the version again before either came goes on with the start.
 
 **What the VM is for.** The source names with its work start the scope its own executors set (`starts.Request.scope`,
 while the device state carries `work_start_scope`): `run` for the test VM of one `test.run`, `task`, `session` or
-`browser` for an ordinary work VM. The placement keeps the word of the request that made it (`hub.work_placement.scope`,
-migration `20261229121500_work_placement_scope`; NULL where none was named), and the target's orders name it (`orders`).
-The target holds an ordinary placed VM to the one-core cap and to the bound of its work VMs, a placed test VM to the
-bound of its test VMs, and samples it with the purpose the scope gives (`agent_runner.workvm.placed_target`). A resumed
-placement keeps its word; a stopped one is always an ordinary work VM, since a test VM is never stopped. The hub lifts
-the cap only for a start named `run` while its session's `test.run` runs (`starts._exempt`).
+`browser` for an ordinary work VM; a start that names none is never placed (`starts.dispatch`). The placement keeps the
+word of the request that made it (`hub.work_placement.scope`, migration `20261229121500_work_placement_scope`; NULL for
+a placement made before), and the target's orders name it (`orders`). The target holds an ordinary placed VM to the
+one-core cap and to the bound of its work VMs, a placed test VM to the bound of its test VMs, also at a resume, and
+samples it with the purpose the scope gives (`agent_runner.workvm.placed_target`). The hub lifts the cap only for a
+start named `run` while its session's `test.run` runs (`starts._exempt`).
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere

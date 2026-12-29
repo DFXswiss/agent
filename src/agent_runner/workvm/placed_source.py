@@ -420,10 +420,14 @@ class PlacedSource:
 
     # -- the start ---------------------------------------------------------------------------------------------
 
-    async def take(self, vms: WorkVms, waiter: Waiter, answer: Mapping[str, Any]) -> WorkVm | None:
+    async def take(
+        self, vms: WorkVms, waiter: Waiter, answer: Mapping[str, Any], held: Callable[[], None] = lambda: None
+    ) -> WorkVm | None:
         """The hub's answer `placed` to a poll of the start (module docstring, "Start"): the VM once it runs, None
         while its target starts it. A placement that ended, an answer in another form and a start whose VM was given up
-        meanwhile end the start, retryable."""
+        meanwhile end the start, retryable. `held` checks a placement whose VM does not run yet after it is recorded,
+        so a refusal there ends exactly that placement (`WorkVms._abandon_placed`), also when its VM starts
+        meanwhile."""
         placement, target, state = (answer.get(name) for name in ("placement_id", "device_id", "placement_state"))
         if state not in UNSTARTED and state != RUNNING:
             raise _ended()
@@ -440,6 +444,7 @@ class PlacedSource:
         if waiter.placement != placement:
             await self._record(vms, waiter, str(placement), str(target))
         if state in UNSTARTED:
+            held()
             current = await records.get(self.db, str(waiter.workvm_id))
             if current is None or current.state != "starting":
                 raise _ended()  # its session or task ended meanwhile

@@ -113,6 +113,7 @@ from agent_runner.workvm.manager import (
     GuestState,
     HubImpossible,
     Identity,
+    ScopeRefused,
     Settings,
     WorkVms,
 )
@@ -436,7 +437,9 @@ class HubLink:
         start waits (`held_back`, ML-16), how soon to ask again (`poll_after_ms`, ML-19) or that a rollout holds the
         device closed (`rollout`, PR 3021) is handed on with its state and these fields alone (`manager._hub_held`,
         `manager.poll_after`, `WorkVms._central_start`), and the answer `placed` with its placement (ML-18,
-        `placed_source`); every other answer as its state."""
+        `placed_source`); every other answer as its state. A request that names `scope` and is refused
+        `400 request_invalid` raises `manager.ScopeRefused`: a hub before `work_start_scope` refuses the unknown field
+        so, and the caller asks once more without it (`WorkVms._ask_hub`)."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -444,6 +447,13 @@ class HubLink:
         except HubRefusal as exc:
             if exc.status == 429 or exc.status >= 500:
                 return NO_ANSWER
+            if "scope" in body and exc.status == 400 and exc.code == "request_invalid":
+                raise ScopeRefused(
+                    "workvm_unavailable",
+                    retryable=True,
+                    retry_after=ASK_AGAIN_S,
+                    message="Central VM admission unavailable.",
+                ) from exc
             raise OperationFailed(
                 "workvm_unavailable",
                 retryable=True,

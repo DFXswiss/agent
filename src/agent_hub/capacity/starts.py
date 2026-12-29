@@ -119,9 +119,10 @@ under the rule (the wrong reading of the owner's words corrected on 2026-12-24):
 so a larger ticket is judged as before only while its source names it the test VM (`Request.scope` `run`, which a
 runner names while the device state carries `work_start_scope`) and the session has an accepted or executing `test.run`
 the asking device registered (`_test_running`); every other start of the session stays under the rule meanwhile
-(`_exempt`). A runner below `agent_hub.device.runner_version.KEPT_DISK_VERSION` names no scope and gets no placed work
-VM, so its larger ticket is judged by `_test_running` alone, as before, and its own device holds its ordinary starts to
-the cap at each try. The runner itself holds the session's other VMs to the cap as well (`work_cap_scopes` of the device
+(`_exempt`). A start that names no scope, from a runner below `agent_hub.device.runner_version.KEPT_DISK_VERSION` or
+from a newer one on stale device state, is one of an older runner: its larger ticket is judged by `_test_running` alone,
+as before, it is never placed (`dispatch`), and its own device holds its ordinary starts to the cap at each try. The
+runner itself holds the session's other VMs to the cap as well (`work_cap_scopes` of the device
 state), also while a ticket waits and before it takes a placement
 (`agent_runner.workvm.manager.WorkVms._central_start`).
 
@@ -138,19 +139,21 @@ the kind `work` that waited more than 60 s, or got no grant, while it was true w
 to its session's device. That binding is not a rule (D-2020-14) and ends with the second part of ML-18
 (`agent_hub.workplace.store`): while the switch `work_vm_anywhere` is on, the caller announced `work.placed` and its
 runner is of `agent_hub.device.runner_version.KEPT_DISK_VERSION` or newer, a start
-of the kind `work` - a main session's and a subagent's alike - is placed on the first eligible device with room by the
-order of ADR-1452, the caller's own device one candidate among the others, without `stay()`, `stays` or a move of its
-task (`rebalance.consider` is not called), and a judgement without a placement records `room_elsewhere` false (no
-other device had room, or it would have been placed there). Otherwise the caller's own device is still the only device
-a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another device only
-by the move of its task (`_move`). The kind `ci` stays on its controller until ML-20.
+of the kind `work` that names its scope - a main session's and a subagent's alike - is placed on the first eligible
+device with room by the order of ADR-1452, the caller's own device one candidate among the others, without `stay()`,
+`stays` or a move of its task (`rebalance.consider` is not called), and a judgement without a placement records
+`room_elsewhere` false (no other device had room, or it would have been placed there). Otherwise the caller's own
+device is still the only device a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main
+session reaches another device only by the move of its task (`_move`). The kind `ci` stays on its controller until
+ML-20.
 The switch gates only new placements. A ticket the hub placed while it was on and that comes back on this path (the
-switch went off, or its caller lacks `work.placed` or `KEPT_DISK_VERSION`) is never answered as the caller's own
-grant: a grant on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
-the placement lock in the caller's class, its unstarted placement withdrawn (`work.withdraw`: the target deletes the
-VM); a close ends that placement too (`_close`), and a closed ticket whose VM started on a placement answers it. The
-placement's reports and its cancel stay served (`agent_hub.workplace.routes`); a VM that runs is ended by its source or,
-once the switch is off, by the job `workplace.switched_off` (`agent_hub.workplace.jobs`).
+switch went off, its caller lacks `work.placed` or `KEPT_DISK_VERSION`, or its poll names no scope) is never
+answered as the caller's own grant: a grant on another device than its caller, a live placement or a size of another
+class (`_foreign`) makes it judged anew under the placement lock in the caller's class, its unstarted placement
+withdrawn (`work.withdraw`: the target deletes the VM); a close ends that placement too (`_close`), and a closed
+ticket whose VM started on a placement answers it. The placement's reports and its cancel stay served
+(`agent_hub.workplace.routes`); a VM that runs is ended by its source or, once the switch is off, by the job
+`workplace.switched_off` (`agent_hub.workplace.jobs`).
 """
 
 from __future__ import annotations
@@ -173,8 +176,7 @@ from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.capacity.held import ELSEWHERE, held_back, kept
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7
-from agent_hub.device import runner_version
-from agent_hub.device.features import CAPACITY_MOVE, announced, features_and_version
+from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError
 from agent_hub.features import PLACED_TEST_RUNS, Switches
 from agent_hub.runplace import relay as runrelay
@@ -309,9 +311,10 @@ class Request(BaseModel):
     that device out (`agent_hub.workplace.store.admit`)."""
     scope: Literal["task", "session", "browser", "run"] | None = None
     """What the work VM is for, as the scope the source's own executors set (kind `work` only): `run` is the test VM of
-    one `test.run`, every other scope an ordinary work VM. Absent: an ordinary work VM, or a runner that names no scope
-    (below `runner_version.KEPT_DISK_VERSION`, or one that has not read `work_start_scope` yet). Only `run` lifts the
-    one-core rule, and only while the session's `test.run` runs (`_exempt`); a placement keeps it for its target
+    one `test.run`, every other scope an ordinary work VM. Absent, from any runner version (below
+    `runner_version.KEPT_DISK_VERSION`, or one whose device state is stale): judged as the start of an older runner, by
+    the session's `test.run` alone (`_exempt`), and never placed on another device (`dispatch`). `run` lifts the
+    one-core rule only while the session's `test.run` runs; a placement keeps the scope for its target
     (`agent_hub.workplace.store.place`)."""
     _grant: datetime | None = PrivateAttr(None)
     """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
@@ -1492,15 +1495,14 @@ TEST_VM_SCOPE = "run"
 
 def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
     """Whether a start of the kind `work` above the cap is the test VM of a `test.run` (module docstring, "The one-core
-    rule"): its source says so (`Request.scope` `run`) and the session's `test.run` runs (`_test_running`), so neither
-    the word of a runner nor a running `test.run` alone lifts the cap. A runner below `KEPT_DISK_VERSION` names no
-    scope: its start is judged by `_test_running` alone, as before, since it gets no placed work VM and its own device
-    holds every ordinary start to the cap at each try (`agent_runner.workvm.manager.WorkVms._obtain`). An absent scope
-    of every newer runner is an ordinary work VM. At most two statements, read only for a start above the cap."""
-    if req.scope != TEST_VM_SCOPE:
-        _features, version = features_and_version(db, device)
-        if runner_version.keeps_disks(version):
-            return False
+    rule"): the session's `test.run` runs (`_test_running`) and its source names it the test VM (`Request.scope` `run`)
+    or names no scope. A start named another scope is an ordinary work VM. A start without a scope - of a runner below
+    `KEPT_DISK_VERSION`, or of a newer one that holds the device state of another hub version - is judged by
+    `_test_running` alone, as before, and is never placed (`dispatch`): its own device holds every ordinary start to
+    the cap at each try (`agent_runner.workvm.manager.WorkVms._obtain`). One statement, read only for a start above the
+    cap."""
+    if req.scope is not None and req.scope != TEST_VM_SCOPE:
+        return False
     return _test_running(db, device, req, task_id)
 
 
@@ -1855,8 +1857,9 @@ def dispatch(
     # and `KEPT_DISK_VERSION` or newer is placed on any eligible device (`agent_hub.workplace.store`); one statement,
     # only while it is on.
     # The switch gates only new placements: a ticket placed while it was on is settled on the path of today's answers
-    # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before
-    placed = req.kind == "work" and work.anywhere(db, switches, device)
+    # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before.
+    # A start without a scope is one of a runner that names none (`_exempt`): never placed, settled the same way
+    placed = req.kind == "work" and req.scope is not None and work.anywhere(db, switches, device)
     if leave and not placed:
         req = later.refusing(db, device, req)  # a poll never renews a grant whose refusal is still open
     if req.action == "close":

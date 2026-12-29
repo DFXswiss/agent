@@ -15,6 +15,7 @@ import io
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import psycopg
@@ -34,7 +35,7 @@ from agent_runner.sync.http import HubRefusal
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.vnc.screen import VmScreen
 from agent_runner.vnc.screen import argv as screen_argv
-from agent_runner.workvm import calls, jobs, placed_source, reconcile, records, remote
+from agent_runner.workvm import calls, jobs, placed_source, reconcile, records, remote, service
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.jobs import WorkVmError
@@ -391,12 +392,15 @@ def test_a_cap_that_comes_while_the_ticket_waits_ends_the_start_before_its_next_
     assert (hub.cancelled, rows(world), world.calls) == ([], [], [])
 
 
-def test_a_cap_that_comes_with_the_placement_ends_it_before_it_is_taken(world: World) -> None:
-    """The answer `placed` comes with the cap: the placement is not taken, nothing is recorded, the ticket closes (the
-    hub withdraws the unstarted placement of a closed ticket)."""
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_cap_that_comes_with_the_first_placement_ends_exactly_that_placement(world: World, state: str) -> None:
+    """Review 2 of #4367: the answer that named the first placement came with the cap, which refused the start before
+    the placement was recorded, so nothing here could end it, and a VM whose `started` won against the `close` ran on
+    its target until the orphan pass. The placement is recorded first, and the refusal ends exactly it (`cancel`, which
+    also ends a VM that started meanwhile); nothing starts here."""
 
     async def body(vms: WorkVms) -> HubSide:
-        hub = HubSide("waiting", answer("placed"), answer("running"))
+        hub = HubSide("waiting", answer(state), answer("running"))
         hub.on_poll = {2: capped(vms)}
         wire(world, vms, hub)
         with pytest.raises(OperationFailed) as caught:
@@ -406,7 +410,9 @@ def test_a_cap_that_comes_with_the_placement_ends_it_before_it_is_taken(world: W
 
     hub = world.run(body)
     assert hub.actions == ["poll", "poll", "close"]
-    assert (hub.cancelled, rows(world), world.calls) == ([], [], [])
+    assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
+    assert [(state, placement) for state, _, placement, _ in rows(world)] == [("deleted", PLACEMENT)]
+    assert world.calls == []
 
 
 def test_a_cap_that_comes_after_the_placement_was_taken_ends_it_before_it_runs(world: World) -> None:
@@ -460,6 +466,84 @@ def test_each_poll_names_the_scope_only_while_the_hub_takes_it(world: World, nam
     polls = [body for body in hub.asked if body["action"] == "poll"]
     assert len(polls) == 3
     assert [body.get("scope") for body in polls] == (["task"] * 3 if named else [None] * 3)
+
+
+def older_hub(hub: HubSide, *, refuses_all: bool = False) -> Callable[[Mapping[str, Any]], Coroutine[Any, Any, Any]]:
+    """The work start route of a hub from before `work_start_scope` (a rollback) through the runner's own
+    `service.HubLink`: its validation refuses a body with the unknown field `scope` `400 request_invalid`, every other
+    one goes to `hub`; `refuses_all`: it refuses the one without as well."""
+
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            assert target == "/v1/device/work-start"
+            if "scope" in body or refuses_all:
+                hub.asked.append(dict(body))
+                raise HubRefusal(400, "request_invalid")
+            found = await hub.start(body)
+            return found if isinstance(found, Mapping) else {"state": found}
+
+    return Link(SimpleNamespace()).start_request
+
+
+def test_a_hub_that_refuses_the_scope_is_asked_once_more_without_it(world: World) -> None:
+    """Review 2 of #4367: a runner that still holds the device state of a newer hub names the scope to a hub rolled back
+    to before it, which refuses the field, and the start failed. The same ticket asks again without the scope, once,
+    and names it no more; the start goes on as one of an older runner."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", "grant")
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub)
+        made = await vms.request(session(), {"cpus": 4})
+        assert made["created"] is True
+        return hub
+
+    hub = world.run(body)
+    assert [(body["action"], body.get("scope")) for body in hub.asked] == [
+        ("poll", "task"),
+        ("poll", None),
+        ("poll", None),
+        ("close", None),
+    ]
+    assert len({body["ticket"] for body in hub.asked}) == 1
+    assert [line for line in world.logs if "scope_refused" in line] == [
+        f"runner.workvm scope_refused ticket={hub.asked[0]['ticket']}"
+    ]
+
+
+def test_a_refusal_of_the_request_without_the_scope_ends_the_start(world: World) -> None:
+    """The second ask is the only one: a hub that refuses it as well ends the start retryably, with no loop and no
+    refusal swallowed."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("grant")
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub, refuses_all=True)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
+        return hub
+
+    hub = world.run(body)
+    polls = [body.get("scope") for body in hub.asked if body["action"] == "poll"]
+    assert polls == ["task", None]
+    assert world.calls == []
+
+
+def test_a_refusal_without_the_scope_is_never_asked_again() -> None:
+    """A request that named no scope and is refused `400 request_invalid` is no refusal of the scope: it ends the start
+    as every other refusal (`service.HubLink.start_request`)."""
+
+    async def refused(body: Mapping[str, Any]) -> type[Exception]:
+        hub = HubSide()
+        with pytest.raises(OperationFailed) as caught:
+            await older_hub(hub, refuses_all=True)(body)
+        return type(caught.value)
+
+    assert asyncio.run(refused({"action": "poll"})) is OperationFailed
+    assert asyncio.run(refused({"action": "poll", "scope": "task"})) is manager_module.ScopeRefused
 
 
 @pytest.mark.parametrize(
