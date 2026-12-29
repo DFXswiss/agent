@@ -32,7 +32,7 @@ from agent_runner.crypto.log.wraps import WrapSlot
 from agent_runner.crypto.subaddress import seal_owner_address
 from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
-from tests.platform.kind_cases import ROOT, body_of, each_kind
+from tests.platform.kind_cases import ROOT, body_of, each_kind, own_mailboxes
 
 from .conftest import Tool, browser_confirms, make_tool, pair_user, post_form, start_pair
 from .fakes.subscriptions import add, state_of
@@ -1690,6 +1690,33 @@ def test_a_field_added_inside_the_use_or_the_mailbox_is_passed_over(
     finally:
         opened.close()
     assert versions == {}
+
+
+@each_kind()
+def test_a_login_with_any_stored_mailbox_is_read(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Every mailbox `mailbox.json` allows, also one with the provider's own sign-in and no password, keeps its login
+    readable in every command that shows it; one that contract does not allow does not."""
+    own, boxes = body_of(subscription_kind), own_mailboxes()
+    held = {_held(hub, account, {**own, "mailbox": box}, subscription_kind): box["email"] for box in boxes.values()}
+    basic = boxes["basic"]
+    unsigned = {name: value for name, value in basic.items() if name != "imap_password"}
+    doubled = {**basic, "oauth": boxes["provider-sign-in"]["oauth"]}
+    refused = (unsigned, doubled, {**basic, "smtp_port": 0}, {**basic, "name": "No Such Name"}, None)
+    closed = {_held(hub, account, {**own, "mailbox": box}, subscription_kind) for box in refused}
+    listing = tool.run("subscriptions", "list")[1]
+    rows = {row["id"]: row for row in listing["subscriptions"]}
+    assert {entry for entry, row in rows.items() if row.get("code") == "params_invalid"} == closed
+    assert {entry: rows[entry]["mailbox"] for entry in held} == held
+    for entry in (*held, *closed):
+        del state_of(hub).records[entry]
+    for name, box in boxes.items():
+        _stored(hub, account, subscription_kind, {**own, "mailbox": box})
+        row, listed = _rows(tool)
+        assert (row["token_kind"], listed["status"], listed["origin"]) == (own["kind"], "verified", own["kind"]), name
+        assert _login_reasons(tool, hub, account) == [], name
+        assert not any(text in json.dumps([listing, row, listed]) for text in ("a-later-value", "-placeholder")), name
 
 
 @each_kind()

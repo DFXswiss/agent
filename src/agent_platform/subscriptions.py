@@ -199,6 +199,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
@@ -207,8 +208,12 @@ from agent_platform import devicereq, subaddresses, sublist, subsummary, vnc, we
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
+    MAILBOX_FIELDS,
     MAILBOX_KEYS,
+    MAILBOX_OPTIONAL,
     MAX_ORGS,
+    OAUTH_FIELDS,
+    OAUTH_OPTIONAL,
     PROGRAM_SUBSCRIPTION_FIELDS,
     valid_mailbox,
     valid_program_subscription,
@@ -502,24 +507,50 @@ def contract_body(body: object) -> bool:
 
 NAMED_FIELDS = frozenset(CONTRACT) | PROGRAM_SUBSCRIPTION_FIELDS
 """Every field the contract of any kind names."""
-NAMED_INSIDE = {"use": frozenset({"pool", "orgs"}), "mailbox": MAILBOX_KEYS}
-"""The fields inside the parts of a body, which the contracts of all kinds name alike."""
+NAMED_INSIDE = {"use": frozenset({"pool", "orgs"}), "mailbox": MAILBOX_FIELDS | MAILBOX_OPTIONAL}
+"""The fields inside the parts of a body, for every kind alike; those of `mailbox` are the ones of
+`contracts/credentials/mailbox.json` (`any_mailbox`)."""
+NAMED_IN_MAILBOX = {"use": frozenset({"wgs"}), "oauth": OAUTH_FIELDS | OAUTH_OPTIONAL}
+
+
+def _only_named(found: dict[str, Any], parts: dict[str, frozenset[str]]) -> None:
+    """Replaces each of `parts` in `found` by a copy with its named fields alone."""
+    for part, names in parts.items():
+        if isinstance(value := found.get(part), dict):
+            found[part] = {name: item for name, item in value.items() if name in names}
 
 
 def named_part(body: dict[str, Any]) -> dict[str, Any]:
     """The body without the fields no contract names, those a later version added, also inside `use` and `mailbox`. One
     that only the contract of another kind names stays, so the check of the own kind refuses it."""
     found = {name: value for name, value in body.items() if name in NAMED_FIELDS}
-    for part, names in NAMED_INSIDE.items():
-        if isinstance(value := found.get(part), dict):
-            found[part] = {name: item for name, item in value.items() if name in names}
+    _only_named(found, NAMED_INSIDE)
+    if isinstance(box := found.get("mailbox"), dict):
+        _only_named(box, NAMED_IN_MAILBOX)
     return found
 
 
+def any_mailbox(admits: Callable[[dict[str, Any]], bool], body: dict[str, Any]) -> bool:
+    """Whether `admits` allows the `named_part` of the body, whose own mailbox may be any `valid_mailbox`: `add-many`
+    stored such ones (with `name`, `smtp_host` or `oauth`, say) before it took the fields of the contract alone, and
+    their logins work."""
+    found = named_part(body)
+    if "mailbox" in found:
+        box = found.pop("mailbox")
+        if not isinstance(box, dict) or not valid_mailbox(box):
+            return False
+    return admits(found)
+
+
 def readable(kind: str, body: dict[str, Any]) -> bool:
-    """Whether a caller that only shows or judges a login may read this body: its `named_part` is exactly what the
-    contract of the signed `kind` allows, so never the login of another kind."""
-    return login_form(kind).admits(named_part(body))
+    """Whether a caller that only shows or judges a login may read this body: but for its mailbox (`any_mailbox`) its
+    `named_part` is exactly what the contract of the signed `kind` allows, so never the login of another kind."""
+    return any_mailbox(login_form(kind).admits, body)
+
+
+def writable(kind: str, body: dict[str, Any]) -> bool:
+    """Whether a command that changes a login takes this body (`open_own` without `added`)."""
+    return valid_program_subscription(body) if kind == PROGRAM_KIND else valid_body(body)
 
 
 # --- the hub's list and records ---
@@ -654,7 +685,7 @@ def open_own(
     `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
     (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
     caller lacks is `epoch_stale`, every other author `author_not_writer`. With `added` a field a later version added
-    refuses no body (`named_part`): only for a caller that never writes it."""
+    refuses no body and any valid mailbox passes (`any_mailbox`): only for a caller that never writes it."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -681,8 +712,8 @@ def open_own(
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    valid = valid_program_subscription if kind == PROGRAM_KIND else valid_body
-    if not isinstance(body, dict) or not valid(named_part(body) if added else body):
+    takes = partial(writable, kind)
+    if not isinstance(body, dict) or not (any_mailbox(takes, body) if added else takes(body)):
         raise Unverifiable("params_invalid")
     return checked, body
 
@@ -893,9 +924,11 @@ def _entry(
     versions: dict[str, tuple[int, str]],
     *,
     exact: bool,
+    shown_only: set[str],
 ) -> dict[str, Any] | None:
     """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
-    when it opened (`open_shown`), with `exact` only when its contract allows its body exactly. Whether it is the
+    when it opened (`open_shown`), with `exact` only when its contract allows its body exactly; `shown_only` its ID
+    when it opened but no command that changes a login takes its body (`writable`). Whether it is the
     primary one, which decides its use and its name, is what the hub answers with the opened record: the row was read
     before, and the mark may have ended since."""
     answer = fetch(account, meta["id"])
@@ -918,6 +951,8 @@ def _entry(
     if not exact or login_form(meta["kind"]).admits(body):
         # only a body the contract allows exactly is admitted to the address writers (ADR-1892)
         versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
+    if not writable(meta["kind"], body):
+        shown_only.add(str(meta["id"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     status = _status(meta, body, unreadable)
@@ -1056,6 +1091,7 @@ def overview(
     versions: dict[str, tuple[int, str]] | None = None,
     *,
     needs: bool = False,
+    shown_only: set[str] | None = None,
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
@@ -1065,6 +1101,7 @@ def overview(
     of every own record whose body its contract allows exactly (`subaddresses.store` names both in each write).
     With `versions` the `email` of an own entry is the one its record names alone: the stored one comes from the list,
     which was read before the record and may speak of a former record of the same ID and version.
+    `shown_only` receives the IDs of the own records that are shown but not changed here (`_entry`).
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
     (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
     the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""
@@ -1075,7 +1112,8 @@ def overview(
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     seen: dict[str, tuple[int, str]] = {} if versions is None else versions
     exact = versions is not None
-    read = (_entry(account, meta, keys, resigner, seen, exact=exact) for meta in found)
+    closed: set[str] = set() if shown_only is None else shown_only
+    read = (_entry(account, meta, keys, resigner, seen, exact=exact, shown_only=closed) for meta in found)
     entries = [entry for entry in read if entry is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account

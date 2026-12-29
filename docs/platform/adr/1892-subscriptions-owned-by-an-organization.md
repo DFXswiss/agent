@@ -265,10 +265,13 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Each check also decides every fixture of the first program's contract in a direct test, since the opener's lenient check refuses some invalid bodies before the writers see them.
   `use.orgs` names each organization at most once (`uniqueItems`), so neither check admits a record that repeats one: with `email` null it would end a stored address, and an edit of it in the web would drop its use.
   The trace of a write is its rows of `hub.subscription_address` (append-only, with author and time); its audit is the request pipeline's generic row `request.write` (`agent_hub/audit/generic_routes.py`, ADR-063 section 1).
-  The commands of the agent tool that only show a login check the body against the contract of its signed kind as well (`subscriptions.readable`), but pass over a field that no kind's contract names: `status`, `diagnose`, `credentials list`, `subscriptions list` with the commands that read it, and `subscriptions org`.
+  The commands of the agent tool that only show a login check the body against the contract of its signed kind as well (`subscriptions.readable`), but pass over a field that no kind's contract names: `status`, `diagnose`, `credentials list`, `subscriptions list` with the commands that read it, `subscriptions org`, and the selection of `subscriptions mailbox --from-kas`.
   This holds for a field of the body itself and for one inside its `use` or `mailbox`.
-  So a login with a field a later version added stays readable there in an older tool; a field only another kind's contract names, or a value the own contract does not allow, still makes it unreadable.
-  The rotation of `CK` opens a primary login by the same rule and seals the whole body again, an added field included.
+  The own mailbox may be any body that `contracts/credentials/mailbox.json` allows, for both kinds alike, also one with `name`, `purpose`, `use` or an SMTP server and one with `oauth` instead of `imap_password`.
+  From 2026-11-26 to 2026-12-28 `subscriptions add-many` checked an entry's mailbox against that contract only, so such records exist and their logins work.
+  So a login with a field a later version added stays readable there in an older tool; a field only another kind's contract names, or any other value the own contract does not allow, still makes it unreadable.
+  The rotation of `CK` opens a primary login by the same rule and seals the whole body again unchanged, an added field and such a mailbox included.
+  The address writers keep the exact check of the contract.
   The agent tool's operations that change or move a subscription, or compare it for a move, keep their checks from before: for the first program the lenient `valid_body`, which keeps the fields of a later version, for the second program the exact `valid_program_subscription`, which refuses them.
   A body that does not pass is never written, so it never ends a stored address.
   The hub takes the write under the share locks of the organizations' rows and of the record's row, so a write and a login, an upload or a change of an organization's members or epochs never interleave.

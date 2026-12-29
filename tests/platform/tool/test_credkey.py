@@ -21,7 +21,7 @@ from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
 from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import SUBSCRIPTIONS
-from tests.platform.kind_cases import ROOT, body_of, each_kind
+from tests.platform.kind_cases import ROOT, body_of, each_kind, own_mailboxes
 
 from .conftest import Tool, pair_user
 from .hubfake import HubFake, User, now_ms_text
@@ -481,6 +481,19 @@ def test_a_login_with_an_added_field_is_rotated_unchanged(
     assert (code, rotated["status"], rotated["records"]) == (0, "rotated", 1)
     record = hub.credentials[(account.id, subscription_kind)]["record"]
     assert parse_json(open_credential(key_of(hub, account, 2), record, account.identity.sig_public())) == grown
+
+
+@each_kind()
+@pytest.mark.parametrize("name", sorted(own_mailboxes()))
+def test_a_login_with_any_stored_mailbox_is_rotated_unchanged(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, name: str
+) -> None:
+    login = {**primary_body(subscription_kind), "mailbox": own_mailboxes()[name]}
+    seal(hub, account, subscription_kind, login)
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert (code, rotated.get("status"), rotated.get("records")) == (0, "rotated", 1)
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    assert parse_json(open_credential(key_of(hub, account, 2), record, account.identity.sig_public())) == login
 
 
 def test_holder_losses(tool: Tool, hub: HubFake, account: User) -> None:
