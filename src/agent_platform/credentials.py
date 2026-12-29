@@ -663,12 +663,16 @@ class ReadFirst:
     read: bool = False
     id: object = None
 
-    def hold(self, record: Mapping[str, Any] | None) -> None:
+    def pin(self, record: Mapping[str, Any] | None) -> bool:
+        """Keep the record the first attempt read; whether this attempt may write over `record`."""
         header = None if record is None else record.get("header")
         found = header.get("id") if isinstance(header, dict) else None
         if not self.read:
             self.read, self.id = True, found
-        elif record is not None and found != self.id:
+        return record is None or found == self.id
+
+    def hold(self, record: Mapping[str, Any] | None) -> None:
+        if not self.pin(record):
             raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
@@ -690,9 +694,11 @@ def _put(
         # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
         # (section 9.5), so it is never written over and no field the guard keeps is lost
         raise unverified("author_not_writer")
+    if first is not None:
+        first.pin(record)  # before the guard, which may end this attempt for the caller's next one
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
-        return skipped
+        return skipped  # nothing is written, so it is no conflict whichever record is there
     if first is not None:
         first.hold(record)
     extra = {} if plain is None else dict(plain())

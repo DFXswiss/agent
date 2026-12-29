@@ -1457,6 +1457,8 @@ The primary records are alike since the sections above; this one closes what was
    A reviewer on its task's program stores none and is placed only on a device that opens its access, at its request and at every retry; it may still run beside its parent when that device opens it.
    A reviewer of the first program beside a task of another one names the devices of its subscription as well (`review_child.opened`).
    While none is usable it names no device, because the base's model is the last one a review has: it starts, and its access decision says what it waits for.
+   One on an API key keeps that key at every retry.
+   In a test workgroup a retry never falls back to the first program, as a request does not: without an access or a device the reviewer ends, and the parent's next request is judged anew.
 2. **A provisioning names its record.**
    For every program and access kind the stamp of a session names the record it was opened from (`model.access.Stamp.record`), so a login created again at the same version is a new provisioning.
    The holder a session's row keeps names it too (`owner:<owner>:<record>`); a row of a release before, without the record, counts as the owner's record until the guest took the next delivery.

@@ -43,7 +43,8 @@ like the attempt of a main session:
 - a reviewer of the preferred model that runs its task's own combination (`review_child.Kept`, `Reviewer.keeps`) stores
   none and is judged and placed the same way: its attempt goes only to a device that opens its access now, its
   parent's included, and falls back with a combination of the first program, since the task's pin does not allow the
-  base's model;
+  base's model. In a test workgroup it has no such fallback, as at its request: the task's one VM holds the sessions of
+  one program, so it ends there instead (`_ends`);
 - a subagent that names no model and that the hub chose the other program for (`agent_hub.agents.choice.for_child`)
   keeps its combination the same way, of either program, without a model and without a fallback to one. It goes, at its
   creation and in the sweep, only where its first placement would take it now (`opening`,
@@ -223,8 +224,12 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
     (`review_child.usable`); `(None, None)` for every other child, without a statement. A subagent whose program the
     hub chose keeps its combination: only the device feature its access kind needs is read again
     (`Combination.needs`) - the devices that open its access are `opening`'s to name -, and without a usable access it
-    waits on that program like every session whose access is used up."""
+    waits on that program like every session whose access is used up. A reviewer of the first program on an API key
+    (`review_child.on_first`) keeps its stored combination: `review_child.usable` names a subscription alone for it,
+    also while none is usable."""
     if reviewer is None:
+        return None, None
+    if reviewer.program not in review_child.FAMILY_OF and reviewer.kind != combinations.SUBSCRIPTION:
         return None, None
     known = settings.access()
     found, reason = review_child.usable(
@@ -393,7 +398,7 @@ def planned(
     )[0]
     reviewer = _reviewer(row[6:])
     found, unusable = usable(connection, reviewer, now)
-    return Plan(
+    plan = Plan(
         refused=session_id,
         first=UUID(str(first)),
         parent_device=UUID(str(parent_device)),
@@ -407,6 +412,16 @@ def planned(
         avoid=device,
         reason=reason,
     )
+    return None if _ends(connection, task, plan, now) else plan
+
+
+def _ends(connection: Connection, task: TaskRow, plan: Plan, now: datetime) -> bool:
+    """Whether the attempt of a reviewer on its task's combination could only fall back to the first program
+    (`_kept_fallback`) in a test workgroup, where no session of another program than the task's starts
+    (`placement.one_vm`): it ends instead, and the parent's next request is judged anew."""
+    if not plan.keeps or not placement.one_vm(connection, task):
+        return False
+    return plan.unusable is not None or not startable(connection, task, plan, now)
 
 
 def other_device(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:

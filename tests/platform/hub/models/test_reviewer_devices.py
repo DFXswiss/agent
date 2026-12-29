@@ -13,10 +13,12 @@ from typing import Any
 
 import pytest
 
+from agent_hub import subscription_kinds
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_BESIDE, SUBAGENT_RETRY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, org_credential
-from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _pinned, _put
+from tests.platform.hub.models.test_pinned import CODEX_KEY, CODEX_LOGIN, _desk, _order, _pinned, _put, _record
+from tests.platform.hub.models.test_program_choice import _one_vm_per_task
 from tests.platform.hub.models.test_review_child import (
     ASTRA,
     CODEX,
@@ -34,10 +36,13 @@ from tests.platform.kind_cases import each_kind
 FEATURES = (MODEL_ACCESS_ORDER, CAPACITY_MOVE, SUBAGENT_RETRY, SUBAGENT_BESIDE, CODEX_RUNTIME, "child.program")
 
 
-def _second_program_task(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str) -> tuple[str, str, Any]:
+def _second_program_task(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, *, own_keys: bool = False
+) -> tuple[str, str, Any]:
     """A task of the second program whose main session works on the scene's device, two devices with room for a child
     that announced the same, and the organization's records: one of `kind` its reviewer can use, and one of the second
-    program for the main session. Task, session, operations."""
+    program for the main session. `own_keys`: no subscription at all, but the owner's API key of every program, on
+    which the task runs. Task, session, operations."""
     _accepted(monkeypatch, accepted=True)
     desk = _desk(keys)
     keys.execute("DELETE FROM hub.credential WHERE kind = ANY(%s)", ["claude_subscription", KIND])
@@ -45,9 +50,13 @@ def _second_program_task(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str)
         _features(keys, device, *FEATURES)
         desk.online(device, ROOM)
         desk.set_capacity(device, ROOM)
-    assert _put(keys, CODEX_LOGIN).status_code == 200
-    org_credential(keys, desk.org, KIND, primary=True)
-    if kind != KIND:
+    assert _put(keys, CODEX_KEY if own_keys else CODEX_LOGIN).status_code == 200
+    if own_keys:
+        for entry in subscription_kinds.BY_PROGRAM.values():
+            _record(keys, keys.bill.scene.writer.id, entry.api_key_kind)
+    else:
+        org_credential(keys, desk.org, KIND, primary=True)
+    if kind != KIND and not own_keys:
         record = org_credential(keys, desk.org, kind)
         keys.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
@@ -57,7 +66,7 @@ def _second_program_task(keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str)
         )  # fmt: skip
     _wrap(keys, keys.device, keys.issuer)
     task, session = desk.started()
-    assert _pinned(keys, task) == [(CODEX, "openai", "subscription")]
+    assert _pinned(keys, task) == [(CODEX, "openai", "api_key" if own_keys else "subscription")]
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     return task, session, keys.bill.meter.ops
@@ -127,6 +136,60 @@ def test_the_next_attempt_of_a_reviewer_goes_only_where_its_subscription_opens(
     if not opens:
         jobs.sweep(keys.hub.app.state.hub)
         assert _attempts_of(keys, child) == [(attempt, None)]
+
+
+def _refused(keys: Keys, task: str, child: str) -> tuple[str, list[tuple[str, str | None]]]:
+    """The device of `child` refuses it for lack of capacity: the ID of the other device, and the attempts."""
+    desk = _desk(keys)
+    keys.bill.scene.sessions[child] = (task, desk.wg)
+    [(device,)] = keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child)
+    placed, other = (keys.device, keys.issuer) if device == keys.device.id else (keys.issuer, keys.device)
+    desk.walk(child, "vm_assigning", device=placed)
+    desk.transition(child, "failed", "capacity_exhausted", device=placed)
+    return other.id, _attempts_of(keys, child)
+
+
+@each_kind()
+def test_the_next_attempt_of_a_reviewer_on_an_api_key_keeps_that_key(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The owner has only API keys: the attempt of a reviewer of either program runs on the key its first one had and
+    is never turned to a subscription nobody holds."""
+    task, session, ops = _second_program_task(keys, monkeypatch, subscription_kind, own_keys=True)
+    child = _reviewer(keys, ops, session, subscription_kind)
+    stored = "SELECT access_kind FROM hub.session_combination WHERE session_id = %s"
+    expected = [] if subscription_kind == KIND else [("api_key",)]
+    assert keys.rows(stored, child) == expected
+    other, [(attempt, device)] = _refused(keys, task, child)
+    assert device == other
+    _runs(keys, attempt, subscription_kind)
+    assert keys.rows(stored, attempt) == expected
+    assert _order(keys, attempt)[:2] == ("api_key", "own")
+
+
+@pytest.mark.parametrize("gone", ["access", "device", None])
+def test_a_retry_in_a_test_workgroup_never_falls_back_to_the_first_program(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, gone: str | None
+) -> None:
+    """The one VM of the task holds the sessions of one program (ADR-112, ADR-3028), so a reviewer whose access is gone
+    or that no device could ever start ends there, as its request would be denied; one with both gets its attempt."""
+    task, session, ops = _second_program_task(keys, monkeypatch, KIND)
+    _one_vm_per_task(keys)
+    child = _reviewer(keys, ops, session, KIND)
+    if gone == "access":
+        keys.execute("DELETE FROM hub.credential WHERE kind = %s", KIND)
+    if gone == "device":  # only the parent's opens it, and its runner starts no child placed there later
+        _opens_only(keys, keys.device)
+        _features(keys, keys.device, *(name for name in FEATURES if name != SUBAGENT_BESIDE))
+    _other, attempts = _refused(keys, task, child)
+    if gone is None:
+        [(attempt, _device)] = attempts
+        _runs(keys, attempt, KIND)
+    else:
+        assert attempts == []
+    assert keys.rows("SELECT state FROM hub.session WHERE id = %s", child) == [("failed",)]
+    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    assert keys.rows("SELECT reason FROM hub.review2_fallback") == []
 
 
 def test_a_kept_reviewer_no_device_opens_a_subscription_for_falls_back_to_the_first_program(

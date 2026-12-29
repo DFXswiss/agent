@@ -87,7 +87,7 @@ runner starts the first program whatever the child runs. So a child of another p
 or its own that the hub chose (`own`, `agent_hub.agents.choice.for_child`) - stays with its parent only on a device that
 announced the feature, by the one order; otherwise the parent's device is no candidate, and a bound child or one of a
 parent without `capacity.move` is refused. A child whose own program is the first one stays with any parent, except in a
-test workgroup (`_one_vm`): its task's one VM holds the sessions of one program (ADR-3028), so a child of another
+test workgroup (`one_vm`): its task's one VM holds the sessions of one program (ADR-3028), so a child of another
 program than the task's - a reviewer of the first program beside a task of the second - is refused there.
 
 **A reviewer with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
@@ -280,7 +280,7 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     return any(_bound_facts(connection, task))
 
 
-def _one_vm(connection: Connection, task: TaskRow) -> bool:
+def one_vm(connection: Connection, task: TaskRow) -> bool:
     """Every session of the task shares its one VM (a test workgroup, ADR-112), which holds the sessions of one program
     (ADR-3028): a child of another program than the task's starts nowhere."""
     return bool(_bound_facts(connection, task)[0])
@@ -367,7 +367,7 @@ def parent_starts(
     program"). It starts a child it keeps from the registration answer, before any device state lists it: that answer
     names the program only to a device that announced `child.program`, and without a name the runner starts the first
     program. A child whose program the hub chose (`own`) also needs what any device of its program needs (`runtime`,
-    `needs`), and never starts in a test workgroup (`_one_vm`); the task's own program runs on the parent's
+    `needs`), and never starts in a test workgroup (`one_vm`); the task's own program runs on the parent's
     device already. No child starts on a device that is none of its `devices`: a reviewer that runs its task's program
     (`review_child.Kept`) stays with its parent only where that device opens one of its accesses. Never for a reviewer
     with its own combination (`runtime` without `own`: ADR-1882, amendment "the reviewer never starts on its parent's
@@ -375,7 +375,7 @@ def parent_starts(
     if devices is not None and str(parent_device) not in devices:
         return False
     if own:
-        if _one_vm(connection, task):
+        if one_vm(connection, task):
             return False
         asked = [item for item in (runtime, needs) if item is not None]
     elif runtime is not None:
