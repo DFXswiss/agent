@@ -4543,9 +4543,8 @@ Follow-up requests
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows looks into each workgroup and may need more than one request: such a page may hold no row,
-    its `next_before` names how far the search got and the workgroups with the newest rows, as many as fit into it, by this member's own workgroups and rows alone, and the next page goes on there;
-    once a search of several requests is through, the pages go down the rows of these workgroups as far as no other one can have a newer row, and only there does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    for a member of more than 100 workgroups the search for the newest rows may need more than one request: such a page may hold no row, and the next page goes on with the search from its `next_before`;
+    a right given or withdrawn in between begins the search again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
