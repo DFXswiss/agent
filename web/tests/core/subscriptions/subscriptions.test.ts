@@ -30,6 +30,7 @@ import {
   shownEmail,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
+import { MAILBOX_FORMS } from '../credentials/mailbox-forms';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
 import { actor, idOf } from '../log/world';
 
@@ -196,8 +197,12 @@ describe('parsing', () => {
       email: null,
       token: false,
       use: null,
-      mailbox: true,
+      mailbox: false,
     });
+    // only an own mailbox a device signs in to makes the login automatic
+    for (const provider of ['claude', 'openai'] as const)
+      for (const { mailbox, signsIn } of MAILBOX_FORMS)
+        expect(openedBody({ ...SUBSCRIPTION, mailbox }, provider).mailbox).toBe(signsIn);
     expect(openedBody({ token: 5, name: 'n'.repeat(65), use: { pool: 'yes', orgs: [] } })).toMatchObject({
       name: null,
       token: false,

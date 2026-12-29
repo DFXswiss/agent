@@ -35,7 +35,7 @@ import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
 import { type Program, providerOfKind } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
-import { listOwnKeys, type OwnKey } from '../credentials/records';
+import { listOwnKeys, mailboxSignsIn, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -176,7 +176,8 @@ export interface SubscriptionRow {
   readonly changedAt: number | null;
   /** What it needs before it can be measured again (`Status` says what to do), null when nothing. */
   readonly need: Need | null;
-  /** The record holds its own mailbox: its login runs automatically, with the check for humans shown here. */
+  /** The record holds an own mailbox a device can sign in with (`mailboxSignsIn`): its login runs automatically, with
+   *  the check for humans shown here. */
   readonly mailbox: boolean;
   /** A subscription of another owner (`source` `shared`): what only it carries; absent for every other row. */
   readonly shared?: SharedUse;
@@ -408,7 +409,7 @@ export interface Opened {
   readonly email: string | null;
   readonly token: boolean;
   readonly use: Use | null;
-  /** The record holds its own mailbox (KOR-73). */
+  /** The record holds an own mailbox a device can sign in with (KOR-73, `mailboxSignsIn`). */
   readonly mailbox: boolean;
 }
 
@@ -420,7 +421,7 @@ export function openedBody(body: unknown, provider: Program = 'claude'): Opened 
     email: provider === 'openai' ? programEmail(body) : text(body.email, 254),
     token: typeof body.token === 'string' && body.token.length > 0,
     use: parseUse(body.use),
-    mailbox: isRecord(body.mailbox),
+    mailbox: mailboxSignsIn(body.mailbox),
   };
 }
 

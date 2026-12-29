@@ -9,8 +9,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.billing import binding
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.models import moves
 from agent_hub.notifications import rules
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
@@ -66,6 +69,29 @@ def test_a_paused_session_keeps_its_wait_and_offers_the_choice(keys: Keys) -> No
     assert keys.rows("SELECT wait_until, dfx_choice FROM hub.session WHERE id = %s", session) == [(None, False)]
     assert _attention(keys, task)[:2] == ("working", "starting")
     assert "wait_until" not in _listed(keys, "working")[0]
+
+
+@pytest.mark.parametrize("hours", [3, None], ids=["changed", "cleared"])
+def test_a_repeated_pause_never_brings_an_older_wait_back(keys: Keys, hours: int | None) -> None:
+    """The runner repeats a pause whose answer it lost (HOT-44), with the time and the wait of the first report. The hub
+    changed or cleared the wait since (`moves.wait`): it stays, and only a later report changes it."""
+    _task, session = keys.bill.meter.session("subscription")
+    now = keys.hub.clock()
+    since = None if hours is None else now + timedelta(hours=hours)
+    until = format_time(now + timedelta(hours=2))
+    first: Json = {"wait_until": until, "dfx_choice": True, "at": keys.bill.meter.time(-30)}
+    stored = "SELECT wait_until, dfx_choice FROM hub.session WHERE id = %s"
+    _transition(keys, session, "idle")
+    _transition(keys, session, "suspended", QUOTA, **first)
+    _transition(keys, session, "suspended", QUOTA, **first, resync=True)  # nothing changed in between
+    assert keys.rows(stored, session) == [(parse_time(until), True)]
+    with keys.hub.pool.connection() as connection:
+        assert moves.wait(connection, UUID(session), since, False, now)
+    _transition(keys, session, "suspended", QUOTA, **first, resync=True)
+    assert keys.rows(stored, session) == [(since, False)]
+    later = {**first, "at": keys.bill.meter.time(1)}
+    _transition(keys, session, "suspended", QUOTA, **later)
+    assert keys.rows(stored, session) == [(parse_time(until), True)]
 
 
 def test_another_pause_reason_keeps_no_wait(keys: Keys) -> None:
