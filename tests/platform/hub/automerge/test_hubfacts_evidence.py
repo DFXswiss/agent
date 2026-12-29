@@ -141,8 +141,8 @@ def test_facts_without_the_current_evidence_are_due_at_once(
 ) -> None:
     """Facts built just now, after the reader's newest change: due at once only where no decision may take them, so
     after a deployment that changes the version the facts a hub before it kept are rebuilt in its first passes."""
-    if repo is not None:
-        scene.desk.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", repo, str(scene.repo.id))
+    if repo is not None:  # the reader keeps a repository's name in lower case (`core_repo_full_name_check`)
+        scene.desk.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", repo.lower(), str(scene.repo.id))
     _ahead(scene)
     _kept(scene, support.NUMBER, built=scene.desk.hub.clock(), changed=False, facts=json.dumps(facts))
     assert _due(scene) == ([support.NUMBER] if due else [])

@@ -339,7 +339,7 @@ def test_facts_without_the_evidence_a_repository_owes_are_no_assessment(
     the assessor asked `fresh` without the repository, so facts an earlier build judged decided for `MAX_AGE_S`."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     assert facts.FactsAssessor(records=records).assess(owner, pull) is not None  # a repository that owes no mark
-    owner.execute("UPDATE hub.core_repo SET full_name = 'DFXswiss/backend' WHERE id = %s", (pull.repo_id,))
+    owner.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/backend' WHERE id = %s", (pull.repo_id,))
     assert facts.FactsAssessor(records=records).assess(owner, pull) is None
     for mark, assessed in (("an-earlier-version", False), (hubfacts.EVIDENCE_VERSION, True)):
         _facts_set(owner, [pull.repo_id], {hubfacts.EVIDENCE_CHECK: mark})
