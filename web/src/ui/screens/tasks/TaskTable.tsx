@@ -335,8 +335,11 @@ function GroupedRows({
         maxRows={MAX_ROWS}
         testId="tasks.groups.rows"
         frame
-        // the header of the collapsed group takes the focus of the row that waits there (`useDragDrop`)
-        {...(waitsIn !== null && { focusPlaced: `${waitsIn.from}|${waitsIn.item}` })}
+        // the header of the collapsed group takes the focus of the row that waits there (`useDragDrop`); the row left the
+        // group of its stored status, which may have changed since it was lifted
+        {...(waitsIn !== null && {
+          focusPlaced: `${keys.get(waitsIn.item)?.[0] ?? waitsIn.from}|${waitsIn.item}`,
+        })}
         // while every group is collapsed there is no row to read on for
         hasMore={paging.hasMore && (entries.length > 0 || groups.length === 0)}
         loading={paging.loading}
