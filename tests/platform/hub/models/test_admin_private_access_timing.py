@@ -1867,7 +1867,7 @@ def _work_starts_beside(
 
         return poll
 
-    # the first poll leaves its judgement to the hub's worker, which is done before the next request; the second tells it
+    # the first poll leaves its judgement to the hub's worker, done before the next request; the second tells it
     found = _hub_each(asked(), caplog, after=later.wait)
     assert set(states) == {"waiting"}, states
     states.clear()
