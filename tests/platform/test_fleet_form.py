@@ -20,6 +20,7 @@ FORMS = {
     2: "2e8ffd9c28d502a56b932b44f2d1b22c549844f189528efd84fa01a8804f5d68",
     3: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
     4: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
+    5: "4ecebffa833dd091affa23f63c5a4135afab5e47d0cc5b80c748076dfdf5b9d1",
 }
 """The form -> the digest of the contract's fields and of every definition they name, without the texts; two forms may
 have the same fields and differ in the index stored beside them (`fleet_store.FORM`)."""

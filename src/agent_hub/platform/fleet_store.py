@@ -12,9 +12,8 @@ statement returns the answer's bytes only when the stored number or `built_at` d
 reader's orgs alone. The builder keeps the answer it stored as that copy (`Builds._built`), so no request of its process
 reads the bytes of its builds, the first one after a build neither; only an answer another process stored is read once.
 So a request holds its pooled connection for a read of one small row and decodes nothing large while no other process
-stored an answer, and the database still decides every time which answer is current. Whether a listed device holds
-other `fleet.Marks` now than in the build is compared by the database in the same statement (`fleet.MARK_SQL`); only
-the values of the changed ones come.
+stored an answer, and the database still decides every time which answer is current. What an operator changed since the
+build stands beside the answer (`moved`) and comes with every read; it is null while nothing changed.
 
 **Pages read only their rows.** The build also prepares the index of the answer - where each row begins, every order and
 what the filters compare (`fleet_pages.prepared`) - and stores it in the same statement (`pages`, migration
@@ -49,10 +48,16 @@ lock back, a builder reads the sign once more (`WANTED_SQL`), so a sign written 
 
 **Fresh.** A build reads in one snapshot that begins after its claim (`REPEATABLE READ`), so it holds everything
 committed before the sign it took. A change is in the answer a reader gets once the build that began after the change
-is stored: when a build is running as the change commits, after that build and the next one at the latest. What an
-operator changes through the hub - a device's pause, class and retirement - is read with every request in the statement
-of the answer and laid over it (`agent_hub.platform.fleet_pages.View`): whoever made the change sees it in the very next
-answer.
+is stored: when a build is running as the change commits, after that build and the next one at the latest.
+
+**An operator's change at once.** What an operator changes through the hub - a device's pause, class and retirement -
+the hub lays over the stored answer before it answers the change (`lay`, called by its routes after the commit): the
+changed rows and every number they move, counted once and stored in the row (`moved`, migration
+`20261229201500_fleet_answer_moved`, `fleet_pages.moved`). So whoever made the change sees it in the very next answer,
+and no request counts it (KONZEPT E-101). `lay` and the store of a build take the lock of the row first and compare the
+`fleet.Marks` of the devices after it, in a statement of its own (`CHANGED_SQL`), so of a build and a change that meet
+the later one finds the other: none is lost. A change by another writer (a release's pause, the platform log) shows with
+the next build or the next `lay`.
 
 Why no job of `agent_hub.jobs.JobRunner`: a job runs every interval in every hub, read or not; a build every second
 without a reader took the device's writes beside it over 100 ms (`test_metrics_push_timing`). The builder runs only
@@ -80,6 +85,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import collector
 from agent_hub.db import advisory
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.platform import fleet, fleet_pages
@@ -102,7 +108,7 @@ REFRESH_SECONDS = 3.0
 """While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
 answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
-FORM = 4
+FORM = 5
 """The form of the answer this release builds. Raise it with every change of the fields of the shared answer that
 the contract of an answer stored before does not allow (contracts/api/platform-fleet.response.json): a hub never serves
 an answer of another form (`READ_SQL`). 0 is an answer from before the forms were counted; 1 has no counter of VM slots
@@ -112,7 +118,8 @@ form 1 may hold the reason `start_failures`, which the contract no longer allows
 (`name_number`) and stores the sections of its index that `part=overview` and `part=device` read (`fleet_pages`). A hub
 of form 2 also fails on the summary's `usable` once a device changed (contracts/changes/FLEET-FREE-CAPACITY.md); 4
 stores the numbers the pages show with the index (KONZEPT E-101, `fleet_pages.prepared`), its answer has the fields of
-3."""
+3; 5 also stores the number of the list of one device and, in `moved`, what an operator changed since the build: a hub
+of form 4 writes no `moved`, so its answer beside an older one would show changes of another build."""
 
 NO_DISK_WAIT = "(SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """The source of a statement of the builder whose commit does not wait for the disk: `synchronous_commit` off for its
@@ -152,7 +159,7 @@ WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
     "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %b, checks = %s, marks = %s::jsonb,"
-    f" form = {FORM}, pages = %b, pages_of = seq + 1 FROM {NO_DISK_WAIT} WHERE id = 1 RETURNING seq"
+    f" form = {FORM}, pages = %b, pages_of = seq + 1, moved = NULL FROM {NO_DISK_WAIT} WHERE id = 1 RETURNING seq"
 )
 """The newest answer built, in the place of the one before, with the next number (`seq`), and in the same statement
 `synchronous_commit` off for its transaction only (in autocommit the statement is its transaction), as
@@ -166,19 +173,11 @@ write-ahead log's buffers with every store, and the statement wrote the log itse
 READ_SQL = (
     "SELECT r.admin, r.orgs, f.seq, f.built_at, CASE WHEN n.newer THEN f.overview END,"
     " CASE WHEN n.newer AND f.pages_of = f.seq THEN f.pages END,"
-    " CASE WHEN n.newer AND f.pages_of IS DISTINCT FROM f.seq THEN f.checks END,"
-    " m.ids, m.states, m.at, m.by, m.reasons, m.releases, m.classes"
+    " CASE WHEN n.newer AND f.pages_of IS DISTINCT FROM f.seq THEN f.checks END, f.moved"
     f" FROM (SELECT EXISTS (SELECT 1 FROM hub.platform_role WHERE {fleet.ADMIN_WHERE}) AS admin,"
     f" ARRAY({fleet.READER_ORGS_SQL}) AS orgs) r"
     f" LEFT JOIN hub.fleet_answer f ON r.admin AND f.id = 1 AND f.overview IS NOT NULL AND f.form = {FORM}"
     " LEFT JOIN LATERAL (SELECT (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) AS newer) n ON true"
-    " LEFT JOIN LATERAL (SELECT"
-    " array_agg(k.id) AS ids, array_agg(d.state::text) AS states,"
-    " array_agg(d.placement_paused_at) AS at, array_agg(d.placement_paused_by) AS by,"
-    " array_agg(d.placement_pause_reason::text) AS reasons, array_agg(d.placement_paused_release::text) AS releases,"
-    " array_agg(d.vm_class::text) AS classes FROM jsonb_each(f.marks) AS k(id, mark)"
-    " LEFT JOIN hub.device d ON d.id = k.id::uuid"
-    f" WHERE d.id IS NULL OR {fleet.MARK_SQL} <> k.mark) m ON true"
 )
 """Only an answer of this release's form (`FORM`).
 The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet.READER_ORGS_SQL`, for
@@ -186,9 +185,27 @@ The right (`fleet.is_admin`), the orgs the reader is an active member of (`fleet
 was built for; its bytes and its index only when the process holds no copy of that number and that time (the last two
 parameters, NULL without a copy), and instead of the index the orgs' parts of its CI checks when a hub of an earlier
 release stored the answer: it leaves the index of an older one (`pages_of`, the number of the answer it belongs to);
-and the `fleet.Marks` now of those devices it lists that hold others than in the build's snapshot or have no row any
-more (then without a `state`), compared by the database (`fleet.MARK_SQL`, by the devices' primary keys): one
-statement, one row."""
+and what an operator changed since the build (`moved`, `lay`): one statement, one row."""
+HELD_SQL = (
+    "SELECT f.seq, f.built_at, CASE WHEN n.newer THEN f.overview END, CASE WHEN n.newer THEN f.pages END"
+    f" FROM {NO_DISK_WAIT}, hub.fleet_answer f"
+    " CROSS JOIN LATERAL (SELECT (f.seq, f.built_at) IS DISTINCT FROM (%s::bigint, %s::timestamptz) AS newer) n"
+    f" WHERE f.id = 1 AND f.overview IS NOT NULL AND f.form = {FORM} AND f.pages_of = f.seq FOR UPDATE OF f"
+)
+"""The stored answer of this release's form, held until the transaction ends (`lay`), with its bytes and its index only
+when the process holds no copy of that number and that time, as `READ_SQL`."""
+CHANGED_SQL = (
+    "SELECT k.id, d.state::text, d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason::text,"
+    " d.placement_paused_release::text, d.vm_class::text"
+    " FROM hub.fleet_answer f CROSS JOIN LATERAL jsonb_each(f.marks) AS k(id, mark)"
+    " LEFT JOIN hub.device d ON d.id = k.id::uuid"
+    f" WHERE f.id = 1 AND (d.id IS NULL OR {fleet.MARK_SQL} <> k.mark)"
+)
+"""The `fleet.Marks` now of those devices the stored answer lists that hold others than in the build's snapshot or have
+no row any more (then without a `state`), compared by the database (`fleet.MARK_SQL`, by the devices' primary keys). It
+runs after the row is held, so it sees every change committed before that."""
+LAY_SQL = "UPDATE hub.fleet_answer SET moved = %s WHERE id = 1 AND moved IS DISTINCT FROM %s"
+"""What an operator changed since the build, beside the stored answer (`fleet_pages.moved`)."""
 
 
 @dataclass(frozen=True)
@@ -216,40 +233,40 @@ class Copies:
     only the number and the `built_at` of the stored answer with the right and takes the bytes from here while both are
     the same (a conditional read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of
     a build another request of the process read already. The database decides each time: a copy of another number or
-    another `built_at` is never served. Also the answer laid over with the `fleet.Marks` the database holds now, for
-    the next request that finds the same ones."""
+    another `built_at` is never served. Also the answer laid over with the changes the database holds beside it
+    (`moved`), for the next request that finds the same ones."""
 
     def __init__(self) -> None:
         self.copy: Copy | None = None
-        self._view: tuple[Copy, fleet.Marks, fleet_pages.View] | None = None
+        self._view: tuple[Copy, str | None, fleet_pages.View] | None = None
 
-    def view(self, copy: Copy, marks: fleet.Marks) -> fleet_pages.View:
-        """The answer of `copy` laid over with `marks`, those of its changed devices."""
+    def view(self, copy: Copy, moved: str | None) -> fleet_pages.View:
+        """The answer of `copy` laid over with `moved`, what an operator changed since its build."""
         found = self._view
-        if found is None or found[0] is not copy or found[1] != marks:
-            found = self._view = (copy, marks, fleet_pages.View(copy.index, marks))
+        if found is None or found[0] is not copy or found[1] != moved:
+            found = self._view = (copy, moved, fleet_pages.View(copy.index, moved))
         return found[2]
 
 
 @dataclass(frozen=True)
 class Stored:
-    """The stored answer as one reader may see it: the hub time it was built for, the shared answer with what the
-    database holds now of the devices' `fleet.Marks` (`view`; `answer` is its JSON) and the orgs of the reader,
-    whose `ci_pulls` it gets."""
+    """The stored answer as one reader may see it: the hub time it was built for, the shared answer with what an
+    operator changed since (`moved`, laid over it by `view`; `answer` is its JSON) and the orgs of the reader, whose
+    `ci_pulls` it gets."""
 
     built_at: datetime
     copy: Copy
     copies: Copies
-    marks: fleet.Marks
+    moved: str | None
     orgs: frozenset[str]
 
     @property
     def view(self) -> fleet_pages.View:
-        return self.copies.view(self.copy, self.marks)
+        return self.copies.view(self.copy, self.moved)
 
     @property
     def answer(self) -> bytes:
-        return self.view.whole() if self.marks else self.copy.answer
+        return self.copy.answer if self.moved is None else self.view.whole()
 
     @property
     def pulls(self) -> bytes:
@@ -262,8 +279,7 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     while none of this release's form (`FORM`) was built.
     One statement in autocommit on a pooled connection, handed back as it was lent - no `BEGIN`,
     no `COMMIT` beside the request (as `agent_hub.http.nonces.insert_nonce`); the answer's bytes only when `copies`
-    holds none of its number and `built_at` (then kept there). When a device it lists holds no longer the `Marks` of
-    the build, `Stored.view` lays them over it."""
+    holds none of its number and `built_at` (then kept there)."""
     known = kept = copies.copy
     seq, built_at = (None, None) if known is None else (known.seq, known.built_at)
     with pool.connection() as connection:
@@ -288,8 +304,32 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     # the database sends the bytes whenever the number or the time built for differs
     if known is None or (known.seq, known.built_at) != (row[2], row[3]):
         raise RuntimeError("fleet: the stored answer came without its bytes")
-    marks = fleet.marks_of(zip(*row[7:14], strict=True)) if row[7] else {}
-    return Stored(row[3], known, copies, marks, frozenset(str(org) for org in row[1]))
+    return Stored(row[3], known, copies, row[7], frozenset(str(org) for org in row[1]))
+
+
+def lay(pool: Any, copies: Copies) -> None:
+    """Lay what an operator changed since the build over the stored answer (module docstring): after the commit of the
+    change, in a transaction of its own. Nothing while no answer of this release's form is stored: the next build reads
+    the change itself."""
+    known = kept = copies.copy
+    seq, built_at = (None, None) if known is None else (known.seq, known.built_at)
+    with transaction(pool) as connection:
+        row = connection.execute(HELD_SQL, (seq, built_at), binary=True).fetchone()
+        if row is None:
+            return
+        if row[2] is not None:  # another answer than the copy
+            known = Copy(int(row[0]), row[1], bytes(row[2]), bytes(row[3]), None)
+            if copies.copy is kept:  # else the builder stored a newer one meanwhile
+                copies.copy = known
+        assert known is not None  # without a copy the database sends the bytes
+        _lay(connection, known)
+
+
+def _lay(connection: Any, copy: Copy) -> None:
+    """Compare the devices of the stored answer `copy`, whose row the transaction holds, and store what changed."""
+    marks = fleet.marks_of(connection.execute(CHANGED_SQL).fetchall())
+    moved = fleet_pages.moved(copy.index, marks) if marks else None
+    connection.execute(LAY_SQL, (moved, moved))
 
 
 def store(
@@ -297,11 +337,17 @@ def store(
 ) -> Copy | None:
     """Store the answer `body` built for `built_at` (`fleet.overview` without `fleet.CI_PULLS`, which is `pulls`) with
     what its devices held of their `fleet.Marks` in the build's snapshot (`fleet.raw_marks`) and the index of its pages
-    (`fleet_pages.prepared`, `STORE_SQL`). The stored answer as a copy of this process, None without the row."""
+    (`fleet_pages.prepared`, `STORE_SQL`), and in the same transaction what an operator changed since that snapshot
+    (`_lay`). The stored answer as a copy of this process, None without the row."""
     answer, places = fleet.encoded(body)
     pages = fleet_pages.prepared(body, places, pulls)
-    row = connection.execute(STORE_SQL, (built_at, answer, Jsonb(pulls), marks, pages)).fetchone()
-    return None if row is None else Copy(int(row[0]), built_at, answer, pages, None)
+    with connection.transaction():
+        row = connection.execute(STORE_SQL, (built_at, answer, Jsonb(pulls), marks, pages)).fetchone()
+        if row is None:
+            return None
+        copy = Copy(int(row[0]), built_at, answer, pages, None)
+        _lay(connection, copy)
+    return copy
 
 
 Build = Callable[[Any, datetime], tuple[dict[str, Any], list[dict[str, Any]]]]

@@ -55,10 +55,14 @@ capacity change between two pages and would make a ranked page skip or repeat de
 
 `org_devices` also takes the filters `retired` (`RETIRED`), `kind` (`KINDS`) and `device`, and `candidates` the filter
 `search`, a part of the device ID (`device_search`), so a chooser asks for the few devices that match instead of reading
-every page. Every page of both names the `total` of the devices the filter leaves, counted in the statement of the rows
-up to `DEVICES_TOTAL_MAX`: a client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not
-depend on the cursor, but may change between two requests. The list without `before`/`limit` names none. The VMs of
-`org_devices` are read for the devices of the answer only.
+every page. Every page of both names the `total` of the devices the filter leaves, up to `DEVICES_TOTAL_MAX`: a client
+shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not depend on the cursor, but may change
+between two requests. The list without `before`/`limit` names none. The VMs of `org_devices` are read for the devices of
+the answer only.
+
+These totals and `outdated_total` are stored before a page asks (KONZEPT E-101, `agent_hub.workgroups.totals`) and left
+out for the moment between a change and its count. Only the total of a `search` and of the one `device` is counted with
+the rows (`COUNTED`): a search is a text a person types, and the one device is a row of the answer or not.
 """
 
 from __future__ import annotations
@@ -79,6 +83,8 @@ from agent_hub.scheduler import health
 from agent_hub.scheduler.core import Capacity
 from agent_hub.scheduler.load import LOAD_COLUMNS, LOAD_WIDTH, OCCUPYING, load_json, online_after, stored_load
 from agent_hub.vmswitch.service import first, shown
+from agent_hub.workgroups import totals
+from agent_hub.workgroups.totals import KINDS, RETIRED
 
 Connection = psycopg.Connection[Any]
 DEVICES_MAX = paging.CAP_LARGE
@@ -89,12 +95,10 @@ SEARCH_MAX = 64
 """The longest `search` of `GET /v1/workgroups/{wg}/device-candidates` in characters (a device ID has 36)."""
 CURSOR_MAX = 256
 """The longest `before` of a device list (`contracts/common.json#/$defs/q_before`)."""
-RETIRED = {"none": " AND d.retired_at IS NULL", "only": " AND d.retired_at IS NOT NULL"}
-"""The values of the query parameter `retired` of `GET /v1/orgs/{org}/devices` and the condition of each: the list
-without the devices a platform operator retired, or only those (ADR-1006)."""
-KINDS = {"org": " AND d.kind = 'org'", "platform": " AND d.kind = 'platform'"}
-"""The values of the query parameter `kind` of `GET /v1/orgs/{org}/devices` and the condition of each: the
-organization's own devices, or the platform devices that serve it."""
+COUNTED = "(SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c)"
+"""The number of the rows a `search` or the one `device` leaves, which no table holds."""
+UNCOUNTED = "(SELECT NULL::bigint AS total)"
+"""In place of `COUNTED` where the total is stored, or the answer names none."""
 ONE = " AND m.principal_id = %(device)s"
 """The condition of `device` of `org_devices`: the one device of that ID."""
 SEARCHED = " AND strpos(d.id::text, %(search)s) > 0"
@@ -190,16 +194,22 @@ def _vm_rows(
     ).fetchall()
 
 
-def _first_outdated(devices: list[dict[str, Any]], most: int) -> dict[str, Any]:
-    """`devices` and `outdated_total` of an answer to `outdated` from the devices with their outdated VMs."""
+def _total(connection: Connection, listed: str, scope: UUID, name: str = totals.WHOLE) -> dict[str, int]:
+    """`total` of a page from its stored number (`totals.stored`); left out while a change waits for its count."""
+    found = totals.stored(connection, listed, scope, name)
+    return {} if found is None else {"total": min(found, DEVICES_TOTAL_MAX + 1)}
+
+
+def _first_outdated(devices: list[dict[str, Any]], most: int) -> list[dict[str, Any]]:
+    """`devices` of an answer to `outdated` from the devices with their outdated VMs."""
     found: list[dict[str, Any]] = []
-    total = 0
+    left = most
     for device in devices:
-        shown_here = device["vms"][: max(0, most - total)]
-        total += len(device["vms"])
+        shown_here = device["vms"][:left]
+        left -= len(shown_here)
         if shown_here:
             found.append({**device, "vms": [{**vm, "upgrade": first(vm["upgrade"], most)} for vm in shown_here]})
-    return {"devices": found, "outdated_total": total}
+    return found
 
 
 def workgroup(
@@ -268,7 +278,11 @@ def workgroup(
         "vm_per_task": vm_per_task(connection, wg_id),
         "session_vm_cpus": int(row[3]),
     }
-    return answer if outdated is None else answer | _first_outdated(devices, outdated)
+    if outdated is None:
+        return answer
+    total = totals.stored(connection, totals.OUTDATED, wg_id)
+    counted = {} if total is None else {"outdated_total": total}
+    return {**answer, "devices": _first_outdated(devices, outdated), **counted}
 
 
 def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
@@ -295,7 +309,10 @@ def candidates(
         "bound": DEVICES_TOTAL_MAX + 1,
         "search": search,
     }
-    sql = _candidates_sql(_keyset(window, params), "" if search is None else SEARCHED)
+    searched = window.paged and search is not None
+    sql = _candidates_sql(
+        _keyset(window, params), "" if search is None else SEARCHED, COUNTED if searched else UNCOUNTED
+    )
     counted = connection.execute(sql, params).fetchall()
     # the one row of the total stands without a device when the page is empty
     found, more = paging.cut([row[1:] for row in counted if row[1] is not None], window.limit)
@@ -322,12 +339,14 @@ def candidates(
     if not window.paged:
         items.sort(key=lambda pair: pair[0])
     last = (found[-1][6], str(found[-1][0])) if more else None
-    total = {"total": int(counted[0][0])} if window.paged else {}
+    total = {"total": int(counted[0][0])} if searched else {}
+    if window.paged and search is None:
+        total = _total(connection, totals.CANDIDATES, wg_id)
     return {"candidates": [item for _key, item in items], **window.extra(last), **total}
 
 
-def _candidates_sql(page: str, searched: str) -> str:
-    """The statement of `candidates`: the bounded total and one page, as `_org_devices_sql`. `listed` holds the sort key
+def _candidates_sql(page: str, searched: str, total: str) -> str:
+    """The statement of `candidates`: the `total` and one page, as `_org_devices_sql`. `listed` holds the sort key
     of every device the workgroup may take that the search leaves; every other column is read for the page only."""
     return (
         "WITH listed AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM hub.device d"
@@ -338,7 +357,7 @@ def _candidates_sql(page: str, searched: str) -> str:
         " page AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM listed d WHERE true"
         f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
         " SELECT t.total, r.device, r.certified_seq, r.kem_pub, r.sig_pub, r.online, r.capacity, r.enrolled,"
-        f" {LOAD_NAMES} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
+        f" {LOAD_NAMES} FROM {total} AS t"
         " LEFT JOIN (SELECT d.id AS device, d.certified_seq, d.kem_pub, d.sig_pub,"
         " COALESCE(p.disconnected_at IS NULL AND p.last_heartbeat_at > %(online)s, false) AS online,"
         f" d.capacity, d.enrolled_at AS enrolled, {LOAD_COLUMNS} AS load_history"
@@ -371,8 +390,9 @@ def org_devices(
     }
     kept = RETIRED.get(retired or "", "") + KINDS.get(kind or "", "") + ("" if device is None else ONE)
     connection.execute(NO_JIT)
-    answered = connection.execute(_org_devices_sql(_keyset(window, params), kept), params)
-    counted = answered.fetchall()
+    single = window.paged and device is not None
+    sql = _org_devices_sql(_keyset(window, params), kept, COUNTED if single else UNCOUNTED)
+    counted = connection.execute(sql, params).fetchall()
     # the one row of the total stands without a device when the page is empty
     rows, more = paging.cut([row[1:] for row in counted if row[1] is not None], window.limit)
     ids = [str(row[0]) for row in rows]
@@ -405,7 +425,9 @@ def org_devices(
                 "start_failures": health.state_json(failed.get(device_id, 0)),
             }
         )
-    total = {"total": int(counted[0][0])} if window.paged else {}
+    total = {"total": int(counted[0][0])} if single else {}
+    if window.paged and device is None:
+        total = _total(connection, totals.DEVICES, org_id, totals.choice(retired, kind))
     return {"devices": devices, **window.extra((rows[-1][8], ids[-1]) if more else None), **total}
 
 
@@ -429,12 +451,12 @@ def _readable_vms(
     return vms
 
 
-def _org_devices_sql(page: str, kept: str) -> str:
-    """The statement of `org_devices`: the bounded total and one page of the org's devices, the total a single row the
-    page is joined to, so an empty page still answers it.
+def _org_devices_sql(page: str, kept: str, total: str) -> str:
+    """The statement of `org_devices`: the `total` (`COUNTED` or `UNCOUNTED`) and one page of the org's devices, the
+    total a single row the page is joined to, so an empty page still answers it.
 
     `listed` holds the sort key of every active device member the condition `kept` leaves: the list's order is the
-    enrolment, which no index holds per organization, so a page reads these keys whatever its size. The total counts
+    enrolment, which no index holds per organization, so a page reads these keys whatever its size. `COUNTED` counts
     those same rows, at most `%(bound)s` of them, and reads nothing more. Every other column, the correlated reads
     among them, is read for the devices of the page only."""
     return (
@@ -446,7 +468,7 @@ def _org_devices_sql(page: str, kept: str) -> str:
         " SELECT t.total, r.device, r.kind, r.state, r.last_heartbeat_at, r.agent_version, r.capacity, r.wgs,"
         " r.assigned_org, r.enrolled, r.name_hint, r.serves_orgs, r.joined, r.sessions, r.vms, r.connected,"
         f" r.retired_at, r.retired_by, r.retire_reason, r.runner_version, r.host_name, {LOAD_NAMES}"
-        " FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
+        f" FROM {total} AS t"
         " LEFT JOIN (SELECT d.id AS device, d.kind, d.state, p.last_heartbeat_at, d.agent_version, d.capacity,"
         " ARRAY(SELECT a.wg_id::text FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = %(org)s"
         " AND a.device_id = d.id AND a.unassigned_seq IS NULL) AS wgs,"

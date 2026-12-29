@@ -22,6 +22,9 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
+    ["vm_list_totals", "A", ["row", "update"], "list_total_mark"],
+    ["vm_list_totals_gone", "A", ["row", "delete"], "list_total_mark"],
+    ["vm_list_totals_new", "A", ["row", "insert"], "list_total_mark"],
     ["vm_upgrade_shown", "O", ["row", "before", "insert", "update"], "vm_upgrade_shown"]
   ],
   "notes": {
@@ -32,7 +35,8 @@
     ],
     "triggers": [
       "what the pages show of the reported switch status, derived when it is written, for every writer (migration",
-      "20261229181000_vm_upgrade_shown; 1 = row, 2 = before, 4 = insert, 16 = update of the report or the derived fields)"
+      "20261229181000_vm_upgrade_shown; 1 = row, 2 = before, 4 = insert, 16 = update of the report or the derived fields)",
+      "the totals a change moves wait for the job workgroups.list_totals (migration 20261229204500_list_totals)"
     ]
   }
 }

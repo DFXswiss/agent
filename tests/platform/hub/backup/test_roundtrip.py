@@ -76,6 +76,9 @@ BUILDING_EXCLUDED = "cost_day_org"
 """The table no export carries that a restore marks: every organization with a restored hour row stands as
 `building`, so the job `costs.days` sums its rows (migration `20261226115850_cost_day`); until then the sums themselves
 are empty."""
+MARKED_EXCLUDED = "list_total_due"
+"""The table no export carries in which the triggers of the restored tables mark every restored organization and
+workgroup, so the job `workgroups.list_totals` counts their totals (migration `20261229204500_list_totals`)."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
@@ -156,6 +159,14 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
             tasks = connection.execute("SELECT id, wg_id FROM hub.task ORDER BY 1").fetchall()
             kept = connection.execute("SELECT task_id, wg_id FROM hub.task_figure ORDER BY 1").fetchall()
         assert kept == tasks != [], table
+    elif table == MARKED_EXCLUDED:
+        with target.admin() as connection:
+            due = set(connection.execute("SELECT list, scope_id FROM hub.list_total_due").fetchall())
+            wgs = connection.execute("SELECT id FROM hub.wg").fetchall()
+            orgs = connection.execute("SELECT id FROM hub.org").fetchall()
+        restored_scopes = {("org_devices", org) for (org,) in orgs}
+        restored_scopes |= {(name, wg) for (wg,) in wgs for name in ("outdated_vms", "device_candidates")}
+        assert set() != restored_scopes <= due, table
     elif table == BUILDING_EXCLUDED:
         with target.admin() as connection:
             marked = connection.execute("SELECT org_id, state, cursor_day FROM hub.cost_day_org ORDER BY 1").fetchall()

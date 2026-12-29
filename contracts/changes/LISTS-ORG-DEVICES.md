@@ -10,6 +10,10 @@ Additive contract change (ADR-027 section 3) of two routes, so that a client sho
   A device ID is no secret for the hub, so the hub searches: a chooser reads one page of matches and never the whole list.
 - `api/workgroup-device-candidates.response.json`: optional `total` on every page, the devices the search leaves, counted as above.
 
+Since #4444 the hub counts the `total` of both routes without `search` and without `device`, and the `outdated_total` of `GET /v1/workgroups/{wg}?outdated=`, in the background and stores it (`agent_hub.workgroups.totals`, KONZEPT E-101).
+Between a change of the counted rows and its count, about two seconds, the field is absent, as from an older hub: a client shows no number then, never a zero.
+What a `search` finds, and the one `device`, the hub counts with the rows, for no job knows their text; such a page always names its `total`.
+
 A request without `before` and `limit` answers as before, without `total`.
 An older client works with a newer hub: it sends none of the new parameters and ignores the field.
 A hub older than the parameter refuses `retired` and `search` with `400 request_invalid`, so the client's part follows the hub's.

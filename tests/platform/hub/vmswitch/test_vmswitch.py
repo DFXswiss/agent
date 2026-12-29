@@ -16,6 +16,7 @@ import pytest
 from agent_hub.outbox.bodies import VmStateBody
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.vmswitch.service import shown as shown_status
+from agent_hub.workgroups import totals as list_totals
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -192,6 +193,8 @@ def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) ->
     # the whole answer names every device of the workgroup, also those without a VM
     [listed] = [device["vms"] for device in whole["devices"] if device["vms"]]
     assert len(listed) == 3
+    assert "outdated_total" not in reader.browser.get(f"{path}?outdated=1").json()  # not counted yet
+    list_totals.count(outbox.desk.hub.pool)
     first = reader.browser.get(f"{path}?outdated=1").json()
     [device] = first["devices"]
     [vm] = device["vms"]
@@ -211,6 +214,7 @@ def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) ->
     # no VM is outdated: no device is named
     outbox.ok(outbox.vm(4, held, state="stopped", upgrade=None))
     outbox.ok(outbox.vm(5, moving, state="stopped", upgrade=None))
+    list_totals.count(outbox.desk.hub.pool)
     none = reader.browser.get(f"{path}?outdated=10").json()
     assert (none["outdated_total"], none["devices"]) == (0, [])
 

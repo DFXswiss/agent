@@ -386,8 +386,9 @@ async def get_fleet(
     build. The answer names the time it was built for (`built_at`) and is `outdated` - logged once per stored answer -
     when that is more than `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading
     gets the answer stored last so, and asks for a build at once. What a platform
-    operator changes through the hub - the pause, the class and the retirement of a device - is read with the answer
-    and laid over it (`fleet_pages.View`): whoever changed it never sees the value from before. The head, repository
+    operator changes through the hub - the pause, the class and the retirement of a device - the hub stores beside the
+    answer before it answers the change (`_lay_over_fleet`), and it is laid over the answer here (`fleet_pages.View`):
+    whoever changed it never sees the value from before. The head, repository
     and pull request of a CI check go only to a reader who is an active member of the check's org
     (`fleet_pages.Index.pulls`, the reader's orgs read in the same statement): never to another platform admin. The
     process keeps the bytes of the answer it read last, and the statement sends them again only for a newer answer
@@ -432,9 +433,19 @@ async def get_fleet(
     return Response(body, media_type="application/json")
 
 
+async def _lay_over_fleet(request: Request, context: HubContext) -> None:
+    """After the commit of an operator's change of a device: the stored answer of `GET /v1/platform/fleet` shows it at
+    once (`fleet_store.lay`). A failure is logged and never turns the stored change into an error; the next build
+    shows it then."""
+    try:
+        await asyncio.to_thread(fleet_store.lay, context.pool, fleet_store.copies_of(request.app.state))
+    except Exception:
+        LOG.error("fleet: a device's change could not be laid over the stored answer", exc_info=True)
+
+
 @router.put("/v1/platform/devices/{device}/pause", auth="browser", right="platform:operator")
 async def put_device_pause(
-    device: str, body: PauseRequest, context: Context, principal: CurrentPrincipal
+    device: str, body: PauseRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
     now = context.clock()
     user = user_of(principal)
@@ -445,12 +456,14 @@ async def put_device_pause(
     if answer["changed"] and not body.paused:
         # after commit: the waiting sessions of the device's workgroups may go there now
         signals.emit("device.pause", device_id=device_id)
+    if answer["changed"]:
+        await _lay_over_fleet(request, context)
     return answer
 
 
 @router.put("/v1/platform/devices/{device}/vm-class", auth="browser", right="platform:operator")
 async def put_device_vm_class(
-    device: str, body: VmClassRequest, context: Context, principal: CurrentPrincipal
+    device: str, body: VmClassRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
     now = context.clock()
     user = user_of(principal)
@@ -461,6 +474,7 @@ async def put_device_vm_class(
     if answer["changed"]:
         # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
+        await _lay_over_fleet(request, context)
     return answer
 
 
@@ -550,7 +564,7 @@ async def put_device_operator_root(
     "/v1/platform/devices/{device}/retire", auth="browser", right="platform:operator", feature=DEVICE_RETIREMENT
 )
 async def post_device_retire(
-    device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal
+    device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
     now = context.clock()
     user = user_of(principal)
@@ -571,6 +585,7 @@ async def post_device_retire(
         except Exception:
             LOG.error("device retire: the hints could not be published", exc_info=True)
         signals.emit("device.retired", device_id=device_id)
+        await _lay_over_fleet(request, context)
     return done.answer
 
 

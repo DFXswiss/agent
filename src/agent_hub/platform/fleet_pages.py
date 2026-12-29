@@ -22,8 +22,8 @@ part of it:
 
 `images` names the images of the listed VMs only, and a VM's `assignment.image` its place in that list.
 
-What an operator changed since the build (`fleet.Marks`) is laid over the rows, the orders, the filters and the figures
-(`View`), also for the whole answer (`View.whole`).
+What an operator changed since the build (`fleet.Marks`) the hub stores with the change (`moved`), and a request lays it
+over the rows, the orders, the filters and the figures (`View`), also for the whole answer (`View.whole`).
 
 **Order.** Devices by ID descending (a UUIDv7 begins with its time, so the newest comes first), or by `sort`, where
 devices of the same value come the newest first in both directions. VMs by kind, then ID. The labels of the devices are
@@ -32,9 +32,10 @@ the place of the last row and stays valid in the next stored answer; a device wh
 
 **Numbers.** The build also counts what the pages say of their lists and stores it (KONZEPT E-101): `devices_total`,
 `vms_total`, `low_total`, `waiting_total`, the `total` of `part=devices` and `part=overview` for every choice of their
-filters, that of `part=vms` for every group and state, also of one device, and the `vms_total` and the `groups` of each
-device. A request reads them. It moves them only by the devices an operator changed since the build, as every figure
-(`View`), and counts itself only what a search `q` finds, for no build knows its text.
+filters, also of the one `device`, that of `part=vms` for every group and state, also of one device, and the `vms_total`
+and the `groups` of each device. An operator's change counts them again and stores them with itself (`moved`). A request
+reads them and counts itself only what a search `q` finds, for no build knows its text, and the starts a device named in
+its report (`part=queue`, at most 100).
 
 **Cost.** The build prepares what a page needs beside its rows and stores it with the answer (`prepared`): where each
 row begins, its rank in every order, and what the filters compare. A request reads of it only the sections its page
@@ -152,8 +153,9 @@ def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence
     - per VM `vm_groups`, `vm_states`, the `vm_names` that `q` compares, its `vm_images` and its organization
       (`vm_orgs`, a number as well);
     - `totals`: the numbers of the devices, of those low on capacity, of those starts wait for and of the VMs,
-      `devices_by` the number of the devices each choice of the filters keeps (`_KEPT`) and `vms_by` that of the VMs per
-      group and state (`_vm_keys`);
+      `devices_by` the number of the devices each choice of the filters keeps (`_KEPT`), `alone` per flags of a device
+      the same numbers of the list of this one device (none for a choice that leaves it out) and `vms_by` the number of
+      the VMs per group and state (`_vm_keys`);
     - `vm_counts`: every different count of the VMs of one device, `totals` as `vms_by` and `attention` the groups with
       a VM that needs attention; `vm_counted`: per device the place of its count in it;
     - per CI check the JSON of its entry in `ci_pulls` (`pulls`), its organization's ID (`pull_orgs`) and its VM
@@ -188,17 +190,7 @@ def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence
     sections["vm_names"] = [_joined(vm["vm_id"], vm.get("session_id"), vm.get("task_id")) for vm in vms]
     sections["vm_images"] = [(vm.get("assignment") or {}).get("image") for vm in vms]
     vms_by, sections["vm_counts"], sections["vm_counted"] = _vm_counts(devices, vms)
-    marked = Counter(sections["flags"])
-    sections["totals"] = {
-        "devices_total": len(devices),
-        "low_total": sum(number for flags, number in marked.items() if flags & LOW),
-        "waiting_total": len(sections[WAITING]),
-        "vms_total": len(vms),
-        "devices_by": {
-            key: sum(number for flags, number in marked.items() if flags in kept) for key, kept in _KEPT.items()
-        },
-        "vms_by": vms_by,
-    }
+    sections["totals"] = _totals(sections["flags"], len(sections[WAITING]), len(vms), vms_by)
     org_numbers = {org["org_id"]: number for number, org in enumerate(body["orgs"])}
     sections["vm_orgs"] = [org_numbers.get(vm["org_id"]) for vm in vms]
     reports = {(vm["vm_id"], vm.get("session_id")): number for number, vm in enumerate(vms)}
@@ -216,6 +208,22 @@ def _joined(*names: str | None) -> str:
 def _key(*choices: str | None) -> str:
     """The name of a number the build stores for one choice of some filters (None: not chosen)."""
     return "|".join(choice or "" for choice in choices)
+
+
+def _totals(flags: Iterable[int], waiting: int, vms: int, vms_by: Mapping[str, int]) -> dict[str, Any]:
+    """The section `totals` (`prepared`) of devices with these `flags`, `waiting` of them with starts that wait."""
+    marked = Counter(flags)
+    return {
+        "devices_total": marked.total(),
+        "low_total": sum(number for held, number in marked.items() if held & LOW),
+        "waiting_total": waiting,
+        "vms_total": vms,
+        "devices_by": {
+            key: sum(number for held, number in marked.items() if held in kept) for key, kept in _KEPT.items()
+        },
+        "alone": {str(held): {key: 1 for key, kept in _KEPT.items() if held in kept} for held in sorted(marked)},
+        "vms_by": dict(vms_by),
+    }
 
 
 def _vm_keys(group: str, state: str) -> tuple[str, ...]:
@@ -324,95 +332,122 @@ class Index:
         return found
 
 
-class View:
-    """An answer with what an operator changed since its build (`fleet.Marks` of the changed devices): a retired device
-    (`removed`, or no row any more) leaves it with its VMs, and a changed `state`, `pause` or `vm_class` takes the
-    device's place, with the one state (`status`) that follows from it."""
+def moved(index: Index, marks: fleet.Marks) -> str | None:
+    """What an operator changed since the build of the answer (`fleet.Marks` of the changed devices) as JSON, None when
+    it changes nothing: the hub stores it beside the answer when the change is made (`fleet_store.lay`), and a request
+    lays it over the answer without counting (`View`, KONZEPT E-101).
 
-    def __init__(self, index: Index, marks: fleet.Marks) -> None:
+    - `gone`: the devices that left the answer with their VMs (retired: `removed`, or no row any more);
+    - `rows`: per changed device its `state`, `pause` and `vm_class` now, with the one state (`status`) that follows
+      from them; `flags`: per changed device its flags now;
+    - `figures`: the figures of the answer as they stand now (`fleet.figures_after`);
+    - `totals`: the numbers of the lists now, as the section `totals` (`prepared`)."""
+    gone: list[int] = []
+    rows: dict[int, dict[str, Any]] = {}
+    before: list[dict[str, Any]] = []
+    now: list[dict[str, Any]] = []
+    flags = list(index["flags"])
+    for device in sorted(marks):
+        number = index.numbers.get(device)
+        if number is None:
+            continue
+        state, pause, vm_class = marks[device]
+        if state in (None, "removed"):
+            gone.append(number)
+            continue
+        row = json.loads(index.text(DEVICES, number))
+        change: dict[str, Any] = {"state": state, "pause": pause, "vm_class": vm_class}
+        change["status"] = fleet_state.status_of({**row, **change})  # follows the changed pause and device state
+        before.append(row)
+        now.append({**row, **change})
+        rows[number] = change
+        flags[number] = _flags(now[-1])
+    if not gone and not rows:
+        return None
+    left = set(gone)
+    dropped = [vm for number in gone for vm in index.owned(number)]
+    totals = index["totals"]
+    vms_by = Counter[str](totals["vms_by"])
+    for number in gone:
+        vms_by.subtract(index["vm_counts"][index["vm_counted"][number]]["totals"])
+    figures = fleet.figures_after(
+        index["rest"],
+        [json.loads(index.text(DEVICES, number)) for number in gone],
+        [json.loads(index.text(VMS, number)) for number in dropped],
+        list(zip(before, now, strict=True)),
+    )
+    value = {
+        "gone": gone,
+        "rows": rows,
+        "flags": {number: flags[number] for number in rows},
+        "figures": figures,
+        "totals": _totals(
+            (held for number, held in enumerate(flags) if number not in left),
+            totals["waiting_total"] - len(left.intersection(index[WAITING])),
+            totals["vms_total"] - len(dropped),
+            vms_by,
+        ),
+    }
+    return _json(value).decode()
+
+
+class View:
+    """An answer with what an operator changed since its build, as the hub stored it with the change (`moved`): a
+    retired device leaves it with its VMs, and a changed `state`, `pause`, `vm_class` and `status` take the device's
+    place. Every number is one the hub stored, of the build or of the change; none is counted here."""
+
+    def __init__(self, index: Index, changes: str | None) -> None:
         self.index = index
-        self._changed: dict[int, tuple[dict[str, Any], int]] = {}
-        self.dropped: set[int] = set()
-        for device in marks:
-            number = index.numbers.get(device)
-            if number is None:
-                continue
-            state, pause, vm_class = marks[device]
-            if state in (None, "removed"):
-                self.dropped.add(number)
-                continue
-            row = {**json.loads(index.text(DEVICES, number)), "state": state, "pause": pause, "vm_class": vm_class}
-            row["status"] = fleet_state.status_of(row)  # the state follows the changed pause and device state at once
-            self._changed[number] = row, _flags(row)
+        self._moved: dict[str, Any] = {} if changes is None else json.loads(changes)
+        self._rows: dict[int, dict[str, Any]] = {int(key): row for key, row in self._moved.get("rows", {}).items()}
+        self.dropped: set[int] = set(self._moved.get("gone", ()))
         self.dropped_vms = {vm for number in self.dropped for vm in index.owned(number)}
 
     @cached_property
     def flags(self) -> list[int]:
         """The section `flags` as the devices stand now."""
         flags: list[int] = self.index["flags"]
-        if self._changed:
+        if self._rows:
             flags = list(flags)
-            for number, (_, now) in self._changed.items():
-                flags[number] = now
+            for number, now in self._moved["flags"].items():
+                flags[int(number)] = now
         return flags
 
     @cached_property
     def rest(self) -> dict[str, Any]:
-        """The members of the answer beside its lists, the figures as they stand now (`fleet.figures_after`)."""
-        rest: dict[str, Any] = self.index["rest"]
-        if not self._changed and not self.dropped:
-            return rest
-        changed = [(json.loads(self.index.text(DEVICES, number)), row) for number, (row, _) in self._changed.items()]
-        devices = [json.loads(self.index.text(DEVICES, number)) for number in self.dropped]
-        vms = [json.loads(self.index.text(VMS, number)) for number in self.dropped_vms]
-        return {**rest, **fleet.figures_after(rest, devices, vms, changed)}
+        """The members of the answer beside its lists, the figures as they stand now."""
+        return {**self.index["rest"], **self._moved.get("figures", {})}
 
     @property
-    def totals(self) -> tuple[int, int]:
-        """The number of the devices and of the VMs."""
-        stored = self.index["totals"]
-        return stored["devices_total"] - len(self.dropped), stored["vms_total"] - len(self.dropped_vms)
-
-    @property
-    def low_total(self) -> int:
-        """The number of the devices low on capacity."""
-        low: int = self.index["totals"]["low_total"]
-        return low - sum(1 for number in self.dropped if self.index["flags"][number] & LOW)
-
-    @property
-    def waiting_total(self) -> int:
-        """The number of the devices that central work starts wait for."""
-        waiting: int = self.index["totals"]["waiting_total"]
-        return waiting - (len(self.dropped.intersection(self.index[WAITING])) if self.dropped else 0)
+    def totals(self) -> dict[str, Any]:
+        """The section `totals` as the devices stand now."""
+        found: dict[str, Any] = self._moved["totals"] if self._moved else self.index["totals"]
+        return found
 
     def devices_by(self, wanted: Asked) -> int:
-        """The number of the devices the filters of the request keep, without its `device` and its search."""
-        key = _filters(wanted)
-        kept, found = _KEPT[key], int(self.index["totals"]["devices_by"][key])
-        found -= sum(1 for number in self.dropped if self.index["flags"][number] in kept)
-        for number, (_, now) in self._changed.items():
-            found += (now in kept) - (self.index["flags"][number] in kept)
-        return found
+        """The number of the devices the filters of the request keep, also of its one device, without its search."""
+        if wanted.device is None:
+            return int(self.totals["devices_by"][_filters(wanted)])
+        number = self.index.numbers.get(wanted.device)
+        if number is None or number in self.dropped:
+            return 0
+        return int(self.totals["alone"][str(self.flags[number])].get(_filters(wanted), 0))
 
     def vms_by(self, wanted: Asked) -> int:
         """The number of the VMs of the request's group and state, also of its one device, without its search."""
-        index = self.index
-        if wanted.device is not None:
-            number = index.numbers.get(wanted.device)
-            return 0 if number is None or number in self.dropped else index.vms_of(number, wanted.group, wanted.state)
-        found = int(index["totals"]["vms_by"].get(_key(wanted.group, wanted.state), 0))
-        return found - sum(index.vms_of(number, wanted.group, wanted.state) for number in self.dropped)
+        if wanted.device is None:
+            return int(self.totals["vms_by"].get(_key(wanted.group, wanted.state), 0))
+        number = self.index.numbers.get(wanted.device)
+        return 0 if number is None or number in self.dropped else self.index.vms_of(number, wanted.group, wanted.state)
 
     def device(self, number: int) -> dict[str, Any]:
-        changed = self._changed.get(number)
-        row: dict[str, Any] = json.loads(self.index.text(DEVICES, number)) if changed is None else changed[0]
-        return row
+        return {**json.loads(self.index.text(DEVICES, number)), **self._rows.get(number, {})}
 
     def whole(self) -> bytes:
         """The whole answer; only the changed rows and the figures are written again."""
-        if not self._changed and not self.dropped:
+        if not self._moved:
             return self.index.answer
-        changed = {number: _json(row) for number, (row, _) in self._changed.items()}
+        changed = {number: _json(self.device(number)) for number in self._rows}
         lists = {
             DEVICES: self.index.rows(DEVICES, self.dropped, changed),
             VMS: self.index.rows(VMS, self.dropped_vms, {}),
@@ -726,9 +761,7 @@ def _devices(view: View, wanted: Asked) -> ordered.Page[int]:
     if wanted.search is not None:
         numbers = [number for number in numbers if wanted.search in index["names"][number]]
     found = _page_of_devices(view, wanted, numbers)
-    if wanted.search is not None or wanted.device is not None:
-        return found
-    return replace(found, total=view.devices_by(wanted))
+    return found if wanted.search is not None else replace(found, total=view.devices_by(wanted))
 
 
 def _page_of_devices(view: View, wanted: Asked, numbers: list[int]) -> ordered.Page[int]:
@@ -785,18 +818,17 @@ def cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> by
 
 def _cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> bytes:
     part, limit = wanted.page.part, wanted.page.limit
-    devices_total, vms_total = view.totals
+    stored = view.totals
+    totals = {name: stored[name] for name in ("devices_total", "vms_total")}
     if part == SUMMARY:
-        totals = {"devices_total": devices_total, "low_total": view.low_total, "vms_total": vms_total}
         rest = {key: value for key, value in view.rest.items() if key != "images"}
-        return _json({"part": SUMMARY, **rest, **totals, **own})
+        return _json({"part": SUMMARY, **rest, **totals, "low_total": stored["low_total"], **own})
     if part == VMS:
         page = _vms(view, wanted)
         lists, named = _vm_lists(view, page.rows, orgs)
         cap = {key: view.rest[key] for key in ("assignment_cap",) if key in view.rest}
         return _object({**lists, "orgs": _orgs(view, named)}, {"part": VMS, **cap, **page.extra(), **own})
     rest = {key: value for key, value in view.rest.items() if key != "images"}
-    totals = {"devices_total": devices_total, "vms_total": vms_total}
     if part == DEVICE:
         return _one(view, wanted, orgs, {"part": DEVICE, **rest, **totals, **own})
     found = _devices(view, wanted)
@@ -808,7 +840,7 @@ def _cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> b
         waiting = [number for number in view.index[WAITING] if number not in view.dropped]
         first, more = _device_list(view, waiting[:limit])
         lists = {DEVICES: devices, WAITING: first, VMS: b"[]", "orgs": _orgs(view, named | more)}
-        counted = {"total": found.total, "waiting_total": view.waiting_total}
+        counted = {"total": found.total, "waiting_total": stored["waiting_total"]}
         return _object(lists, {"part": OVERVIEW, **rest, **totals, **counted, **own})
     lists, more = _vm_lists(view, [vm for number in found.rows for vm in view.index.owned(number)[:limit]], orgs)
     return _object({DEVICES: devices, **lists, "orgs": _orgs(view, named | more)}, {**rest, **totals, **own})
@@ -845,7 +877,7 @@ def _one(view: View, wanted: Asked, orgs: Set[str], members: dict[str, Any]) -> 
     alarmed = {group for row in rows for group in index.attention(row)}
     groups = {
         group: {
-            "total": sum(index.vms_of(row, group, wanted.state) for row in rows),
+            "total": index.vms_of(rows[0], group, wanted.state) if rows else 0,
             "attention": group in alarmed,
         }
         for group in fleet.GROUPS

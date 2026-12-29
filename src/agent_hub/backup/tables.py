@@ -1223,6 +1223,14 @@ EXCLUDED: Mapping[str, str] = {
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
         " the job consumption.task_figures computes them again"
     ),
+    "list_total": (
+        "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
+        " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"
+        " and its job workgroups.list_totals counts them"
+    ),
+    "list_total_due": (
+        "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"

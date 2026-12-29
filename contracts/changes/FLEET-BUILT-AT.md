@@ -25,8 +25,11 @@ Additive change (ADR-027 section 3).
   `Retry-After: 1` and has asked for the first build.
 - The first read after a pause in reading gets the answer stored last, `outdated` with its old `built_at`, and asks for
   a build at once: a read about a second later gets the current answer.
-- What a platform operator changes through the hub - the pause of a device, its class and its retirement - is read
-  with each request, with the right, and laid over the answer: whoever made the change sees it in the very next answer.
+- What a platform operator changes through the hub - the pause of a device, its class and its retirement - the hub lays
+  over the stored answer before it answers the change, with every number it moves (`moved`, migration
+  `20261229201500_fleet_answer_moved`): whoever made the change sees it in the very next answer, and no request counts
+  it (KONZEPT E-101).
+  The pause a release sets shows with the next build.
 - An answer older than 5 seconds says so (`outdated`) and the hub logs it once; a build that fails is logged with its
   cause and the answer stored before stays, its age visible.
 - An older hub sends neither field, and the clients then show neither.

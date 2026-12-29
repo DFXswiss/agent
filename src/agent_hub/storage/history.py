@@ -1306,6 +1306,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
             " reservation_counter rows, computed by the job consumption.task_figures (20261229023000_task_figures)",
         ),
+        "list_total": (
+            "3c",
+            "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
+            " wg_device and vm by the job workgroups.list_totals (20261229204500_list_totals)",
+        ),
+        "list_total_due": (
+            "3c",
+            "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
+            " changes are in their own tables (20261229204500_list_totals)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"
