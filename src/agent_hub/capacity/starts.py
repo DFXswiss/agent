@@ -150,6 +150,9 @@ once the switch is off, by the job `workplace.switched_off` (`agent_hub.workplac
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -2127,6 +2130,31 @@ ELSEWHERE_SQL = "room_elsewhere=COALESCE(room_elsewhere OR %s::boolean, room_els
 was never true, unchanged by a grant (None)."""
 
 
+_UNTOLD: ContextVar[bool] = ContextVar("work_start_untold", default=False)
+"""Whether the judgement running here is one whose answer no request waits for (`untold`)."""
+UNTOLD_SQL = (
+    f"UPDATE hub.work_start SET retry_at=%s,reason=COALESCE(%s,reason),{ELSEWHERE_SQL},"
+    "rollout_at=CASE WHEN reason=ANY(%s) THEN rollout_at ELSE %s END WHERE seq=%s"
+)
+"""What the final answer `impossible` of the worker writes on its ticket, which stays open until a request tells it:
+due at once, its reason, its record of room elsewhere, and the time the backstop counts from. That stays only when the
+judgement before named a bounded reason too (`BOUNDED`; `reason` in the `CASE` is still that one), else the wait began
+with this judgement, as `_rollout` counts it: a hub that lost the answer never ends the start for a wait that was
+none."""
+
+
+@contextmanager
+def untold() -> Iterator[None]:
+    """The judgement of the hub's worker (`agent_hub.capacity.later.judge`): its final answer `impossible` leaves the
+    ticket open (`_end`), since a closed one would answer its next poll `closed` without the hub's words. Everything
+    else the judgement writes stands as with an answer told at once."""
+    token = _UNTOLD.set(True)
+    try:
+        yield
+    finally:
+        _UNTOLD.reset(token)
+
+
 def _end(
     db: room.Connection,
     seq: int,
@@ -2137,7 +2165,11 @@ def _end(
     elsewhere: bool | None = None,
 ) -> dict[str, Any]:
     """A final answer: the ticket is closed, so no poll waits for it and the monitoring no longer counts it; a judgement
-    that ended it records room elsewhere (`elsewhere`, module docstring), the end of a held move changes none."""
+    that ended it records room elsewhere (`elsewhere`, module docstring), the end of a held move changes none. The
+    worker's `impossible` leaves the ticket open for the request that tells it (`untold`)."""
+    if answer["state"] == IMPOSSIBLE and _UNTOLD.get():
+        db.execute(UNTOLD_SQL, (now, reason, elsewhere, elsewhere, sorted(BOUNDED), now, seq))
+        return answer
     db.execute(
         f"UPDATE hub.work_start SET closed_at=%s,reason=%s,{ELSEWHERE_SQL} WHERE seq=%s",
         (now, reason, elsewhere, elsewhere, seq),

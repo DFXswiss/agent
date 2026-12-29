@@ -1182,7 +1182,7 @@ def never_fits(scene: Moves, kind: str) -> Start:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_final_answer_reaches_the_runner(scene: Moves, kind: str) -> None:
-    """The worker takes `impossible` back to its reason: with a free lock the next poll judges the ticket itself."""
+    """The worker's `impossible` leaves the ticket open with its reason, and the next poll ends it."""
     found = never_fits(scene, kind)
     answer = found.post().json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
@@ -1204,16 +1204,21 @@ def test_a_final_answer_is_delivered_although_the_next_poll_meets_the_held_lock_
     later.wait()
 
 
-def test_a_final_judgement_whose_ticket_is_held_after_its_rollback_is_tried_again(
+def test_a_statement_beside_the_judgement_that_meets_a_held_row_is_tried_again(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The rollback gives the ticket's row back, and another transaction may take it before the reason is written
-    (`later.ENDS_SQL`): a held row like every other, not a failed judgement."""
+    """A lock wait that ends outside the judgement's own savepoint is a held row like every other, not a failed
+    judgement."""
     found = never_fits(scene, "work")
     context, device = scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id)
     entry = later.Entry(context, device, found.request(), time.monotonic() + 60)
+
+    def beside(db: Any, *_: Any, **__: Any) -> dict[str, Any]:
+        db.execute("UPDATE hub.work_start SET retry_at = retry_at WHERE session_id = %s", (found.session,))
+        return starts.impossible(None, GIB, 1)
+
     with monkeypatch.context() as patched, row_held(scene, found):
-        patched.setattr(starts, "dispatch", lambda *_, **__: starts.impossible(None, GIB, 1))
+        patched.setattr(starts, "dispatch", beside)
         assert later._judged(entry) == "row"
     assert later._judged(entry) is None
     assert found.post().json()["state"] == starts.IMPOSSIBLE
@@ -1224,9 +1229,9 @@ def test_a_final_answer_lost_in_a_restart_never_ends_a_wait_for_disk_that_just_b
     scene: Moves, before: str, state: str
 ) -> None:
     """Review 2 of #3904: the ticket waited longer than the backstop for its turn, then the worker found that its disk
-    fits no device, took that answer back and the hub restarted. The disk is only short by then: the start waits the
-    whole backstop from the worker's judgement. One that waited for the disk before keeps the beginning of that wait.
-    Red before for `turn`: the poll after the restart answered `impossible`."""
+    fits no device, left the ticket open for that answer and the hub restarted. The disk is only short by then: the
+    start waits the whole backstop from the worker's judgement. One that waited for the disk before keeps the beginning
+    of that wait. Red before for `turn`: the poll after the restart answered `impossible`."""
     backstop = int(starts.BACKSTOP.total_seconds())
     found = start(scene, "work")
     assert found.post().json() == {"state": "grant"}
@@ -2389,7 +2394,8 @@ def test_a_ticket_is_queued_once_and_a_refusal_is_never_replaced_by_a_poll(monke
 
 
 def test_a_start_judged_in_its_request_names_no_time(scene: Moves) -> None:
-    """With a free lock nothing changes: the request judges and answers with the reason of a wait."""
+    """A judgement made in the request, as the fixture `work_starts_judged_in_their_request` puts it back for these
+    tests, answers with the reason of a wait and names no time; on the hub's own path no request judges."""
     found = start(scene, "work")
     assert found.post().json() == {"state": "grant"}
     _, other = scene.task(state="working")

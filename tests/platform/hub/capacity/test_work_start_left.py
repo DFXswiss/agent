@@ -10,9 +10,11 @@ from typing import Any
 import pytest
 
 from agent_hub.capacity import later, starts
+from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import store as work
 from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.capacity.test_run_placement import REPORT
 from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout
 from tests.platform.hub.capacity.test_work_start_later import (
@@ -23,6 +25,7 @@ from tests.platform.hub.capacity.test_work_start_later import (
     ROOMY,
     USUAL,
     left,
+    rivals,
     scene,
     start,
 )
@@ -151,6 +154,50 @@ def test_a_start_that_ends_impossible_keeps_the_end_of_the_placement_it_had(
     assert report(scene, scene.room, placement, "started").json() == {"state": "cancelled"}
     assert found.post().json()["state"] == starts.IMPOSSIBLE
     assert found.row("closed_at IS NOT NULL") == (True,)
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_run_that_ends_impossible_keeps_the_end_of_the_expired_attempt_of_another_ticket(
+    scene: Moves, state: str
+) -> None:
+    """Two tickets of one operation: the attempt of the one expired, and no device can ever hold the run by the
+    judgement of the other. Red before: the worker took the end of that attempt back with its final judgement, so its
+    late target could still get `go`."""
+    carrier, other = rivals(scene)
+    carrier.post()
+    later.wait()
+    answer = carrier.post().json()
+    assert answer["state"] == "placed"
+    attempt = answer["placement_id"]
+    target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
+    if state == "accepted":
+        accepted = target.post(REPORT, json={"placement_id": attempt, "event": "accepted"})
+        assert accepted.json() == {"state": "accepted", "go": False}
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    scene.desk.online(scene.short, NEVER)
+    scene.desk.online(scene.room, NEVER)
+    assert other.post().json() == left("run")
+    later.wait()
+    assert scene.desk.rows("SELECT state, reason FROM hub.run_placement") == [("lost", "device_lost")]
+    started = target.post(REPORT, json={"placement_id": attempt, "event": "started", "token": "a" * 32})
+    assert started.json() == {"state": "lost", "go": False}
+    assert other.post().json()["state"] == starts.IMPOSSIBLE
+    closed = "SELECT closed_at IS NOT NULL FROM hub.work_start WHERE ticket = %s"
+    assert scene.desk.rows(closed, f"{2:016x}") == [(True,)]
+
+
+def test_a_final_answer_nobody_was_told_yet_is_no_close_in_the_history(scene: Moves) -> None:
+    """The ticket stays open until a request tells the runner: `hub.row_history` keeps no close that never was."""
+    found = start(scene, "work")
+    scene.desk.online(scene.short, NEVER)
+    scene.desk.online(scene.room, NEVER)
+    found.post()
+    later.wait()
+    assert found.row("closed_at, reason, retry_at") == (None, starts.DISK, scene.now())
+    closes = "SELECT count(*) FROM hub.row_history WHERE table_name = 'work_start' AND old_values ? 'closed_at'"
+    assert scene.desk.rows(closes) == [(0,)]
+    assert found.post().json()["state"] == starts.IMPOSSIBLE
+    assert scene.desk.rows(closes) == [(1,)]
 
 
 @pytest.mark.parametrize("kind", ["work", "placed"])

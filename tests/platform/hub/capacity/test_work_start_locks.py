@@ -176,8 +176,9 @@ def test_a_start_whose_task_or_session_another_writer_holds_waits_and_is_granted
 def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) -> None:
     """ADR-1191 (`starts._unjudged`): a writer holds the audit lock; the renewal of a live grant, a poll before its
     retry time and a `close` answer at once - each would hang until the writer commits if it took the lock, and the
-    answer's timeout fails the test long before. Once the waiting ticket is due, its poll is judged in its request as
-    well, and the writer still takes that ticket's task."""
+    answer's timeout fails the test long before. Once the waiting ticket is due, it is judged as well
+    (in its request, by the fixture `work_starts_judged_in_their_request`), and the writer still takes that ticket's
+    task."""
     _task, granted = scene.task(state="working")
     waiting_task, waiting = scene.task(state="working")
     scene.desk.offline(scene.room)
