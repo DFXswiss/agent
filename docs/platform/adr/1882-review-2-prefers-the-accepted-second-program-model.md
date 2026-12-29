@@ -1049,9 +1049,14 @@ It writes only over the record in the state it compared, as every write since "A
 A record of the same token that names no address gets the login's, sealed for the person and the person's organizations in the same write, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
 A record whose body names no address is known by the one the hub keeps beside it.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
-A login token whose local address only a login of another kind has ends as `setup_token_kept` before the provider is asked, so the watching tool sends no request for it in every round.
-When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
-A login stored by the record's ID continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
+Only the same token settles before the provider is asked that nothing is stored; the address in the local file may belong to another account than the token, so an address is compared once the provider was asked.
+The watching tool keeps the provider's answer for its token for an hour, so it still sends no request in every round.
+The tool goes through the records the hub lists and those only `own_addresses` names, because the list leaves out a record before its first measurement and one whose account nobody names.
+When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record, and `claude watch` says so once; `claude connect` and `claude setup-token` create one.
+The answer names the record that holds the login, whom it serves and the command that changes that, because a record that is only measured serves no session.
+`status` and `diagnose` judge every own record for the same reason, not the primary one alone.
+A login stored by the record's ID, by the person or by a device that answers the person's login, continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
+A device's renewal or re-seal continues none.
 The write only marks the person, and the hub continues right after the answer those tasks the record serves by its use (`model_retry.after_own_record`); a write that says the login stayed (`same_login`) continues none.
 
 ### Built: the need of every login

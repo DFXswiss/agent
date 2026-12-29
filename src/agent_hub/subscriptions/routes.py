@@ -79,9 +79,9 @@ subscription keeps, in its transaction, the open decision of the sessions it con
 the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of an organization's
 subscription by a browser or by a device's login continues the hosted orchestrators of its members that wait for an
 access (`agent_hub.sessions.model_retry.after_org_credential`, ADR-079); a device's renewal or re-seal continues none.
-A new version of a person's own subscription by a browser or the agent tool continues the owner's tasks that wait for
-an access the record gives by its use (`model_retry.after_own_record`), unless it says that the login stayed
-(`same_login`).
+A new version of a person's own subscription by a browser, the agent tool or a device's login continues the owner's
+tasks that wait for an access the record gives by its use (`model_retry.after_own_record`), unless it says that the
+login stayed (`same_login`).
 """
 
 from __future__ import annotations
@@ -1424,8 +1424,10 @@ async def put_device_subscription(
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
-        if org and body.request_id is not None and change.stored:
-            model_retry.after_org_credential(connection, owner_id, kind, now, effects)
+        if body.request_id is not None and change.stored:  # a login, whoever owns the record
+            (model_retry.after_org_credential if org else model_retry.after_own_record)(
+                connection, owner_id, kind, now, effects
+            )
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)

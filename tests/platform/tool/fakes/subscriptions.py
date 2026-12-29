@@ -9,7 +9,7 @@
   second provider's record by its kind alone (`/v1/me/credentials/{kind}`);
 - `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
-- `GET /v1/subscriptions/{id}`: an own record, else `404`;
+- `GET /v1/subscriptions/{id}`: an own record, also one of `unlisted`, which the list leaves out, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
   the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
   `address` (`400 request_invalid`, reason `address_required`; ADR-1892 section 6e);
@@ -104,6 +104,9 @@ class Subscriptions:
     """Record ID -> the `failure` of a record without a reading (ADR-1892 section 6d)."""
     own_addresses: list[Json] | None = None
     """`own_addresses` of `GET /v1/me/subscriptions`, sent as it is; None leaves it out (an older hub)."""
+    unlisted: set[str] = field(default_factory=set)
+    """Record IDs `subscriptions` leaves out (`agent_hub.subscriptions.outcomes.LISTED`): a record before its first
+    measurement, or one of an account nobody names; `own_addresses` names them all the same."""
     summary: Json | None = None
     """The answer of `GET /v1/me/subscriptions/summary` (SUB-SUMMARY), sent as it is; None answers no subscription.
     That default is no pair the hub sends beside a list with records: a test that lists records without setting it
@@ -258,7 +261,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             raw = found.raw_list["subscriptions"]
             named = [onelist.first(row) for row in raw] if one and isinstance(raw, list) else raw
             return 200, {**found.raw_list, "subscriptions": named}
-        found_rows = [row for row in rows(cast(str, request.user)) if one or row["kind"] == KIND]
+        named_rows = [row for row in rows(cast(str, request.user)) if row["id"] not in found.unlisted]
+        found_rows = [row for row in named_rows if one or row["kind"] == KIND]
         shape = [name for name in found_rows[0] if name != "record"] if one and found_rows else BEFORE
         answer: Json = {"subscriptions": [{name: row[name] for name in shape} for row in found_rows]}
         if found.shared is not None:

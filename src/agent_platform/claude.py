@@ -15,17 +15,20 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 
 A user without a primary record may hold the login all the same: once its owner chose whom a subscription serves it is
 no primary one any more (ADR-1882, amendment of 2026-12-28), and it keeps its ID. So before a record is created the
-user's own ones are opened (`_own_logins`): a login of the same account is written into the record that holds it, by its
-ID and by the same rules, and its name, note, use and mailbox stay (`_into`). The one that holds it is the one of the
-same token, else of the same address - its own or the one the hub keeps beside it -, and of several of that address
-first the one of the same kind of login (`_holding`). A login token whose local address only a record of another kind
-has is `setup_token_kept` before the provider is asked for the account (`_settled`). Only the record in the state that
-was compared is written: when another write reached it meanwhile, the own records are read and compared again from the
+user's own ones are opened, also those the hub does not list (`_own_logins`): a login of the same account is written
+into the record that holds it, by its ID and by the same rules, and its name, note, use and mailbox stay (`_into`). The
+one that holds it is the one of the same token, else of the same address - its own or the one the hub keeps beside it
+-, and of several of that address first the one of the same kind of login (`_holding`). Before the provider is asked
+for the account only the same token settles that nothing is stored (`_settled`); an address is compared once the
+provider was asked, because the local login's may be the one of another account. Only the record in the state that was
+compared is written: when another write reached it meanwhile, the own records are read and compared again from the
 start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. When none holds the login and the account of
-one of them is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`),
-because nobody asked for a second record; `connect` and `setup-token`, which a person asks for, create one then. A
-record of the same token that names no address gets the login's, sealed for the user and the user's organizations in the
-same write (`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
+one of them is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`,
+which `watch` reports once), because nobody asked for a second record; `connect` and `setup-token`, which a person asks
+for, create one then. The answer names the record that holds the login, whom it serves (`use`) and the command that
+changes that (`_whom`), because a record that is only measured serves no session. A record of the same token that names
+no address gets the login's, sealed for the user and the user's organizations in the same write
+(`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
 
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
@@ -43,10 +46,11 @@ The account (HOT-39, ADR-081 section 8): when the record is about to be written,
 endpoint with the token (`AGENT_PLATFORM_ANTHROPIC_PROFILE_URL`, default `PROFILE_URL`; the headers, time window and
 client settings of `agent_runner.quota.reader`) and sends the account it names as `account_ref`
 (`agent_runner.quota.account`) beside the record. A token the endpoint refuses (`401`/`403`) is stored without it; any
-other failure is `claude_account_unreadable` and nothing is stored. A setup token (`claude setup-token`) has no profile
-scope and the usage endpoint refuses it as well: its account is never named, so a setup-token copy of an
-organization's account is neither refused here nor recognised by a measurement - an accepted residual risk (ADR-081
-section 8). When the hub answers `409
+other failure is `claude_account_unreadable` and nothing is stored. `watch` keeps the answer for its token and asks
+again after `ASK_AGAIN_S` (`Profiles`), so a login that waits asks for nothing in every round. A setup token (`claude
+setup-token`) has no profile scope and the usage endpoint refuses it as well: its account is never named, so a
+setup-token copy of an organization's account is neither refused here nor recognised by a measurement - an accepted
+residual risk (ADR-081 section 8). When the hub answers `409
 subscription_duplicate_account` (the account is already a subscription of one of the user's organizations) the result
 is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then sends nothing for that
 token or that account (no profile read, no hub write) until Claude Code is signed in with another account or
@@ -84,6 +88,7 @@ from agent_platform.credentials import Guard, is_email, put_record
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
+from agent_runner.crypto.ids import uuid7
 from agent_runner.login import setup_token as screen_labels
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.quota import account as accounts
@@ -264,6 +269,26 @@ def read_profile(environ: Mapping[str, str], token: str) -> Named | None:
     return Named(found, _profile_email(document))
 
 
+class Profiles:
+    """What the profile endpoint named for the newest token, a refusal included, kept by `watch` over its rounds: the
+    provider is asked once per token and once more after `ASK_AGAIN_S`. A failed read is not kept."""
+
+    def __init__(self) -> None:
+        self._token = ""
+        self._named: Named | None = None
+        self._age = 0.0
+
+    def passed(self, seconds: float) -> None:
+        self._age += seconds
+
+    def read(self, environ: Mapping[str, str], token: str) -> Named | None:
+        digest = token_digest(token)
+        if digest != self._token or self._age >= ASK_AGAIN_S:
+            self._named = read_profile(environ, token)
+            self._token, self._age = digest, 0.0
+        return self._named
+
+
 def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     """The address of the record (module docstring): the profile's; else the local login's (`local`, only for a login
     token) when the endpoint refused the token or names the same account; else None."""
@@ -284,6 +309,8 @@ class _Skipped(Exception):
 
 
 OWN_UNREADABLE = "own_unreadable"
+OWN_SESSIONS = "own_sessions"
+"""The use an answer names for a record without a chosen one (`subscriptions.OWN_SESSIONS`)."""
 COMPARISONS = 3
 """How often `store` compares a login with the own records while the one that holds it changes before the write."""
 
@@ -291,14 +318,15 @@ COMPARISONS = 3
 @dataclass(frozen=True)
 class OwnLogin:
     """An own subscription that is not the primary one: the address its body names (`email`), the address it is known
-    by - that one, else the one the hub keeps beside it (`address`) -, a digest of its token (None: none) and the state
-    it was read in, the only one a login is written over."""
+    by - that one, else the one the hub keeps beside it (`address`) -, a digest of its token (None: none), whom it
+    serves as the tool shows it (`use`) and the state it was read in, the only one a login is written over."""
 
     id: str
     kind: str
     email: str | None
     address: str | None
     token: str | None
+    use: object
     seen: sublist.Seen
 
 
@@ -310,38 +338,48 @@ class _Held(Exception):
         self.login = login
 
 
+def _stored_address(account: Account, entry: dict[str, Any] | None, version: int) -> str | None:
+    """The address the hub keeps beside an own record whose body names none (`entry` of `own_addresses`)."""
+    owner = subaddresses.Owner(str(account.user_id), account.cred_keys())
+    return subaddresses.stored_address(subaddresses.Opener(account), owner, entry, version)
+
+
 def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
-    """The user's own records of `kind` but the primary one, and whether the account of every one is known."""
+    """The user's own records of `kind` but the primary one, also those the hub does not list
+    (`subscriptions.own_records`), and whether the account of one of them is not known."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
-    entries: dict[str, dict[str, Any]] = {}
-    rows, _shared = subscriptions.listing(account, entries)
-    keys = account.cred_keys()
-    opener, owner = subaddresses.Opener(account), subaddresses.Owner(str(account.user_id), keys)
     found: list[OwnLogin] = []
-    known = True
-    for row in rows:
-        if row["kind"] != kind or row["primary"]:
+    unknown = False
+    for record in subscriptions.own_records(account, (kind,)):
+        if record.primary:
             continue
-        record_id = str(row["id"])
-        answer = subscriptions.fetch(account, record_id)
-        if answer is None:
-            continue  # removed since the list
-        try:
-            header, body = subscriptions.open_own(account, record_id, answer, keys)
-        except subscriptions.Unverifiable:
-            known = False
+        body = record.body
+        if body is None or record.seen is None:
+            unknown = True
             continue
         email, token = body["email"], body.get("token")
         digest = token_digest(token) if isinstance(token, str) else None
-        version = int(str(header["version"]))
-        address = email or subaddresses.stored_address(opener, owner, entries.get(record_id), version)
-        seen = (version, str(answer["record"]["sig"]))
-        found.append(OwnLogin(record_id, str(body["kind"]), email, address, digest, seen))
-        known = known and address is not None
+        address = email or _stored_address(account, record.entry, record.seen[0])
+        login = OwnLogin(record.id, str(body["kind"]), email, address, digest, record.shown(account), record.seen)
+        found.append(login)
+        unknown = unknown or address is None
         (body.pop("mailbox", None) or {}).clear()
         body.clear()
-    return found, known
+    return found, unknown
+
+
+def _whom(record_id: str, use: object) -> dict[str, Any]:
+    """What an answer says of the record that holds the login: its ID, whom it serves and the command that changes
+    that."""
+    step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
+    return {"subscription_id": record_id, "use": use, "next": step}
+
+
+def _id_of(record: object) -> str:
+    """The ID the header of a stored record names, empty without a record."""
+    header = record.get("header") if isinstance(record, dict) else None
+    return str(header.get("id") or "") if isinstance(header, dict) else ""
 
 
 def _holding(logins: list[OwnLogin], token: str, email: str | None, kind: str) -> OwnLogin | None:
@@ -357,20 +395,21 @@ def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, 
     """The answer when a login token would replace another kind of login, which it does only with `replace`."""
     if replace or login["kind"] != LOGIN_TOKEN or held.kind == LOGIN_TOKEN:
         return None
-    return {"stored": False, "reason": "setup_token_kept", "email": held.address}
+    answer = {"stored": False, "reason": "setup_token_kept", "email": held.address}
+    return {**answer, **_whom(held.id, held.use)}
 
 
 def _settled(
     logins: list[OwnLogin], login: Mapping[str, Any], *, replace: bool, only_changed: bool
 ) -> dict[str, Any] | None:
-    """The answer when the own records settle, before the provider is asked for the account, that nothing is stored:
-    the same token again (as in `_guard`), or a record of another kind of login that is kept."""
-    held = _holding(logins, login["token"], login["email"], login["kind"])
+    """The answer when the own record of the same token settles, before the provider is asked for the account, that
+    nothing is stored: the token is unchanged (as in `_guard`), or it stands there as another kind of login. The
+    address of the local login settles nothing here: it may be the one of another account than the token's."""
+    held = _holding(logins, login["token"], None, login["kind"])
     if held is None:
         return None
-    same = only_changed and held.token == token_digest(login["token"])
-    if same and (held.email is not None or login["email"] is None):
-        return {"stored": False, "reason": "unchanged", "email": held.address}
+    if only_changed and (held.email is not None or login["email"] is None):
+        return {"stored": False, "reason": "unchanged", "email": held.address, **_whom(held.id, held.use)}
     return _kept(held, login, replace)
 
 
@@ -397,7 +436,7 @@ def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace
         if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
             return None
         raise
-    return {"stored": True, **stored, "email": email}
+    return {"stored": True, **stored, "email": email, **_whom(held.id, held.use)}
 
 
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
@@ -416,25 +455,27 @@ def store(
     refused: Refusal | None = None,
     local: LocalAccount | None = None,
     given: str | None = None,
+    profiles: Profiles | None = None,
 ) -> dict[str, Any]:
     """Write the record with the account behind its token and that account's address (module docstring; `local`: the
-    local login a login token was read from, `given`: the address the caller named for a setup token); nothing is
-    stored without an address (`login_unnamed`); `subscription_duplicate_account` when the hub refuses the account, or
-    when it is the account of `refused` (then the hub is not asked). Without a primary record a login one of the user's
-    own records holds goes into that one (`_into`), compared again when that one changed meanwhile."""
+    local login a login token was read from, `given`: the address the caller named for a setup token, `profiles`: the
+    provider's answers `watch` keeps); nothing is stored without an address (`login_unnamed`);
+    `subscription_duplicate_account` when the hub refuses the account, or when it is the account of `refused` (then the
+    hub is not asked). Without a primary record a login one of the user's own records holds goes into that one
+    (`_into`), compared again when that one changed meanwhile. The answer names the record that holds the login and
+    whom it serves (`_whom`)."""
     kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
-    refill = [False]
     own: list[OwnLogin] = []
-    unknown = [False]
+    fresh = uuid7()  # the ID of the record when none is stored
+    refill, unknown, target = [False], [False], [fresh]
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
-        own.clear()
-        unknown[:] = [False]
+        own[:], unknown[0] = [], False
+        target[0] = _id_of(record) or fresh
         if record is None:
-            own[:], known = _own_logins(account, kind)
-            unknown[:] = [not known]
+            own[:], unknown[0] = _own_logins(account, kind)
             settled = _settled(own, new, replace=replace, only_changed=only_changed)
             # the same token is left only when its record names no address and the local login knows one (`_settled`)
             refill[:] = [only_changed and any(item.token == token_digest(token) for item in own)]
@@ -445,7 +486,7 @@ def store(
         return skipped
 
     def fields() -> dict[str, Any]:
-        found = read_profile(environ, token)
+        found = read_profile(environ, token) if profiles is None else profiles.read(environ, token)
         ref = None if found is None else found.account_ref
         named.append(ref)
         if refused is not None and ref is not None and ref == refused.account_ref:
@@ -468,7 +509,7 @@ def store(
 
     for _attempt in range(COMPARISONS):
         try:
-            result = put_record(account, kind, body, guard, fields)
+            result = put_record(account, kind, body, guard, fields, new_id=fresh)
         except _Skipped as skipped:
             return {"stored": False, "reason": skipped.reason, "email": None}
         except _Held as held:
@@ -480,7 +521,8 @@ def store(
             if error.fields.get("hub_error") != DUPLICATE:
                 raise
             raise _duplicate(token, named[-1]) from None
-        return result if "email" in result else {**result, "email": body["email"]}
+        # an answer about one of the own records names that one already
+        return {"email": body["email"], **_whom(target[0], OWN_SESSIONS), **result}
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
@@ -495,13 +537,23 @@ def connect(
     replace: bool,
     only_changed: bool,
     refused: Refusal | None = None,
+    profiles: Profiles | None = None,
 ) -> dict[str, Any]:
     token, expires = current_login(environ, int(time.time() * 1000))
     if refused is not None and token_digest(token) == refused.token:
         raise _duplicate(token, refused.account_ref)  # the same token again: neither the provider nor the hub is asked
     local = local_account(environ)
     body = login_body(token, expires, local.email)
-    result = store(account, body, environ, replace=replace, only_changed=only_changed, refused=refused, local=local)
+    result = store(
+        account,
+        body,
+        environ,
+        replace=replace,
+        only_changed=only_changed,
+        refused=refused,
+        local=local,
+        profiles=profiles,
+    )
     return {**result, "kind": LOGIN_TOKEN, "expires_at": expiry_text(expires)}
 
 
@@ -516,6 +568,20 @@ def preflight(account: Account, environ: Mapping[str, str]) -> None:
         return
 
 
+def _reported(result: Mapping[str, Any], reported: bool) -> bool:
+    """Says once on stderr that `watch` stores nothing because of an own record of an unknown account; whether that is
+    still the state."""
+    waits = result.get("reason") == OWN_UNREADABLE
+    if waits and not reported:
+        print(
+            f"agent-platform: claude sync waits ({OWN_UNREADABLE}): one of your subscriptions does not open here or"
+            " names no account, so it may hold this login; nothing is stored until that one is logged in again or"
+            " `agent-platform claude connect` stores this login as a new one",
+            file=sys.stderr,
+        )
+    return waits
+
+
 def watch(
     open_account: Callable[[], Account],
     environ: Mapping[str, str],
@@ -527,22 +593,27 @@ def watch(
 ) -> dict[str, Any]:
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
     than a lost pairing are reported on stderr (codes only). An account the hub refused as a duplicate is reported
-    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring)."""
+    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring). `own_unreadable`
+    is reported once as well (`_reported`), and the provider is not asked in every round (`Profiles`)."""
     runs = stored = asked = 0
     refused: Refusal | None = None
+    reported = False
+    profiles = Profiles()
     while iterations is None or runs < iterations:
         if runs:
             (sleep or time.sleep)(interval)
+            profiles.passed(interval)
         runs += 1
         known = refused if (runs - asked) * interval < ASK_AGAIN_S else None
         try:
             account = open_account()
             try:
                 upkeep(account)
-                result = connect(account, environ, replace=False, only_changed=True, refused=known)
+                result = connect(account, environ, replace=False, only_changed=True, refused=known, profiles=profiles)
             finally:
                 account.close()
             stored += 1 if result["stored"] else 0
+            reported = _reported(result, reported)
             refused = None
         except PlatformError as error:
             if error.code in ("agent_revoked", "not_paired", "state_damaged"):
