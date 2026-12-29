@@ -280,6 +280,87 @@ describe('the status groups of the task list', () => {
     await waitFor(() => expect(rowIn('inProgress', A)).not.toBeNull());
   });
 
+  it('give the focus to the header of a collapsed target, not to the row beside the moved one', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const t = await workWorld();
+    // a second row in "To do": the list has a row left to move the focus to
+    serve(t).push(taskRow(t, { task_id: C, status: 'todo', main_session_id: null, state: 'idle', number: 3 }));
+    let refuse: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (refuse = reject)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const begun = () => within(section('inProgress')).getByTestId('tasks.group.header');
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    const handle = () => within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle');
+    act(() => handle().focus());
+    fireEvent.keyDown(handle(), { key: ' ' });
+    fireEvent.keyDown(handle(), { key: 'ArrowDown' });
+    fireEvent.keyDown(handle(), { key: 'Enter' });
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(rowIn('todo', C)).not.toBeNull();
+    expect(document.activeElement).toBe(begun());
+    // refused: the row is back beside the other one, and its handle has the focus again
+    await act(async () => refuse(new HubError('conflict', 409, { reason: 'transition' })));
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    expect(document.activeElement).toBe(handle());
+  });
+
+  it('move the focus of another row that leaves while a move waits in a collapsed group to the row beside it', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const D = '0190f000-0000-7000-8000-00000000000d';
+    const t = await workWorld();
+    const more = [C, D].map((task_id, index) =>
+      taskRow(t, { task_id, status: 'todo', main_session_id: null, state: 'idle', number: index + 3 }),
+    );
+    serve(t).push(...more);
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', C)).not.toBeNull());
+    fireEvent.click(within(section('inProgress')).getByTestId('tasks.group.header'));
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    act(() =>
+      within(rowIn('todo', C) as HTMLElement)
+        .getByTestId('tasks.move.handle')
+        .focus(),
+    );
+    // another person begins C: it goes into the collapsed group as well
+    const begunRow = { ...more[0]!, status: 'inProgress', last_activity_at: '2026-11-21T12:00:01.000Z' };
+    act(() => putTasks(t.store, [begunRow as TaskRow]));
+    await waitFor(() => expect(rowIn('todo', C)).toBeNull());
+    expect(rowIn('todo', D)!.contains(document.activeElement)).toBe(true);
+  });
+
+  it('give the focus to the collapsed target also when the status changed while the row was lifted', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const t = await workWorld();
+    const rows = serve(t);
+    rows.push(taskRow(t, { task_id: C, status: 'completed', main_session_id: null, state: 'idle', number: 3 }));
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const begun = () => within(section('inProgress')).getByTestId('tasks.group.header');
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    const handle = within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle');
+    act(() => handle.focus());
+    fireEvent.keyDown(handle, { key: ' ' });
+    // another person completes A meanwhile: it is still lifted, now beside C in "Completed"
+    const done = { ...rows[0]!, status: 'completed', last_activity_at: '2026-11-21T12:00:01.000Z' };
+    act(() => putTasks(t.store, [done as TaskRow]));
+    await waitFor(() => expect(rowIn('completed', A)).not.toBeNull());
+    const moved = within(rowIn('completed', A) as HTMLElement).getByTestId('tasks.move.handle');
+    expect(document.activeElement).toBe(moved);
+    fireEvent.keyDown(moved, { key: 'ArrowDown' });
+    fireEvent.keyDown(moved, { key: 'Enter' });
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(rowIn('completed', C)).not.toBeNull();
+    expect(document.activeElement).toBe(begun());
+  });
+
   it('give the focus parked on a collapsed header to the waiting row once the group is expanded', async () => {
     const t = await workWorld();
     serve(t);

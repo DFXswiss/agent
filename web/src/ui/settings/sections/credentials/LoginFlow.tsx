@@ -19,7 +19,6 @@ import { isEmail } from '../../../../core/credentials/records';
 import {
   primaryLoginDevices,
   type Program,
-  startPrimaryLogin,
   startPrimaryProgramLogin,
 } from '../../../../core/credentials/subscriptions';
 import {
@@ -29,6 +28,7 @@ import {
   sendClick,
   sendCode,
   sendRelay,
+  startLogin,
 } from '../../../../core/credentials/login';
 import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
@@ -62,7 +62,7 @@ interface Flow {
   readonly manual: string;
   /** Its login of the relay names no account: the person names the address first (ADR-1892 section 6e). */
   readonly asksEmail: boolean;
-  readonly send: typeof startPrimaryLogin;
+  readonly send: typeof startLogin;
 }
 
 const FLOWS: Readonly<Record<Program, Flow>> = {
@@ -71,7 +71,7 @@ const FLOWS: Readonly<Record<Program, Flow>> = {
     section: '.flow',
     manual: 'credentials.login.mode.paste',
     asksEmail: true,
-    send: startPrimaryLogin,
+    send: startLogin,
   },
   openai: {
     testId: '-login',

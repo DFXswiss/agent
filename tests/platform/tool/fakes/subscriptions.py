@@ -381,7 +381,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
 
     def kind_put(request: Request, body: Json, kind: str) -> tuple[int, Any]:
         found.kind_puts.append(body)
-        if found.older and body.keys() & {"same_login", "expected_sig"}:
+        if found.older and body.keys() & {"same_login", "logout", "expected_sig"}:
             if "expected_sig" in body:
                 found.refused_field()
             return 400, {"error": "request_invalid", "detail": {"pointers": [""]}}

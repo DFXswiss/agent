@@ -37,10 +37,12 @@ import { ProgramLogin } from './ProgramLogin';
 import { ProgramSubscription } from './ProgramSubscription';
 import '../../../../core/i18n/lazy/credentials';
 
-/** A login finished here: its address, null until it is known, and the last read of the records begun before its end. */
+/** A login finished here: its address, null until it is known, the last read of the records begun before its end, and
+ *  whether one begun after it succeeded (only then the records say whom the login serves). */
 interface Connected {
   readonly email: string | null;
   readonly after: number;
+  readonly read: boolean;
 }
 type Logins = Partial<Readonly<Record<Program, Connected>>>;
 
@@ -50,8 +52,8 @@ function named(logins: Logins, found: readonly CredentialEntry[], at: number): L
   const next: Partial<Record<Program, Connected>> = { ...logins };
   for (const { family, kind } of SUBSCRIPTIONS) {
     const login = next[family];
-    if (login !== undefined && login.email === null && login.after < at)
-      next[family] = { ...login, email: loginEmail(found, kind) };
+    if (login !== undefined && login.after < at)
+      next[family] = { ...login, email: login.email ?? loginEmail(found, kind), read: true };
   }
   return next;
 }
@@ -135,7 +137,7 @@ export function CredentialsSection() {
   const done = useCallback(
     (program: Program, email: string | null) => {
       const after = reads.current;
-      setConnected((current) => ({ ...current, [program]: { email, after } }));
+      setConnected((current) => ({ ...current, [program]: { email, after, read: false } }));
       load();
     },
     [load],
@@ -163,6 +165,7 @@ export function CredentialsSection() {
       login={state}
       automatic={stored('mailbox') || state.mailbox}
       connected={connected[program]?.email}
+      unused={connected[program]?.read === true && state.unused}
       asked={asked === program}
       onOpened={opened}
       onDone={done}

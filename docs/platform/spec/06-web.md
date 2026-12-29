@@ -5358,14 +5358,16 @@ German addresses the person as "du" and says "Session".
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
-  The device choice offers only devices that run the login and keep the name, note, use and mailbox of the record it replaces, by one rule for both subscriptions, which is the one of the agent tool's login (`primaryLoginDevices`; ADR-1882 as amended on 2026-12-29).
+  The login names no record, so the device choice offers only devices that run the login and keep the name, note, use and mailbox of the record it replaces, by one rule for both subscriptions, which is the one of the agent tool's login (`primaryLoginDevices`; ADR-1882 as amended on 2026-12-29).
   For Claude that is `GET /v1/me/devices?purpose=subscription_parallel` and a device that announced `subscriptions.own_words`; the purpose alone does not leave out an older runner, which would store the login without them.
   The rule holds while no login is stored as well, because the record may get a name or a mailbox while the login runs.
   When the hub's preferred device lacks the feature, the first online one in the hub's order is preselected; the start asks once more and sends nothing to a device that lacks it (`no_device_available`).
   A device whose login program is missing is never offered (it announced `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can run the login, the section says so and names that cause when a device of the user announced it, else that a newer release is needed.
+  A login keeps the record's use.
+  When that use does not name the person, or the first provider's record has a name or a note and no use, the section says after the login, and as long as it is so, that the own sessions do not run on it and that the person chooses its use again on "My subscriptions" (`credentials.login.choose-use`), for either provider.
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
   mailbox of the subscription's record, for either provider; then
-  `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
+  `claude.login` with "automatic" mode (a check for humans waits for the person, `extended`); progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
   2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices by the same rule (`primaryLoginDevices`:
@@ -5592,6 +5594,8 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - "Move to an organization" is an action on the card of every own subscription, the one of the own sessions included, on this page alone (rule E-61).
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
+  A subscription with a name or a note then holds the person's permission for the own sessions in its sealed use, but not one that stays beside a login of the own sessions or, for the first provider, one that an older device would misread.
+  When it leaves the person's own sessions without a login of the provider (`own_sessions` false), the page says so and what to do, until the person closes the message.
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
   the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
