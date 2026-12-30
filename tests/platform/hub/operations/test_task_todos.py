@@ -575,6 +575,11 @@ def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(
                 findings=(Finding("task_todo"),),
             )
             stored.append(str(store.insert_record(connection, new, todo_task=UUID(task)).record.id))
+    # the device asked for the second verdict three days before the hub decided it
+    with ops.hub.app.state.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.operation SET created_at = created_at - interval '3 days' WHERE id = %s", (verdicts[1],)
+        )
     path = f"/v1/tasks/{task}/todos"
     expected = {
         record: {"operation_id": verdict, "wg_id": ops.desk.wg, "task_id": task}
@@ -807,6 +812,31 @@ def test_a_merged_pull_request_of_another_task_does_a_reviews_todo_only_in_its_r
     assert _open(ops, task) == 1
     ops.desk.execute("UPDATE hub.task_todo_item SET repo_id = %s WHERE id = %s", repo, todo)
     assert _done(ops, session, todo)["todo"]["state"] == "done"
+
+
+def test_a_todo_of_another_task_answers_as_one_that_does_not_exist(ops: Ops) -> None:
+    """`todos._same_repo`: whichever repository a to-do of another task came from, naming it answers exactly what a
+    to-do that does not exist answers, to a session and to a person, so nobody learns of it or of its repository."""
+    task, session = ops.session()
+    other, other_session = ops.session()
+    repo = _repo(ops)
+    _pull_state(ops, repo, "merged")
+    foreign, elsewhere = _left(ops, other, other_session, repo), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'example-org/another-repo', %s)",
+        elsewhere,
+        ops.desk.org,
+        ops.hub.clock(),
+    )
+    body = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    for origin in (repo, elsewhere):
+        ops.desk.execute("UPDATE hub.task_todo_item SET repo_id = %s WHERE id = %s", origin, foreign)
+        for todo in (foreign, new_id()):
+            assert _done(ops, session, todo) == {"error": "not_found"}
+            assert _done(ops, session, todo, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "head"}
+            answer = ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos/{todo}/done", json=body)
+            assert (answer.status_code, answer.json()) == (404, {"error": "not_found"}), answer.text
+    assert _open(ops, other) == 1
 
 
 def test_a_session_marks_no_todo_done_by_an_open_pull_request_of_another_task(ops: Ops) -> None:
