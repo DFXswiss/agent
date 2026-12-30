@@ -2,17 +2,18 @@
 contracts/changes/LISTS-CI-RUNS.md).
 
 A run is one head as the CI controller follows it (ADR-691); its `ci.check` events carry its ID as their `ref`, and the
-hub binds a run to one device and one task (`agent_hub.events.store.ci_run_binding`). The hub reads no body: it knows
+hub binds a run to one task and to one device, one it orders itself to those that carry its checks
+(`agent_hub.events.store.ci_run_binding`). The hub reads no body: it knows
 neither the pull request nor the names or states of the checks of a run. So the answer names what it does know:
 
 - `runs`: at most `limit` runs, newest first by their ID (a UUIDv7, so the order of their begin), behind `before`, the
   ID of the last run of the page before (`next_before`). A run that gets a new event keeps its place.
 - `total`: every run of the task, also one a later run of the same head replaced, which only a client can tell. It is
   exact up to `RUNS_COUNTED`; one more means more than that. The pages go on behind it.
-- Of each run its device, the times of its first and its last event, its newest `events` events exactly as stored,
-  newest first, and `events_total`: the number of its events (exact up to `EVENTS_COUNTED`, one more means more). An
-  event is one state of one check, so `events_total` is no number of checks. A client that holds all events of a run
-  (`events_next_before` null) knows its checks; the older ones it reads with
+- Of each run the device of its newest event, the times of its first and its last event, its newest `events` events
+  exactly as stored, newest first, and `events_total`: the number of its events (exact up to `EVENTS_COUNTED`, one more
+  means more). An event is one state of one check, so `events_total` is no number of checks. A client that holds all
+  events of a run (`events_next_before` null) knows its checks; the older ones it reads with
   `GET /v1/scopes/{scope_id}/events?ref=<run>&before=<events_next_before>`.
 - The events of one page have at most `PAGE_BYTES` stored bytes beyond the first; the events behind that are left out
   and `events_next_before` says so for each run they belong to.

@@ -31,8 +31,7 @@ On the same day the owner decided how the change is made: "ich will keine erglei
   The hub learns of a review by reading that comment and parsing its machine block (`agent_hub.pulls.a38_reviews`), and keeps the result as a row of `hub.core_review` and in the columns `review1_*` and `review2_*` of `hub.core_pull`.
 - The review subagent runs under the rights profile `review`, which writes nothing on GitHub, so it answers with the comment's text and its parent session posts it ([coordinator mode](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - The CI gate starts the light checks when the Review 1 comment of a head arrives on GitHub ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
-- A merge needs Review 1 and a Review 2 that reports zero defects at the merged head ([a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  The exception of the organization's setting is named under [the rules that change](#the-rules-that-change).
+- Which reviews a merge needs is in [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need) alone.
   The pull request quality rules of [`docs/a38.md`](../a38.md) say that a finding of a review is fixed in the pull request and not deferred.
 - Behind the switch `e93_agent_db_authority`, the hub keeps one stored decision per open pull request of the coordinated core repositories in its own database and recomputes it from that database ([Agent database authority](adr/1869-e93-agent-db-authority-implementation.md)).
   No consumer reads that decision, the Agent API offers it only while `pull_decision_read` is on as well (section "The Agent API"), and it does not judge the conditions of a single merge request, which are judged outside it ([KONZEPT.md, open deviation of E-93](KONZEPT.md#d-offen)).
@@ -439,7 +438,7 @@ This part is built and active without a switch.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
   They count a review the hub carried over to a head that only takes the base branch in or changes only CSV files, whose record is a row at that head (section "A review carried over to a later head").
   The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
-  Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
+  `one_review_authors` stands for no missing Review 2, neither for a merge nor for Ready; whether they wait for Review 2 is in [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need).
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
   Nothing on GitHub changes with a record, so no delivery asks for that read: after its commit the record puts the pull request into the central reader's queue, and that enqueue is all the request does for it (DFXswiss/agent#2477).
   The start of the light checks is held back only by a run of a light workflow of the repository that was not skipped; the canceller's skipped `cancel older runs / ... / nothing to run` on every head is none (DFXswiss/agent#2477).
@@ -550,7 +549,7 @@ No coordinated repository runs the guard workflow any more.
 Three places read `.github/pr-guard.json` and the comments today, and all three switch in the one activation.
 The approval gate, the platform's check run `agent/approval`, runs the guard's assessment live and read only (`src/agent_runner/github/approval_gate.py:476` calls `assess_pull`, which returns at `src/agent_cli/a38_guard.py:3662` without writing).
 It reads the review comments (marker `A38-REVIEW:v1`, title and machine block) and the author's local CI report (`DFX-LOCAL-CI:v1`), and applies the keys `one_review_authors`, `a38.enforce`, `a38.exclude` and `public_ci_on_github`.
-From the activation on it reads the review records and the `local_ci` record instead; the same keys apply to the records.
+From the activation on it reads the review records and the `local_ci` record instead; the same keys apply to the records, except `one_review_authors`, which waives no Review 2 while the records decide.
 The CI controller reads `lifecycle.light_workflows` and dispatches those workflows after the Review 1 comment of the head (`src/agent_runner/ci/github.py:1084`, `src/agent_runner/ci/controller.py:1516`); from the activation on the hub's flow dispatches them on the Review 1 record.
 The former guard workflow alone looked up its own comment by the guard's marker and published it (`src/agent_cli/a38_guard.py:3690` to `src/agent_cli/a38_guard.py:3693`, `src/agent_cli/a38_guard.py:4015`).
 Its lifecycle reads `lifecycle.required_workflows`, `lifecycle.ignored_workflows` and `lifecycle.auto_ready` (`src/agent_cli/pr_lifecycle.py:1124`, `src/agent_cli/pr_lifecycle.py:1151` and `src/agent_cli/pr_lifecycle.py:1388`), which concern checks and Ready and not the comments.
@@ -710,14 +709,13 @@ The details this concept left open, decided in its sense when the list was built
 
 ### The rules that change
 
-- Merge: Review 1 and Review 2 exist at the head, and neither has an open merge blocker; the other conditions (checks, conflicts, approvals) stay as they are.
+- Merge: the reviews of [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need) exist at the head, and no review recorded there has an open merge blocker; the other conditions (checks, conflicts, approvals) stay as they are.
   The count of to-dos is no condition.
   This replaces "Review 2 reports zero defects" in [a merge never waives Review 2](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) and the field `blocks_merge` of the review's machine block, which becomes the count of merge blockers.
   A Review 2 block carries that count as `merge_blockers`, equal to `defects`, in the place of `blocks_merge` ([ADR-2294](adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
   The hub's merge assessment and the stored decision name an open merge blocker as the rule `merge_blockers`, counted over the review records at exactly the head they assess, not read from `hub.core_pull.open_blockers`, which keeps the count of an older head after a push; a head without a review record is an unknown count, which holds the merge and never counts as met.
-  A merge does not wait for Review 2 where the organization's setting per repository and target branch lets it follow ([ADR-1153, amendment of 2026-12-26](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
 - Ready: the same holds for Ready.
-  The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
+  The condition "a clean Review 2 comment" of [no Ready before Review 1 and Review 2](adr/1298-no-ready-before-review-1-and-review-2.md) becomes, where Ready waits for Review 2, a Review 2 record without an open merge blocker at the head, and its refusal `review2_defects` counts merge blockers only.
   The Ready rule is judged by an assessment of its own, not the merge assessment: `agent_hub.operations.readying` decides through `agent_hub.prflow.facts.FactsAssessor`.
   While the switch `records_decide` is on, that assessor takes Review 1 and Review 2 from the review columns of the pull request, which only review records set then.
   While it is off, a comment written while the switch `finding_classes` is on already counts only merge blockers in `defects`.

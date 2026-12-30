@@ -53,6 +53,7 @@
     "central.relay": "`RELAY_URL` and `RELAY_LISTEN` are set (`relay.tasks.configured`)",
     "central.secrets": "`RELAY_URL` and `RELAY_LISTEN` are set (`relay.tasks.configured`)",
     "ci.central_build": "left out there alone: the central executor's Linux host runs no VM (`Config.container_host`)",
+    "ci.hub_check": "left out there alone: the central executor's Linux host runs no VM (`Config.container_host`)",
     "ci.measuring": "left out there alone: the central executor's Linux host runs no VM (`Config.container_host`)",
     "ci.placed_check": "left out there alone: the central executor's Linux host runs no VM (`Config.container_host`)",
     "host.central_executor": "the installation is the central executor's Linux host (`Config.container_host`)"

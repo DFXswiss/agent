@@ -146,8 +146,9 @@ def of_times(root: Path, now: datetime) -> Judged:
     file = root / times.times.FILE.relative_to(times.times.ROOT)
     rows = times.rows_of(times.times.list_text(file))
     routes = times.times.listed(root)
-    slow = times.times.production_values(file)
-    verdict = times.judge(rows, routes, now, times.times.counts_beside(file), slow)
+    production, volume = times.times.production_values(file), times.times.volume_values(file)
+    counts = times.times.counts_beside(file)
+    verdict = times.judge(rows, routes, now, counts, production=production, volume=volume)
     soon = [
         name
         for name in sorted(routes & rows.keys(), key=lambda name: name.partition(" ")[::-1])
@@ -177,7 +178,8 @@ def times_before(root: Path, commit: str) -> dict[str, Any]:
     file = times.times.FILE.relative_to(times.times.ROOT)
     ask = functools.partial(due.git, root)
     texts = times.times.entries_at(ask, root, file, commit, times.times.with_entries)
-    return dict(times.times.with_entries(times.times.read(text_at(root, commit, file)), texts))
+    production = text_at(root, commit, file.with_name(times.times.PRODUCTION))
+    return dict(times.times.with_entries(times.times.read(text_at(root, commit, file)), texts, production))
 
 
 def text_at(root: Path, commit: str, file: Path) -> str:

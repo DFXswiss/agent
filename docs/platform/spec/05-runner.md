@@ -2950,7 +2950,13 @@ A hub that went back to a version from before them gets none: what waits is writ
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
   find it open, are never one pull request, and they follow each other: from the first row that proves the newer one
   the older one is over (unless a row proves it after that), a newer one not known opened takes no push before the older one's last proof, a row without an ID that names no branch (or one both name) belongs to the one whose time it
-  lies in, and a closing before a newer one not known opened counts against both; the head's repository only
+  lies in, and a closing without an ID or a branch counts against every one of its number that may be open then
+  (begun by then and not ended by a newer one before it, or a newer one not known opened; Review 2 of #4461), and a
+  reopening or a read that says open without them counts for the same ones (Review 1 of #4532); a number
+  with more than `store.ENOUGH` closings, reads and merge preparations is read as the first and the last row of each
+  class in each stretch of time the rule compares with (index `operation_pull_seen`; the rows placed by time are cut
+  only at the openings (never at an adoption), the push and when each pull request begins and is last proven, so the
+  steps grow with the classes, not with their square or with the classes times the creations); the head's repository only
   excludes, and one of which nothing is known counts only while none fits by an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
@@ -3259,7 +3265,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
   - The process of a pull request stands in nine topics: `pull-requests`, `run-order`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
-    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`.
+    The topic `merge` names no repository for the reviews: which ones Ready and a merge need is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
     `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry tells a session to hand work to a person.
   - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).

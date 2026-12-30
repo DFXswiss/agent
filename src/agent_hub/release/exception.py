@@ -58,7 +58,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import MAX_DETAIL_TEXT, AuditRow, append_audit
+from agent_hub.audit.chain import MAX_DETAIL_TEXT, AuditRow, hold
 from agent_hub.automerge.rules import checks as rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -130,7 +130,7 @@ _STORED = (
     " SELECT n.id, n.fingerprint, n.person_id, n.at FROM hub.release_approval_again n WHERE n.release_id = r.id) u"
     " ORDER BY u.fingerprint, u.at DESC, u.id DESC) k ORDER BY k.at DESC, k.id DESC LIMIT %(keys)s) g"
     " LEFT JOIN hub.release_exception e ON e.approval_id = g.id AND e.head = r.head"
-    " WHERE r.merge_request_id = %(id)s AND r.org_id = %(org)s AND r.state = 'ordered'"
+    " WHERE r.merge_request_id = %(id)s AND r.org_id = %(org)s AND r.state = 'ordered' AND r.merge_owner"
 )
 """The ordered release of a merge request: the newest approval of each of its last `gate.REQUIRED` keys, also one given
 again, with its own exception (the few approvals of one release by their indexes, the exception by its unique key)."""
@@ -590,7 +590,9 @@ def store(
     )
     texts = audited([f"{check.state}: {check.name}" for check in found.checks])
     for part, text in enumerate(texts, start=1):
-        append_audit(
+        # kept back inside the approval's held block, so the global audit lock comes after the order's row locks
+        # (`agent_hub.release.approvals.approve`; follow-up of #4452, point 2 of the second analysis)
+        hold(
             connection,
             AuditRow(
                 at=now,

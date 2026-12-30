@@ -6,6 +6,7 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-07 on, a member reads only the runs of repositories they reach, and an admin of the organization all of them (point 11).
 Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18), the hub resolves a conflict of its open pull request itself (point 15), it builds the facts its light checks start on (point 17), and an entry can name the fewest cores of some test runs (point 10).
+Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): the pull request also carries a line that gives a row nobody measured its value of production back (points 8 and 18), and a refresh of the open pull request that broke off is finished later (point 15).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -33,7 +34,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
    Every night that passes without a run of a measured repository is kept with one reason of a fixed list and shown on the page and by `measure list` (`agent_hub.measuring.nights`), also for an organization that has not set the task of its runs.
    The reasons are `no_task` (no task is set), `run_under_way` (another run of the repository had not ended), `not_read` (the hub did not know develop, its lists or a repository beside it), `lists_not_read` and `lists_moved` (the hub did not hold the lists of the newest head at the last pass), `start_failed` (an error of the hub) and `no_pass` (the hub did not look within the window).
-   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, at most 30 per repository and pass, the oldest first; a pass that makes up for earlier ones adds more ("What a pass could not record").
+   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, the oldest first, at most 30 per repository and call of `nights.keep`; a pass calls it once, and one that makes up for earlier ones more often ("What a pass could not record").
    A pass starts the runs before it records anything: a record that fails is logged, takes no start away and is made up for by a later pass ("What a pass could not record").
    A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
    A repository that leaves the measured ones before a night and is back only after its window has no such night: the pass that finds it gone keeps the time with the coming night, and only a pass that finds it back before the window ended takes that away.
@@ -55,7 +56,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
 8. The hub keeps the names, results and times of the rows, and never a file or an output.
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
-   A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished.
+   A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
    An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
@@ -104,7 +105,11 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
     When GitHub reports the open pull request in conflict, because somebody renewed one of its rows on develop, the hub writes its commit anew on the newest develop, where develop's row stays (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): else nobody could merge it before the next night.
     It does so for 72 hours after the run, at most every ten minutes, and only while its own commit is the head, never onto a commit of somebody else.
-    It keeps the ID of that commit before the branch moves too: when a pass breaks off in between, the head is the commit the kept one follows, and a later pass takes it up.
+    It keeps the ID of that commit before the branch moves too, and with it the head that commit follows: when a pass breaks off in between, that head is still the branch's, and a later pass takes it up.
+    So the conflict, the head and whose commit it is come from the hub's own rows, which the central synchronizer fills, and the hub asks GitHub for no commit for it (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
+    What it still reads there is what the write needs at that moment: the two heads, the open pull request and the lists.
+    It also keeps that the text of the pull request does not say yet what the new commit holds, until GitHub took the text: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
+    When the new commit is the head already, only its text is written, as of the develop it was written on, so the checks of that head stay.
 16. A person merges the pull request.
     The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).
     It knows the pull request by its own row of the finished run alone: repository, number and head.
@@ -115,10 +120,15 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     That holds for checks that are workflows on GitHub.
     The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
     Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
-18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
+18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Slow value kept" with both values.
+    A value of the volume scenes stays the same way, and the hub does not know which of the two a row holds, so the text names neither (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)).
     It stays only while its row holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
     After that the script enters the VM's value (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): merging the pull request has to be enough, and no run and no person renewed a kept row, so it would have turned develop and the release red for good.
     The value of production is not lost: `production-values.csv` keeps it, and the check of the response times names it.
+    A script may also give a row nobody measured, such as one that left the list and came back, its value of production back before it enters a faster result, and the pull request carries that line (amendment of 2026-12-30, [#4536](https://github.com/DFXswiss/agent/pull/4536)): left out, the row would hold no run and be due again every night.
+    Nobody measured a row whose line in the file holds no run, or whose row in develop's list with its entries holds none: after the row left the list and came back, its line may still hold the run from before ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3).
+    The hub reads no `production-values.csv` for it and knows the line by what no result of the run can be: nobody measured the row, its new value is over 100 ms and from before the run began, and the VM was not slower.
+    Such a line only makes a row worse than its VM found it, so it hides nothing, and the text names it under "Slow value kept" as well.
 19. A VM downloads its source itself: the measured commit and, when it measures, the repositories its entry names in `beside`, each at the head of develop at the start of the run.
     Those stand in directories of their own at the root of the VM, `/<alias>` or `/<name>`, so a page can be measured with the backend it calls.
     The device asks for the links once the VM is there, and a job of the hub gets them from GitHub with the App's operation `measuring.source`, which only reads: no request waits for GitHub, and no link is old when the VM uses it.
@@ -170,7 +180,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 - A record fails, at a lock or with any other error: it is kept and written by a later pass.
 - The answer to the commit of a record is lost: it is written once more.
   That changes no closed night and leaves the coming night as it was, also the time its repository left.
-  Only a gap of missed nights that is still being filled goes on: every call of `nights.keep` adds at most 30 nights per repository, and one write calls it at most three times, so the repetition adds at most 90 nights a later pass would have added.
+  Only a gap of missed nights that is still being filled goes on: every call of `nights.keep` adds at most 30 nights per repository, and the write of one kept night calls it at most three times, so its repetition adds at most 3 × 30 = 90 nights a later pass would have added.
+  One pass writes at most 31 kept nights, its own among them, so it adds at most 31 × 90 = 2,790 nights per repository.
 - The process ends: what is kept is lost.
   A night with a row then closes with the reason recorded before or with `no_pass`, and without a reason when it had a run; one without a row is added when an open row before it exists.
   A repository whose every pass was lost before its first row begins with the night after, and a night closed too early by the hub before `left_at` keeps its reason once its window has passed.

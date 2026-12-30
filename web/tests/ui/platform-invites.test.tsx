@@ -329,6 +329,60 @@ describe('platform invitations', () => {
     expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
   });
 
+  it('lets a screen reader hear the answer of a search once, and nothing before it or of a failed one', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    w.client.on('GET /v1/platform/invites', () => ({ invites: [row('b'), row('a')], next_before: null, total: 2 }));
+    const open: { readonly answer: (ids: readonly string[]) => void; readonly fail: () => void }[] = [];
+    w.client.on('POST /v1/platform/invites/search', () => {
+      return new Promise((resolve, reject) => {
+        open.push({
+          answer: (ids) => resolve({ invites: ids.map((id) => row(id)), next_before: null }),
+          fail: () => reject(new HubError('unavailable', 503)),
+        });
+      });
+    });
+    mount(w, all, '/platform/invites/all');
+    const search = await screen.findByRole('searchbox');
+    await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(2));
+    const region = screen.getByTestId('platform-invites.all.changed');
+    expect(region).toBeEmptyDOMElement();
+    // every node the region ever got: one per announcement
+    const heard: (string | null)[] = [];
+    const take = (records: readonly MutationRecord[]) =>
+      records.forEach((record) => record.addedNodes.forEach((node) => heard.push(node.textContent)));
+    const observer = new MutationObserver(take);
+    observer.observe(region, { childList: true });
+    const said = () => {
+      take(observer.takeRecords());
+      return heard;
+    };
+    const type = (...texts: readonly string[]) =>
+      texts.forEach((value) => fireEvent.change(search, { target: { value } }));
+    // several keystrokes, then the pause and the open request
+    type('x', 'xb', 'b');
+    expect(said()).toEqual([]);
+    await waitFor(() => expect(open).toHaveLength(1));
+    expect(said()).toEqual([]);
+    await act(async () => open[0]!.answer(['b']));
+    await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(1));
+    expect(said()).toEqual(['The list was updated.']);
+    // no hit
+    type('n', 'none');
+    await waitFor(() => expect(open).toHaveLength(2));
+    expect(said()).toHaveLength(1);
+    await act(async () => open[1]!.answer([]));
+    expect(await screen.findByTestId('platform-invites.all.none')).toBeVisible();
+    expect(said()).toEqual(['The list was updated.', 'No entry matches this selection.']);
+    // a failed request has no result to say
+    type('a');
+    await waitFor(() => expect(open).toHaveLength(3));
+    await act(async () => open[2]!.fail());
+    expect(await screen.findByTestId('platform-invites.list.error')).toBeVisible();
+    expect(said()).toHaveLength(2);
+    observer.disconnect();
+  });
+
   it('opens a saved search with one request, its text in the body', async () => {
     const w = await orgWorld();
     inviter(w, true);

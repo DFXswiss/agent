@@ -1,8 +1,9 @@
 <!-- when: before you start, give or answer a review of a pull request -->
 # Reviews
 
-A pull request needs Review 1 and Review 2 of exactly its current head, each without a defect that holds the merge.
-Its repository's `CONTRIBUTING.md` may set its own rule; it wins.
+A pull request gets Review 1 and Review 2 of its head.
+Which of them Ready and a merge wait for says `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need".
+Each must find no defect that holds the merge at the current head; a rule of its repository's `CONTRIBUTING.md` wins.
 A pull request stacked on another one (`Depends on`) gets no review, Ready or merge before that one is merged and the
 branch brought over; answer a platform job that asks for one earlier with the stack and what it waits for.
 
@@ -26,9 +27,6 @@ branch brought over; answer a platform job that asks for one earlier with the st
   created, pushed or rebased the pull request last, or your task's owner is an admin of the organization.
   `other_task` names the task whose session gives it; no comment takes its place.
 <!-- switch end -->
-<!-- switch: pull_records -->
-- `review_record` `not_core` means that no record was stored: the review stays a comment (topic `reviews-by-comment`).
-<!-- switch end -->
 
 ## Run a review
 
@@ -51,6 +49,7 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
 - A refused record stores nothing, and its reason names what to correct and the next step.
+- `review_record` `not_core` means that no record was stored: the review stays a comment (topic `reviews-by-comment`).
 - A verdict at an unknown head waits about 200 s; after `head_not_seen` read again as `message` says and repeat it.
 - `models` of the record holds the model number each lane really ran with; `get_context` names yours.
   Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.

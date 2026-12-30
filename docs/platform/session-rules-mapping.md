@@ -495,7 +495,7 @@ The lines are those of commit `e83726b99`.
 | 737-740 | A verdict the platform answers with `review_record` `not_kept` in case (a) (a … | topic `reviews` | |
 | 741-742 | A record counts only for exactly its head: in case (a) a … | topic `reviews` | |
 | 743 | A second record of the same run at the same head is … | deleted | enforced: hub `review_records.py`, code `review_recorded` |
-| 746-747 | Into `develop` of DFXswiss/agent the Review 2 record of a later head … | deleted | repository-specific: `CONTRIBUTING.md` |
+| 746-747 | Into `develop` of DFXswiss/agent the Review 2 record of a later head … | deleted | the rule: `docs/a38.md`, "Which reviews Ready and a merge need" |
 
 ### Three classes of finding
 
@@ -515,7 +515,7 @@ The lines are those of commit `e83726b99`.
 | 778-779 | Where these rules name a defect of a review, they mean a … | topic `reviews` | outside a block: "a defect that holds the merge" |
 | 780 | Review 1 runs until it finds no merge blocker; the limit of … | topic `reviews` | |
 | 781-782 | Where a review is still a comment, `defects` of that comment counts … | topic `reviews-by-comment` | |
-| 785-786 | Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without … | deleted | repository-specific: `CONTRIBUTING.md` |
+| 785-786 | Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without … | deleted | the rule: `docs/a38.md`, "Which reviews Ready and a merge need" |
 
 ### The to-do list of your task
 
@@ -616,7 +616,7 @@ The lines are those of commit `e83726b99`.
 | 1154 | The hub merges by itself, and takes out of draft for … | topic `merge` | in the block |
 | 1155-1156 | Every other pull request waits `not_admin`, whatever its setting, its class … | topic `merge` | in the block, with the request of `github.merge` when the instructions ask for it |
 | 1156-1157 | The hub also takes an admin's finished draft out of draft … | topic `merge` | in the block |
-| 1158 | Into `develop` of DFXswiss/agent the hub takes an admin's draft out of … | deleted | repository-specific: `CONTRIBUTING.md` |
+| 1158 | Into `develop` of DFXswiss/agent the hub takes an admin's draft out of … | deleted | the rule: `docs/a38.md`, "Which reviews Ready and a merge need" |
 | 1159 | When such a pull request must stay open, ask a person with … | topic `merge` | |
 | 1159 | "Ready only" beside the orders that hold a pull request open | deleted | a Ready order asks for no hold, only for no merge request |
 | 1161 | A bug fix or a switched feature declares its class in the … | topic `merge` | the exact lines: `CONTRIBUTING.md` |
@@ -672,7 +672,7 @@ The files are those of `images/harness/operations/`; what a row leaves out did n
 | `github.merge` | While the hub merges by itself, a pull request into `develop` … | topic `merge` | in the block `hub_self_merge` |
 | `github.merge` | Your task's instructions stay binding: an instruction that says draft only … | topic `merge` | |
 | `github.merge` | A refusal names its reason: `no_grant` (an admin or a merge manager grants it; … | topic `merge` | the entry keeps what follows from `no_grant` and `stale_head` |
-| `github.update_pull_request` | Into `develop` of DFXswiss/agent Review 2 follows the merge … | deleted | repository-specific: `CONTRIBUTING.md` |
+| `github.update_pull_request` | Into `develop` of DFXswiss/agent Review 2 follows the merge … | deleted | the rule: `docs/a38.md`, "Which reviews Ready and a merge need" |
 | `github.update_pull_request` | Where records decide, the Review 1 record and a Review 2 … | topic `reviews` | |
 | `github.update_pull_request` | `draft` false is refused with `rights_denied` and `ready_rule=<code>` … | operation `github.update_pull_request` | shortened; what Ready needs: topic `merge` |
 | `task.complete` | section "When your task is done" | operation `task.complete` | the pointer names the topic `finish` |
@@ -1126,6 +1126,16 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `mode-coordinator` | start light checks a Review 1 job names | deleted | replaced: never start them yourself |
 | topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
+
+## Which reviews Ready and a merge need
+
+The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these statements left their place for it.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| `github.merge` | for whom the setting holds, and what holds without a rule | deleted | the rule: `docs/a38.md` |
+| topic `reviews` | the hub may let Review 2 follow the merge | topic `merge` | in the block `hub_self_merge` |
+| topic `merge` | request `github.merge` only when the instructions ask for it (first of two places) | topic `merge` | duplicate in the same topic |
 
 ## Tests and the 100 ms measurement are separate
 

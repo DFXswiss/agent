@@ -47,7 +47,7 @@ FACTS_MISSING = "review_facts_missing"
 merge request that ran out of time so (`agent_hub.merging.executor`), after which it may be approved again."""
 _ORDERED = (
     "SELECT id, text, target, created_at FROM hub.release_request WHERE merge_request_id = %s AND org_id = %s"
-    " AND wg_id = %s AND state = 'ordered'"
+    " AND wg_id = %s AND state = 'ordered' AND merge_owner"
 )
 _PROOFS = (
     "SELECT a.fingerprint, a.signature, p.public_key FROM hub.release_approval a JOIN hub.release_request q"
