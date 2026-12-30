@@ -20,13 +20,16 @@ and any doubt about the order ends the line (ADR-695 addendum of 2026-12-29, Rev
 - Review 1 of #4440 at 362b5d17, item 2: after a lost delivery, a reversed pair, a tie or a too new time a train counts
   again a minute after the doubt (a chain from its head), and a late rewound push with a chain from it stays blocked;
 - findings 2 to 6 of #4414: a new repository's line from the reads, gaps and repeated deliveries, the lock, a switched
-  default branch, one index probe per proof."""
+  default branch, one index probe per proof;
+- the measuring run tr-aa033694d01e of #4440: the proof reads each head once, with the same answer for every kind of
+  way back (`CHAIN_CASES`)."""
 
 from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -890,3 +893,72 @@ def test_a_proof_probes_its_base_on_the_line_by_one_index_entry(checkpoints: Che
     assert read_found(checkpoints, last)
     assert len(current(checkpoints)) == 60
     assert hub_pass(checkpoints) == 1
+
+
+TASKS = ("10" * 16, "20" * 16, "30" * 16)
+"""The tasks of the rows of `CHAIN_CASES` (UUIDs as hex)."""
+Row = tuple[int, str, list[int] | None]
+"""A recorded push of a head of a case: its task's index in `TASKS`, the default branch's head it was measured against
+and its boundaries by their index in the case (None: the device named none); the rows of a head oldest first."""
+
+
+def straight(count: int) -> dict[int, list[Row]]:
+    """A way back of `count` heads, each the only boundary of the one before it."""
+    return {i: [(0, BASE, [i + 1] if i < count - 1 else [])] for i in range(count)}
+
+
+CHAIN_CASES: tuple[tuple[str, dict[int, list[Row]], set[int] | None], ...] = (
+    ("the newest row lies off the line, an older one on it", {0: [(0, BASE, []), (1, X, [])]}, {0}),
+    ("the newest row names no boundaries, an older one does", {0: [(0, BASE, []), (1, BASE, None)]}, {0}),
+    ("the newest row on the line breaks, an older one would prove", {0: [(0, BASE, []), (1, BASE, [1])]}, None),
+    ("two heads of two tasks", {0: [(0, BASE, [1])], 1: [(1, BASE, [])]}, {0, 1}),
+    ("a boundary whose only row lies off the line", {0: [(0, BASE, [1])], 1: [(1, X, [])]}, None),
+    ("a boundary without a row", {0: [(0, BASE, [1])]}, None),
+    ("measured against a head that waits for a read", {0: [(0, A, [])]}, None),
+    ("a cycle", {0: [(0, BASE, [1])], 1: [(0, BASE, [0])]}, None),
+    (
+        "two ways to one head",
+        {0: [(0, BASE, [1, 2])], 1: [(0, BASE, [3])], 2: [(1, BASE, [3])], 3: [(2, BASE, [])]},
+        {0, 1, 2},
+    ),
+    ("200 heads", straight(200), {0}),
+    ("201 heads", straight(201), None),
+)
+"""Ways back of `hub.core_head_chain` and the tasks it answers (None: no proof)."""
+
+
+def test_the_proof_takes_the_newest_row_on_the_line_of_each_head_once(checkpoints: Checkpoints) -> None:
+    """The measuring run tr-aa033694d01e of #4440: `hubdecide._FINISHED_PULLS` took 105.4 ms; it asks
+    `hub.core_head_chain` of every pull request of its window, which read every head of a proof twice, once for its
+    boundaries and once for its task. It reads each head once now and keeps the task of the row whose boundaries it
+    followed. The table holds the answer of
+    every kind of way back: a head's row is the newest one with boundaries measured against a head the line counts, so
+    a newer row off the line or without boundaries never hides an older one that counts, a newer one that breaks is
+    never passed over for an older one that would prove, and a cycle, a missing row, a waiting base or more than
+    `owners.CHAIN_MAX` heads give no proof."""
+    owners_pull(checkpoints, proved=False)
+    confirmed(checkpoints, BASE)
+    tick(checkpoints)
+    delivered(checkpoints, before=BASE, after=A)  # A waits for a read: a proof against it counts not yet
+    assert current(checkpoints) == [BASE]
+    desk = checkpoints.outbox.desk
+    repo, _branch = scene_repo(checkpoints)
+    for case, (name, way, tasks) in enumerate(CHAIN_CASES):
+        sha = [f"{case + 1:02x}{index:038x}" for index in range(len(way))]
+        for index, rows in way.items():
+            for order, (task, base, bounds) in enumerate(rows):
+                desk.execute(
+                    "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha,"
+                    " before_sha, created, boundaries, base_sha, at) SELECT gen_random_uuid(), r.org_id, %s, r.id,"
+                    " 'feature', %s, NULL, false, %s, %s, now() + make_interval(secs => %s) FROM hub.core_repo r"
+                    " WHERE r.id = %s",
+                    TASKS[task],
+                    sha[index],
+                    None if bounds is None else [sha[bound] for bound in bounds],
+                    base,
+                    order,
+                    repo,
+                )
+        [(found,)] = desk.rows("SELECT hub.core_head_chain(%s, 'feature', %s)", repo, sha[0])
+        wanted = None if tasks is None else sorted(str(UUID(TASKS[task])) for task in tasks)
+        assert (None if found is None else sorted(str(task) for task in found)) == wanted, name

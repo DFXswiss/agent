@@ -2033,8 +2033,8 @@ The backup exports none of them: a restored hub projects its audit again.
     A read's `stamp` is GitHub's `repository.pushedAt` of the same answer; `checked` is the line's newest read row at or before the row; `clean` marks a row of a counted line, or a doubt from a plain push delivered out of order that named no head and follows a row of a counted line or a clean doubt.
     The order is the `id`, never a clock; within a line every head is an ancestor of the head of the line's newest row.
     The function `core_default_line(repo)` answers the current line: the line of the repository's newest row while that row names a head and the branch `core_repo` names as default, its `checked` row is a read of that line, and `gh_delivery_gap` names no push of the repository the hub missed since a minute before that read; else null, and no proof counts.
-    `core_head_chain` counts a `base_sha` only as a head of that line with an `id` up to the newest row's `checked`.
-    Every line from before `20261229214500_core_default_head_confirmed` began with a delivery and so counts no more; the first read that finds the newest row's head begins it again.
+    `core_head_chain` counts a `base_sha` only as a head of that line with an `id` up to the newest row's `checked`, and reads the newest such row of each head of a proof once, with its task.
+    Every row from before `20261229214500_core_default_head_confirmed` came from a delivery and has no read row, so its heads count no more; such rows look like a chain, so the first read that begins a minute after the row their line began with and finds the newest row's head continues that line, and its heads count from then on.
     A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them.
     The backup carries the rows of the organization with those of `core_head_write`; without them no proof counts
 - Table: `step_confirmation`

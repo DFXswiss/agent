@@ -25,10 +25,14 @@
 -- deliveries names no push of the repository the hub missed since a minute before that read began
 -- (`hub.gh_delivery_gap`, as `agent_hub.ghmirror.losses.newest` asks it). `hub.core_head_chain` counts a proof's
 -- `base_sha` only as a row of that line up to its `checked` read row, by one probe of the new index (`repo_id`,
--- `sha`).
+-- `sha`). It reads the newest such row of each head of the proof once and keeps that row's task with the head, where
+-- it read every head a second time for its task before (the measuring run tr-aa033694d01e of #4440: 105.4 ms for
+-- `hubdecide._FINISHED_PULLS`); the heads, the tasks and every refusal stay the same.
 --
--- Every line kept so far began with a delivery, so none counts after this migration; the first read of each
--- repository's default branch that finds the head of its newest row begins its line again.
+-- Every row kept so far came from a delivery and has no read row (`checked` null), so no head of it counts after this
+-- migration. Such rows look like the rows of a chain (a line, neither `read` nor `clean`): the first read of each
+-- repository's default branch that begins at least a minute after the row its line began with and finds the head of
+-- its newest row continues that line, not a new one, and the line's heads count from then on.
 
 ALTER TABLE hub.core_default_head ALTER COLUMN line DROP NOT NULL;
 ALTER TABLE hub.core_default_head ADD COLUMN read boolean NOT NULL DEFAULT false;
@@ -81,29 +85,29 @@ BEGIN
   END IF;
   kept_checked := (SELECT n.checked FROM hub.core_default_head n WHERE n.repo_id = repo ORDER BY n.id DESC LIMIT 1);
   RETURN (
-    WITH RECURSIVE proof (sha) AS (
-      SELECT head
-      UNION ALL
-      SELECT b.sha FROM proof CROSS JOIN LATERAL (
-        SELECT x.boundaries FROM hub.core_head_write x
-        WHERE x.repo_id = repo AND x.head_sha = proof.sha AND x.boundaries IS NOT NULL
+    WITH RECURSIVE proof (sha, task_id, boundaries) AS (
+      SELECT head, n.task_id, n.boundaries FROM (SELECT) s LEFT JOIN LATERAL (
+        SELECT x.task_id, x.boundaries FROM hub.core_head_write x
+        WHERE x.repo_id = repo AND x.head_sha = head AND x.boundaries IS NOT NULL
           AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
             AND d.line = kept_line AND d.id <= kept_checked)
         ORDER BY x.at DESC, x.operation_id DESC LIMIT 1
-      ) n CROSS JOIN LATERAL unnest(n.boundaries) AS b (sha)
+      ) n ON true
+      UNION ALL
+      SELECT b.sha, n.task_id, n.boundaries FROM proof CROSS JOIN LATERAL unnest(proof.boundaries) AS b (sha)
+      LEFT JOIN LATERAL (
+        SELECT x.task_id, x.boundaries FROM hub.core_head_write x
+        WHERE x.repo_id = repo AND x.head_sha = b.sha AND x.boundaries IS NOT NULL
+          AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
+            AND d.line = kept_line AND d.id <= kept_checked)
+        ORDER BY x.at DESC, x.operation_id DESC LIMIT 1
+      ) n ON true
     ) CYCLE sha SET looped USING way, bounded AS MATERIALIZED (
-      SELECT sha, looped FROM proof LIMIT 201
-    ), w AS (
-      SELECT DISTINCT ON (x.head_sha) x.task_id, x.head_sha FROM hub.core_head_write x
-      WHERE x.repo_id = repo AND x.head_sha IN (SELECT sha FROM bounded) AND x.boundaries IS NOT NULL
-        AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
-          AND d.line = kept_line AND d.id <= kept_checked)
-      ORDER BY x.head_sha, x.at DESC, x.operation_id DESC
+      SELECT task_id, looped FROM proof LIMIT 201
     )
     SELECT CASE WHEN (SELECT count(*) FROM bounded) <= 200
-      AND NOT EXISTS (SELECT 1 FROM bounded WHERE looped)
-      AND NOT EXISTS (SELECT 1 FROM bounded WHERE NOT EXISTS (SELECT 1 FROM w WHERE w.head_sha = bounded.sha))
-      THEN (SELECT array_agg(DISTINCT w.task_id) FROM w) END
+      AND NOT EXISTS (SELECT 1 FROM bounded WHERE looped OR task_id IS NULL)
+      THEN (SELECT array_agg(DISTINCT bounded.task_id) FROM bounded) END
   );
 END
 $$;
