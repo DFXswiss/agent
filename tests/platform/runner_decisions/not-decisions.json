@@ -186,7 +186,6 @@
       "CALL_TIMEOUT": "transport"
     },
     "agent_runner.ci.hub_checks": {
-      "REPORT_TRIES": "transport",
       "WATCH_S": "transport"
     },
     "agent_runner.ci.measuring": {
@@ -205,6 +204,9 @@
     },
     "agent_runner.ci.starts": {
       "OFF_S": "transport"
+    },
+    "agent_runner.contexts.involvement": {
+      "CORE_WAIT_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {
       "TIMEOUT_DEFAULT": "format",

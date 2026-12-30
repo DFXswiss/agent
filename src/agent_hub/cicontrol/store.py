@@ -25,6 +25,7 @@ from agent_hub.cicontrol.definition import Check, Definition
 from agent_hub.cistart import store as starts
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.measuring import settings
 from agent_hub.pulls import review_source
 
@@ -273,16 +274,17 @@ def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> 
     )
     if over.rowcount == 0:
         return None
+    told = "stopped" if reason == "definition" else reason  # what a device knows (`hub.ci_placement.cancel`)
     running = connection.execute(
         "UPDATE hub.ci_placement p SET cancel = %s FROM hub.ci_check c WHERE c.head_id = %s AND p.check_id = c.id"
         " AND p.state = 'running' AND p.cancel IS NULL RETURNING p.target_id::text",
-        (reason, head),
+        (told, head),
     ).fetchall()
     waiting = connection.execute(
         "UPDATE hub.ci_placement p SET state = 'ended', cancel = %s, reason = 'cancelled', ended_at = %s"
         " FROM hub.ci_check c WHERE c.head_id = %s AND p.check_id = c.id AND p.state IN ('requested', 'placed')"
         " RETURNING p.target_id::text",
-        (reason, now, head),
+        (told, now, head),
     ).fetchall()
     ended = connection.execute(
         "UPDATE hub.ci_check SET state = 'cancelled', reason = %s, ended_at = %s, url = NULL, url_at = NULL"
@@ -404,9 +406,8 @@ def follow(connection: Connection, now: datetime) -> list[str] | None:
     return [] if rows else None
 
 
-QUEUE = (
-    "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at)"
-    " SELECT gen_random_uuid(), c.id, h.session_id, h.wg_id, c.cpus, h.priority, 'requested', %(now)s"
+RUNNABLE = (
+    "SELECT c.id, h.session_id, h.wg_id, c.cpus, h.priority"
     " FROM hub.ci_head h JOIN hub.ci_check c ON c.head_id = h.id AND c.state = 'queued'"
     " WHERE h.state = 'open' AND NOT c.held AND c.not_before <= %(now)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.ci_placement p WHERE p.check_id = c.id)"
@@ -415,13 +416,21 @@ QUEUE = (
     " AND e.state IN ('queued', 'running') AND NOT e.held AND (e.place, e.n) < (c.place, c.n)))"
     " AND (NOT c.heavy OR NOT EXISTS (SELECT 1 FROM hub.ci_check e JOIN hub.ci_placement p ON p.check_id = e.id"
     " WHERE e.head_id = h.id AND e.heavy AND e.id <> c.id AND e.state IN ('queued', 'running')))"
-    " ON CONFLICT DO NOTHING"
+    " ORDER BY h.priority, c.created_at, c.place, c.id"
+)
+"""The checks that may run and are not in the queue yet."""
+QUEUE = (
+    "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, 'requested', %s) ON CONFLICT DO NOTHING"
 )
 
 
 def queue(connection: Connection, now: datetime) -> list[str] | None:
     """Put the checks that may run into the queue of `agent_hub.ciplace`."""
-    return [] if connection.execute(QUEUE, {"now": now}).rowcount else None
+    rows = connection.execute(RUNNABLE, {"now": now}).fetchall()
+    for row in rows:
+        connection.execute(QUEUE, (uuid7(int(now.timestamp() * 1000)), *row, now))
+    return [] if rows else None
 
 
 # -- the starts --------------------------------------------------------------------------------------------------------
@@ -550,10 +559,9 @@ def keep_link(connection: Connection, check: UUID, url: str, now: datetime) -> b
     return done.rowcount > 0
 
 
-def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
-    """The open checks of the hub's queue placed on the device (`ci_checks` of its desired state). The link stands only
-    in an order the device has not claimed yet."""
-    rows = connection.execute(
+def orders_read(device: UUID) -> kept.Read:
+    """The read of `device_orders`."""
+    return kept.Read(
         "SELECT p.id::text, p.wg_id::text, p.cpus, p.state, p.cancel, h.id::text, h.org_id::text, h.task_id::text,"
         " h.session_id::text, c.id::text, c.name, c.command, c.cwd, c.timeout_seconds, r.full_name, h.number,"
         " h.head_sha, h.base, c.created_at, CASE WHEN p.state = 'placed' THEN c.url END, p.placed_at"
@@ -562,7 +570,12 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
         " JOIN hub.core_repo r ON r.id = h.repo_id"
         " WHERE p.target_id = %s AND p.state IN ('placed', 'running') ORDER BY p.placed_at, p.id",
         (device,),
-    ).fetchall()
+    )
+
+
+def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
+    """The open checks of the hub's queue placed on the device (`ci_checks` of its desired state). The link stands only
+    in an order the device has not claimed yet."""
     return [
         {
             "id": row[0],
@@ -585,5 +598,5 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
             "url": row[19],
             "placed_at": row[20],
         }
-        for row in rows
+        for row in kept.rows(connection, orders_read(device))
     ]

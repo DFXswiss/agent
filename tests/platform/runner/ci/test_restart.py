@@ -102,7 +102,7 @@ async def _records(area: Area) -> list[tuple[str, str]]:
     return await area.keep.checks()
 
 
-async def _changed(area: Area, check_id: str, **changes: Any) -> None:
+async def _changed(area: Area, check_id: str, /, **changes: Any) -> None:
     """Change the kept record of a check, through another folder: the runner before knows nothing of it."""
     assert area.keep is not None
     folder = runkeep.Folder(directory=area.keep.directory, log=area.log)
@@ -148,7 +148,9 @@ def test_a_running_check_goes_on_in_its_vm(world: World, spool: Path, bound: boo
             assert taken.life is not None
             assert life.life is not None
             assert taken.life.allocated_at == life.life.allocated_at
-        assert new.workvms.ci_checks[str(before["workvm_id"])]["check_id"] == check_id
+        carried = new.workvms.ci_checks
+        await _until(lambda: str(before["workvm_id"]) in carried)  # it reads the row of the VM first
+        assert carried[str(before["workvm_id"])]["check_id"] == check_id
         _ends(world)
         after = await _ended(new, check_id)
         await new.close()

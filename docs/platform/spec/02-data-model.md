@@ -1258,7 +1258,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
   - Columns: `id` PK (always 1), `heard_at`
   - Notes: when a device's CI controller last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute.
-    The hub coordinates the checks itself once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration
+    The hub coordinates the checks itself once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration.
+    A momentary state: not in the export
 - Table: `ci_head` (same migration)
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha`, `base`, `digest` (12 hex: the definition `.agent/ci.json` of the base), `wg_id`, `task_id`, `session_id` → `session` (who bears the checks),
     `priority` (0 a release, 1 a repair of the base branch, 2 every other), `invalid` NULL (why the definition does not fit), `state` (`open`, `ended`), `reason` NULL (`superseded`, `closed`, `definition`; exactly when `ended`),

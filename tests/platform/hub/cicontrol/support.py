@@ -91,7 +91,11 @@ class Scene:
         self.set(responsible_task=self.task)
         self.branch("develop", BASE)
         self.desk.online(checkpoints.outbox.device, ROOM)
-        self.desk.execute("UPDATE hub.device SET features = array_append(features, 'ci.hub_check')")
+        # this device alone: the other one of the scene is online as well and would take its turn
+        self.desk.execute(
+            "UPDATE hub.device SET features = array_append(features, 'ci.hub_check') WHERE id = %s",
+            checkpoints.outbox.device.id,
+        )
         self.silent()
 
     @contextmanager

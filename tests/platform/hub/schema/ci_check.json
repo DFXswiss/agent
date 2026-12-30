@@ -30,9 +30,11 @@
     "command",
     "counts",
     "cwd",
+    "exit_code",
     "name",
     "posted",
-    "url"
+    "url",
+    "url_at"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

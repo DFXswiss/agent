@@ -2427,7 +2427,6 @@
                     "enum": [
                       "superseded",
                       "closed",
-                      "definition",
                       "stopped"
                     ]
                   },

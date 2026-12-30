@@ -622,7 +622,7 @@ async def device_step(run: Any) -> None:
         if workvms is None or service is None:
             # every device announces the feature, also one without work VMs: it claims nothing and refuses, so the hub
             # places the check on the next device instead of waiting for this one
-            for order in orders:
+            for order in desired.get("ci_placements") or []:
                 if order.get("state") == "placed":
                     refused = {"id": str(order["id"]), "state": "refused"}
                     await _report(cache._sync(context).client, refused, lambda text: _line(context, text))

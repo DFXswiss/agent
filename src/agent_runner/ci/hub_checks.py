@@ -10,9 +10,9 @@ check a CI controller on a device ordered.
 An order whose link the hub has not fetched yet waits. A device without work VMs, or whose VM was refused before it
 existed, gives the check back (`refused`) and the hub takes another device.
 
-A restart of the runner hands a check whose job began over to the next one, as for the other checks (ADR-1929, `ci.keep`):
-the first pass takes it up (`Area.take_up`) and reports its end. A `running` order this runner knows nothing of ends
-`runner_restarted`: it may have run, and only the hub orders it again."""
+A restart of the runner hands a check whose job began over to the next one, as for the other checks (ADR-1929,
+`ci.keep`): the first pass takes it up (`Area.take_up`) and reports its end. A `running` order this runner knows nothing
+of ends `runner_restarted`: it may have run, and only the hub orders it again."""
 
 from __future__ import annotations
 
@@ -196,8 +196,8 @@ async def step(hub: placed.Hub, orders: Sequence[Mapping[str, Any]], kept: HubSt
 
 async def device_step(run: Any) -> None:
     """The reconcile step. A desired state without the field counts as an empty list, so a check the hub no longer lists
-    is stopped; without a desired state the pass changes nothing. The first pass with work VMs makes the area and takes up
-    the checks of the runner before this one, whether the hub lists any or not."""
+    is stopped; without a desired state the pass changes nothing. The first pass with work VMs makes the area and takes
+    up the checks of the runner before this one, whether the hub lists any or not."""
     context, desired = run.context, run.desired
     if desired is None:
         return
