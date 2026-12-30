@@ -14,6 +14,8 @@ Actions (§13, plan in §18)**; stage 0 documented ([ci/stage0-inventory.md](../
 > Behind the switch `ci_check_anywhere`; while it is off, a check still waits on its controller's device.
 > §6.6 point 4, §17.3, §18.1 and §18.6 say so in their place.
 
+> Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state or an older plan; that place is a defect against the rule, not the intended design.
+
 This document is the complete concept for running the self-hosted GitHub Actions jobs of the DFX organisations
 through agent.dfx.swiss, on the same devices as its work VMs ([E-35](../KONZEPT.md#e-35) and
 [E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)).
