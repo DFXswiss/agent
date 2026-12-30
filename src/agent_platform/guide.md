@@ -1656,10 +1656,15 @@ says what `since` is: `conflict` (since the conflict became untold - its first r
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
 was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
-The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137), read from GitHub by the hub's own reader.
+The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137) and of its covered repositories, read from GitHub by the hub's own reader.
+A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
+Its state is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
+`pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
+It also answers `unread`, the repositories GitHub does not let the hub read, each with its `read_error`: their pull requests may be missing or old.
+The hub names an unreadable covered repository to an admin of the organization only; for anybody else its pull requests are `not_kept`.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
-`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub keeps no state row of the repository: only the core repositories have one, see below).
-The row behind `merge_state` exists only for the core repositories, and no device reads a repository instead.
+`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones), `not_kept` (the repository is neither a core nor a covered one, so the hub keeps no state row of it).
+No device reads such a repository instead.
 For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
 A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
@@ -1697,7 +1702,7 @@ Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
-`status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
+`status_error` as `reason` and the `state_line`; so for every pull request outside the core repositories) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
 The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than Markdown and CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 
