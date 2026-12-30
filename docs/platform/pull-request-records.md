@@ -422,6 +422,7 @@ This part is built and active without a switch.
   Ready and the merge still need fresh facts.
   Every pass plans the heads with a clean Review 1 and no planned start first, so a record stored while the hub restarts gets its start from the next process.
   A head with a clean Review 1 record to which a start belongs and that got none within two minutes is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows.
+  Both hold for the pull request with the results of a measuring run too, which has no record ([ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) point 17): its two minutes run from the end of the run or the last move of its head.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
