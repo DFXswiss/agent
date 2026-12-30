@@ -16,7 +16,8 @@ outside the timer, through the owner's connection (`Bench.resets`):
 - `POST .../{id}/decline`.
 
 Statements: the gate's consumption, its lookup of the open or declined request, its insert and the person's open list,
-also searched and oldest first (`agent_hub.events.views`), each timed on a new connection, its `FIRST` first executions and `WARM` more, every one below 100 ms."""
+also searched and oldest first (`agent_hub.events.views`), each timed on a new connection, its `FIRST` first executions
+and `WARM` more, every one below 100 ms."""
 
 from __future__ import annotations
 

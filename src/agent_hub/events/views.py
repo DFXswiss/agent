@@ -17,8 +17,8 @@ Every list with such a view takes this one module, so its parameters, its cursor
 - **Total**: without a search and a filter every page names it (`agent_hub.events.tally`). With one of them it is
   counted in the statement of the page, as for every search of the hub, and named only when it is right: on the first
   page whose window held the whole list. No other page names one, never a wrong one.
-- **Cursor**: that of `agent_hub.events.paging`, with a mark of the view in front of the row's key for every view but the
-  list's own order alone. A cursor of one view is `400 request_invalid` at `/before` with any other.
+- **Cursor**: that of `agent_hub.events.paging`, with a mark of the view in front of the row's key for every view but
+  the list's own order alone. A cursor of one view is `400 request_invalid` at `/before` with any other.
 
 A request without one of these parameters is answered as before; one with any of them asks for a page. No search text
 reaches a line of the process's log (`agent_hub.cli.WithoutQuery`).

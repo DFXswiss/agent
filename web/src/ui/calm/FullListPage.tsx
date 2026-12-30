@@ -250,8 +250,7 @@ function Titled({ heading, info }: { readonly heading: ReactNode; readonly info:
 
 export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
   const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
-  const searched =
-    'body' in props ? props.search === true : props.text !== undefined || props.byHub?.searched === true;
+  const searched = 'body' in props ? props.search === true : props.text !== undefined || props.byHub?.searched === true;
   const { bar, values, query, filtered } = useListBar(searched, filters, custom, props);
   const [sortValue] = useQueryParam(SORT_KEY);
   return (
