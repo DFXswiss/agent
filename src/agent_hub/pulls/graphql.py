@@ -5,7 +5,8 @@ Three queries, each asking `rateLimit { remaining resetAt }` (the guard of `gith
 - `reconcile_query(branches, lists)`: one page of 100 open pull requests of a repository with their state fields (title,
   draft, times, branches, head SHA, merge state, labels, the count of comments, the head's CI rollup, the review
   decision), and on the first page the repository's facts (GitHub's ID, `private`, default branch, open issues), the
-  head and CI of each listed branch (variables `branch0`, `branch1`, ...), the blob IDs of the lists of test runs and
+  default branch's tip and GitHub's comparison of the default branch with each head a merge owner's proof rests on
+  (variables `base0`, `base1`, ..., ADR-695 addendum of 2026-12-30), the head and CI of each listed branch (variables `branch0`, `branch1`, ...), the blob IDs of the lists of test runs and
   response times (variables `list0`, `list1`, ..., ADR-2784) and, when asked, `.github/pr-guard.json` of the default
   branch;
 - `lists_query(files, folders)`: the content of such lists by their blob IDs, with the entries of their folders
@@ -120,13 +121,26 @@ def lists_query(files: int, folders: Collection[int] = ()) -> str:
     )
 
 
-def reconcile_query(branches: int, lists: int = 0) -> str:
+COMPARED = frozenset({"BEHIND", "IDENTICAL"})
+"""The states of GitHub's comparison of the default branch (base) with a commit (head) in which the commit is contained
+in the default branch: nothing of it is ahead (`ancestry`)."""
+
+
+def reconcile_query(branches: int, lists: int = 0, bases: int = 0) -> str:
     """The query of one page of a repository's open pull requests, with `branches` listed branches and the blob IDs of
     `lists` files (`agent_hub.pulls.lists`) and the tree IDs of their folders (variables `entries0`, ...) on page
-    one."""
+    one, and there the default branch's tip and GitHub's comparison of the default branch with each of `bases` commits
+    (variables `base0`, ...; `agent_hub.automerge.heads.wanted`, ADR-695 addendum of 2026-12-30): a field of the
+    request the reader makes anyway, never a request of its own."""
     names = "".join(f", $branch{index}: String!" for index in range(branches))
     objects = [f"{kind}{index}" for kind in ("list", "entries") for index in range(lists)]
     names += "".join(f", ${name}: String!" for name in objects)
+    names += "".join(f", $base{index}: String!" for index in range(bases))
+    compared = "".join(
+        f"\n      base{index}: compare(headRef: $base{index}) {{"
+        " status aheadBy baseTarget { oid } headTarget { oid } }"
+        for index in range(bases)
+    )
     refs = "".join(f"\n    {name}: object(expression: ${name}) @include(if: $first) {{ oid }}" for name in objects)
     refs += "".join(
         f"""
@@ -142,8 +156,7 @@ def reconcile_query(branches: int, lists: int = 0) -> str:
   rateLimit {{ remaining resetAt }}
   repository(owner: $owner, name: $name) {{
     databaseId isPrivate
-    defaultBranchRef @include(if: $first) {{ name }}
-    pushedAt @include(if: $first)
+    defaultBranchRef @include(if: $first) {{ name target {{ oid }}{compared} }}
     issues(states: OPEN) @include(if: $first) {{ totalCount }}
     guardFile: object(expression: $guardPath) @include(if: $guard) {{ ... on Blob {{ text }} }}{refs}
     pullRequests(states: OPEN, first: 100, after: $cursor, orderBy: {{ field: CREATED_AT, direction: ASC }}) {{
@@ -477,18 +490,45 @@ class Page:
     query failed is not in it."""
     entries: Mapping[int, str | None] = field(default_factory=dict)
     """The tree IDs of the folders of those files, in the same way."""
-    pushed: int | None = None
-    """GitHub's time of the repository's newest push to any branch (`pushedAt`, epoch seconds) on page one; None when
-    GitHub names none (`agent_hub.automerge.heads.confirm_default`, the read's `stamp`)."""
+    default_tip: str | None = None
+    """The head of the default branch on page one (`defaultBranchRef.target`), listed or not; None when GitHub names
+    none."""
+    contained: tuple[str, ...] = ()
+    """The asked heads (`reconcile_query`'s `bases`) GitHub named contained in the default branch at exactly
+    `default_tip` (`ancestry`, `agent_hub.automerge.heads.answered`)."""
 
 
-def _pushed(repository: Any) -> int | None:
-    """`pushedAt` of page one; a page without the field names none (an answer of a double that does not know it), one
-    that is no time makes the answer invalid."""
-    if not isinstance(repository, dict) or "pushedAt" not in repository:
-        return None
-    found = _optional_time(repository, "pushedAt")
-    return None if found is None else int(found.timestamp())
+def _oid(value: Any, key: str) -> str | None:
+    """The full SHA of `value[key].oid`, None for anything else: a comparison GitHub could not make is no answer."""
+    target = value.get(key) if isinstance(value, dict) else None
+    found = target.get("oid") if isinstance(target, dict) else None
+    return found.lower() if isinstance(found, str) and _SHA.fullmatch(found.lower()) else None
+
+
+def ancestry(default: Any, bases: Sequence[str]) -> tuple[str | None, tuple[str, ...]]:
+    """The default branch's tip and the heads of `bases` GitHub's answer names contained in it (ADR-695 addendum of
+    2026-12-30): its comparison of the default branch with the head (`base<index>`) is `BEHIND` or `IDENTICAL`, nothing
+    of the head is ahead, it compared exactly the head asked and exactly the tip the same answer names. A comparison
+    GitHub could not make (null, an error on its path, a head it does not know) or of another form is no answer, so it
+    names nothing contained; it never makes the read invalid."""
+    tip = _oid(default, "target")
+    if tip is None or not isinstance(default, dict):
+        return tip, ()
+    found: list[str] = []
+    for index, base in enumerate(bases):
+        compared = default.get(f"base{index}")
+        if not isinstance(compared, dict):
+            continue
+        ahead = compared.get("aheadBy")
+        if (
+            compared.get("status") in COMPARED
+            and type(ahead) is int
+            and ahead == 0
+            and _oid(compared, "baseTarget") == tip
+            and _oid(compared, "headTarget") == base
+        ):
+            found.append(base)
+    return tip, tuple(found)
 
 
 @dataclass(frozen=True)
@@ -605,9 +645,17 @@ def parse_lists(answer: GraphQLAnswer, files: int, folders: Collection[int] = ()
     return tuple(found)
 
 
-def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Sequence[str], lists: int = 0) -> Page:
+def parse_page(
+    answer: GraphQLAnswer,
+    *,
+    first: bool,
+    guard: bool,
+    branches: Sequence[str],
+    lists: int = 0,
+    bases: Sequence[str] = (),
+) -> Page:
     """One page of the reconciliation (module docstring); `repository` must be present (the caller maps a missing one
-    to its read error first)."""
+    to its read error first). `bases` are the heads the query asked GitHub to compare with the default branch."""
     repository = _get(answer.data, "repository")
     pulls = _get(repository, "pullRequests")
     info = _get(pulls, "pageInfo")
@@ -621,6 +669,7 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
     if not first:
         return page
     default = _get(repository, "defaultBranchRef")
+    tip, contained = ancestry(default, bases)
     return Page(
         page.github_id,
         page.private,
@@ -632,7 +681,8 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
         _guard(repository) if guard else None,
         _object_ids(answer, repository, "list", lists),
         _object_ids(answer, repository, "entries", lists),
-        _pushed(repository),
+        tip,
+        contained,
     )
 
 

@@ -891,7 +891,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
         # `core_pull_change` and `core_pull_task` are append-only
         # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
-        "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
+        "core_repo": (
+            Kept(
+                ORG,
+                ("id",),
+                # the answer of the default branch's ancestry of each read and the newest doubt of it (ADR-695 addendum
+                # of 2026-12-30, 20261230100000_core_default_ancestry) keep no row alone, as the read's time
+                bumped=(
+                    "read_at",
+                    "reconciled_at",
+                    "ancestry_read_at",
+                    "ancestry_github_id",
+                    "ancestry_branch",
+                    "ancestry_tip",
+                    "ancestry_bases",
+                    "ancestry_doubt_at",
+                ),
+            ),
+        ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),

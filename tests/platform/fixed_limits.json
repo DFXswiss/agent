@@ -2797,7 +2797,6 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
-   "PUSHED_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/read.py": {
@@ -2921,6 +2920,9 @@
    "SCAN_LIMIT": "size",
    "UNLINKED_ASKED_LIMIT": "size",
    "WAITING_MAX": "size"
+  },
+  "src/agent_hub/automerge/heads.py": {
+   "BASES_MAX": "size"
   },
   "src/agent_hub/automerge/owners.py": {
    "CHAIN_MAX": "size",

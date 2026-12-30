@@ -1,27 +1,27 @@
-"""U-HUB-automerge through the hub's real entry points: the line of a core repository's default branch, which a merge
-owner's head proof counts against, kept by the hand-off of GitHub's push deliveries (`handoff.hand_off_safely`, with
-`repository.pushed_at` in the payload or without it) and by the reader's reconciliation against the GitHub double
-(`reader.Reader.run`: the mark before the answer, the tip and `pushedAt` from the page, the lock, `decide_again`;
-ADR-695 addendum of 2026-12-29, Review 2 of #4414, Review 1 of #4440).
+"""U-HUB-automerge through the hub's real entry points: GitHub's answer of a core repository's default branch, against
+which a merge owner's head proof counts (ADR-695 addendum of 2026-12-30, Review 2 of #4440). The reader's
+reconciliation asks it in the first page it reads anyway (`reader.Reader.run` against the GitHub double:
+`defaultBranchRef { name target compare }`, `heads.answered`), and the hand-off of GitHub's push deliveries keeps what may
+void it (`handoff.hand_off_safely`, `heads.doubted`).
 
-- finding 1 of #4414 in its exact order: the branch goes from A to B, is forced back to A, and a delayed delivery C->B
-  arrives; a proof measured against B never counts again, and the reads that find A begin the line there by themselves;
-- finding 1 of Review 1 of #4440 in its exact order: the late A->B after the forced B->A, and a replica's stale
-  answer B;
-- finding 2 of Review 1 of #4440 in its exact order: GitHub's clock 30 s ahead, the read right after the forced push,
-  then the late A->B whose payload was built late and names a later push to another branch as `pushed_at`;
-- two sessions contend for the repository's lock (`heads.lock`): the deliveries and the reads of one repository, each
-  wait measured.
+- finding 1 of #4414 and of Review 1 of #4440 in their exact orders: A->B, forced back to A, the late A->B or C->B and
+  a replica's stale answer; a proof measured against B never counts while GitHub's branch does not contain B;
+- finding 3 of Review 2 of #4440: the repository created again under its name with another GitHub ID;
+- finding 4 of Review 2 of #4440: the default branch renamed to a branch the hub does not list;
+- finding 5 of Review 2 of #4440: pushes every five seconds and answers six seconds behind;
+- a delivery that commits while GitHub answers voids that read, and the next one alone gives the proof back;
+- the hand-off and the reader of one repository in two sessions at once: no deadlock, each wait measured.
 
-The first three run unchanged against the code before each repair (a copy of develop at #4414's merge and of #4440 at
-62c40e15), where each fails with its message."""
+`heads.wanted` (the heads the proofs of the open pull requests rest on, by the owners' rows) is replaced by the heads a
+test names; its statement is tested in `tests/platform/hub/automerge/test_default_line.py`. Each finding test fails on
+the code of #4440, which asked no tip of an unlisted branch, kept a line from deliveries and took any push as a step."""
 
 from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -44,38 +44,46 @@ OWNED = "d4" * 20
 """The present head of the owner's branch, whose push was measured against a head of `develop`."""
 SENDER = Repo("DFXswiss", "Invented-Core", 4242, 70, "Organization", False, "develop", None, 0)
 """The repository as GitHub's push delivery names it."""
-NO_TIME = object()
-"""A delivery whose payload names no `repository.pushed_at`."""
+ASKED: list[str] = []
+"""The heads the reader asks GitHub about in the test (`heads.wanted`)."""
 
 
-def github(tip: str) -> GitHub:
-    """GitHub with the core repository, whose default branch `develop` is at `tip`."""
+@pytest.fixture(autouse=True)
+def asked(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """The reader asks GitHub about the heads of `ASKED`."""
+    ASKED[:] = [A, B, C]
+    monkeypatch.setattr(heads, "wanted", lambda connection, repo: list(ASKED))
+    yield ASKED
+    ASKED.clear()
+
+
+def github(tip: str, *contained: str, branch: str = "develop") -> GitHub:
+    """GitHub with the core repository, whose default branch `branch` is at `tip` and contains `contained`."""
     double = GitHub()
-    double.repos[NAME] = FakeRepo(default_branch="develop", branches={"develop": FakeBranch(tip)})
+    double.repos[NAME] = FakeRepo(
+        default_branch=branch, branches={branch: FakeBranch(tip)}, default_tip=tip, contained=set(contained)
+    )
     double.repos["dfxswiss/invented-docs"] = FakeRepo(default_branch="main", guard=None)
     return double
 
 
-def now(scene: Scene) -> int:
-    """GitHub's time of a push made now (epoch seconds), by a clock that agrees with the hub's."""
-    return int(scene.clock().timestamp())
-
-
-def at(scene: Scene, tip: str, pushed: int | None = None) -> None:
-    """GitHub's `develop` is at `tip` now, and the repository's newest push is at `pushed` (None: not named)."""
+def at(scene: Scene, tip: str, *contained: str) -> None:
+    """GitHub's `develop` is at `tip` now and contains `contained` besides it."""
     repo = scene.github.repos[NAME]
-    repo.branches["develop"] = FakeBranch(tip)
-    repo.pushed_at = None if pushed is None else datetime.fromtimestamp(pushed, UTC)
+    repo.branches[str(repo.default_branch)] = FakeBranch(tip)
+    repo.default_tip, repo.contained = tip, set(contained)
 
 
-def delivered(scene: Scene, seq: int, before: str, after: str, *, forced: bool, pushed: object) -> None:
+def delivered(
+    scene: Scene, seq: int, before: str | None, after: str | None, *, forced: bool, sender: Repo = SENDER
+) -> None:
     """GitHub's delivery of a push to `develop`, handed off as the relay does it, in a transaction of its own, and the
-    reads it queues after the commit (`handoff.enqueue`: the read of the branch, which the reader's next pass takes);
-    `pushed` its `repository.pushed_at` (`NO_TIME`: the payload names none)."""
-    when = pushed if isinstance(pushed, int) else now(scene)
-    payload: dict[str, Any] = {**gh.push(SENDER, "refs/heads/develop", before, after, when), "forced": forced}
-    repository = {name: value for name, value in payload["repository"].items() if name != "pushed_at"}
-    payload["repository"] = repository if pushed is NO_TIME else {**repository, "pushed_at": pushed}
+    reads it queues after the commit (`handoff.enqueue`); None names the all-zero head (created or deleted)."""
+    zero = "0" * 40
+    payload: dict[str, Any] = {
+        **gh.push(sender, "refs/heads/develop", before or zero, after or zero, int(scene.now())),
+        "forced": forced,
+    }
     with scene.writer.transaction():
         reads = handoff.hand_off_safely(scene.writer, "push", payload, seq, scene.clock())
     handoff.enqueue(reads, scene.reader.queue, clock=scene.now)
@@ -83,7 +91,7 @@ def delivered(scene: Scene, seq: int, before: str, after: str, *, forced: bool, 
 
 def proof(scene: Scene, base: str, owned: str = OWNED) -> Any:
     """The tasks `hub.core_head_chain` names for the owner's head `owned` whose push was measured against `base` of
-    `develop`; None when it proves nothing."""
+    the default branch; None when it proves nothing."""
     repo = scene.repo().id
     org = scene.one("SELECT org_id FROM hub.core_repo WHERE id = %s", repo)[0]
     with scene.writer.transaction():
@@ -95,153 +103,163 @@ def proof(scene: Scene, base: str, owned: str = OWNED) -> Any:
     return scene.one("SELECT hub.core_head_chain(%s, 'feature', %s)", repo, owned)[0]
 
 
-def newest(scene: Scene) -> Any:
+def answer(scene: Scene) -> Any:
+    """What `hub.core_repo` keeps of the newest read: its start, the GitHub ID, the branch, the tip, the bases."""
     return scene.one(
-        "SELECT id, sha, line, read, stamp FROM hub.core_default_head WHERE repo_id = %s ORDER BY id DESC LIMIT 1",
+        "SELECT ancestry_read_at, ancestry_github_id, ancestry_branch, ancestry_tip, ancestry_bases FROM hub.core_repo"
+        " WHERE id = %s",
         scene.repo().id,
     )
 
 
-def test_finding_1_through_the_hand_off_and_the_reader(
+def read(scene: Scene) -> None:
+    """A reconciliation more than `heads.STALE_S` seconds after the last event (`Reader.run`)."""
+    scene.run(heads.STALE_S + 241)
+
+
+def known(scene: Scene) -> None:
+    """The hub's first reads of the repository: the first one names the default branch the hub did not know yet, which
+    is a doubt itself (`heads._ANSWERED`), the second one counts."""
+    read(scene)
+    read(scene)
+
+
+def test_the_first_read_asks_github_and_a_plain_push_voids_nothing(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
-    """Review 2 of #4414, finding 1 (HIGH), through the real entry points: on develop's code of #4414 the delayed
-    delivery C->B began a line at B, so the owner's proof measured against B counted again although GitHub's branch no
-    longer has B. Now the forced push and the delivery out of order leave the line in doubt, and the reader's
-    reconciliations, which find A, begin it at A: B stays off the line, a proof measured against A counts."""
+    """The first page of the reconciliation names the tip and the asked heads GitHub answers contained, in the request
+    the reader makes anyway (one `reconcile` query per page, no other); a proof measured against a contained head counts,
+    one against another head does not; a plain push of the default branch voids nothing."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    began, github_id, branch, tip, bases = answer(scene)
+    assert (github_id, branch, tip, sorted(bases)) == (4242, "develop", B, sorted([A, B]))
+    assert began is not None
+    first = [variables for name, variables in scene.github.queries if name == "reconcile" and variables["first"]]
+    assert first and all(variables.get("base0") == A for variables in first)
+    assert {name for name, _ in scene.github.queries} <= {"reconcile", "pull", "lists"}
+    assert proof(scene, A) is not None
+    assert proof(scene, C, "e6" * 20) is None
+    delivered(scene, 1, B, C, forced=False)
+    at(scene, C, A, B)
+    assert proof(scene, A, "f7" * 20) is not None, "a plain forward push voided the answer"
+
+
+def test_finding_1_of_4414_and_of_review_1_of_4440_in_their_exact_orders(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Review 2 of #4414, finding 1, and Review 1 of #4440, finding 1: develop goes from A to B, is forced back to A;
+    the late delivery A->B (or C->B) arrives afterwards, and a replica answers B once more. A proof measured against B
+    counts only while GitHub's answer names B contained and nothing since voided it: the forced push voids it, the late
+    plain deliveries change nothing, and the reads that find A never name B again."""
     scene = Scene(writer, pool, key, github(A))
-    scene.run(301)  # the reconciliations find develop at A (and name it as the default branch)
-    scene.run(301)
-    delivered(scene, 1, "0" * 39 + "1", A, forced=False, pushed=now(scene))
-    scene.clock.advance(60)
-    older = now(scene)
-    delivered(scene, 2, A, B, forced=False, pushed=older)
-    at(scene, B)
-    scene.clock.advance(60)
-    delivered(scene, 3, B, A, forced=True, pushed=now(scene))  # forced back to A
+    known(scene)
+    at(scene, B, A)  # A->B pushed, its delivery delayed
+    read(scene)
+    assert proof(scene, B) is not None  # GitHub: develop contains B
+    scene.clock.advance(5)
+    delivered(scene, 3, B, A, forced=True)  # forced back to A, delivered at once
     at(scene, A)
-    scene.clock.advance(60)
-    delivered(scene, 4, C, B, forced=False, pushed=older - 30)  # the delayed delivery of an older push
-    assert proof(scene, B) is None, "a proof measured against B, which GitHub's develop no longer has, counts"
-    scene.run(301)
-    scene.run(301)
-    assert proof(scene, B) is None
-    assert proof(scene, A) is not None, "the reads that found A did not begin the line again"
-
-
-def test_review_1_of_4440_finding_1_a_stale_answer_after_a_late_delivery(
-    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
-) -> None:
-    """Review 1 of #4440, finding 1 (merge blocker), its exact order through the real entry points: A->B pushed at t0,
-    its delivery delayed; B->A forced at t1 and delivered; the late A->B arrives with `pushed_at` t0, older than the
-    stamp; the read gets a replica's stale answer B. On 62c40e15 the late delivery wrote B as the newest row's head and
-    the stale answer began a line at B, so a proof measured against B counted. Now the late delivery names no head."""
-    scene = Scene(writer, pool, key, github(A))
-    scene.run(301)
-    scene.run(301)  # the line begins at A
-    t0 = now(scene)
-    at(scene, B)  # A->B pushed, its delivery delayed
-    scene.clock.advance(60)
-    delivered(scene, 3, B, A, forced=True, pushed=now(scene))  # forced back to A, delivered at once
-    delivered(scene, 2, A, B, forced=False, pushed=t0)  # the late delivery of A->B
-    at(scene, B)  # a replica's stale answer
-    scene.run(301)
-    assert proof(scene, B) is None, "a stale answer confirmed B from a delivery known to be out of order"
+    assert proof(scene, B, "e6" * 20) is None, "the forced push did not void the answer that named B"
+    delivered(scene, 2, A, B, forced=False)  # the late delivery of A->B
+    delivered(scene, 4, C, B, forced=False)  # and of an older C->B
+    at(scene, B, A)  # a replica's stale answer, a few seconds after the forced push
+    scene.run(5)
+    assert proof(scene, B, "f7" * 20) is None, "a stale answer within the minute after the forced push counted B"
     at(scene, A)
-    scene.run(301)
-    scene.run(301)
-    assert proof(scene, B) is None
-    assert proof(scene, A) is not None, "the reads that found A did not begin the line again"
+    read(scene)
+    assert proof(scene, B, "0a" * 20) is None, "a proof measured against B, which develop no longer has, counts"
+    assert proof(scene, A, "0b" * 20) is not None, "the read that found A did not give the proof back"
 
 
-def test_review_1_of_4440_finding_2_github_s_clock_ahead_and_a_late_delivery(
+def test_finding_3_a_repository_created_again_under_its_name(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
-    """Review 1 of #4440, finding 2 (merge blocker), its exact order through the real entry points: GitHub's clock is
-    30 s ahead of the hub's; A->B is pushed and its delivery delayed; B->A is forced and delivered at once, and the read
-    it queues runs seconds later; then the late A->B arrives, its payload built after a later push to another branch,
-    whose time it names as `pushed_at`. On 62c40e15 the read began a line at A with a stamp older than that time, so
-    the late delivery continued the line to the foreign B. Now no read decides within the minute after the newest row,
-    and a delivery never makes a head count: the time of a payload orders nothing that a read must confirm."""
-    scene = Scene(writer, pool, key, github(A))
-    scene.run(301)
-    scene.run(301)  # the line begins at A
-    skew = 30
-    pushed = now(scene) + skew
-    at(scene, B, pushed)  # A->B pushed, its delivery delayed
-    scene.clock.advance(2)
-    delivered(scene, 3, B, A, forced=True, pushed=pushed + 2)  # forced back to A, delivered at once
-    at(scene, A, pushed + 2)
-    scene.run(5)  # the read the delivery queued
-    later = pushed + 60  # the time of a later push to another branch, when the late payload was built
-    delivered(scene, 2, A, B, forced=False, pushed=later)  # the late delivery of A->B
-    assert proof(scene, B) is None, "a late delivery with GitHub's clock ahead extended the line to the foreign B"
-    scene.run(301)
-    scene.run(301)
-    assert proof(scene, B) is None
-    assert proof(scene, A) is not None, "the reads that found A did not begin the line again"
+    """Review 2 of #4440, finding 3 (HIGH): the repository is deleted and created again under its name with another
+    GitHub ID and other content. On #4440 the new repository inherited the line of the old one. Now a push of the new
+    repository (another ID than the hub keeps) voids the answer at once, and only GitHub's answer for the new ID counts,
+    with what the new repository contains."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    again = Repo("DFXswiss", "Invented-Core", 5151, 70, "Organization", False, "develop", None, 0)
+    delivered(scene, 7, None, C, forced=False, sender=again)  # the new repository's first push: created
+    delivered(scene, 8, C, B, forced=False, sender=again)  # and a plain one: another ID all the same
+    assert proof(scene, A, "e6" * 20) is None, "the new repository inherited the answer of the old one"
+    core = scene.github.repos[NAME]
+    core.github_id = 5151
+    at(scene, B, C)  # the new repository's develop contains C and B, not A
+    read(scene)
+    assert answer(scene)[1] == 5151
+    assert scene.one("SELECT github_id FROM hub.core_repo WHERE id = %s", scene.repo().id)[0] == 5151
+    assert proof(scene, A, "f7" * 20) is None, "a head of the old repository counted in the new one"
+    assert proof(scene, C, "0a" * 20) is not None
 
 
-def test_review_1_of_4440_at_6339649d_pushes_five_seconds_apart_count_with_their_own_reads(
+def test_finding_4_the_default_branch_renamed_to_a_branch_the_hub_does_not_list(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
-    """Review 1 of #4440 at 6339649d, merge blocker, through the real entry points: twelve pushes to `develop` five
-    seconds apart, each handed off as the relay does it, and the read its delivery queues, which the reader takes
-    seconds later. On 6339649d every push was a new row and a read had to begin a minute after the newest one, so no
-    head of the train counted while it lasted. Now each head counts with the read its own push queued, and a proof
-    measured against it counts at once."""
+    """Review 2 of #4440, finding 4 (MEDIUM): GitHub's default branch is renamed to `trunk`, which the hub does not list.
+    On #4440 the reader asked the tips of the listed branches only, so the tip of the default branch was never asked and
+    no proof counted again. Now the answer names the default branch's own tip (`defaultBranchRef.target`) whatever the
+    hub lists, and the proofs measured against what it contains count from the second read on."""
     scene = Scene(writer, pool, key, github(A))
-    scene.run(301)
-    scene.run(301)  # the line begins at A
-    last = A
-    for number in range(1, 13):
-        scene.clock.advance(3)
+    known(scene)
+    core = scene.github.repos[NAME]
+    core.default_branch = "trunk"
+    core.branches = {"develop": FakeBranch(A), "trunk": FakeBranch(B)}
+    core.default_tip, core.contained = B, {A}
+    read(scene)
+    _began, _id, branch, tip, bases = answer(scene)
+    assert "trunk" not in scene.repo().branches
+    assert (branch, tip, sorted(bases)) == ("trunk", B, sorted([A, B])), "the tip of the unlisted default branch"
+    assert scene.one("SELECT default_branch FROM hub.core_repo WHERE id = %s", scene.repo().id)[0] == "trunk"
+    # the read that found another default branch is a doubt itself (a forced push of `trunk` delivered before it was
+    # compared with `develop`); the next read alone gives the proof
+    assert proof(scene, B) is None
+    read(scene)
+    assert proof(scene, B, "0c" * 20) is not None
+    delivered(scene, 9, B, C, forced=True)  # a forced push of develop, no longer the default branch
+    assert proof(scene, A, "e6" * 20) is not None
+
+
+def test_finding_5_pushes_every_five_seconds_and_answers_six_seconds_behind(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Review 2 of #4440, finding 5 (MEDIUM, liveness): pushes to develop every five seconds, each delivered and handed
+    off, and every reconciliation answered by a replica six seconds behind. On #4440 a read had to find the newest head,
+    so none ever matched and no proof counted while the train lasted. Now a plain push voids nothing: the proof measured
+    against a head GitHub named contained counts through the whole train, and every head counts with the first answer
+    that names it."""
+    scene = Scene(writer, pool, key, github(A))
+    known(scene)
+    history = [A]
+    ASKED[:] = [A]
+    for number in range(1, 37):  # three minutes of pushes
         head = format(number, "040x")
-        at(scene, head, now(scene))
-        delivered(scene, 10 + number, last, head, forced=False, pushed=now(scene))
-        scene.run(2)  # the read the delivery queued
-        owned = format(0xD000 + number, "040x")
-        assert proof(scene, head, owned) is not None, f"push {number}: its head did not count with its own read"
-        last = head
+        scene.clock.advance(4)
+        delivered(scene, 10 + number, history[-1], head, forced=False)
+        history.append(head)
+        lagging = history[-2]  # the replica's answer is the head before this one: six seconds behind
+        at(scene, lagging, *history[:-2])
+        ASKED[:] = list(dict.fromkeys([A, *history[-4:-1]]))  # the base of the owner's proof and the newest heads
+        scene.run(1)  # GitHub answers the read the push queued, behind
+        if number % 6 == 0:
+            assert answer(scene)[3] == lagging, f"push {number}: the read its delivery queued did not run"
+            assert proof(scene, A, format(0xD000 + number, "040x")) is not None, f"push {number}: A stopped counting"
+            assert proof(scene, lagging, format(0xE000 + number, "040x")) is not None, f"push {number}"
 
 
-@pytest.mark.parametrize("named", [True, False])
-def test_a_push_through_the_hand_off_with_and_without_its_time(
-    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, named: bool
-) -> None:
-    """Review 1 of #4440, item 4: `handoff._push` takes `repository.pushed_at` from the payload. A plain push from the
-    line's head with its time keeps the line, its head waiting, and the next reconciliation that finds it counts it;
-    one without a time cannot be ordered: it ends the line and names no head, and the reads begin a line at B."""
-    scene = Scene(writer, pool, key, github(A))
-    at(scene, A, now(scene))
-    scene.run(301)
-    scene.run(301)  # the line begins at A
-    assert newest(scene)[4] == now(scene) - 602  # the read's stamp is GitHub's `pushedAt` of the same answer
-    scene.clock.advance(60)
-    delivered(scene, 2, A, B, forced=False, pushed=now(scene) if named else NO_TIME)
-    at(scene, B, now(scene))
-    row = newest(scene)
-    assert (row[1], row[2] is not None, row[3]) == ((B, True, False) if named else (None, False, False))
-    assert (proof(scene, A) is not None) is named
-    scene.run(301)
-    if not named:
-        assert proof(scene, B) is None  # the first read names B, the second begins the line there
-        scene.run(301)
-    assert proof(scene, B) is not None
-
-
-def test_a_read_decides_nothing_a_delivery_overtook_and_decides_again_once(
+def test_a_delivery_while_github_answers_voids_that_read(
     writer: psycopg.Connection[Any], pool: Any, key: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #4440, item 4, `Reader.reconcile`: the read keeps the newest row before it asks GitHub (`mark`) and
-    decides under the repository's lock only while that row is still the newest; a delivery that commits while GitHub
-    answers makes the read decide nothing. A read that adds a head has auto-merge decide again once."""
-    scene = Scene(writer, pool, key, github(A))
+    """The read keeps the hub's time before it asks GitHub (`began`); a forced push the hand-off commits while GitHub
+    answers is newer than a minute before it, so that answer counts for nothing, and the next read alone gives the
+    proof back. A read that names a base has auto-merge decide again once after its commit."""
+    scene = Scene(writer, pool, key, github(B, A))
     again: list[UUID] = []
     monkeypatch.setattr(heads, "decide_again", again.append)
-    scene.run(301)  # the first read names A
-    assert again == []
-    scene.run(301)  # the second begins the line
+    read(scene)
     assert again == [scene.repo().id]
     original = scene.github._reconcile
     core = scene.github.repos[NAME]
@@ -250,20 +268,19 @@ def test_a_read_decides_nothing_a_delivery_overtook_and_decides_again_once(
     def overtaken(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
         if repo is core and variables.get("first") and not sent:
             sent.append(True)
-            payload = {**gh.push(SENDER, "refs/heads/develop", A, C, now(scene)), "forced": True}
-            payload["repository"] = {**payload["repository"], "pushed_at": now(scene)}
+            payload = {**gh.push(SENDER, "refs/heads/develop", B, C, int(scene.now())), "forced": True}
             with pool.connection() as connection, connection.transaction():
                 handoff.hand_off_safely(connection, "push", payload, 9, scene.clock())
         return original(repo, variables)
 
     monkeypatch.setattr(scene.github, "_reconcile", overtaken)
-    scene.run(301)  # GitHub still answers A; the forced push to C committed meanwhile
+    read(scene)  # GitHub still answers B; the forced push to C committed meanwhile
     monkeypatch.setattr(scene.github, "_reconcile", original)
     assert sent == [True]
-    row = newest(scene)
-    assert (row[1], row[2], row[3]) == (C, None, False), "the read decided beside a delivery that overtook it"
-    assert proof(scene, A) is None
-    assert again == [scene.repo().id]
+    assert proof(scene, A) is None, "a read counted beside a forced push that overtook it"
+    at(scene, C, A)
+    read(scene)
+    assert proof(scene, A, "e6" * 20) is not None
 
 
 def waits(record: list[float], call: Callable[[], object]) -> None:
@@ -272,37 +289,35 @@ def waits(record: list[float], call: Callable[[], object]) -> None:
     record.append(time.perf_counter() - started)
 
 
-def test_two_sessions_contend_for_the_lock_of_one_repository(
+def test_the_hand_off_and_the_reader_of_one_repository_in_two_sessions(
     writer: psycopg.Connection[Any], pool: Any, key: Any, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #4414, finding 4: the hand-off of 200 deliveries of `develop` and 200 confirmations of a read run at
-    once in two sessions and take the repository's lock in turn. Each wait is measured: the read's lock statement and
-    the delivery's whole `heads.default_pushed` (its lock, its newest row and its insert); the longest are printed."""
+    """Review 2 of #4414, finding 4, for the new statements: 200 deliveries of `develop`, forced and plain in turn,
+    and 200 answers of a read run at once in two sessions; both take the repository's row first (`heads.doubted`,
+    `heads.answered`), so neither waits for the other in a circle. Each wait is measured and the longest printed."""
     scene = Scene(writer, pool, key, github(A))
-    scene.run(301)
-    scene.run(301)  # the line begins at A
+    read(scene)
     repo: UUID = scene.repo().id
     read_waits: list[float] = []
     delivery_waits: list[float] = []
-    original = heads.default_pushed
+    original = heads.doubted
 
     def timed(*args: Any, **kwargs: Any) -> None:
         waits(delivery_waits, lambda: original(*args, **kwargs))
 
-    monkeypatch.setattr(heads, "default_pushed", timed)
+    monkeypatch.setattr(heads, "doubted", timed)
     failures: list[BaseException] = []
 
     def deliveries() -> None:
         try:
             with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
-                last, start = A, int(scene.clock().timestamp()) + 60
+                last = A
                 for number in range(1, 201):
                     after = format(number, "040x")
                     payload: dict[str, Any] = {
-                        **gh.push(SENDER, "refs/heads/develop", last, after, start + number),
-                        "forced": False,
+                        **gh.push(SENDER, "refs/heads/develop", last, after, int(scene.now()) + number),
+                        "forced": number % 2 == 0,
                     }
-                    payload["repository"] = {**payload["repository"], "pushed_at": start + number}
                     with connection.transaction():
                         handoff.hand_off_safely(connection, "push", payload, 100 + number, scene.clock())
                     last = after
@@ -312,14 +327,16 @@ def test_two_sessions_contend_for_the_lock_of_one_repository(
     def reads() -> None:
         try:
             with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
-                for _ in range(200):
+                for number in range(200):
+                    began = scene.clock() + timedelta(seconds=number + 1)
                     with connection.transaction():
-                        waits(read_waits, lambda: heads.lock(connection, repo))
-                        kept = heads.newest(connection, repo)
-                        mark = None if kept is None else kept.id
-                        tip = None if kept is None else kept.sha
-                        started = scene.clock() + timedelta(seconds=heads.STALE_S + 1)
-                        heads.confirm_default(connection, repo, branch="develop", tip=tip, mark=mark, started=started)
+                        waits(
+                            read_waits,
+                            lambda b=began: heads.answered(
+                                connection, repo, github_id=4242, branch="develop", tip=A, bases=[A], began=b, now=b
+                            ),
+                        )
+                        connection.execute("UPDATE hub.core_branch SET read_at = %s WHERE repo_id = %s", (began, repo))
         except BaseException as error:  # reported by the test below
             failures.append(error)
 
@@ -332,10 +349,10 @@ def test_two_sessions_contend_for_the_lock_of_one_repository(
     assert len(read_waits) == 200
     assert len(delivery_waits) == 200
     print(
-        "lock wait ms max/median: read",
+        "wait ms max/median: read answered",
         round(max(read_waits) * 1000, 3),
         round(sorted(read_waits)[100] * 1000, 3),
-        "delivery default_pushed",
+        "delivery doubted",
         round(max(delivery_waits) * 1000, 3),
         round(sorted(delivery_waits)[100] * 1000, 3),
     )

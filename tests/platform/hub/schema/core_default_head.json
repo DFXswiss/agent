@@ -22,6 +22,9 @@
     "branch"
   ],
   "writer": ["SELECT", "INSERT"],
+  "triggers": [
+    ["core_default_head_doubt", "O", ["row", "insert"], "core_default_doubted"]
+  ],
   "notes": {
     "columns": [
       "the heads of a listed core repository's default branch, each with its line (ADR-695, addendum of 2026-12-29,",
@@ -44,6 +47,10 @@
     ],
     "writer": [
       "a row is never changed or deleted: the hub's own record of the default branch's line"
+    ],
+    "triggers": [
+      "only the hub of before still writes rows (migration 20261230100000_core_default_ancestry): a row in doubt sets",
+      "hub.core_repo.ancestry_doubt_at, so a rewind only that hub received voids the answers of the ancestry"
     ]
   }
 }

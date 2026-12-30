@@ -166,8 +166,11 @@ class FakeRepo:
     private: bool = False
     default_branch: str | None = "main"
     open_issues: int = 3
-    pushed_at: datetime | None = None
-    """`pushedAt` of the repository; None answers null."""
+    default_tip: str | None = None
+    """The tip of the default branch (`defaultBranchRef.target.oid`); None answers no target."""
+    contained: set[str] = field(default_factory=set)
+    """The commits contained in the default branch besides its tip: GitHub's `compare` of the default branch with one
+    of them answers `BEHIND`, with any other commit `DIVERGED` (ADR-695 addendum of 2026-12-30)."""
     guard: str | None = json.dumps({"one_review_authors": ["dev-one"]})
     branches: dict[str, FakeBranch] = field(default_factory=dict)
     pulls: dict[int, FakePull] = field(default_factory=dict)
@@ -266,8 +269,7 @@ class GitHub:
             "pullRequests": {"pageInfo": info, "nodes": [pull.listed() for pull in nodes]},
         }
         if variables["first"]:
-            data["defaultBranchRef"] = None if repo.default_branch is None else {"name": repo.default_branch}
-            data["pushedAt"] = None if repo.pushed_at is None else iso(repo.pushed_at)
+            data["defaultBranchRef"] = None if repo.default_branch is None else self._default(repo, variables)
             data["issues"] = {"totalCount": repo.open_issues}
             index = 0
             while f"branch{index}" in variables:
@@ -292,6 +294,27 @@ class GitHub:
             assert variables["guardPath"] == "HEAD:.github/pr-guard.json"
             data["guardFile"] = None if repo.guard is None else {"text": repo.guard}
         return data
+
+    @staticmethod
+    def _default(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        """`defaultBranchRef`: the name, the tip and GitHub's `compare` with each asked `base<i>` (`FakeRepo.contained`)."""
+        found: dict[str, Any] = {"name": repo.default_branch}
+        if repo.default_tip is None:
+            return found
+        found["target"] = {"oid": repo.default_tip}
+        index = 0
+        while f"base{index}" in variables:
+            base = variables[f"base{index}"]
+            inside = base == repo.default_tip or base in repo.contained
+            status = "IDENTICAL" if base == repo.default_tip else "BEHIND" if inside else "DIVERGED"
+            found[f"base{index}"] = {
+                "status": status,
+                "aheadBy": 0 if inside else 1,
+                "baseTarget": {"oid": repo.default_tip},
+                "headTarget": {"oid": base},
+            }
+            index += 1
+        return found
 
     @staticmethod
     def _lists(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:

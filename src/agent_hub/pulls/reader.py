@@ -16,7 +16,9 @@ pass at a time. A pass:
    evenly over it (the first one at once), and after a throttled time every repository is due at once and read
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
-   listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
+   listed branches, the default branch's tip compared with the heads the merge owner's proofs rest on (ADR-695,
+   addendum of 2026-12-30: `heads.wanted` before it asks, `heads.answered` with the answer, no request of its own)
+   and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
    it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the
    repository, no derived field reads it, ADR-1153); it puts every pull request
    whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
@@ -358,13 +360,14 @@ class Reader:
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
             stored = store.stored_pulls(connection, repo, records=records)
-            # the newest row of the default branch's line before GitHub answers (`heads.confirm_default`, ADR-695)
-            kept = heads.newest(connection, repo.id)
-        mark = None if kept is None else kept.id
+            # the heads of the default branch the merge owner's proofs rest on, which the first page asks GitHub to
+            # compare with the default branch (`heads.wanted`, ADR-695 addendum of 2026-12-30); `now` is before it asks
+            bases = heads.wanted(connection, repo.id)
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         files = lists.specs(repo.full_name, repo.branches)
         branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
         branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+        branches |= {f"base{index}": base for index, base in enumerate(bases)}
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -381,7 +384,7 @@ class Reader:
         while True:
             first = cursor is None
             answer = await self.app.graphql(
-                reconcile_query(len(repo.branches), len(files)),
+                reconcile_query(len(repo.branches), len(files), len(bases)),
                 variables(
                     owner,
                     name,
@@ -396,9 +399,11 @@ class Reader:
             if error is not None:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
-            page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files))
+            page = parse_page(
+                answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
+            )
             if first:
-                changed = self._write_first(context, repo, page, now, mark) or changed
+                changed = self._write_first(context, repo, page, now) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -419,15 +424,26 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime, mark: int | None) -> bool:
-        """Write the repository and its listed branches from the first page; `mark` is the ID of the newest row of the
-        default branch's line before the read asked GitHub (`heads.confirm_default`), `now` the time before that."""
+    def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime) -> bool:
+        """Write the repository and its listed branches from the first page, and first GitHub's answer of the default
+        branch's ancestry (`heads.answered`); `now` is the hub's time before the read asked GitHub."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         with transaction(context.pool) as connection:
-            heads.lock(connection, repo.id)  # before the rows of the repository and its branches (`heads.lock`)
+            # first, before the rows of the repository's branches, as the hand-off of a push takes them
+            # (`heads.doubted`, then `hub.core_branch`), so neither waits for the other in a circle
+            began = heads.answered(
+                connection,
+                repo.id,
+                github_id=page.github_id,
+                branch=page.default_branch,
+                tip=page.default_tip,
+                bases=page.contained,
+                began=now,
+                now=context.clock(),
+            )
             changed = store.write_repo(
                 connection,
                 repo,
@@ -440,10 +456,6 @@ class Reader:
             )
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
-            tip = next((found.head_sha for found in page.branches if found.name == page.default_branch), None)
-            began = heads.confirm_default(
-                connection, repo.id, branch=page.default_branch, tip=tip, mark=mark, started=now, pushed=page.pushed
-            )
             files = lists.specs(repo.full_name, repo.branches)
             objects = {
                 files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
@@ -451,7 +463,7 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
-        if began:  # a head the read found joined the line: proofs measured against it count (ADR-695, 2026-12-29)
+        if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
         for file in files:
             if file not in named:

@@ -700,7 +700,8 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
-  coordinated:flag reconciled_at:time decision_revision:number
+  coordinated:flag reconciled_at:time decision_revision:number ancestry_read_at:time ancestry_github_id:number
+  ancestry_branch:clear ancestry_tip:code ancestry_bases:codes ancestry_doubt_at:time
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
