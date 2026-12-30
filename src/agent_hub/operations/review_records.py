@@ -25,7 +25,11 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
   newer of the two (`agent_hub.pulls.unchanged.known`), so there is nothing a review could pass: `no_change_yet`, for
   both runs, never while neither knows it of the head;
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
-  `review_recorded`.
+  `review_recorded`;
+- last, after the to-dos of the findings (below), a Review 1 names a model none of its lanes ran (`RAN`, KONZEPT
+  E-104): `review_model`. A lane is the session that gives the record or one of its direct children, its model the one
+  its device reported; while one is not known nothing is refused. Review 1 runs the implementer's agent program, and so
+  the model its record shows is one of that program.
 
 `not_core`, `not_kept` and `other_task` (`ACCEPTING`) refuse nothing. For the first two the hub keeps no row of the
 pull request, so it has nowhere to store a record; for the third the row belongs to another task ("Outside the core
@@ -236,6 +240,7 @@ REASONS = (
     "findings_limit",
     "harm_missing",
     "finding",
+    "review_model",
     "visual_facts",
     "not_kept",
     "other_task",
@@ -250,8 +255,8 @@ REASONS = (
 )
 """Every reason H3f names (module docstring); the facts first, `finding` of a to-do to open again and
 `open_todos_limit` after `review_recorded` (module docstring, "To-dos from findings", only while findings open to-dos,
-`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment,
-`note_instead` only of a plain comment (`decide_plain`)."""
+`review.classes`), `review_model` of a Review 1 last; `visual_facts` only of a visual review record, `visual_recorded`
+only of a visual review comment, `note_instead` only of a plain comment (`decide_plain`)."""
 HEAD_NOTE, TASK_NOTE, ADMIN_NOTE = "review_record_head", "review_record_task", "review_record_admin"
 MOVED_NOTE = "review_record_moved"
 NOTES = (HEAD_NOTE, TASK_NOTE, ADMIN_NOTE, MOVED_NOTE)
@@ -285,6 +290,12 @@ REPO_LISTED = (
 and whether it is coordinated, no row when the organization does not list it. `decide` reads it in the place of `REPO`
 only while `pull_records_all_repositories` is on, so one statement tells a coordinated core repository, one read only
 for the overview and one the organization does not list at all apart; while the switch is off `REPO` is read."""
+RAN = (
+    "SELECT model_id, bound_model_id FROM hub.session WHERE id = %(session)s"
+    " UNION SELECT model_id, bound_model_id FROM hub.session WHERE parent_session_id = %(session)s"
+)
+"""The models the lanes of a review ran: of the session that gives its record (primary key) and of its direct children
+(`session_parent`), each the one it runs on now and the one it started with; null until its device reported one."""
 PULL_HELD = guard.PULL + " FOR NO KEY UPDATE OF p"
 """The pull request's row as the one rule reads it (`agent_hub.records.guard.PULL`), held to the end of the registration
 (module docstring)."""
@@ -763,6 +774,18 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
     return None
 
 
+def _model_refused(connection: Connection, facts: RecordFacts, session: UUID) -> str | None:
+    """`review_model` of a Review 1 that names a model no lane of it ran (`RAN`, module docstring); None for a Review 2,
+    which names its model when it is requested, and while a lane's model is not known."""
+    if facts.run != 1:
+        return None
+    lanes = connection.execute(RAN, {"session": session}).fetchall()
+    if not lanes or any(running is None for running, _started in lanes):
+        return None
+    ran = {model for lane in lanes for model in lane}
+    return None if ran.issuperset(facts.models) else "review_model"
+
+
 _KNOWN = _Head()
 
 
@@ -822,7 +845,7 @@ def _decide(
     asked = _Asked(operation, org, task, now, switches)
     refused, head = _pull_refused(connection, pull, repo, facts, run=facts.run, asked=asked)
     if refused is None:
-        refused = review.todo_refusal(new.findings, found)
+        refused = review.todo_refusal(new.findings, found) or _model_refused(connection, facts, session)
     if refused is not None:
         return Decision(reason=refused, kept_head=_kept_head(refused, pull), again=head.again)
     return Decision(record=new, todo_task=review.todo_task_of(new.findings, found))
@@ -874,7 +897,7 @@ def _decide_outside(
         return Decision(reason=given.refused, kept_task=pull.task)
     refused, head = _outside_refused(connection, pull, given, facts, _Asked(operation, org, task, now, switches))
     if refused is None:
-        refused = review.todo_refusal(placeholder.findings, found)
+        refused = review.todo_refusal(placeholder.findings, found) or _model_refused(connection, facts, session)
     if refused is not None:
         return Decision(reason=refused, kept_head=pull.head if refused in OTHER_HEAD else None, again=head.again)
     new = facts.new_record(org=org, wg=wg, repo=pull.id, session=session, task=task, at=now, todos=todos)

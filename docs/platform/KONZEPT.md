@@ -4810,7 +4810,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
 - **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
-- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull request #4487.
+- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull requests #4487 and #4517.
 
 <a id="regel-pull-request-records"></a>
 

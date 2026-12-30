@@ -5,7 +5,7 @@ It amends [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) 
 
 - [KONZEPT](../KONZEPT.md): [E-104](../KONZEPT.md#e-104), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
-- Summary: a `subagent.request` with the profile `review` and without a `model_id` is a Review 1; the hub starts it on the program of the task's implementer and never on another one.
+- Summary: a `subagent.request` with the profile `review` and without a `model_id` is a Review 1; the hub starts it on the program of the implementer of its pull request and never on another one.
   A `subagent.request` the hub refuses for its model names the parameter, the reason and the allowed models.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -30,8 +30,10 @@ The check H4b (`agent_hub.operations.register`) finds the model outside the task
 
 ### Which program it runs
 
-1. The implementer is the session of the task whose accepted `github.push` is the newest among the task's newest 1000 operations.
-   Without one it is the requesting session.
+1. The request names the pull request it is for (`pull_request`), and the hub learns it by its opaque link tags alone (`contracts/changes/REVIEW-1-PULL.md`).
+   The implementer is the session of the workgroup that pushed to that pull request last, however long ago.
+   A device reports the pull request of a push within seconds; until it has, for at most two minutes, the newest push of the task counts for the named one.
+   Without a named pull request, or for one no session is known to have pushed to, it is the session of the task that pushed last, else the requesting one.
 2. Where that session runs the task's own program, the reviewer does too, without a choice.
 3. Where it runs another one, the reviewer gets a combination of its own with that program and waits for a device of it.
 4. Where that other program has no access any device of the workgroup opens, the request is refused with `combination_unavailable`.
@@ -39,7 +41,14 @@ The check H4b (`agent_hub.operations.register`) finds the model outside the task
 5. The next attempt of such a reviewer keeps the program, or the attempts end.
 
 The model the platform shows for Review 1 is the one of the reviewer's own session, so it follows the program.
-The coordinator's job `review_1` names no `model_id` for the same reason.
+The coordinator's job `review_1` names no `model_id` for the same reason, and it names the pull request.
+
+The record of Review 1 names the models of its lanes, and the page of the pull request shows them.
+The hub refuses a Review 1 that names a model neither the giving session nor one of its direct children runs or started with (`review_model`).
+It judges by the models the devices reported, and judges nothing while one of them is unknown.
+
+Both reads of the implementer take one row from the end of a partial index, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
+Before these indexes, the slowest of 80 registrations beside 50,000 operations of one task took 49.0 ms and its slowest new statement 5.6 ms, measured at the hub.
 
 ### What a refusal says
 
@@ -66,15 +75,21 @@ A task without a combination takes every model the catalog offers for some acces
 
 ## Limits
 
-- The hub cannot tell which pull request a review is for, because a registration names no parameters.
-  In a task whose implementers run both programs the newest push decides, so a Review 1 of an earlier pull request can start on the other program.
-  A named model is no way around it, because a model of the other program is refused; a Review 1 ordered before another program pushes runs right.
+- A Review 1 that names no pull request, also one of an older runner, follows the newest push of its task, which can be one to another pull request.
+- The newest push decides, whoever made it: a session that only takes the base branch in or adds CSV rows and pushes counts as the implementer from then on.
+  A `github.rebase` does not count.
+- For at most two minutes after a push the hub does not know its pull request, and a push to another pull request of the task can decide meanwhile.
+- A task whose program a person named, or one without a combination, runs every subagent on its own program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5), also the reviewer of a pull request another task pushed to.
+- A device without the workgroup key of an old epoch cannot name the tag of a pull request last pushed under it; the task's newest push decides then.
 - The hub does not refuse a Review 1 that names a Review 2 model of the other program: it reads such a request as a Review 2.
 - A repeated registration answers the code alone; for `params_invalid` the runner then names the parameter and the reason without the list, for the two other codes it says their general sentence.
 
 ## Alternatives
 
-- A new parameter that names the review run or the pull request: the hub would learn more in clear than it needs, and older sessions would not send it.
+- A new parameter that names the review run: Review 2 always names its model, so it would say nothing new.
+- The repository and number of the pull request in clear: the hub needs only the tag it keeps already ([ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md)).
+- The newest push of the task alone, as #4487 built it: in a task whose implementers run both programs it gave the wrong program to a review of an earlier pull request.
+- Correct the models of a record instead of refusing it: the record is the reviewer's statement, and the hub changes none.
 - Always the program of the requesting session: an orchestrator may run another program than the subagent that implemented.
 - Fall back to the other program without an access: the rule forbids it.
 - New error codes for the refusals: the list is closed, and older runners know none of them.

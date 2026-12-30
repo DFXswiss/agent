@@ -61,7 +61,8 @@ Zero defects means no such violation remains.
 
 A pull request of a listed, coordinated core repository of agent.dfx.swiss, whose Ready, CI and merge the hub decides, gets no review comment: its review is the record of the operation `review.verdict` ([pull request records](docs/platform/pull-request-records.md#how-a-review-is-recorded)).
 Each review run is its own review subagent, started with the profile `review`, and that subagent gives `review.verdict` with its record itself, at exactly the head it reviewed.
-Review 1 always runs on the agent program that implemented the pull request: its subagent is requested without a `model_id`, and the platform chooses that program ([KONZEPT E-104](docs/platform/KONZEPT.md#e-104)).
+Review 1 always runs on the agent program that implemented the pull request: its subagent is requested with the `pull_request` and without a `model_id`, and the platform chooses that program ([KONZEPT E-104](docs/platform/KONZEPT.md#e-104)).
+Its record names in `models` the models its lanes really ran; the hub refuses any other (`review_model`).
 The platform takes one verdict per session and head, so one session never gives both runs of a head.
 The Review 2 subagent is requested with the model the platform names (`review2_model`); when that model cannot be used, the platform starts it on the fallback model, and that Review 2 counts ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md#amendment-of-2026-12-23-review-2-falls-back-to-the-bases-model)).
 A finished Review 2 on the fallback model is a valid record: it names in `models` the model that really ran, and it is never withheld and never awaited on the preferred model.
@@ -76,7 +77,7 @@ A CSV file is no change, so the hub carries both records as well over to a head 
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
-A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head`, `head_not_seen`, `not_reviewer` or `no_change_yet`.
+A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `review_model`, `stale_head`, `head_not_seen`, `not_reviewer` or `no_change_yet`.
 A head that changes no file against its base is refused with `no_change_yet`: push the change first, then review it.
 Members of the organization read the records on the page of the pull request; a visitor without an account reads none.
 

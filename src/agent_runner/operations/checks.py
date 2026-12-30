@@ -233,6 +233,17 @@ _TOOL_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}")
 _RUN_ID_RE = re.compile(r"tr-[0-9a-f]{12}")
 
 
+def _pull_request(value: object) -> bool:
+    """`subagent.request` `pull_request`: the pull request a Review 1 is for (ADR-4487). It names a fact for the hub and
+    lets nobody read or write the repository, so the workgroup's list (step 3) does not judge it."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"repo", "number"}
+        and REPO(value["repo"])
+        and _number(value["number"])
+    )
+
+
 def _evidence(value: object) -> bool:
     """`review.verdict` `evidence`: at most 50 `{kind, ref}` (one message, ADR-094 section 4)."""
     return (
@@ -743,6 +754,7 @@ TYPES: Mapping[str, TypeRules] = {
             "model_id": MODEL,
             "github_identity": UUID,
             "profile": PROFILE,
+            "pull_request": _pull_request,
         },
         ("purpose", "prompt"),
     ),

@@ -289,7 +289,29 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
         review.DONE,
         review_records.PULL_RESPONSIBLE_HELD,
         store.REVIEW_RECORDED,
+        review_records.RAN,  # a Review 1: last, the models its lanes ran
     ]
+
+
+@pytest.mark.parametrize(
+    ("run", "lane", "reason"),
+    [
+        (1, ("model-a", "model-b"), None),  # the model it runs on now and the one it started with
+        (1, ("model-a", "model-a"), "review_model"),
+        (1, (None, None), None),  # not reported yet: nothing to judge by
+        (2, ("model-a", "model-a"), None),
+    ],
+)
+@pytest.mark.parametrize("outside_core", [False, True])
+def test_a_review_1_names_only_models_its_lanes_ran(
+    run: int, lane: tuple[str | None, str | None], reason: str | None, outside_core: bool
+) -> None:
+    """KONZEPT E-104: the record names `model-a` and `model-b`; in a core repository and outside one alike."""
+    rows = {review_records.PULL_HELD: (HEAD, True, False), outside.HELD: outside_row(), review_records.RAN: lane}
+    connection = Connection(rows)
+    decided = (decide_outside if outside_core else decide)(connection, facts(HINT, run=run), todos=False)
+    assert (decided.reason, decided.record is None) == (reason, reason is not None)
+    assert (connection.sent[-1] == review_records.RAN) is (run == 1)
 
 
 @pytest.mark.parametrize(
@@ -362,7 +384,7 @@ def test_a_record_whose_findings_open_no_todo_holds_the_row_as_every_other_path(
     assert decided.reason is None
     assert decided.todo_task is None
     # the row is held by the statement of every other path, without the responsible task
-    assert connection.sent == [review_records.PULL_HELD, store.REVIEW_RECORDED]
+    assert connection.sent == [review_records.PULL_HELD, store.REVIEW_RECORDED, review_records.RAN]
 
 
 def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
@@ -372,7 +394,7 @@ def test_with_the_switch_off_the_decision_reads_nothing_for_the_todos() -> None:
     assert decided.todo_task is None
     assert decided.record is not None
     assert decided.record.findings == (Finding("task_todo"), Finding("task_todo"))
-    assert connection.sent == [review_records.PULL_HELD, store.REVIEW_RECORDED]
+    assert connection.sent == [review_records.PULL_HELD, store.REVIEW_RECORDED, review_records.RAN]
 
 
 def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> None:
@@ -418,7 +440,8 @@ def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_fin
     assert decided.reason == reason
     assert (decided.record is None) is todos
     read = [review.OPEN_TODOS] if todos else []
-    assert connection.sent == [*read, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+    ran = [] if todos else [review_records.RAN]  # last, only for a record nothing else refuses
+    assert connection.sent == [*read, outside.HELD, store.REVIEW_RECORDED_OUTSIDE, *ran]
 
 
 def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() -> None:
@@ -431,7 +454,8 @@ def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() ->
     assert decided.record is not None
     assert (decided.record.outside, decided.record.repo) == (True, OUTSIDE_PULL)
     assert decided.record.findings[0] == Finding("task_todo", None, DONE_TODO)
-    assert connection.sent == [review.OPEN_TODOS, review.DONE, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+    read = [review.OPEN_TODOS, review.DONE, outside.HELD, store.REVIEW_RECORDED_OUTSIDE]
+    assert connection.sent == [*read, review_records.RAN]
 
 
 def test_outside_the_core_repositories_the_full_list_of_the_row_s_task_refuses_the_record() -> None:
@@ -528,7 +552,7 @@ def _responsible(connection: Connection, switches: Switches) -> UUID | None:
     )
 
 
-OF, CORE = review.RESPONSIBLE_OF, review_records.REPO
+OF, CORE, RAN = review.RESPONSIBLE_OF, review_records.REPO, review_records.RAN
 TODOS_HELD, HELD, RECORDED = review_records.PULL_RESPONSIBLE_HELD, review_records.PULL_HELD, store.REVIEW_RECORDED
 SWAPPED = {OF: review.RESPONSIBLE_LISTED, CORE: review_records.REPO_LISTED}
 """The statements `pull_records_all_repositories` replaces on a listed repository, each at its place."""
@@ -538,8 +562,8 @@ SWAPPED = {OF: review.RESPONSIBLE_LISTED, CORE: review_records.REPO_LISTED}
     ("coordinated", "pull", "given", "develop"),
     [
         # a core pull request, no responsible task
-        (True, (HEAD, True, None, False), TODO, [OF, CORE, TODOS_HELD, RECORDED]),
-        (True, (HEAD, True, None, False), HINT, [CORE, HELD, RECORDED]),
+        (True, (HEAD, True, None, False), TODO, [OF, CORE, TODOS_HELD, RECORDED, RAN]),
+        (True, (HEAD, True, None, False), HINT, [CORE, HELD, RECORDED, RAN]),
         (True, None, TODO, [OF, CORE, TODOS_HELD]),  # a core pull request without a row of `hub.core_pull`
         (True, None, HINT, [CORE, HELD]),
         (False, None, TODO, [OF, CORE]),  # a repository listed only for the overview, not coordinated

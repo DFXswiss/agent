@@ -16,6 +16,7 @@ from agent_hub.agents import choice, combinations, implementer
 from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.device.features import CHILD_REFUSAL, SUBAGENT_BESIDE
 from agent_hub.operations import child_refusal
+from agent_hub.records import store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_org_program_records import _mark
@@ -44,6 +45,8 @@ from tests.platform.hub.models.test_program_choice import (
     ready,
 )
 from tests.platform.hub.models.test_review_child import ROOM, _accepted, _features
+from tests.platform.hub.operations.support import NOT_CONTRACT
+from tests.platform.hub.operations.test_review_records import ACCEPTED, HEAD, REPO, refused, seed, told, verdict
 
 __all__ = ("_no_relay", "ready")  # the fixtures of the program choice
 
@@ -145,21 +148,121 @@ def test_without_a_push_review_1_runs_the_program_of_the_session_that_asks(keys:
     assert _runs(keys, _subagent(keys, session, **REVIEW)["child_session_id"])[0] is None
 
 
-def test_only_the_newest_operations_of_a_task_are_read_for_its_implementer(
+def _tag(name: str) -> str:
+    """The opaque tag of an invented pull request under one key epoch."""
+    return name * 42 + "A"
+
+
+def _named(*places: tuple[int, str]) -> dict[str, Any]:
+    """`review_pull` of a registration: the pull request by its tag under each of its epochs."""
+    return {"tags": [{"epoch": epoch, "tag": _tag(name)} for epoch, name in places]}
+
+
+def _told(keys: Keys, operation: str, name: str, epoch: int = 1) -> None:
+    """The device reported the pull request of a push, as it does within a poll."""
+    keys.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT id, wg_id, %s, %s, task_id, session_id, 'pushed', repeat('S', 378) || 'Q', created_at, created_at"
+        " FROM hub.operation WHERE id = %s",
+        epoch, _tag(name), operation,
+    )  # fmt: skip
+
+
+def _values(keys: Keys, task: str, session: str, *places: tuple[int, str]) -> dict[str, Any]:
+    pull = implementer.ReviewPull.model_validate(_named(*places)) if places else None
+    ids = {"wg": UUID(keys.bill.scene.wg), "task": UUID(task), "asking": UUID(session)}
+    return {**ids, "pull": pull, "now": keys.hub.clock()}
+
+
+@both
+def test_each_pull_request_of_a_task_gets_the_program_of_its_own_implementer(keys: Keys, kind: str) -> None:
+    """Red before: the newest push of the task decided for every pull request of it, so the reviewer of the one a
+    subagent on the other program implemented ran the program of whoever pushed last."""
+    task, session, _better = _started(keys, kind)
+    child = str(_subagent(keys, session)["child_session_id"])
+    _told(keys, _pushes(keys, _working(keys, child)), "a")
+    _told(keys, _pushes(keys, session), "b")
+    _shared(keys, kind, 0)
+    for name, program in (("a", PROGRAM[OTHER[kind]]), ("b", PROGRAM[kind])):
+        review = _subagent(keys, session, review_pull=_named((1, name)), **REVIEW)["child_session_id"]
+        assert _program(keys, review) == program
+
+    def program_of(*places: tuple[int, str]) -> str:
+        with keys.hub.pool.connection() as connection:
+            return implementer.program_of(connection, **_values(keys, task, session, *places))
+
+    assert program_of((2, "x"), (1, "a")) == PROGRAM[OTHER[kind]]  # pushed before the key changed
+    assert program_of((1, "x")) == PROGRAM[kind]  # nobody is known to have pushed to it: the task's last push
+    assert program_of() == PROGRAM[kind]
+    # a push whose pull request the device has not told yet counts for the one that is named, until it is told
+    fresh = _pushes(keys, child)
+    assert program_of((1, "b")) == PROGRAM[OTHER[kind]]
+    _told(keys, fresh, "a")
+    assert program_of((1, "b")) == PROGRAM[kind]
+    _pushes(keys, child)  # a branch without a pull request: no row ever comes
+    keys.hub.clock.advance(implementer.UNTOLD.total_seconds())
+    assert program_of((1, "b")) == PROGRAM[kind]
+    assert program_of() == PROGRAM[OTHER[kind]]
+
+
+def test_the_implementer_is_read_from_the_end_of_two_indexes(keys: Keys) -> None:
+    """However large the task and the pull request are (ADR-1191): no scan of the operations or of the involvement."""
+    task, session, _better = _started(keys, FIRST)
+    _told(keys, _pushes(keys, session), "a")
+    values = _values(keys, task, session, (1, "a"))
+    given = {
+        "task": values["task"], "wg": values["wg"], "asking": values["asking"], "epochs": [1], "tags": [_tag("a")],
+        "untold": values["now"] - implementer.UNTOLD,
+    }  # fmt: skip
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL enable_seqscan = off")
+        plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + implementer.PROGRAM_SQL, given))
+    assert "operation_task_pushed" in plan
+    assert "pr_involvement_pushed" in plan
+    assert "Seq Scan" not in plan
+
+
+def test_the_pull_request_of_a_review_only_with_a_subagent_request_that_passed(keys: Keys) -> None:
+    _task, session, _better = _started(keys, FIRST)
+    ops = keys.bill.meter.ops
+    request = {**ops.request(session, "subagent.request"), **REVIEW}
+    for body in (
+        {**ops.request(session, "github.push"), "review_pull": _named((1, "a"))},
+        {**request, "local_check": "rejected", "error_code": "path_invalid", "review_pull": _named((1, "a"))},
+        {**request, "review_pull": {"tags": []}},
+    ):
+        response = ops.register(body, extensions=NOT_CONTRACT)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_an_implementer_on_a_program_without_subagents_is_reviewed_by_no_other(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    task, session, _better = _started(keys, FIRST)
-    _implementer(keys, session, FIRST)
+    _task, session, _better = _started(keys, FIRST)
+    monkeypatch.setattr(implementer, "program_of", lambda *_args, **_named: "third-program")
+    _features(keys, keys.device, *RUNS, CHILD_REFUSAL)
+    refused = _refusal(keys, session, **REVIEW)
+    assert refused["error_code"] == "combination_unavailable"
+    assert refused["child_refused"]["agent_program"] == "third-program"
 
-    def program() -> str:
-        with keys.hub.pool.connection() as connection:
-            return implementer.program_of(connection, UUID(task), UUID(session))
 
-    assert program() == PROGRAM[SECOND]
-    keys.hub.clock.advance(1)
-    keys.bill.meter.ops.decide(session, "github.comment")
-    monkeypatch.setattr(implementer, "NEWEST", 1)
-    assert program() == PROGRAM[FIRST]
+@both
+def test_the_record_of_review_1_shows_the_model_its_program_ran(keys: Keys, kind: str) -> None:
+    """KONZEPT E-104: the platform shows `models` of the record as the models of Review 1. A record that names a model
+    of the other program is refused; the one read back names the model the reviewer ran."""
+    task, session, _better = _started(keys, kind)
+    _pushes(keys, session)
+    review = _working(keys, str(_subagent(keys, session, **REVIEW)["child_session_id"]))
+    assert _program(keys, review) == PROGRAM[kind]
+    keys.execute("UPDATE hub.session SET model_id = %s WHERE id = %s", MODEL[kind], review)  # its device reports it
+    ops = keys.bill.meter.ops
+    seed(ops, task)
+    other = verdict(ops, review, models=[MODEL[OTHER[kind]]])
+    assert told(ops.register(other).json()) == refused("review_model")
+    assert told(ops.register(verdict(ops, review, models=[MODEL[kind]])).json()) == ACCEPTED
+    with keys.hub.pool.connection() as connection:
+        shown = store.pull_extension(connection, UUID(keys.org), REPO, 7, head=HEAD)["head_records"]
+    assert [(item["review"]["run"], item["review"]["models"]) for item in shown] == [(1, [MODEL[kind]])]
 
 
 @both
