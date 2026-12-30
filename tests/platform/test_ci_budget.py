@@ -223,7 +223,7 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 """Every automatic job of every event with its longest measured running time in seconds and the run that measured it
 (the running time of the job on GitHub's run page, without queue time and without GitHub's rounding to a whole billed
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
-reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
+reason to lower an estimate or to raise the budget: work beyond the budget moves to the heavy test runs
 (CONTRIBUTING.md)."""
 SUMS = {"pull_request": 530, "develop": 467, "staging": 455, "main": 277}
 """The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
@@ -1077,10 +1077,8 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
     assert {name for jobs in INVENTORY.values() for name, _job in jobs} == automatic | {CANCEL}
     assert not ci_workflows.PLATFORM_CI
-    # neither the run of every heavy suite, the check of its results (ADR-2559) nor the heavy test runs a branch touches
-    # (ADR-2968) cost an event a minute
-    for name in ("due-tests.yml", "heavy-results.yml", "platform-heavy-results-check.yml"):
-        assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
+    # the check of the heavy results costs an event no minute (ADR-2559)
+    assert set(ci_workflows.triggers(files["platform-heavy-results-check.yml"])) == {"workflow_dispatch"}
     assert files[GATE]["permissions"]["actions"] == "read"
     # the pull request into main alone starts it, and once the automation that opened that pull request, whose own run
     # GitHub holds (ADR-1821 section 15): an event of develop or of a pull request into develop costs nothing

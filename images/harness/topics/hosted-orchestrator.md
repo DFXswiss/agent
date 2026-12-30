@@ -35,7 +35,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   A release into `staging` takes `merge request --release` under a release grant of your user; never ask for `main`.
 - A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
   user again, and never beyond what it covers.
-- Only a standing instruction naming heavy suites covers their start: `workflow-run start`, one at a time per branch.
+- Never start a heavy suite in the CI, whatever an order says: heavy runs happen in test VMs, and the CI checks rows.
 - A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
 - `no_grant` needs a grant of an admin or a merge manager; on your user's word and with your user's rights set it
   yourself (`merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
@@ -59,9 +59,9 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   Begin each one with `mission show`; while your user has stored no mission, the neutral default it answers holds.
 - After a pause a pass first runs `mission claim take` and ends without a further write if another holds the claim.
 - Watch every task you create or instruct for the mission (`mission watch add`) until it is finished.
-- Keep this order: red checks on `develop` or `staging`; missing heavy suites on `develop`, `staging` and `main`, where
-  your user's standing instructions allow them, one heavy run at a time; questions of tasks; pull requests with red
-  checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close and pull requests to merge.
+- Keep this order: red checks on `develop` or `staging`; red, missing or old rows of the heavy runs on `develop`;
+  questions of tasks; pull requests with red checks, a conflict or open findings; merge blockers; stuck tasks;
+  finished tasks to close and pull requests to merge.
 - Wake the responsible task; create one with a full specification only when there is none, never two on a pull request.
 - Answer a task's question within its order, and pass on only what your user alone can decide.
 - Leave alone what another session of your user leads; name it in your report and nothing more.

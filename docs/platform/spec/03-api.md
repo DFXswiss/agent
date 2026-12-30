@@ -19,6 +19,8 @@ deletes, purges, prunes or replaces a row, the answers of the API change as desc
 unreadable by any API (`02-data-model.md` principle 6 and §2.10; each such place below says what is kept); the exempt
 places and their reasons are listed there.
 
+Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
+
 ## 1. Conventions
 
 - Topic: Base path
@@ -5284,6 +5286,7 @@ A support person holds `wg:read`/`task:read` on a released workgroup and – on
 Every other route answers as for an outsider (`404`/`403`).
 The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
+That polling is a defect against [E-105](../KONZEPT.md#e-105).
 Notifications `support.release`, `support.access`,
 `support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
 
@@ -6284,6 +6287,7 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
+Every event has to reach the pages of the web client over it, in under one second and never by an interval; a page that still depends on an interval today is a defect ([E-105](../KONZEPT.md#e-105)).
 The stream stays open, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
@@ -7207,6 +7211,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    With `{ticket, session_id, cpus, reason}` the source settles a request whose answer was lost (`agent_hub.ciplace.store.withdraw`): a `requested` or `placed` check ends the same way, a `running`, `ended` or `gone` one is answered as it stands and gets no cancel.
+    A ticket without a row gets one that ended, so its request never places a check any more; `ended` without `result_sealed` proves that nothing ran and nothing will.
     `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device

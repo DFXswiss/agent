@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner refuses workvm_sync with direction from_run, so its sessions cannot bring the kept result files of a test run into the workspace."}

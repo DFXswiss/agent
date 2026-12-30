@@ -15,6 +15,8 @@ TOOL = _forward.workvm_tool(
     "path below it) into the VM; workvm_exec already does this before every command. direction from_vm brings the "
     "files of /workspace/<path> back into the same path of your workspace (path required, e.g. a build output or "
     "a screenshot directory), so you can Read them and commit them with the GitHub "
-    "operations. .git directories, git-ignored files and protected files are not brought back. Returns the counts "
-    "of changed, deleted and skipped files.",
+    "operations. .git directories, git-ignored files and protected files are not brought back. direction from_run "
+    "brings the kept result files (files) of an earlier test.run of this task, named by run_id, below the folder "
+    "path into the same path of your workspace, also git-ignored ones; it needs no work VM. Returns the counts of "
+    "changed, deleted and skipped files, with from_run also what is missing.",
 )

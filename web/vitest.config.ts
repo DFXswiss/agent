@@ -13,7 +13,7 @@ const FULL = { lines: 100, branches: 100, functions: 100, statements: 100 };
 // locally cannot hold the local zone's hour (the markup references of `tests/ui/task-page`). The workers inherit it.
 process.env.TZ = 'UTC';
 
-// Where CI wants the JSON report of the run (platform-web.yml), besides Vitest's own two reporters there; the second
+// Where a heavy run wants the JSON report of the run, besides Vitest's own two reporters there; the second
 // run of `npm run test:coverage` clears the variable, or it would write over the report of the first.
 const RESULTS = process.env.VITEST_RESULTS;
 

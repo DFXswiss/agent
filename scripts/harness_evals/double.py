@@ -417,6 +417,9 @@ class Platform:
         return {"workvm": found, "jobs": jobs[:50]}
 
     def tool_workvm_sync(self, call: ToolCall) -> dict[str, Any]:
+        if call.arguments["direction"] == "from_run":  # no run of this double keeps files (`UNSUPPORTED`)
+            self.gap("workvm_sync with direction from_run")
+            raise ToolError("not_found", "No result files of this run are kept here for this task.")
         self._on_vm(call)
         direction, path = call.arguments["direction"], call.arguments.get("path")
         if direction == "to_vm":

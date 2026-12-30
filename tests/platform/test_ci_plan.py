@@ -15,7 +15,6 @@ from typing import Any
 from xml.etree import ElementTree
 
 import pytest
-import yaml
 from coverage import CoverageData
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -257,45 +256,13 @@ def test_a_storage_comparison_runs_the_named_files_on_both_storages_and_nothing_
         assert PLAN.main(["platform"], env, tmp_path) == 1
         out, err = capsys.readouterr()
         assert (out, err) == ("", f"{wrong!r}: no test file of tests/platform\n")
-    # blanks alone: the workflow gives the run a comparison's title and no status, so it must not run the whole suite
+    # blanks alone name no file, and a comparison must not run the whole suite
     refused = "the storage comparison names no test file, only blanks; leave it empty for the whole suite\n"
     for blank in (" ", " \t\n "):
         env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": blank}
         assert PLAN.main(["platform"], env, tmp_path) == 1
         out, err = capsys.readouterr()
         assert (out, err) == ("", refused)
-
-
-def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> None:
-    """The workflow's side: every other run keeps the test database on `/mnt`, no caller can set the input, and
-    a comparison never passes as the suite, because `combine` fails without the shards."""
-    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/platform-runner.yml").read_text(encoding="utf-8"))
-    on, jobs = workflow[True], workflow["jobs"]  # YAML 1.1 reads the key `on` as True
-    given = on["workflow_dispatch"]["inputs"]["storage_comparison"]
-    assert (given["required"], given["default"]) == (False, "")
-    assert "storage_comparison" not in on["workflow_call"]["inputs"]
-    [plan] = [step for step in jobs["plan"]["steps"] if step.get("id") == "plan"]
-    assert plan["env"]["STORAGE_COMPARISON"] == "${{ inputs.storage_comparison }}"
-    disk = PLAN.COMPARED["disk"]
-    data = "/var/lib/postgresql/data"
-    volumes = {name: jobs[name]["services"]["postgres"]["volumes"] for name in ("runner", "realhub")}
-    named = [f"${{{{ matrix.pgdata || '{disk}' }}}}:{data}"]
-    assert volumes == {"runner": [f"{disk}:{data}"], "realhub": named}
-    whole = PLAN.outputs(FULL, True, REPO_ROOT)
-    assert "pgdata" not in whole["realhub_parts"]
-    assert jobs["runner"]["if"] == "${{ needs.plan.outputs.shards != '0' }}"
-    _replaced, judged, *_steps = jobs["combine"]["steps"]  # after the step that only a repeated run runs (ADR-3794)
-    assert "needs.runner.result != 'success'" in judged["if"]
-    assert judged["run"].rstrip().endswith("exit 1")
-    # the job `realhub` ends a compared part with the server's time beside each slow statement, and only a compared part
-    printed = [
-        [step for step in jobs[name]["steps"] if "slow_statements.py" in str(step.get("run"))]
-        for name in ("runner", "realhub")
-    ]
-    assert printed[0] == []
-    assert len(printed[1]) == 1
-    assert printed[1][0]["if"] == "${{ always() && matrix.pgdata }}"
-    assert printed[1][0]["run"].rstrip().endswith("python scripts/slow_statements.py results.xml postgres.log")
 
 
 def _slow_line(ms: str, sql: str, ended: str | None, gc: str = "0.0ms/0", tail: str = "") -> str:
