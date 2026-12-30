@@ -374,6 +374,37 @@ def test_logins_that_become_due_anew_do_not_push_in() -> None:
     assert "behind" in taken
 
 
+def test_a_login_in_front_that_is_always_due_leaves_the_others_their_turn() -> None:
+    """Review 1 of #4465: regular rounds and those of a new login alternate, and each notice comes during the read of
+    the login in front. The round that makes up takes the one that waits longest, although no new login waits yet."""
+    context, taken = SimpleNamespace(), list[str]()
+    found = ahead.of(context)
+    found.running = True
+    for step in range(6):
+        ahead.begin_round(context)
+        for name in ("front", "behind"):
+            if ahead.takes(context, name):
+                taken.append(name)
+                found.waiting.add(ORG_A)
+        ahead.end_round(context, done=True)
+        if step % 2:
+            found.waiting.clear()
+    assert taken == ["front", "behind", "front"]
+
+
+def test_a_round_that_makes_up_waits_for_nothing_that_is_no_longer_due() -> None:
+    """What waited longest is not due any more: the next round goes on with the one behind it."""
+    context = SimpleNamespace()
+    found = ahead.of(context)
+    found.running, found.rounds, found.queue = True, ahead.MOST_ROUNDS, ["gone", "a"]
+    took = []
+    for _round in range(2):
+        ahead.begin_round(context)
+        took.append(ahead.takes(context, "a"))
+        ahead.end_round(context, done=True)
+    assert took == [False, True]
+
+
 def test_the_rounds_that_make_up_take_turns() -> None:
     """Each of three that are always due is taken before one is taken again."""
     context, taken = SimpleNamespace(), list[str]()
