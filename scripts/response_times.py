@@ -677,13 +677,14 @@ def values_of(rows: Iterable[Row]) -> dict[str, tuple[str, ...]]:
     }
 
 
-def with_entries(base: Mapping[str, Row], texts: Mapping[str, str]) -> dict[str, Row]:
-    """The rows of the list whose file has the rows `base` and whose entries have these `texts`; ValueError for an
-    entry with a value of another form."""
+def with_entries(base: Mapping[str, Row], texts: Mapping[str, str], production: str = "") -> dict[str, Row]:
+    """The rows of the list whose file has the rows `base` and whose entries have these `texts`; `production` is the
+    text of `PRODUCTION` beside it. ValueError for an entry with a value of another form."""
     if not texts:
         return dict(base)
     rows: dict[str, Row] = {}
-    for name, values in entries.merged(entries.TIMES, values_of(base.values()), texts).rows.items():
+    real = entries.rows_in(entries.TIMES, production)
+    for name, values in entries.merged(entries.TIMES, values_of(base.values()), texts, real).rows.items():
         row = row_of((name, *values))
         if row is None:
             raise ValueError(f"{name}: an entry holds a value of another form")
@@ -693,12 +694,13 @@ def with_entries(base: Mapping[str, Row], texts: Mapping[str, str]) -> dict[str,
 
 def held_in(path: Path) -> dict[str, Row]:
     """The rows of the list at `path`, its entries included, none when it is missing."""
-    return with_entries(file_rows(path), entries.held(path))
+    return with_entries(file_rows(path), entries.held(path), entries.production_of(entries.TIMES, path))
 
 
 def list_text(path: Path) -> str:
     """The text of the list at `path` with its entries, for a reader that judges each row itself."""
-    return str(entries.merged_text(entries.TIMES, path.read_text(encoding="utf-8"), entries.held(path)))
+    text, form = path.read_text(encoding="utf-8"), entries.TIMES
+    return str(entries.merged_text(form, text, entries.held(path), entries.production_of(form, path)))
 
 
 def counts_beside(path: Path) -> dict[str, Count]:

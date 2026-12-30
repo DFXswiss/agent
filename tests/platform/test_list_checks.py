@@ -272,6 +272,26 @@ def test_entries_beside_the_file_count_on_both_sides(repository: Repository) -> 
     assert judged(repository, "own", 1)[0]["state"] == "failure"
 
 
+def test_the_values_beside_the_response_times_count_on_both_sides(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A row that came back holds its value of production again (ADR-3245 point 3), here and at the commit, and the
+    report names the slow values of production and of the scenes."""
+    folder = TIMES.removesuffix(".csv")
+    repository.write(f"{folder}/20261224T113000Z-0011aabb.csv", f"0011aabb,{MEASURED},0,gone,{A}\n")
+    repository.write(f"{folder}/20261224T113100Z-0011aabb.csv", f"0011aabb,0,0,new,{A}\n")
+    develop(repository)
+    assert lists.times_before(repository.root, "base")[A].measured_at is None
+    beside = Path(TIMES).parent
+    values = f"endpoint,duration_ms,measured_at\n{A},3.0,{MEASURED}\n"
+    repository.write((beside / "production-values.csv").as_posix(), values)
+    repository.write((beside / "volume-values.csv").as_posix(), values.replace("3.0", "180.0"))
+    develop(repository)
+    assert lists.times_before(repository.root, "base")[A].duration_ms == "3.0"
+    assert judged(repository, "all", 0)[1]["state"] == "success"
+    assert f"- `{A}`: 180.0 ms in the volume scenes, measured {MEASURED}\n" in capsys.readouterr().out
+
+
 def test_what_cannot_be_judged_is_an_error_of_that_list_alone(repository: Repository) -> None:
     develop(repository)
     repository.write(TIMES, "other\n")

@@ -3,6 +3,7 @@ stand-in for GitHub (`support.GitHub`), with a real PostgreSQL."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
@@ -16,7 +17,9 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.results import BRANCH
 from agent_hub.measuring import publish, rules, store, writer
 from agent_hub.pulls import lists
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
+from tests.platform.hub.quiet import quiet
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
 ORG, PERSON, DEVICE, SESSION = (UUID(uuid7()) for _ in range(4))
@@ -208,6 +211,58 @@ def test_a_value_slower_than_production_that_was_not_entered_is_not_finished(sce
     scene.run(result("red", "fail", "pass"), SLOWER)
     assert scene.publish() == 1
     assert "**Not finished: 1**" in scene.body()
+
+
+REAL = "2026-12-21T11:37:19.982Z"
+"""When production gave the value a row takes back, days before the run."""
+
+
+def test_a_row_that_takes_its_value_of_production_back_is_carried(scene: Scene) -> None:
+    """The script gives a row nobody measured its slow value of production, and the test VM was faster (ADR-2852 point
+    18): without the line the row would hold no run every night anew. The next run of the pull request keeps it."""
+    was, back = took("GET /n", "0", "0"), took("GET /n", REAL, "353.4")
+    lists_now = files()
+    lists_now[TIMES] += was + "\n"
+    scene.github.develop(lists_now)
+    scene.run((store.Report(TIME, "GET /n", "a line", "pass", 20.0), was, back))
+    assert scene.publish() == 1
+    assert back in scene.github.branch().files[TIMES].split("\n")
+    body = scene.body()
+    for line in (
+        "**Production value kept: 1**",
+        "| `GET /n` | production 353.4 ms, test VM 20.0 ms |",
+        "- Endpoints and pages: 0 within 100 ms, 0 over 100 ms",
+        "- Not finished: 0",
+    ):
+        assert line in body
+    scene.run(duration("GET /a", "10.0", "11.0", "pass"))
+    assert scene.publish() == 1
+    assert back in scene.github.branch().files[TIMES].split("\n")
+
+
+@pytest.mark.parametrize(
+    ("was", "becomes", "verdict", "milliseconds", "sound"),
+    [
+        (("0", "0"), (REAL, "353.4"), "pass", 20.0, True),
+        (("0", "0"), (REAL, "353.4"), "pass", None, True),
+        (("0", "0"), (REAL, "353.4"), "fail", 353.4, True),
+        (("0", "0"), (REAL, "353.4"), "fail", 360.0, False),  # the VM was slower, so its value has to stand there
+        (("0", "0"), (REAL, "353.4"), "fail", None, True),  # a VM without a duration is compared by its verdict alone
+        (("0", "0"), (REAL, "90.0"), "pass", 20.0, False),  # within the bound no value of production stays
+        (("0", "0"), (NEWER, "353.4"), "pass", 20.0, False),  # a time of the run or after it is no older value
+        ((OLD, "20.0"), (REAL, "353.4"), "pass", 20.5, False),  # a row somebody measured takes none back
+    ],
+)
+def test_only_an_older_slow_value_in_a_row_nobody_measured_is_one_of_production(
+    was: tuple[str, str], becomes: tuple[str, str], verdict: str, milliseconds: float | None, sound: bool
+) -> None:
+    change = store.Change(TIME, "x", took("x", *was), took("x", *becomes))
+    begun = NOW + timedelta(hours=1)
+    assert publish.sound(change, verdict, milliseconds, None, begun) == sound
+    ignored = store.Change(TIME, "x", change.was, change.becomes + SOON)  # it brings no ignore of its own
+    assert not publish.sound(ignored, verdict, milliseconds, None, begun)
+    other = store.Change(TIME, "y", change.was, change.becomes)
+    assert not publish.sound(other, verdict, milliseconds, None, begun)
 
 
 def test_the_next_run_updates_the_same_pull_request_and_keeps_what_it_did_not_finish(scene: Scene) -> None:
@@ -652,3 +707,48 @@ def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Sce
     assert scene.publish() == 1
     assert scene.state(run)[0] == "done"
     assert f"- Test runs: {rules.MAX_ROWS} green, 0 red" in scene.body()
+
+
+@pytest.mark.timing
+def test_the_look_for_conflicts_stays_below_100_ms_with_a_few_thousand_runs(
+    scene: Scene, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ADR-1191: the hub deletes no run, so the statement reads past those of years: 1,000 nights of five repositories,
+    each with an open pull request in conflict, and all of the last 72 hours runs by hand, 200 of them per repository.
+    One more run than the nights makes a repository's newest."""
+    repos = [scene.repo, *(UUID(uuid7()) for _ in range(4))]
+    for number, repo in enumerate(repos[1:]):
+        scene.connection.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, %s, %s)",
+            (repo, ORG, f"dfxswiss/volume-{number}", NOW),
+        )
+    seeds = (("make_interval(days => n)", 1000, True), ("make_interval(mins => 20 * n)", 200, False))
+    for repo in repos:
+        for ago, count, night in seeds:
+            for first in range(1, count + 1, 200):  # each statement of the seed within the bound as well
+                scene.connection.execute(
+                    "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, started_by, state, commit_sha,"
+                    f" number, created_at, ended_at) SELECT gen_random_uuid(), %(org)s, %(repo)s, %(head)s,"
+                    f" CASE WHEN %(night)s THEN date '2026-12-27' - n END, CASE WHEN NOT %(night)s THEN %(org)s END,"
+                    f" 'done', %(head)s, 7, %(now)s - {ago}, %(now)s - {ago}"
+                    " FROM generate_series(%(first)s::int, %(first)s::int + 199) AS n",
+                    {"org": ORG, "repo": repo, "head": "a" * 40, "night": night, "now": NOW, "first": first},
+                )
+        scene.connection.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, mergeable,"
+            " mergeable_current, mergeable_head_sha) VALUES (%s, %s, %s, 7, 'a run', 'app', false, 'open', 'develop',"
+            " %s, %s, %s, %s, 'waiting', true, false, false, %s, 'reconcile', 'conflict', true, %s)",
+            (UUID(uuid7()), ORG, repo, BRANCH, "a" * 40, NOW, NOW, NOW, "a" * 40),
+        )
+    quiet(migrated_db, "hub.measuring_run", "hub.core_pull", "hub.measuring_job")
+    taken = []
+    for _ in range(10):
+        started = time.perf_counter()
+        found = scene.connection.execute(publish._CONFLICTS, (NOW - publish.SERVES,)).fetchall()
+        taken.append((time.perf_counter() - started) * 1000)
+        assert {row[2] for row in found} == set(repos)
+        assert len(found) == len(repos)  # the newest run of each
+    with capsys.disabled():
+        print(f"\n_CONFLICTS over 6,000 runs: slowest {max(taken):.1f} ms, first {taken[0]:.1f} ms")
+    assert max(taken) < 100

@@ -46,7 +46,10 @@ A run that measures endpoints no change touches enters its values with `--keep-p
 While the row is ignored it holds no release back, however old it is.
 Nobody renews such a row, so the measuring run leaves it only while it holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
 After that the run enters the value of the test VM, and a value within the bound ends the ignore as everywhere.
-`production-values.csv` keeps the slow value, and `scripts/response_times_check.py` names it with its time for as long as it stands there.
+`production-values.csv` keeps the slow value, and `scripts/response_times_check.py` names it with its time for as long as it stands there, whatever the row holds.
+It names the values of [volume-values.csv](volume-values.csv) the same way, and neither list decides its result.
+
+A row that left the list and came back holds no run, except when its line in the CSV file is its value of `production-values.csv`: then it holds that one again ([ADR-3245](../adr/3245-two-branches-never-conflict-in-a-result-list.md) point 3).
 
 ## A single fast request of 2026-12-27 proves nothing
 

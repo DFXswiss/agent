@@ -77,7 +77,7 @@ _DEVELOP = (
 )
 """The row of develop's list with its entries (ADR-3245), as the hub read it last (`_develop`)."""
 _CHANGES = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, {_HELD}"
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, {_HELD}"
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
@@ -171,13 +171,35 @@ def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> b
     return after.ignored_until <= develop.ignored_until
 
 
+def _faster(verdict: str | None, milliseconds: float | None, value: float) -> bool:
+    """Whether the VM was not slower than `value`, a duration over the bound."""
+    return verdict == "pass" or (milliseconds is not None and milliseconds <= value)
+
+
+def returned(change: store.Change, verdict: str | None, milliseconds: float | None, begun: datetime) -> bool:
+    """Whether the line gives a row nobody measured its value of production back (ADR-2852 point 18), which a script
+    does before it enters a result the VM measured faster. The hub reads no values of production here and knows the line
+    by what no result of the run can be: a duration over the bound from before the run began (`begun`), with a VM that
+    was not slower. Such a line only makes a row worse than its VM found it, so it hides nothing."""
+    if change.list != lists.TIMES:
+        return False
+    before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
+    if before is None or before.state != lists.NEVER or after is None or after.at is None or after.duration is None:
+        return False
+    return after.duration > BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
+
+
 def sound(
-    change: store.Change, verdict: str | None, milliseconds: float | None, develop: lists.Row | None = None
+    change: store.Change,
+    verdict: str | None,
+    milliseconds: float | None,
+    develop: lists.Row | None = None,
+    begun: datetime | None = None,
 ) -> bool:
     """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported
     and the ignore that follows from it and from `develop`, the row of develop's list: another VM enters the lines, and
-    the pull request takes no line that says anything else. An endpoint without a reported duration is compared by its
-    verdict."""
+    the pull request takes no line that says anything else but a value of production the row takes back (`returned`,
+    for the run that began at `begun`). An endpoint without a reported duration is compared by its verdict."""
     before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
         return False
@@ -187,7 +209,8 @@ def sound(
         same = _good(after) == (verdict == "pass")
     else:
         same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
-    return same and _ignore(before, after, develop)
+    back = begun is not None and returned(change, verdict, milliseconds, begun)
+    return (same or back) and _ignore(before, after, develop)
 
 
 def _ms(value: float | None) -> str:
@@ -196,7 +219,8 @@ def _ms(value: float | None) -> str:
 
 def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
-    it; one the script left alone holds a slow value of production, or was not finished. Before the run a row was what
+    it; one the script left alone, or gave its value of production back (`returned`), holds a slow value of production,
+    and any other one it did not enter was not finished. Before the run a row was what
     develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that line decides
     where the list holds this run already, or a newer one."""
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
@@ -204,14 +228,14 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     worse, unfinished, kept = [], [], []
     for name, entry, verdict, milliseconds, was, becomes, entered, why, *held in rows:
         develop = _develop(entry, held)
-        if was is not None and not sound(store.Change(name, entry, was, becomes), verdict, milliseconds, develop):
+        change = None if was is None else store.Change(name, entry, was, becomes)
+        if change is not None and not sound(change, verdict, milliseconds, develop, run.created_at):
             unfinished.append(text.Row(entry))
             continue
-        if was is None:
-            value = develop.duration if develop is not None and name == lists.TIMES else None
-            slow = value is not None and value > BOUND_MS
-            faster = value is not None and milliseconds is not None and milliseconds <= value
-            if entered and slow and (verdict == "pass" or faster):
+        if change is None or returned(change, verdict, milliseconds, run.created_at):
+            holds = develop if change is None else parsed(name, becomes)
+            value = holds.duration if holds is not None and name == lists.TIMES else None
+            if entered and value is not None and value > BOUND_MS and _faster(verdict, milliseconds, value):
                 kept.append(text.Row(entry, f"production {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
@@ -249,10 +273,10 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     found: dict[str, list[store.Change]] = {}
     taken: set[tuple[str, str]] = set()
     earlier = 0
-    for name, entry, was, becomes, verdict, milliseconds, run_id, *held in rows:  # of each row the newest first
+    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, *held in rows:  # of each row the newest first
         change = store.Change(name, entry, was, becomes)
         row = (change.list, change.entry)
-        if row not in taken and sound(change, verdict, milliseconds, _develop(entry, held)):
+        if row not in taken and sound(change, verdict, milliseconds, _develop(entry, held), begun):
             taken.add(row)
             found.setdefault(paths[change.list], []).append(change)
             earlier += run_id != run.id

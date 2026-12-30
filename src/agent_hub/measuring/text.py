@@ -125,8 +125,8 @@ def body(facts: Facts, newer: Sequence[str]) -> str:
         *_table("Over 100 ms", "Entered as measured.", facts.slow),
         *_table(
             "Production value kept",
-            "The list holds a value of production over 100 ms, and the test VM was faster: the value and its ignore"
-            " stay as they were.",
+            "The list holds a value of production over 100 ms, or a row nobody measured takes it back, and the test VM"
+            " was faster: the value and its ignore stay.",
             facts.kept,
         ),
         *_table(

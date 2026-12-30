@@ -150,7 +150,13 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
     branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
     branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
     branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+    branches |= {f"production{index}": beside for index, beside in _production(files).items()}
     return branches
+
+
+def _production(files: Any) -> dict[int, str]:
+    """The values of production beside the list files that can have them, by the place of the file."""
+    return {index: spec.production for index, spec in enumerate(files) if spec.production is not None}
 
 
 @dataclass
@@ -405,7 +411,7 @@ class Reader:
         stored, ask = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
-        branches = _listed(repo, files)
+        branches, production = _listed(repo, files), _production(files)
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -423,7 +429,7 @@ class Reader:
 
         async def ask_page(first: bool, compared: tuple[str, ...]) -> Any:
             return await app.graphql(
-                reconcile_query(len(repo.branches), len(files), len(compared) if first else 0),
+                reconcile_query(len(repo.branches), len(files), len(compared) if first else 0, production),
                 variables(
                     owner,
                     name,
@@ -444,7 +450,13 @@ class Reader:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
             page = parse_page(
-                answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
+                answer,
+                first=first,
+                guard=guard and first,
+                branches=repo.branches,
+                lists=len(files),
+                bases=bases,
+                production=production,
             )
             if first:
                 answers = await self._ancestry(repo, ask, page, compared=bool(bases))
@@ -552,8 +564,11 @@ class Reader:
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             files = lists.specs(repo.full_name, repo.branches)
+            unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
             objects = {
-                files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
+                files[index]: (blob, page.entries[index], page.production.get(index))
+                for index, blob in page.lists.items()
+                if index in page.entries and index not in unnamed
             }
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
@@ -596,17 +611,22 @@ class Reader:
         objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
         folders = {index: item.tree for index, item in enumerate(wanted) if item.tree is not None}
         objects |= {f"entries{index}": tree for index, tree in folders.items()}
-        answer = await self.app.graphql(lists_query(len(wanted), folders), variables(owner, name, **objects))
+        # without entries the values of production say nothing of the list (`lists.identity`)
+        production = {index: wanted[index].production for index in folders if wanted[index].production is not None}
+        objects |= {f"production{index}": str(beside) for index, beside in production.items()}
+        query = lists_query(len(wanted), folders, production)
+        answer = await self.app.graphql(query, variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
-        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders), strict=True):
+        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders, production), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
                 if found.text is None or found.cut:
                     raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                rows = lists.parse(item.spec.list, lists.texts(item.spec.list, found.text, found.entries))
+                kind = item.spec.list
+                rows = lists.parse(kind, lists.texts(kind, found.text, found.entries, found.production))
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:

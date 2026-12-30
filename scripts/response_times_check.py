@@ -23,10 +23,10 @@ its result and its end. A time further ahead or one that cannot be read does not
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
 row holds the slowest request of its last fed log. Every endpoint with a request over the bound in the last log of
 more than one request fed for it (`request-counts.csv` beside the file, when it is there) is named with its counts as
-well, also when a later single measurement was within the bound. So is every endpoint whose value in production was over
-the bound (`production-values.csv` beside the file) while its row holds a faster one of a test VM, which proves nothing
-about production. A row without a route decides nothing either and is named as well;
-`tests/platform/test_response_times.py` refuses it.
+well, also when a later single measurement was within the bound. So is every endpoint with a value over the bound of
+production (`production-values.csv` beside the file) or of the volume scenes (`volume-values.csv`), whatever its row
+holds: a faster value of a test VM proves nothing about them, also one that is over the bound itself. A row without a
+route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -108,7 +108,9 @@ class Verdict(NamedTuple):
     logs: Mapping[str, Any] = MappingProxyType({})
     """The counts of the routes whose last fed log of more than one request had one over `BUDGET_MS`."""
     production: Mapping[str, Any] = MappingProxyType({})
-    """The rows of production's values over `BUDGET_MS` of the routes whose own row is not over it."""
+    """The values over `BUDGET_MS` the routes had in production, whatever their own row holds."""
+    volume: Mapping[str, Any] = MappingProxyType({})
+    """Those the volume scenes measured, in the same way."""
 
     @property
     def passed(self) -> bool:
@@ -144,9 +146,10 @@ def judge(
     now: datetime,
     counts: Mapping[str, Any] = MappingProxyType({}),
     production: Mapping[str, Any] = MappingProxyType({}),
+    volume: Mapping[str, Any] = MappingProxyType({}),
 ) -> Verdict:
     """The verdict over the rows of the file, at the time `now`; the `counts` of the fed logs and the values of
-    `production` only name."""
+    `production` and of the volume scenes only name."""
     problems: dict[str, list[str]] = {reason: [] for reason in REASONS}
     measured: list[datetime] = []
     over: dict[str, str] = {}
@@ -175,7 +178,8 @@ def judge(
         others=sorted(rows.keys() - set(wanted)),
         ignored=ignored,
         logs={name: counts[name] for name in wanted if name in counts and counts[name].over},
-        production={name: production[name] for name in wanted if name in production and name not in over},
+        production={name: production[name] for name in wanted if name in production},
+        volume={name: volume[name] for name in wanted if name in volume},
     )
 
 
@@ -220,13 +224,14 @@ def summary(verdict: Verdict) -> str:
             f"- `{name}`: {count.over} of {count.requests} requests, the newest of {times.written(count.measured_at)}"
             for name, count in verdict.logs.items()
         ]
-    if verdict.production:
-        words = f"over {BUDGET_MS:.0f} ms in production, with a faster row of a test VM"
-        lines += ["", f"## {len(verdict.production)} {words}", "", "They do not decide this check.", ""]
-        lines += [
-            f"- `{name}`: {row.duration_ms} ms in production, measured {times.written(row.measured_at)}"
-            for name, row in verdict.production.items()
-        ]
+    for where, values in (("in production", verdict.production), ("in the volume scenes", verdict.volume)):
+        if values:
+            words = f"over {BUDGET_MS:.0f} ms {where}, whatever the row holds"
+            lines += ["", f"## {len(values)} {words}", "", "They do not decide this check.", ""]
+            lines += [
+                f"- `{name}`: {row.duration_ms} ms {where}, measured {times.written(row.measured_at)}"
+                for name, row in values.items()
+            ]
     if verdict.others:
         lines += ["", f"## {len(verdict.others)} rows without a route", "", "They do not decide this check.", ""]
         lines += [f"- `{name}`" for name in verdict.others]
@@ -253,6 +258,10 @@ def document(verdict: Verdict) -> dict[str, Any]:
             name: {"duration_ms": row.duration_ms, "measured_at": times.written(row.measured_at)}
             for name, row in verdict.production.items()
         },
+        "volume_over_budget": {
+            name: {"duration_ms": row.duration_ms, "measured_at": times.written(row.measured_at)}
+            for name, row in verdict.volume.items()
+        },
         "rows_without_route": verdict.others,
         "ignored": {
             name: {"result": result, "until": f"{until:{times.UNTIL}}"}
@@ -262,8 +271,8 @@ def document(verdict: Verdict) -> dict[str, Any]:
 
 
 def fetched(commit: str, url: str, into: Path) -> Path:
-    """The file, its entries, the counts and production's values beside it and the routes of the commit `commit` of the
-    repository `url`, in the empty directory `into`."""
+    """The file, its entries, the counts and the values of production and of the volume scenes beside it and the routes
+    of the commit `commit` of the repository `url`, in the empty directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
 
@@ -275,7 +284,7 @@ def fetched(commit: str, url: str, into: Path) -> Path:
         subprocess.run(command, check=True, capture_output=True, timeout=max(end - time.monotonic(), 0.1), env=quiet)
 
     file = times.FILE.relative_to(times.ROOT)
-    names = (file.name, times.COUNTS, times.WORK_FILE, times.PRODUCTION)
+    names = (file.name, times.COUNTS, times.WORK_FILE, times.PRODUCTION, times.VOLUME_VALUES)
     files = [f"/{file.with_name(name).as_posix()}" for name in names]
     files.append(f"/{times.entries.folder(file).as_posix()}/")
     try:
@@ -312,7 +321,8 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
         root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
         file = root / times.FILE.relative_to(times.ROOT)
         rows, counts = rows_of(times.list_text(file)), times.counts_beside(file)
-        verdict = judge(rows, times.listed(root), now or datetime.now(UTC), counts, times.production_values(file))
+        slow = times.production_values(file), times.volume_values(file)
+        verdict = judge(rows, times.listed(root), now or datetime.now(UTC), counts, *slow)
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:
