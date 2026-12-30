@@ -1,5 +1,5 @@
 // swift-tools-version: 6.0
-// The macOS menu bar app of agent.dfx.swiss (README.md). `install.py` builds it and makes the app bundle.
+// The macOS menu bar app of agent.dfx.swiss (README.md). `scripts/menu_bar_app.py` builds it and makes the app bundle.
 
 import PackageDescription
 

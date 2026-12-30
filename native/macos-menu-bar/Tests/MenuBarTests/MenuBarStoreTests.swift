@@ -1,0 +1,287 @@
+import XCTest
+@testable import MenuBar
+
+private actor Stub: AgentReading {
+    private(set) var courseCalls = 0
+    private(set) var summaries = 0
+    private(set) var counters = 0
+    private var empty = false
+    private var failSummary = false
+    private var failCounts = false
+    private var blocked = false
+    private var gate: CheckedContinuation<Void, Never>?
+    private var entered: CheckedContinuation<Void, Never>?
+
+    func clearQuestions() { empty = true }
+    func fail(summary: Bool, counts: Bool) {
+        failSummary = summary
+        failCounts = counts
+    }
+
+    func block() { blocked = true }
+    func waitUntilBlocked() async {
+        if gate == nil { await withCheckedContinuation { entered = $0 } }
+    }
+    func release() {
+        blocked = false
+        gate?.resume()
+        gate = nil
+    }
+
+    func fetchCourse() async throws -> Course {
+        courseCalls += 1
+        guard courseCalls == 1 else { throw ReadError.unpaired }
+        return Course(dates: [Date(timeIntervalSince1970: 0)], values: ["one": [34]])
+    }
+
+    func fetchSummary() async throws -> Summary {
+        summaries += 1
+        if blocked && summaries == 1 {
+            await withCheckedContinuation {
+                gate = $0
+                entered?.resume()
+                entered = nil
+            }
+        }
+        if failSummary { throw ReadError.timeout }
+        return Summary(free: Double(summaries))
+    }
+
+    func fetchCounts() async throws -> TaskCounts {
+        counters += 1
+        if failCounts { throw ReadError.badResponse }
+        return TaskCounts(mine: ["answer": empty ? 0 : counters, "working": 2], all: ["working": 4])
+    }
+
+    func fetchList(scope: TaskScope, situation: TaskSituation, search: String) async throws -> TaskList {
+        if empty { throw ReadError.timeout }
+        return TaskList(rows: [TaskRow(taskId: "a", orgId: nil, title: "Old")], total: 1)
+    }
+}
+
+private struct Unpaired: AgentReading {
+    func fetchSummary() throws -> Summary { throw ReadError.unpaired }
+    func fetchCounts() throws -> TaskCounts { throw ReadError.unpaired }
+    func fetchList(scope: TaskScope, situation: TaskSituation, search: String) throws -> TaskList {
+        throw ReadError.unpaired
+    }
+}
+
+@MainActor
+final class MenuBarStoreTests: XCTestCase {
+    private func store(_ client: any AgentReading, now: @escaping () -> Date = Date.init) -> MenuBarStore {
+        MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true }, now: now)
+    }
+
+    func testFailedCourseKeepsTheFirstOneAndDoesNotTakeTheAppOffline() async {
+        var date = Date(timeIntervalSince1970: 0)
+        let stub = Stub()
+        let store = store(stub, now: { date })
+        defer { store.stop() }
+        func refresh() async -> Int {
+            await store.refreshAll()
+            await store.courseJob?.value
+            return await stub.courseCalls
+        }
+        let first = await refresh()
+        XCTAssertEqual(first, 1)
+        XCTAssertEqual(store.course.fetchedAt, date)
+        date = date.addingTimeInterval(1799)
+        let before = await refresh()
+        XCTAssertEqual(before, 1)
+        date = date.addingTimeInterval(1)
+        let after = await refresh()
+        XCTAssertEqual(after, 2)
+        XCTAssertTrue(store.course.failed)
+        XCTAssertEqual(store.course.value?.values["one"], [34])
+        XCTAssertEqual(store.course.fetchedAt, Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(store.readAt, date)
+        XCTAssertFalse(store.offline)
+        XCTAssertFalse(store.unpaired)
+        WindowState(store: store).load()
+        await store.courseJob?.value
+        let opened = await stub.courseCalls
+        XCTAssertEqual(opened, 3)
+    }
+
+    func testZeroCountHidesTheLoadedQuestionAndOffersARetry() async {
+        let client = Stub()
+        let store = store(client)
+        defer { store.stop() }
+        await store.refreshAll()
+        while store.lists[.questions]?.loading == true { await Task.yield() }
+        XCTAssertEqual(OverviewModel(store: store).questions.count, 1)
+        await client.clearQuestions()
+        await store.refreshAll()
+        while store.lists[.questions]?.loading == true { await Task.yield() }
+        XCTAssertEqual(store.lists[.questions]?.rows.count, 1)
+        XCTAssertTrue(OverviewModel(store: store).questions.isEmpty)
+        XCTAssertTrue(OverviewModel(store: store).retry)
+        store.retryQuestions()
+        XCTAssertEqual(store.lists[.questions]?.loading, true)
+    }
+
+    func testInstallAfterLaunchIsFoundOnOpeningAndRefresh() async throws {
+        for opening in [true, false] {
+            var installed = false
+            let store = MenuBarStore(defaults: isolatedDefaults(), client: Stub(), locate: { installed })
+            defer { store.stop() }
+            XCTAssertFalse(store.available)
+            XCTAssertTrue(store.unpaired)
+            installed = true
+            if opening { store.opened() } else { await store.refreshAll() }
+            XCTAssertTrue(store.available)
+            for _ in 0..<200 where store.unpaired { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertFalse(store.unpaired)
+            XCTAssertNotNil(store.readAt)
+            installed = false
+            await store.refreshAll()
+            XCTAssertFalse(store.available)
+            XCTAssertTrue(store.unpaired)
+        }
+    }
+
+    func testMissingPairingIsShownAsSuch() async {
+        let store = store(Unpaired())
+        defer { store.stop() }
+        await store.refreshAll()
+        XCTAssertTrue(store.unpaired)
+        XCTAssertNil(store.status.free)
+        XCTAssertNil(store.status.badge)
+    }
+
+    func testSummaryAndBothCountersCanStartBeforeAnyResponse() async throws {
+        let started = expectation(description: "Summary and two counters entered the injected runner")
+        started.expectedFulfillmentCount = 3
+        let gate = Gate()
+        let client = AgentClient(run: { arguments in
+            switch arguments {
+            case ["api", "GET", "/v1/me/subscriptions/summary"], ["api", "GET", "/v1/me/tasks/counts?mine=1"],
+                 ["api", "GET", "/v1/me/tasks/counts"]:
+                started.fulfill()
+                await gate.wait()
+            default: return TaskFixture.overview([])
+            }
+            if arguments[2].hasSuffix("summary") { return summaryAnswer }
+            return Data(#"{"ok":true,"answer":{"by_situation":{"answer":0,"working":\#(arguments[2].hasSuffix("mine=1") ? 2 : 8)}}}"#.utf8)
+        })
+        let store = store(client)
+        defer { store.stop() }
+        let job = Task { await store.refreshAll() }
+        await fulfillment(of: [started], timeout: 5)
+        await gate.release()
+        await job.value
+        XCTAssertEqual(store.summary.value?.free, 48.1)
+        XCTAssertEqual(store.counts.value?.count(.all, .working), 8)
+        XCTAssertEqual(store.counts.value?.count(.mine, .working), 2)
+    }
+
+    func testIndependentFailureRetainsValueAndOriginalSuccessTime() async throws {
+        let stub = Stub()
+        let store = store(stub)
+        defer { store.stop() }
+        await store.refreshAll()
+        let first = try XCTUnwrap(store.summary.fetchedAt)
+        await stub.fail(summary: true, counts: false)
+        await store.refreshAll()
+        XCTAssertEqual(store.summary.value?.free, 1)
+        XCTAssertTrue(store.summary.failed)
+        XCTAssertTrue(store.offline)
+        XCTAssertEqual(store.summary.fetchedAt, first)
+        XCTAssertEqual(store.counts.value?.questions, 2)
+        let second = try XCTUnwrap(store.counts.fetchedAt)
+        await stub.fail(summary: false, counts: true)
+        await store.refreshAll()
+        XCTAssertEqual(store.counts.value?.questions, 2)
+        XCTAssertTrue(store.counts.failed)
+        XCTAssertEqual(store.counts.fetchedAt, second)
+        XCTAssertFalse(store.summary.failed)
+        XCTAssertEqual(store.summary.value?.free, 3)
+        XCTAssertTrue(store.needsRefresh(at: second.addingTimeInterval(601)))
+        XCTAssertFalse(store.needsRefresh(at: second.addingTimeInterval(600)))
+    }
+
+    func testInitialFailureHasNoTimeOrInventedValuesAndRecovers() async {
+        let stub = Stub()
+        await stub.fail(summary: true, counts: true)
+        let store = store(stub)
+        defer { store.stop() }
+        await store.refreshAll()
+        XCTAssertTrue(store.summary.failed && store.counts.failed)
+        XCTAssertNil(store.readAt)
+        XCTAssertNil(store.summary.value)
+        XCTAssertNil(store.counts.value)
+        await stub.fail(summary: false, counts: false)
+        await store.refreshAll()
+        XCTAssertFalse(store.offline)
+        XCTAssertEqual(store.summary.value?.free, 2)
+        XCTAssertEqual(store.counts.value?.questions, 2)
+    }
+
+    func testDuplicateRefreshDoesNotStartAnotherPair() async {
+        let stub = Stub()
+        await stub.block()
+        let store = store(stub)
+        defer { store.stop() }
+        let first = Task { await store.refreshAll() }
+        await stub.waitUntilBlocked()
+        await store.refreshAll()
+        await stub.release()
+        await first.value
+        let calls = await [stub.summaries, stub.counters]
+        XCTAssertEqual(calls, [1, 1])
+    }
+
+    func testStartReadsOnceAndWakingReadsAgainOnlyAfterTheInterval() async throws {
+        var date = Date(timeIntervalSince1970: 0)
+        let stub = Stub()
+        let store = store(stub, now: { date })
+        defer { store.stop() }
+        store.woke()
+        store.start()
+        store.start()
+        for _ in 0..<200 where store.readAt == nil { try await Task.sleep(for: .milliseconds(5)) }
+        store.woke()
+        date = date.addingTimeInterval(601)
+        store.woke()
+        for _ in 0..<200 where store.readAt != date { try await Task.sleep(for: .milliseconds(5)) }
+        let summaries = await stub.summaries
+        XCTAssertEqual(summaries, 2)
+        XCTAssertEqual(store.failures, 0)
+    }
+
+    func testMissingToolAndDemoNeverCallTheClient() async {
+        let stub = Stub()
+        let absent = MenuBarStore(defaults: isolatedDefaults(), client: stub, locate: { false })
+        absent.start()
+        await absent.refreshAll()
+        for state in DemoState.allCases {
+            let store = MenuBarStore(defaults: isolatedDefaults(), client: stub, locate: { false }, demo: state)
+            store.start()
+            store.opened()
+            await store.refreshAll()
+            XCTAssertEqual(store.offline, state == .offline)
+            XCTAssertEqual(store.unpaired, state == .unpaired)
+            XCTAssertEqual(store.summary.value == nil, state == .unpaired)
+            XCTAssertEqual(store.summary.value?.paused ?? [], state == .low ? ["low"] : [])
+        }
+        let calls = await [stub.summaries, stub.counters, stub.courseCalls]
+        XCTAssertEqual(calls, [0, 0, 0])
+    }
+
+    func testIntervalAndDelayAfterFailures() async {
+        XCTAssertEqual((0...7).map { MenuBarStore.delay(failures: $0) }, [600, 60, 120, 240, 480, 600, 600, 600])
+        let defaults = isolatedDefaults()
+        let store = MenuBarStore(defaults: defaults, locate: { false }, demo: .live)
+        XCTAssertEqual(store.pollingMinutes, 10)
+        for minutes in [5, 10, 30, 7] {
+            store.setPollingMinutes(minutes)
+            let expected = minutes == 7 ? 30 : minutes
+            let restored = MenuBarStore(defaults: defaults, locate: { false }, demo: .live)
+            XCTAssertEqual(restored.pollingMinutes, expected)
+            let date = restored.readAt ?? .distantPast
+            XCTAssertFalse(restored.needsRefresh(at: date.addingTimeInterval(Double(expected * 60))))
+            XCTAssertTrue(restored.needsRefresh(at: date.addingTimeInterval(Double(expected * 60 + 1))))
+        }
+    }
+}
