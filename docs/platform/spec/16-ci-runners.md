@@ -2646,7 +2646,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
 
 Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
 The rules of the steps of section 18.1 hold for the light checks: which heads are checked, the definition from the base branch, the Review 1 before the checks, the statuses and their words.
-The hub runs no heavy check, on a release head and on an order neither (the owner's decision of 2026-12-30): a start that names one, or none, ends `refused` with `unknown_check`.
+The hub runs no heavy check, on a release head and on an order neither ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)): a start that names one, or none, ends `refused` with `unknown_check`.
 
 1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
    No switch decides that, so stopping the service or losing its device hands over by itself.

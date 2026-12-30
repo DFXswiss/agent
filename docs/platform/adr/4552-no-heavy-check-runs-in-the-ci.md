@@ -6,7 +6,7 @@ It amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-bef
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: The platform CI controller starts light checks only: a heavy check of `.agent/ci.json` is started by nothing, not by a release head, a comment, the platform's start of checks or a rerun, in every repository.
+- Summary: The platform's CI controller, the one of a device and the one of the hub, starts light checks only: a heavy check of `.agent/ci.json` is started by nothing, not by a release head, a comment, the platform's start of checks or a rerun, in every repository.
   Heavy results come from outside the CI as rows of a repository's lists, and the only thing the CI may do with them is to check those rows.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -23,14 +23,16 @@ What the CI may still do is judge the recorded results of the heavy runs against
 ## Decision
 
 1. **No start.**
-   The controller takes only the light checks of the base's `.agent/ci.json` onto a head (`Controller._accept`).
-   This one place holds for every way to a check: the head itself, a release rule, the comment `/agent-ci run`, a start through the hub, a rerun, the retry schedule and what an earlier controller left in the ledger.
+   A controller takes only the light checks of the base's `.agent/ci.json` onto a head.
+   Each of the two has one place for it: the controller of a device `Controller._accept`, the controller of the hub ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a) `cicontrol.definition.parse`, which leaves a heavy check out as it reads the file.
+   That place holds for every way to a check: the head itself, a release rule, the comment `/agent-ci run`, a start through the hub, a rerun, the retry schedule and what an earlier controller left in the ledger.
 2. **No order.**
    A comment command that names no light check starts nothing; without names it is dropped with `reason=no_heavy_checks`.
-   A start through the hub names at least one check (`400 request_invalid` otherwise), and one that names a heavy check ends `refused` with `unknown_check`.
+   A start through the hub names at least one check (`400 request_invalid` otherwise), and one that names a heavy check ends `refused` with `unknown_check`, whichever controller leads.
    No role passes over this, an admin of the organization neither.
 3. **What still runs ends.**
    A heavy check an earlier controller started, queued or left waiting for its retry ends with the first poll of the new one: it is cancelled, and its status says "stopped: heavy checks never run in the CI".
+   When the hub takes over from a device instead, it takes nothing of that device's queue: it reads the definition itself, knows no heavy check and posts `agent/ci` from the light checks, so it neither goes on with a heavy check nor waits for one.
 4. **The merge gate counts none.**
    A status of a heavy check is neither required nor counted, whether it is green, red, pending or absent, in the gate of the devices and in the one of the hub.
    The hub's facts of a pull request leave it out as well where the platform runs the light checks, so a status an earlier controller left on a release head does not hold the release.
