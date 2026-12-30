@@ -49,7 +49,7 @@ def pulls_of(table: str, repos: str, count: int, opened: int, more: tuple[str, s
 INSERT INTO hub.{table} ({COLUMNS}{more[0]}, closed_at)
 SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 9), n %% 7 = 0, ARRAY['label'],
   CASE WHEN n > {each} THEN 'closed' ELSE 'open' END, 'develop', 'feature-' || n, repeat('b', 40),
-  %(now)s - make_interval(hours => (r.position * 37 + n * 13)::integer %% 900), %(now)s,
+  %(now)s - make_interval(hours => (r.position * 37 + n * 13)::integer %% 900, mins => 30), %(now)s,
   %(now)s - make_interval(mins => (r.position * 7 + n)::integer %% 600),
   (ARRAY['success', 'failure', 'pending', 'none'])[1 + n %% 4], CASE WHEN n %% 11 = 0 THEN 'conflict' ELSE 'clean' END,
   n %% 13 <> 0, 'no_defect', repeat('b', 40), n %% 2 = 0, false, n %% 25 = 1, %(now)s,

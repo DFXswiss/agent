@@ -417,15 +417,20 @@ def history(
     first, latest, begins, ends, slots, complete, gaps, absent, stale, since, coverage = window or _NOTHING
     rows: list[Any] = []
     if window is not None:
+        # one range of an index each, put together here: joined in one statement they took 200 ms for 1,440 slots
+        # where the planner had no statistics yet of the rows the job had just written
         state: LiteralString = "s.state" if older is None else "s.state_aged"
-        query: LiteralString = (
-            "SELECT s.slot, " + state + ", p." + _COLUMNS[older or shown.ALL] + " FROM hub.core_pull_open_slot s"
-            " LEFT JOIN hub.core_pull_open_point p ON p.org_id = %(org)s AND p.slot = s.slot"
-            " AND p.slot >= %(begin)s AND p.slot <= %(end)s" + scope.where("p") + _RANGE + " ORDER BY s.slot"
+        slots_query: LiteralString = (
+            "SELECT s.slot, " + state + " FROM hub.core_pull_open_slot s" + _RANGE + " ORDER BY s.slot"
         )
+        points_query: LiteralString = (
+            "SELECT s.slot, s." + _COLUMNS[older or shown.ALL] + " FROM hub.core_pull_open_point s" + _RANGE
+        ) + scope.where("s")
         connection.execute(overview.NO_JIT)
         asked = {"org": org_id, "begin": begins, "end": ends, **scope.params()}
-        rows = connection.execute(query, asked, prepare=False).fetchall()
+        counts = dict(connection.execute(points_query, asked, prepare=False).fetchall())
+        found = connection.execute(slots_query, asked, prepare=False).fetchall()
+        rows = [(slot, says, counts.get(slot)) for slot, says in found]
     person, wg = None if scope.person is None else str(scope.person), None if scope.wg is None else str(scope.wg)
     return {
         "slot_seconds": SLOT_SECONDS,
