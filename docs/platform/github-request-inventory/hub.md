@@ -363,7 +363,8 @@ Notes:
    Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
    Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
    For a run in a later attempt than its first it does so always, and asks once for the jobs of that attempt (`GET …/actions/runs/{run_id}/attempts/{n}/jobs`), since a check run names no attempt.
-   For a job of that name in a check suite that belongs to no run it read, it asks for the run of that suite (`GET …/actions/runs?head_sha=&check_suite_id=`), at most `READS` 10 suites for each of the two lists.
+   It asks the same for a run that ended in its first attempt without the job, unless it was cancelled or never started.
+   For a job of that name in a check suite that belongs to no run it read, and that names no other app than GitHub Actions, it asks for the run of that suite (`GET …/actions/runs?head_sha=&check_suite_id=`), at most `READS` 10 suites for each of the two lists.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
    Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.

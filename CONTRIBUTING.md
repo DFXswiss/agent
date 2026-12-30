@@ -949,7 +949,9 @@ What exists only here:
 - The check `heavy test rows` says the same of a pull request, and also names a new run without a row and a red row the change enters; it is red only when every due run has its row and one failed, and open without a commit status before ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   It is no light check: `platform-pr-check` shows it as a commit status and stays green when it is red, so the heavy runs can start after fully green light checks.
   The hub reads the result from that run itself, and it holds Ready and every merge through the hub, also while there is no result.
-  GitHub shows a commit status only for a final result, none while a run is open, and holds nobody's merge by hand on it, so whoever merges by hand reads it, or without it the annotation of `platform tests`.
+  GitHub shows a commit status only for a final result, none while a run is open, and holds nobody's merge by hand on it.
+  A status an earlier run posted stays at the commit when a later run finds a run open, and nothing takes it back.
+  So whoever merges by hand reads the annotation of the latest `platform tests` job at the head, also with a green status, and merges only when that job has ended and its annotation is green.
 - `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
 - `gh workflow run due-tests.yml --ref <branch>` (Actions -> due-tests -> Run workflow) runs on one GitHub runner, one after the other, exactly the runs the branch touches ([ADR-2968](docs/platform/adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md)).
   With `-f runs="<run>; <run>"` it runs the named ones instead; the names are separated by `;`.

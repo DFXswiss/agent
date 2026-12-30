@@ -122,7 +122,7 @@ def _facts(owner: Connection, repo: UUID, *, head: str = HEAD, flows: tuple[str,
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, 7, %s, %s, 'develop', %s, true, now(), now())"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
-        (repo, ORG, head, json.dumps({"heavy_rows": "success", **kept})),
+        (repo, ORG, head, json.dumps({"heavy_rows_v2": "success", **kept})),
     )
 
 
@@ -365,7 +365,7 @@ def _coordinated(owner: Connection, task: UUID, kept: dict[str, Any] | None, *, 
             state,
             uuid7(),
             None if state == "on" else "session",
-            None if kept is None else json.dumps({"heavy_rows": "success", **kept}),
+            None if kept is None else json.dumps({"heavy_rows_v2": "success", **kept}),
         ),
     )
 
