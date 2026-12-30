@@ -51,7 +51,7 @@ describe('the reads of the measuring runs', () => {
     ['a repository that is no object', runPage([], { repositories: ['api'] })],
     ['a setting without its task', runPage([], { setting: { task_id: null, free_percent: 30 } })],
     ['a setting without its bounds', runPage([], { setting: { task_id: TASK, free_percent: 30 } })],
-    ['a count below 0',runPage([runRow(RUN, { rows: { total: -1, passed: 0, failed: 0 } })])],
+    ['a count below 0', runPage([runRow(RUN, { rows: { total: -1, passed: 0, failed: 0 } })])],
   ])('refuses an answer with %s', async (_name, answer) => {
     const { read } = await served(answer);
     await expect(read()).rejects.toMatchObject({ code: 'response_invalid' });

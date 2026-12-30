@@ -31,7 +31,7 @@ WHY_ENTER = {
 @dataclass(frozen=True)
 class Row:
     """A row of the run. `value` is what the text shows of it: the duration of an endpoint, why the hub ended the wait
-    for its VM (`WHY`), else nothing."""
+    for its VM (`WHY`, `WHY_ENTER`), else nothing."""
 
     entry: str
     value: str = ""

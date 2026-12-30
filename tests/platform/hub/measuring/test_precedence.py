@@ -93,7 +93,7 @@ def started(scene: Moves, kind: str, **values: Any) -> str:
     return ticket
 
 
-def testing(scene: Moves, state: str = "executing") -> str:
+def running(scene: Moves, state: str = "executing") -> str:
     """A `test.run` of the session that its device carries out."""
     ident = new_id()
     scene.desk.execute(
@@ -202,7 +202,7 @@ def test_a_test_run_no_platform_device_waits_for_holds_nothing(scene: Moves, val
 
 @pytest.mark.parametrize("kind", ["run", "ci", "work"])
 def test_a_start_that_ended_or_lapsed_holds_nothing(scene: Moves, kind: str) -> None:
-    testing(scene)
+    running(scene)
     started(scene, kind, closed_at=scene.now())
     started(scene, kind, expires_at=scene.now())
     assert held(scene) == set()
@@ -212,9 +212,9 @@ def test_a_work_vm_waits_first_while_its_session_runs_a_test(scene: Moves) -> No
     """The device of the session starts the VM of a test run as a work VM, so the two cannot be told apart."""
     ticket = started(scene, "work")
     assert held(scene) == set()
-    testing(scene, "succeeded")
+    running(scene, "succeeded")
     assert held(scene) == set()
-    testing(scene)
+    running(scene)
     assert held(scene) == BOTH
     scene.desk.execute(
         "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
@@ -228,7 +228,7 @@ def test_a_work_vm_waits_first_while_its_session_runs_a_test(scene: Moves) -> No
 
 
 def test_the_test_run_of_an_own_device_holds_no_platform_device(scene: Moves) -> None:
-    testing(scene)
+    running(scene)
     started(scene, "work")
     own = "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s"
     scene.desk.execute(own, scene.desk.org, scene.short.id)

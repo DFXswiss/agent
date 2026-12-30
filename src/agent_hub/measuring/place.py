@@ -165,10 +165,7 @@ def _admits(
     bound = setting.bounds.device_cores
     large = {device for device, there in hosted.items() if any(cores > bound for cores in there.cores)}
     taken = any(
-        _whole(cores, classes[device])
-        for device, there in hosted.items()
-        if device in classes
-        for cores in there.cores
+        _whole(cores, classes[device]) for device, there in hosted.items() if device in classes for cores in there.cores
     )
 
     def stays(device: str, vm_class: str) -> bool:

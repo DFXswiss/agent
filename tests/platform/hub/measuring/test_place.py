@@ -292,7 +292,7 @@ def test_one_device_holds_a_bounded_number_of_measuring_vms_and_cores(
     scene: Moves, bounds: dict[str, int], cores: int, there: list[int]
 ) -> None:
     bound(scene, **bounds)
-    run_of(scene, *vms(8, cores))
+    run_of(scene, *vms(9, cores))
     assert placed(scene) == 2 * len(there)
     assert running(scene) == [there, there]
     assert placed(scene) == 0
