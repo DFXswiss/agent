@@ -45,8 +45,9 @@ FULL = (
     "central.builds.socket",
 )
 """The largest valid announcement of a runner of this release: a central executor with every GitHub way, the
-relay, both attested programs and the second program's login, on a host with work VMs. The tests count it and name no figure of their own, so a
-further feature needs a change here only when it sorts into `LAST` or the bound has no room for it."""
+relay, both attested programs and the second program's login, on a host with work VMs. The tests count it and name no
+figure of their own, so a further feature needs a change here only when it sorts into `LAST` or the bound has no room
+for it."""
 
 
 def test_every_token_of_a_fully_configured_runner_fits() -> None:

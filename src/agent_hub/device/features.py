@@ -93,8 +93,8 @@ child on another model.
 `ci.placed_check`, `ci.central_build` and `ci.measuring`: the CI VMs a device hosts for the hub (ML-20, ADR-538 section
 4c, ADR-2852; `agent_hub.ciplace.store.FEATURE`, `agent_hub.centralbuilds.store.DEVICE_FEATURE`,
 `agent_hub.measuring.place.FEATURE`). Every runner device of the platform announces them (ADR-1316 P11b, KONZEPT E-78);
-the hub chooses among them by room. An older runner announces them only with a CI area, and `ci.checks` beside them, which
-no choice of the hub reads.
+the hub chooses among them by room. An older runner announces them only with a CI area, and `ci.checks` beside them,
+which no choice of the hub reads.
 
 `telegram` (ADR-706): the runner has the Telegram bridge of the hosted orchestrator and handles `telegram.link`. The
 hub refuses a `telegram.link` to a device that has not announced it (`agent_hub.requests.store`, `409 peer_outdated`
