@@ -100,16 +100,14 @@ async def _pass(context: Context, desired: Mapping[str, Any] | None) -> None:
     await asyncio.sleep(0)
 
 
-def test_without_a_desired_state_a_list_or_work_vms_the_step_does_nothing(
-    hub: Hub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No desired state read yet, a desired state without the list (nothing kept), a list that is no list, and a list
-    on a device without work VMs or session service: nothing starts, nothing is reported, no area is made."""
+def test_without_a_desired_state_or_a_list_the_step_does_nothing(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No desired state read yet, a desired state without the list (nothing kept) and a list that is no list: nothing
+    starts, nothing is reported, no area is made."""
     made = _devices(monkeypatch, workvms=None, service=SimpleNamespace(env=SimpleNamespace(db="db", storage_key=b"s")))
     context = Context()
 
     async def passes() -> None:
-        for desired in (None, {}, {"ci_place": False}, {"ci_placements": "p1"}, {"ci_placements": [order()]}):
+        for desired in (None, {}, {"ci_place": False}, {"ci_placements": "p1"}):
             await _pass(context, desired)
 
     asyncio.run(passes())
@@ -117,8 +115,19 @@ def test_without_a_desired_state_a_list_or_work_vms_the_step_does_nothing(
     assert (kept.area, kept.keys, kept.tasks, kept.outcomes) == (None, None, {}, {})
     assert made == []
     assert hub.reports == []
-    _devices(monkeypatch, workvms=SimpleNamespace(), service=None)
-    asyncio.run(_pass(context, {"ci_placements": [order()]}))
+
+
+@pytest.mark.parametrize("missing", ["workvms", "service"])
+def test_a_device_without_work_vms_refuses_a_placed_check_so_the_next_device_gets_it(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    """Every device announces the feature, so the hub may choose one that cannot run a check. It claims nothing and
+    refuses the `placed` order; a `running` one may have run, so it is never given back to the hub this way."""
+    parts = {"workvms": SimpleNamespace(), "service": SimpleNamespace(), missing: None}
+    _devices(monkeypatch, workvms=parts["workvms"], service=parts["service"])
+    context = Context()
+    asyncio.run(_pass(context, {"ci_placements": [order("p1"), order("p2", state="running")]}))
+    assert hub.reports == [{"id": "p1", "state": "refused"}]
     assert placed.state_of(context).area is None
 
 

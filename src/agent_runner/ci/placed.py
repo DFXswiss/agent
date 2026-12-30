@@ -83,7 +83,8 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.kdf import hkdf
 
 FEATURE = "ci.placed_check"
-"""Announced by a runner with a CI area (`agent_runner.sync.ws`): it runs the checks the hub places on it."""
+"""Announced by every runner but the container host's (`agent_runner.sync.ws`): it runs the checks the hub places on it,
+or refuses them when it has no work VMs (`device_step`)."""
 BASE = "/v1/device/ci-placements"
 ROOM, POLL, CANCEL, REPORT = BASE + "/room", BASE + "/poll", BASE + "/cancel", BASE + "/report"
 MAGIC = b"cip1"
@@ -594,6 +595,12 @@ async def device_step(run: Any) -> None:
     if kept.area is None:
         workvms, service = workvms_for(context), service_for(context)
         if workvms is None or service is None:
+            # every device announces the feature, also one without work VMs: it claims nothing and refuses, so the hub
+            # places the check on the next device instead of waiting for this one
+            for order in orders:
+                if order.get("state") == "placed":
+                    refused = {"id": str(order["id"]), "state": "refused"}
+                    await _report(cache._sync(context).client, refused, lambda text: _line(context, text))
             return
         kept.area = Area(workvms, _no_audit, lambda text: _line(context, text))
         kept.keys = keys_of(service.env.db, service.env.storage_key)
