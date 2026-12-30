@@ -568,7 +568,7 @@ describe('the links of the page', () => {
     const ofRepo = { ...named, orepo: 'example-org/app' };
     expect(searchOf(repo)).toEqual(ofRepo);
     const every = await screen.findByTestId('pulls.every.feature.overview.show-all');
-    expect(searchOf(every)).toEqual(named);
+    expect(searchOf(every)).toEqual({ ...named, kind: 'feature' });
     const pages: [string, string, string][] = [
       [repo.getAttribute('href')!, 'open-all', 'pulls.open.back'],
       [every.getAttribute('href')!, 'open-all', 'pulls.open.back'],
