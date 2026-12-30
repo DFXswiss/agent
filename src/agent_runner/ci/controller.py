@@ -151,7 +151,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    it `taken`, each check it orders starts once without the head's Review 1, by the one rule of `Exemption`. Every other
    check of the head, a run under a changed definition, a retry, a rerun and any later order of the same check wait for
    the Review 1 as before, or for a new start of an admin. A pull request that closes, or gets a newer head, ends such a
-   start for good at every stage before its check began (`_leave_starts`, `_close_gone`).
+   start for good at every stage before its check began, and so does a restart of the controller: such a start is live
+   only in the memory of the controller that read it, and the ledger names it as revoked from its first note on (the
+   rule of `StartIntent`, `_revoke`).
    **No start of ADR-4463 causes a read of facts at GitHub** (KONZEPT E-93; both lists above, `StartIntent.poll_only`):
    its head is not followed for it, and neither the definition nor the Review 1 comment is read for it (`PollOnly`).
    While the poll does not follow the head by itself, the start stays open and the hub shows it (`_start_lacks`,
@@ -263,11 +265,11 @@ check's name with the runner's check ID once it started, the link of its statuse
 own status, were ordered by a command or were stopped, `Orphan`), the orphans not decided yet, the cancels the runner
 has not taken, and the manual commands of step 2a (`orders`: the handled ones no complete read of the newest comments
 has left out yet, by comment ID with head and names; `pending`: those not applied yet), and the hub's starts of step
-2b whose end the hub has not confirmed (`starts`, by start ID with head, names, the end asked and the checks that began
-since, `served`; of an admin's start past the review rule also whether its head left, `over`), what only starts of
-ADR-4463 asked for (`poll_only`), the queued checks whose start got no answer (`unsure` of a head) and, for
-`LEFT_KEEP_S`, the last run of each check of a head or definition it left (`left`: key, attempt, end and when;
-`left_runs`). A restarted controller reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent
+2b whose end the hub has not confirmed (`starts`, by start ID with head, names, the end asked and the checks that
+began since, `served`; an admin's start past the review rule always as revoked, `StartIntent`), what of an admin's
+releases was spent (`past_review`, `Exemption`), what only starts of ADR-4463 asked for (`poll_only`), the queued
+checks whose start got no answer (`unsure` of a head) and, for `LEFT_KEEP_S`, the last run of each check of a head or
+definition it left (`left`: key, attempt, end and when; `left_runs`). A restarted controller reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent
 again, its handled commands are never applied again, its pending ones wait for their head again, the end of its starts
 is asked again, its heads become orphans, and each poll decides on the orphans of a
 repository with the complete list of its open pull requests (`_settle`): a closed pull request cancels the orphan's
@@ -538,13 +540,20 @@ no session of the platform created, whose checks nobody bears (`_start_judged`).
 NOT_SERVED = "repository_not_served"
 """What the controller reports of a start of a repository its configuration does not name (`_unserved`)."""
 PULL_LEFT = "pull_request_left"
-"""The end of an admin's start past the review rule whose pull request closed or got another head before the controller
-took it (`Controller._leave_starts`): for good, also when the pull request comes back with the same head."""
+"""The end of an admin's start past the review rule that is revoked (`StartIntent.revoked`, `Controller._revoke`): for
+good, also when the pull request comes back with the same head. The hub ends its open start with it whatever its records
+say, and refuses it (`ended`) for one that has an end already, so either answer closes the matter."""
+BYPASS_KEEP_S = 2 * 3600.0
+"""How long the controller remembers an admin's start past the review rule the hub does not list, or whose end it never
+confirmed (`StartIntent.since`): longer than the hub keeps a start open (`agent_hub.cistart.store.OPEN_FOR_S`, one
+hour), so a start that is forgotten can never be taken again."""
 (HEAD_NOT_SYNCED,) = WAITING
 """What a start of ADR-4463 waits for of the poll (`Controller._start_lacks`): it does not follow the head by itself.
 Reported to the hub, which shows it and keeps the start open."""
 UNRELEASED = "a later start ended the admin's start past it"
 """Follows `HELD` and `HELD_RECORD` in the status of such a check (`Run.unreleased`)."""
+RESTARTED = "a controller restart ended the admin's start past it"
+"""The same for a check whose release waited when the controller stopped (`Controller.cut`)."""
 KEY_CLOSED = "key_closed"
 """The runner's refusal of a `check` whose key it answered `joined` with nothing before (`Controller._reopen`)."""
 ORDERS_SEEN_MAX = 10_000
@@ -772,9 +781,10 @@ class Run:
     held_wait: bool = False
     """`waiting` is the runner's reason of a held check whose Review 1 read the runner did not answer
     (`Controller._hold`): once the check is released, the reason is gone at once and its next wait counts anew."""
-    unreleased: bool = False
-    """An admin's release waited for this check and a later start gave the check another key, which ended the release
-    (`Controller._next_key`): the status of the held check says so (`Controller._hold`)."""
+    unreleased: str | None = None
+    """Why an admin's release that waited for this check ended without starting it: a later start gave the check another
+    key (`UNRELEASED`, `Controller._next_key`), or the controller restarted (`RESTARTED`, `Controller.cut`). The status
+    of the held check says so (`Controller._hold`)."""
     counted: tuple[str, str] | None = None
     """The status (`want`) `order` belongs to."""
     order: int = 0
@@ -1263,10 +1273,18 @@ class StartIntent:
     starts them no second time. `past`: an admin's start that passes over the head's missing Review 1 for the checks it
     orders (ADR-4463), and `version` the definition it was judged with, known once its end `taken` was asked: under
     another one it releases nothing (`Exemption`). `seen`: a poll found the start's head as the head of its open pull
-    request, so its absence from a later one is a closure or a push and no list that is behind; `over`: such an absence
-    came while the hub's answer to `taken` was missing, so that answer releases and orders nothing any more
-    (`Controller._leave_starts`). `poll_only`: the hub refused such a start before ADR-4463, so it causes no read of
-    GitHub (`Controller._start_lacks`, KONZEPT E-93)."""
+    request, so its absence from a later one is a closure or a push and no list that is behind. `poll_only`: the hub
+    refused such a start before ADR-4463, so it causes no read of GitHub (`Controller._start_lacks`, KONZEPT E-93).
+
+    **The rule of a `past` start: it is live only in the memory of the controller that read it, and there only until
+    something speaks against it; everywhere else it is revoked.** A revoked one (`revoked`) releases and orders nothing
+    and is ended `PULL_LEFT` at the hub, for good. `Controller._revoke` alone revokes, whenever the controller cannot
+    prove that the start still stands: its pull request left its head, the checks of its base changed while its end was
+    not confirmed, or the hub refused that end. The ledger never says that one is live: `entry` writes it as revoked
+    from the first note on, before `taken` is asked, so no write that fails later can lose a revocation, and a
+    restarted controller (`start_intent_of`), an older one and a record of an older form all find it revoked. `since`:
+    when it was first noted (wall clock); it is remembered until the hub's last word or `BYPASS_KEEP_S`, also while the
+    hub's page does not show it (`Controller._starts`)."""
 
     repo: str
     number: int
@@ -1279,8 +1297,13 @@ class StartIntent:
     past: bool = False
     version: str | None = None
     seen: bool = False
-    over: bool = False
     poll_only: bool = False
+    since: float = 0.0
+
+    @property
+    def revoked(self) -> bool:
+        """The start past the review rule releases nothing any more, whatever the hub answers."""
+        return self.end == PULL_LEFT
 
     @property
     def unsure(self) -> bool:
@@ -1288,9 +1311,12 @@ class StartIntent:
         return bool(self.names) and ALL_LIGHT not in self.names and not self.member
 
     def entry(self, ident: str) -> dict[str, Any]:
-        """The ledger's entry (`starts`); `end` only once it was asked, `member` only where it is known."""
+        """The ledger's entry (`starts`); `end` only once it was asked, `member` only where it is known. An admin's
+        start past the review rule is always written as revoked (the rule above)."""
         found: dict[str, Any] = {"id": ident, "repo": self.repo, "number": self.number, "sha": self.sha}
         found["names"] = list(self.names)
+        if self.past:
+            return {**found, "end": PULL_LEFT, "member": True, "wg": self.wg, "past": True, "since": self.since}
         if self.end is not None:
             found["end"] = self.end
         if self.member:
@@ -1299,18 +1325,16 @@ class StartIntent:
             found["wg"] = self.wg
         if self.served:
             found["served"] = list(self.served)
-        if self.past:
-            found["past"] = True
-        if self.version is not None:
-            found["version"] = self.version
-        marks = {"seen": self.seen, "over": self.over, "poll_only": self.poll_only}
-        return {**found, **{name: True for name, on in marks.items() if on}}
+        if self.poll_only:
+            found["poll_only"] = True
+        return found
 
 
 def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     """An entry of the ledger's `starts`, None when it does not fit. A refusal an older controller judged by names whose
     origin nothing said (`StartIntent.unsure`) counts as not asked yet: the hub lists the start only while it recorded
-    no end of it, and then the start is judged again (`Controller._start_judged`), else it is dropped."""
+    no end of it, and then the start is judged again (`Controller._start_judged`), else it is dropped. An admin's start
+    past the review rule is revoked, whatever an older controller wrote of it (`StartIntent`)."""
     if not isinstance(value, dict):
         return None
     ident, end = value.get("id"), value.get("end")
@@ -1328,12 +1352,12 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     began = value.get("served")
     names = began if isinstance(began, list) else []
     served = tuple(name for name in names if isinstance(name, str) and NAME.fullmatch(name))
-    member, version = value.get("member") is True, value.get("version")
-    if not past or not isinstance(version, str) or VERSION.fullmatch(version) is None:
-        version = None  # only a start past the review rule names it; one taken without releases nothing
-    intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, past=past, version=version)
-    intent.seen, intent.over = value.get("seen") is True, value.get("over") is True
-    intent.poll_only = past or value.get("poll_only") is True
+    if past:
+        since = value.get("since")
+        noted = since if isinstance(since, float) and math.isfinite(since) else 0.0
+        return ident, StartIntent(*found, PULL_LEFT, member=True, wg=wg, past=True, poll_only=True, since=noted)
+    member, polled = value.get("member") is True, value.get("poll_only") is True
+    intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, poll_only=polled)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
     return ident, intent
@@ -1388,6 +1412,11 @@ class Exemption:
        `Controller._ask_spent`), never to start one again. The answer, whatever it is, removes the entry; none there
        means the release is lost, since nothing says whether its check ran.
 
+    **A release that was not spent lives only in the memory of the controller** (`given`, `runs`), like the start it
+    comes from (`StartIntent`): the ledger names it as ended (`entry`), so a restart, an older controller or a write
+    that fails after the pull request left never brings it back. Only `sent` outlives a restart, since it starts
+    nothing.
+
     A new key of the check ends what is here for its earlier key (`Controller._next_key`, `_new_run`): the hub's own
     retry, a rerun and every other later start wait for the Review 1 or for a new start of an admin."""
 
@@ -1413,28 +1442,33 @@ class Exemption:
         self.sent.pop(name, None)
 
     def entry(self, key: tuple[str, int]) -> dict[str, Any]:
-        """The ledger's entry (`past_review`)."""
+        """The ledger's entry (`past_review`): what was spent (`sent`), and as `ended` the checks whose release waits,
+        which a restart ends. `given` and `runs` stand empty for an older controller, which would release them."""
         found = {"repo": key[0], "number": key[1], "sha": self.sha, "wg": self.wg, "version": self.version}
-        return {**found, "given": sorted(self.given), "runs": dict(self.runs), "sent": dict(self.sent)}
+        return {**found, "given": [], "runs": {}, "sent": dict(self.sent), "ended": sorted({*self.given, *self.runs})}
 
 
-def exemption_of(value: object) -> tuple[tuple[str, int], Exemption] | None:
-    """An entry of the ledger's `past_review`, None when it does not fit."""
+def exemption_of(value: object) -> tuple[tuple[str, int], Exemption, set[str]] | None:
+    """An entry of the ledger's `past_review`, None when it does not fit: what was spent, and the checks whose release
+    waited when the ledger was written, which are over (`Exemption`). An older controller wrote those as `given` and
+    `runs`."""
     if not isinstance(value, dict):
         return None
     given, runs, sent = command_of({**value, "names": value.get("given")}), value.get("runs"), value.get("sent")
     wg, version = value.get("wg"), value.get("version")
-    if given is None or not isinstance(runs, dict) or not isinstance(sent, dict):
+    ended = command_of({**value, "names": value.get("ended", [])})
+    if given is None or ended is None or not isinstance(runs, dict) or not isinstance(sent, dict):
         return None
     if not isinstance(wg, str) or not isinstance(version, str):
         return None
     if START_ID.fullmatch(wg) is None or VERSION.fullmatch(version) is None:
         return None
-    named = all(NAME.fullmatch(name) for name in {*given[3], *runs, *sent} - {ALL_HEAVY})
+    waited = {*given[3], *runs, *ended[3]}
+    named = all(NAME.fullmatch(name) for name in {*waited, *sent} - {ALL_HEAVY})
     # the first run of a check has the attempt 0, unlike the counts `_attempts_of` reads; `type` leaves a boolean out
     if not named or not all(type(attempt) is int and attempt >= 0 for attempt in [*runs.values(), *sent.values()]):
         return None
-    return given[:2], Exemption(given[2], wg, version, set(given[3]), runs, sent)
+    return given[:2], Exemption(given[2], wg, version, set(), sent=sent), waited
 
 
 def _direct_url() -> str | None:
@@ -1763,11 +1797,15 @@ class Controller:
     does not exist."""
     start_intents: dict[str, StartIntent] = field(default_factory=dict)
     """Start ID -> a hub's start whose end the hub has not confirmed yet (`_starts`, at most `ORDERS_SEEN_MAX`, oldest
-    out first); kept in the ledger (`starts`), so a restart asks its end again instead of taking it anew."""
+    out first, but never an admin's past the review rule, `_keep`); kept in the ledger (`starts`), so a restart asks its
+    end again instead of taking it anew."""
     past_review: dict[tuple[str, int], Exemption] = field(default_factory=dict)
     """`(repository key, number)` -> the checks of its one head whose missing Review 1 an admin's start passed over
-    (`_pass_over`, ADR-4463, at most `ORDERS_SEEN_MAX`, oldest out first); kept in the ledger, dropped by a newer head
-    (`_pull`)."""
+    (`_pass_over`, ADR-4463, at most `ORDERS_SEEN_MAX`, oldest out first); of the ledger only what was spent
+    (`Exemption`), dropped with the head (`_revoke_left`, `_end_head`)."""
+    cut: dict[tuple[str, int], tuple[str, set[str]]] = field(default_factory=dict)
+    """`(repository key, number)` -> `(head sha, checks)`: the releases that waited when the controller stopped. They
+    release nothing; the status of the held check says that the restart ended them (`RESTARTED`, `_new_run`)."""
     poll_only: dict[tuple[str, int], PollOnly] = field(default_factory=dict)
     """`(repository key, number)` -> what only starts of ADR-4463 asked for on its head (`PollOnly`); kept in the
     ledger, dropped with the head."""
@@ -1802,7 +1840,8 @@ class Controller:
     read again after `poll_seconds`."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
-    """The ledger as last written (`_save_ledger` writes only a change)."""
+    """The ledger as last written (`_save_ledger` writes only a change); None before the first write and after one that
+    failed."""
     schedule: Mapping[str, Any] | None = None
     """The hub's retry schedule of checks as the runner handed it on this tick (`_ask_retry`, `area.schedule_of`):
     `attempts`, `backoff_s`, `reasons`; None - an older hub or runner, or a runner that did not answer - repeats
@@ -1965,6 +2004,7 @@ class Controller:
                 complete = False
                 continue
             listed.append((repository, pulls))
+            self._revoke_left(repository, pulls)  # first: whatever follows finds no release of a head that left
             await self._close_gone(repository, {pull.number for pull in pulls})
             await self._orders(repository, pulls)
             await self._starts(repository, pulls, starts)
@@ -2156,9 +2196,7 @@ class Controller:
             return
         self._load_commands(orders, pending)
         self.gated.update(dict.fromkeys(self._heads_of(data.get("gated", []))))
-        past = data.get("past_review", [])
-        found_past = [exemption_of(entry) for entry in (past if isinstance(past, list) else [])]
-        self.past_review.update(dict(item for item in found_past if item is not None))
+        self._load_releases(data.get("past_review", []))
         self._load_bearers(data.get("bearers", []))
         polled = data.get("poll_only", [])
         found_polled = [poll_only_of(entry) for entry in (polled if isinstance(polled, list) else [])]
@@ -2225,16 +2263,44 @@ class Controller:
             if all(wg is None or (isinstance(wg, str) and START_ID.fullmatch(wg)) for _name, wg in orders):
                 self.bearers[found[:2]] = (found[2], dict(orders))
 
+    def _load_releases(self, entries: object) -> None:
+        """What admins' starts released of the heads (`past_review`): only what was spent goes on, asked for with
+        `joined`; what still waited is over (`Exemption`), and its checks say so (`cut`). An entry that does not fit is
+        left out."""
+        for entry in entries if isinstance(entries, list) else []:
+            found = exemption_of(entry)
+            if found is None:
+                continue
+            key, release, waited = found
+            if release.sent:
+                self.past_review[key] = release
+            if waited:
+                self.cut[key] = (release.sha, waited)
+                self.log(f"ci.release_dropped number={key[1]} checks={len(waited)} reason=restart")
+
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
-        asked again, except a refusal of a start of unknown origin (`start_intent_of`); an entry that does not fit, or
-        names a repository no longer served, is left out."""
+        asked again, except a refusal of a start of unknown origin (`start_intent_of`), and an admin's past the review
+        rule is ended for good (`StartIntent`); an entry that does not fit, or names a repository no longer served, is
+        left out."""
         for entry in starts if isinstance(starts, list) else []:
             found = start_intent_of(entry)
             if found is not None and self.config.repository(found[1].repo) is not None:
-                self.start_intents[found[0]] = found[1]
-        while len(self.start_intents) > ORDERS_SEEN_MAX:
-            del self.start_intents[next(iter(self.start_intents))]
+                ident, intent = found
+                if intent.past and not 0.0 < intent.since <= self.wall():
+                    intent.since = self.wall()  # an older form, or a clock set back: remembered from now on
+                self._keep(ident, intent)
+
+    def _keep(self, ident: str, intent: StartIntent) -> None:
+        """Remember the start (`start_intents`). Past `ORDERS_SEEN_MAX` the oldest goes, but never an admin's past the
+        review rule, whose revocation would be forgotten with it; where only such ones are left the new one is not
+        taken up, and the hub lists it again on the next poll."""
+        if ident not in self.start_intents and len(self.start_intents) >= ORDERS_SEEN_MAX:
+            oldest = next((known for known, kept in self.start_intents.items() if not kept.past), None)
+            if oldest is None:
+                return
+            del self.start_intents[oldest]
+        self.start_intents[ident] = intent
 
     def _load_commands(self, orders: list[Any], pending: list[Any]) -> None:
         """The manual commands of the ledger (module docstring, step 2a): a handled one is never applied again, a
@@ -2461,7 +2527,7 @@ class Controller:
         start of an admin releases the order that gives the new key."""
         found, name = self._exempt(head), run.check.name
         if found is not None and found.runs.get(name) == run.attempt and name not in found.given:
-            run.unreleased = True
+            run.unreleased = UNRELEASED
             self.log(f"ci.release_dropped number={head.number} check={name} reason=new_key")
         self._drop_release(head, name)
         run.attempt = self._next_attempt(head, run)
@@ -2632,6 +2698,7 @@ class Controller:
         else:
             run.attempt = 0 if left is None else left[0]  # the last run's key: never the end of an earlier one
         self._drop_release(head, check.name)
+        self._say_cut(head, run)
         if found is None and ordered:
             self._renew_key(head, run, orders)
         return run
@@ -2698,6 +2765,7 @@ class Controller:
                 raise
         except OSError as error:
             self.log(f"ci.ledger_unwritable error={type(error).__name__}")
+            self.ledger_text = None  # the file may be the old one or this one: only the next whole write says which
             return False
         self.ledger_text = text
         return True
@@ -2755,6 +2823,7 @@ class Controller:
         tries, waits = dict(orphan.tries), dict(orphan.waits)
         again = {name: (reason, of) for name, reason, of in orphan.again}
         for run in head.runs:
+            self._say_cut(head, run)
             run.attempt = max(run.attempt, attempts.get(run.check.name, 0))
             run.tries = max(run.tries, tries.get(run.check.name, 0))
             until = waits.get(run.check.name)
@@ -2874,8 +2943,6 @@ class Controller:
         }
         for key in [key for key in self.pending if key[0] == repository.key and key[1] not in open_numbers]:
             del self.pending[key]
-        for key in [key for key in self.past_review if key[0] == repository.key and key[1] not in open_numbers]:
-            del self.past_review[key]  # with the order it released: opened again, the head waits for its Review 1
         for key in [key for key in self.bearers if key[0] == repository.key and key[1] not in open_numbers]:
             del self.bearers[key]
         for key in [key for key in self.poll_only if key[0] == repository.key and key[1] not in open_numbers]:
@@ -3183,49 +3250,62 @@ class Controller:
         then only an intent whose end was asked goes on. One whose end was not asked waits for the next read that
         succeeds, which says whether the hub still lists it and whether the hub ordered it itself (`_intend`); a start
         that expired meanwhile is no longer listed then, so the hub's expiry bounds this wait too. An admin's start past
-        the review rule whose head left first ends here for good, whatever the hub lists (`_leave_starts`)."""
-        self._leave_starts(repository, pulls)
-        if starts is not None:
-            listed = {str(start.get("id")) for start in starts}
-            for ident, intent in list(self.start_intents.items()):
-                if intent.repo == repository.key and intent.end is None and ident not in listed:
-                    del self.start_intents[ident]
-            for start in starts:
-                if start.get("repo") == repository.key:
-                    self._intend(start)
-            self._leave_starts(repository, pulls)  # the new ones whose head this poll lists are `seen`
+        the review rule whose head was `seen` is not dropped with the page: it may only be displaced there, and what is
+        known of it must not go. It is remembered for `BYPASS_KEEP_S`, and nothing is judged or asked for it before the
+        hub lists it again, except the end of a revoked one (`StartIntent`)."""
+        listed = {str(start.get("id")) for start in starts or []}
         for ident, intent in list(self.start_intents.items()):
-            if intent.repo == repository.key and (starts is not None or intent.end is not None):
+            if intent.repo != repository.key:
+                continue
+            gone = starts is not None and intent.end is None and not intent.seen and ident not in listed
+            if gone or (intent.past and self.wall() - intent.since >= BYPASS_KEEP_S):
+                del self.start_intents[ident]
+        for start in starts or []:
+            if start.get("repo") == repository.key:
+                self._intend(start)
+        self._revoke_left(repository, pulls)  # the new ones whose head this poll lists are `seen`
+        for ident, intent in list(self.start_intents.items()):
+            if intent.repo == repository.key and (ident in listed or intent.end is not None):
                 await self._start_end(ident, intent, pulls)
         self._save_ledger()
 
-    def _leave_starts(self, repository: Repository, pulls: Sequence[Pull]) -> None:
-        """A closed pull request, or a newer head, ends every start of an admin past the review rule of the head that
-        left, for good: the same head may come back, and what it then starts waits for its Review 1 or for a new start.
-        One not taken yet ends `PULL_LEFT` at the hub, which would list it again otherwise; the answer still missing to
-        one whose `taken` was asked releases nothing any more (`StartIntent.over`). Written into the ledger at once.
-        An intent no poll `seen` its head for is left alone: this poll's list may be older than the start."""
-        heads, changed = {pull.number: pull.head_sha for pull in pulls}, False
+    def _revoke_left(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """A closed pull request, or a newer head, ends everything an admin's start passed over for the head that left,
+        for good: the same head may come back, and what it then starts waits for its Review 1 or for a new start. The
+        releases go (`past_review`), and the starts whose end the hub has not confirmed are revoked. A start no poll
+        `seen` its head for, and whose end was not asked, is left alone: this list may be older than the start."""
+        heads = {pull.number: pull.head_sha for pull in pulls}
+        for kept in (self.past_review, self.cut):
+            for key in [key for key in kept if key[0] == repository.key]:
+                found = kept[key]
+                if heads.get(key[1]) != (found.sha if isinstance(found, Exemption) else found[0]):
+                    del kept[key]
         for intent in self.start_intents.values():
-            if intent.repo != repository.key or not intent.past:
+            if not intent.past or intent.repo != repository.key:
                 continue
-            before = (intent.seen, intent.over, intent.end)
             if heads.get(intent.number) == intent.sha:
                 intent.seen = True
-            elif intent.end == "taken":
-                intent.over = True
-            elif intent.end is None and intent.seen:
-                intent.end = PULL_LEFT
-            changed = changed or before != (intent.seen, intent.over, intent.end)
-        if changed:
-            self._save_ledger()
+            elif intent.seen or intent.end is not None:
+                self._revoke(intent)
+
+    def _revoke(self, intent: StartIntent) -> None:
+        """The one revocation of an admin's start past the review rule (`StartIntent`): from here on no answer of the
+        hub releases or orders anything for it, and its open start is ended for good at the next chance
+        (`_start_end`). The ledger holds it as revoked already."""
+        if not intent.revoked:
+            self.log(f"ci.start_revoked number={intent.number} asked={intent.end or 'none'}")
+        intent.end, intent.version, intent.served = PULL_LEFT, None, ()
 
     def _intend(self, start: Mapping[str, Any]) -> None:
         """A start of the hub's list as an intent (`StartIntent`), once; one that does not fit is left out. One the hub
         ordered itself orders the light checks alone (`ALL_LIGHT`), whatever names it carries: also an intent the ledger
         of a controller from before the list `automatic` kept with names, as long as its end was not asked. One whose
         end was asked is no longer listed; the answer to its end says whose it is (`_start_end`), as for a named start
-        of a list that does not tell the two apart."""
+        of a list that does not tell the two apart. Only here an admin's start past the review rule becomes live
+        (`StartIntent`): when the hub lists one this controller has no note of. Every other start of ADR-4463 keeps the
+        workgroup it names, whoever gave it, and is compared with the one that bears the head's run (`_start_judged`):
+        the hub does not know that one for certain outside the core repositories. Only an admin's start the hub says is
+        of a core repository (`outside` false) needs no comparison; without that word it is compared as well."""
         ident, automatic, listed = start.get("id"), start.get("automatic") is True, start.get("automatic") is False
         if not isinstance(ident, str) or START_ID.fullmatch(ident) is None:
             return
@@ -3243,19 +3323,18 @@ class Controller:
             checks, mark = start.get("checks"), AGAIN if rerun else ""
             names = [f"{mark}{name}" for name in checks] if isinstance(checks, list) else None
             # the hub judged the workgroup of an admin's start in a core repository itself, as of every member's there
-            judged = polled and not rerun and start.get("by_admin") is True
+            judged = polled and not rerun and start.get("by_admin") is True and start.get("outside") is False
             scoped = {**record, "id": ident, "names": names, "wg": None if judged else start.get("wg_id")}
             again = start_intent_of({**scoped, "member": True, "past": past, "poll_only": polled})
             intent = None if again is None or (again[1].wg is None and not judged) else again[1]
+            if intent is not None and past:
+                intent.end, intent.since = None, self.wall()
         else:
             found = command_of({**record, "names": [ALL_LIGHT] if automatic else start.get("checks")})
             fits = found is not None and ALL_HEAVY not in found[3] and (ALL_LIGHT in found[3]) is automatic
             intent = StartIntent(*found, member=bool(found[3]) and listed) if found is not None and fits else None
-        if intent is None:
-            return
-        self.start_intents[ident] = intent
-        while len(self.start_intents) > ORDERS_SEEN_MAX:
-            del self.start_intents[next(iter(self.start_intents))]
+        if intent is not None:
+            self._keep(ident, intent)
 
     def _start_judged(self, intent: StartIntent) -> str | None:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
@@ -3339,8 +3418,9 @@ class Controller:
         tells apart (`StartIntent.unsure`) starts nothing and its end is asked again. A confirmed refusal, or a
         refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
         drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll. An end the ledger
-        does not take is not asked at all. A start of ADR-4463 is asked for only once the poll follows the head
-        by itself (`_start_lacks`)."""
+        does not take is not asked at all, so an admin's start past the review rule is taken only once the ledger holds
+        its note. A confirmed `PULL_LEFT` closes a revoked one (`StartIntent`). A start of ADR-4463 is asked for only
+        once the poll follows the head by itself (`_start_lacks`)."""
         if intent.end is None:
             end = self._start_judged(intent)
             lacks = self._start_lacks(intent, end)
@@ -3369,11 +3449,10 @@ class Controller:
         if reason is not None:
             self.log(f"ci.start_ended number={intent.number} reason={reason}")
             return
-        if intent.over or current != intent.sha:
+        if current != intent.sha:
             # pushed over or closed since the end was asked (a lost answer, then a push): the hub reads it
-            # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is;
-            # `over`: that was seen before, also when the head is back
-            dropped = PULL_LEFT if intent.over else "not_open" if current is None else "not_the_head"
+            # `not_the_head` or `not_open`, and a pending command of the newer head - a comment's - stays as it is
+            dropped = "not_open" if current is None else "not_the_head"
             self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
         if intent.past and intent.wg is not None and intent.version is not None:
@@ -3417,7 +3496,10 @@ class Controller:
         self, ident: str, intent: StartIntent, outcome: str, reason: str | None
     ) -> Mapping[str, Any] | None:
         """The hub's answer to the end of the start (`_start_end`), None without one: the end is asked again on the next
-        poll, unless the hub's refusal is its last word."""
+        poll, unless the hub's refusal is its last word. Of an admin's start past the review rule only `ended` to a
+        revoked one is: to any other end the hub refuses also a start it still keeps open, because its own records do
+        not show the head just now, and would list it again later. So that refusal revokes it, and one the hub does not
+        find or does not understand stays revoked until `BYPASS_KEEP_S`."""
         try:
             return await self._call("start_end", start_id=ident, outcome=outcome, reason=reason)
         except LinkRefused as refused:
@@ -3425,7 +3507,10 @@ class Controller:
             if refused.code == "request_invalid" and intent.end in (OTHER_WORKGROUP, NOT_FROM_SESSION):
                 intent.end = UNKNOWN_CHECK  # a hub or runner from before these: the one it knows ends the start as well
             elif refused.code in ("ended", "not_found", "request_invalid"):
-                del self.start_intents[ident]  # the hub's last word, or a request no hub ever took
+                if intent.past and not (intent.revoked and refused.code == "ended"):
+                    self._revoke(intent)
+                else:
+                    del self.start_intents[ident]  # the hub's last word, or a request no hub ever took
         except LinkDown:
             pass
         return None
@@ -3465,11 +3550,19 @@ class Controller:
             found = Exemption(intent.sha, wg, version, set())
         found.given |= set(intent.names) - set(intent.served) if intent.names else {ALL_HEAVY}
         self.past_review[key] = found
+        self.cut.pop(key, None)
         while len(self.past_review) > ORDERS_SEEN_MAX:
             del self.past_review[next(iter(self.past_review))]
         self.log(
             f"ci.review_passed_over number={intent.number} sha={intent.sha[:12]} checks={len(intent.names) or 'heavy'}"
         )
+
+    def _say_cut(self, head: Head, run: Run) -> None:
+        """The check comes back after a restart that ended the release it waited with (`cut`): its status says so."""
+        sha, names = self.cut.get((head.repository.key, head.number), ("", set[str]()))
+        if sha == head.sha and (run.check.name in names or (run.check.heavy and ALL_HEAVY in names)):
+            run.unreleased = RESTARTED
+            names.discard(run.check.name)
 
     def _exempt(self, head: Head) -> Exemption | None:
         """What an admin's starts released of exactly this head under its definition for the workgroup that bears its
@@ -3666,7 +3759,7 @@ class Controller:
         return [
             intent
             for intent in self.start_intents.values()
-            if intent.end == "taken" and not intent.over and (intent.repo, intent.number, intent.sha) == key
+            if intent.end == "taken" and (intent.repo, intent.number, intent.sha) == key
         ]
 
     async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
@@ -3688,6 +3781,9 @@ class Controller:
         released = self.past_review.get((repository.key, head.number))
         if released is not None and released.sha == head.sha:
             del self.past_review[(repository.key, head.number)]  # the head comes back without what was released of it
+        for intent in self._taken_starts(head):
+            if intent.past:
+                self._revoke(intent)  # also under a changed definition, which may change back before the hub answers
         for run in head.runs:
             if run.state != "queued" or run.attempt or run.unsure:  # else the runner knows no key of the check
                 left = (repository.key, head.number, head.sha, head.version, run.check.name)
@@ -3745,8 +3841,6 @@ class Controller:
         if pending is not None and pending[0] != pull.head_sha:
             del self.pending[key]  # a command names exactly one head: a newer head drops it
             pending = None
-        if key in self.past_review and self.past_review[key].sha != pull.head_sha:
-            del self.past_review[key]  # an admin's start passed over the Review 1 of exactly one head
         if key in self.bearers and self.bearers[key][0] != pull.head_sha:
             del self.bearers[key]
         if key in self.poll_only and self.poll_only[key].sha != pull.head_sha:
@@ -4355,7 +4449,7 @@ class Controller:
             run.held_wait = True
             return
         self._unwait(run)
-        run.want = ("pending", f"{held}; {UNRELEASED}" if run.unreleased else held)
+        run.want = ("pending", held if run.unreleased is None else f"{held}; {run.unreleased}")
 
     def _wait(self, run: Run, code: str, why: str) -> None:
         """The queued check may start but did not on this tick (`WAITS`): its status says why and since when, e.g.
@@ -4485,22 +4579,24 @@ class Controller:
         reason = answer.get("reason")
         return WAIT_ROOM, room_text(cpus, reason if isinstance(reason, str) else None)
 
-    async def _elsewhere(self, head: Head, size: Mapping[str, Any]) -> str | None:
-        """ML-20: the head's download link when this device has no room for the check but another device of the pull
-        request's workgroup has (the runner's `capacity` with the owner answers `elsewhere`); None otherwise - also for
-        a head without its owner or archive, a GitHub client without the link and a link GitHub did not give, so the
-        check waits for room here as before."""
-        fetcher = getattr(self.github, "archive_url", None)
-        if fetcher is None or head.attribution is None or head.archive is None:
-            return None
+    async def _elsewhere(self, head: Head, size: Mapping[str, Any]) -> bool:
+        """ML-20: whether another device of the pull request's workgroup has room for the check this device has none for
+        (the runner's `capacity` with the owner answers `elsewhere`); False also for a head without its owner or archive
+        and a GitHub client without the download link (`_link_away`), so the check waits for room here as before."""
+        if getattr(self.github, "archive_url", None) is None or head.attribution is None or head.archive is None:
+            return False
         try:
             answer = await self._call("capacity", **size, owner=head.attribution.owner.body())
         except (LinkDown, LinkRefused):
-            return None
-        if answer.get("elsewhere") is not True:
-            return None
+            return False
+        return answer.get("elsewhere") is True
+
+    async def _link_away(self, head: Head) -> str | None:
+        """The head's download link for the device that has room (`_elsewhere`), None when GitHub did not give it. Asked
+        only for a check that goes there now (`_start`): a check that may not start causes no read (KONZEPT E-93)."""
         try:
-            url = await fetcher(head.repository, head.sha)
+            # `archive_url` is not in the protocol of the client.
+            url = await getattr(self.github, "archive_url")(head.repository, head.sha)  # noqa: B009
         except GitHubUnavailable as error:
             self.metrics.github["archive"] += 1
             self.log(f"ci.github_failed call=archive_url error={error.kind}")
@@ -4510,10 +4606,18 @@ class Controller:
     async def _start(self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]) -> tuple[str, str] | None:
         """Start the check when a VM of its cores fits; its wait `(WAITS code, text)` when it waits for room or for the
         runner's answer to `capacity` (`advance` then starts no check of a later head in this tick, and their status
-        names it, `_advance_runs`), else None. A check that does not start names why (`_wait`)."""
+        names it, `_advance_runs`), else None. A check that does not start names why (`_wait`).
+
+        One ordered for another workgroup than the one that bears the run now starts nowhere, so it looks for no room
+        and asks GitHub for no download link (KONZEPT E-93). For the same reason a check that starts by an admin's
+        release alone gets the link only after the release was spent (`_spend`): while the ledger takes nothing, GitHub
+        is not asked. A link GitHub does not give then gives the release back, since nothing was sent."""
         spent = self._exempt(head)
         if spent is not None and spent.asked(run):
             await self._ask_spent(head, run)
+            return None
+        if self._borne_by_another(head, run):
+            self.metrics.deferred += 1
             return None
         cpus = run.check.cpus
         # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D10)
@@ -4521,10 +4625,12 @@ class Controller:
         if cpus not in fits:
             fits[cpus] = await self._room(cpus, size)
         kept = fits[cpus]
-        url = None
-        if kept is not None and kept[0] == WAIT_ROOM:
-            url = await self._elsewhere(head, size)
-            kept = None if url is not None else kept
+        url: str | None = None
+        away: tuple[str, str] | None = None  # the wait for room here of a check that goes to another device
+        if kept is not None and kept[0] == WAIT_ROOM and await self._elsewhere(head, size):
+            url = await self._link_away(head) if head.reviewed else None
+            if url is not None or not head.reviewed:
+                away, kept = kept, None
         if kept is not None:
             self.metrics.deferred += 1
             self._wait(run, *kept)
@@ -4539,7 +4645,15 @@ class Controller:
             if fresh:
                 self._unfulfilled(head, run)
             return None  # the key it got here has no release, or the ledger does not take it: nothing was sent
-        if url is None:
+        if away is not None and url is None:
+            url = await self._link_away(head)
+            if url is None:
+                run.unsure = not self._unspend(head, run)
+                self._unfulfilled(head, run)
+                self.metrics.deferred += 1
+                self._wait(run, *away)
+                return away
+        if away is None:
             fits.pop(cpus)  # this check takes the room: the next one asks again
         check = run.check
         self._begin_left(head, run)
@@ -4602,15 +4716,21 @@ class Controller:
             self._wait(run, WAIT_OWNER, "owner of the pull request not known yet")
         elif head.archive is None:
             self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
-        elif run.ordered and self._bearer_changed(head, run.check):
-            self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
         else:
             return False
         return True
 
+    def _borne_by_another(self, head: Head, run: Run) -> bool:
+        """Whether the check was ordered for another workgroup than the one that bears the run now (`_bearer_changed`),
+        which its wait then names."""
+        if not run.ordered or not self._bearer_changed(head, run.check):
+            return False
+        self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
+        return True
+
     def _began(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
         """The runner took the check: its release, if it had one, ends with the answer (`Exemption`)."""
-        run.unsure = run.unreleased = False
+        run.unsure, run.unreleased = False, None
         self._drop_release(head, run.check.name)
         self._unwait(run)
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"

@@ -20,9 +20,9 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   come in a fifth one (`past_review`), with their workgroup as the reruns and in no other list, so a controller from
   before it never takes one and then holds its checks. The other starts the hub refused before ADR-4463 come in a
   sixth one (`poll_only`) of the same form and in no other list: those of pull requests outside the core repositories,
-  whose workgroup the controller compares with the one that bears the head's run, and those an admin gave in a workgroup
-  they hold no grant in (`by_admin`); a rerun among them says so (`rerun`). A controller that does not know the list
-  never takes one: it would read GitHub for it (KONZEPT E-93).
+  whose workgroup the controller compares with the one that bears the head's run (`outside`, whoever gave them), and
+  those an admin gave for a core repository in a workgroup they hold no grant in (`by_admin`); a rerun among them says
+  so (`rerun`). A controller that does not know the list never takes one: it would read GitHub for it (KONZEPT E-93).
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` with one of `REASONS`; the hub ends an
   open start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -143,12 +143,15 @@ def _reruns(found: object) -> list[dict[str, Any]]:
 
 def _polled(found: object) -> list[dict[str, Any]]:
     """The starts of the list `poll_only` that fit (`_scoped`), each with whether it is a rerun, which names its checks,
-    and whether an admin gave it without a grant; none for an answer without the list."""
+    whether an admin gave it without a grant, and whether its pull request is outside the core repositories (None from a
+    hub that does not say so: then the controller compares the workgroup); none for an answer without the list."""
     kept: list[dict[str, Any]] = []
     for item in found if isinstance(found, list) else []:
         start = _scoped(item)
         if start is not None and (start["checks"] or item.get("rerun") is not True):
-            kept.append({**start, "rerun": item.get("rerun") is True, "by_admin": item.get("by_admin") is True})
+            outside = item.get("outside")
+            marks = {"rerun": item.get("rerun") is True, "by_admin": item.get("by_admin") is True}
+            kept.append({**start, **marks, "outside": outside if isinstance(outside, bool) else None})
     return kept
 
 

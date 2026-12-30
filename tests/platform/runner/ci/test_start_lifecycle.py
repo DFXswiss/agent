@@ -18,11 +18,11 @@ import pytest
 
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import Area, Check
-from agent_runner.ci.controller import HELD, LEDGER, UNRELEASED, Controller
+from agent_runner.ci.controller import HELD, LEDGER, PULL_LEFT, UNRELEASED, Controller
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 
-from .kit import SHA
+from .kit import SHA, WG
 from .test_controller import HEAVY_DEFINITION, NEW, _statuses
 from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_starts_controller import (
@@ -251,9 +251,9 @@ def test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left(
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.hub.starts[OTHER], link.past, link.lose = past_start(), {OTHER}, 9
     _ticks(control, clock, 2)
-    assert (link.hub.ended[OTHER][0], control.start_intents[OTHER].over) == ("taken", False)
+    assert (link.hub.ended[OTHER][0], control.start_intents[OTHER].end) == ("taken", "taken")
     _leaves(control, github, clock, how)
-    assert control.start_intents[OTHER].over is True
+    assert OTHER not in control.start_intents or control.start_intents[OTHER].end == PULL_LEFT
     if restart:
         control, clock = _restarted(tmp_path, link, github)
     link.lose = 0
@@ -382,7 +382,7 @@ ADMITTED = {
     "outside, every heavy one": outside_start(OTHER, checks=()),
     "outside, a rerun": outside_start(OTHER, rerun=True),
     "past review": past_start(),
-    "by an admin": outside_start(OTHER, by_admin=True, wg=THIRD),
+    "by an admin": outside_start(OTHER, by_admin=True, outside=False, wg=THIRD),
 }
 """Every kind of start the hub refused before ADR-4463."""
 
@@ -457,6 +457,8 @@ def test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordina
     assert link.hub.ended[OTHER][:2] == usual.hub.ended[START][:2]
     if kind == "outside, a rerun":
         assert link.hub.ended[OTHER][:2] == ("refused", "unknown_check")  # no heavy check for the first time
+    elif past and "restart" in case:
+        assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [])  # the restart ended what waited for room
     else:
         assert link.hub.ended[OTHER][0] == "taken"
         assert "lint" in {name for _number, _sha, name in _started(link)} or "every" in kind
@@ -578,11 +580,33 @@ def test_the_check_of_such_a_start_waits_in_the_ledger_until_the_poll_follows_th
 
 
 def test_an_admins_start_in_a_core_repository_needs_no_comparison_of_the_workgroup(tmp_path: Path) -> None:
-    """The hub judged the workgroup itself, as for every member's start there."""
+    """The hub judged the workgroup itself, as for every member's start there, and says that it did (`outside`)."""
     control, link, _github, clock, _logs = _setup(tmp_path)
-    link.hub.starts[OTHER], link.beyond = outside_start(OTHER, by_admin=True, wg=THIRD), {OTHER}
+    given = outside_start(OTHER, by_admin=True, outside=False, wg=THIRD)
+    link.hub.starts[OTHER], link.beyond = given, {OTHER}
     _ticks(control, clock, 4)
     assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+
+
+@pytest.mark.parametrize("wg", [WG, THIRD], ids=["the bearer's", "another's"])
+@pytest.mark.parametrize(
+    "marks",
+    [{"outside": True, "by_admin": False}, {"outside": True, "by_admin": True}, {"by_admin": True}],
+    ids=["this hub", "both words", "a hub that does not say where"],
+)
+def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workgroup_that_bears_the_run(
+    tmp_path: Path, marks: dict[str, bool], wg: str
+) -> None:
+    """Review 2 of #4470, a security defect at `21c95d3e`: the hub takes an admin's start there in the workgroup it
+    believes to bear the checks, and marked it `by_admin`; the controller then dropped the workgroup, so the checks ran
+    on the account of the workgroup whose session had created the pull request, which nobody had asked for."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[OTHER], link.beyond = outside_start(OTHER, wg=wg, **marks), {OTHER}
+    _ticks(control, clock, 4)
+    if wg == WG:
+        assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+    else:
+        assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", "other_workgroup"), [])
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:

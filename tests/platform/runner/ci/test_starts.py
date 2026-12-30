@@ -414,19 +414,21 @@ def test_the_starts_the_hub_refused_before_are_relayed_apart() -> None:
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     given = {**ITEM, "id": START[:-1] + "5", "wg_id": START[:-1] + "9", "checks": []}
-    again = {**given, "id": START[:-1] + "6", "checks": ["e2e"], "rerun": True, "by_admin": True}
+    again = {**given, "id": START[:-1] + "6", "checks": ["e2e"], "rerun": True, "by_admin": True, "outside": False}
+    given["outside"], unsaid = True, {**given, "outside": "yes"}
     broken = [{**given, "head_sha": "nope"}, {**given, "wg_id": "nope"}, {**given, "rerun": True}, ITEM, "nope"]
     hub.answers = [
-        {"starts": [ITEM], "automatic": [], "poll_only": [given, again, *broken], "cut": False},
+        {"starts": [ITEM], "automatic": [], "poll_only": [given, again, unsaid, *broken], "cut": False},
         {"starts": [ITEM], "automatic": [], "poll_only": [given] * 30, "cut": True},
         {"starts": [ITEM], "automatic": [], "cut": False},
     ]
     found = asyncio.run(area.handle("starts", {}))
     assert [start["id"] for start in found["starts"]] == [START]
-    names = ("id", "wg_id", "checks", "rerun", "by_admin")
+    names = ("id", "wg_id", "checks", "rerun", "by_admin", "outside")
     assert [tuple(start[name] for name in names) for start in found["poll_only"]] == [
-        (given["id"], given["wg_id"], [], False, False),
-        (again["id"], given["wg_id"], ["e2e"], True, True),
+        (given["id"], given["wg_id"], [], False, False, True),
+        (again["id"], given["wg_id"], ["e2e"], True, True, False),
+        (given["id"], given["wg_id"], [], False, False, None),  # a hub that does not say it
     ]
     assert len(asyncio.run(area.handle("starts", {}))["poll_only"]) == STARTS_MAX - 1
     assert asyncio.run(area.handle("starts", {}))["poll_only"] == []

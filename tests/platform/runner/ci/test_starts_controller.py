@@ -27,8 +27,11 @@ from agent_runner.ci.attribution import RELEASE_BASIS
 from agent_runner.ci.controller import (
     ALL_HEAVY,
     ALL_LIGHT,
+    HELD,
     LEDGER,
     LEFT_KEEP_S,
+    PULL_LEFT,
+    RESTARTED,
     Controller,
     Exemption,
     StartIntent,
@@ -149,7 +152,11 @@ class StartsLink(FakeLink):
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
             past = [item for item in listed if item["id"] in self.past]
             polled = [
-                {**item, "rerun": item.get("rerun", False), "by_admin": item.get("by_admin", False)}
+                {
+                    **item,
+                    **{name: item.get(name, False) for name in ("rerun", "by_admin")},
+                    "outside": item.get("outside"),
+                }
                 for item in listed
                 if item["id"] in self.beyond
             ]
@@ -221,7 +228,8 @@ def outside_start(
     ident: str = START, *, checks: tuple[str, ...] = ("lint",), wg: str = WG, **marks: bool
 ) -> dict[str, Any]:
     """A start of a pull request outside the core repositories, as the runner relays it (ADR-4463): with its
-    workgroup; `rerun` a rerun there, `by_admin` one an admin gave without a grant."""
+    workgroup; `rerun` a rerun there, `by_admin` one an admin gave without a grant. `outside` says whether the hub calls
+    it one outside; without it the hub is one from before that word."""
     return {**start(ident, checks=checks), "wg_id": wg, **marks}
 
 
@@ -1878,22 +1886,27 @@ def test_an_admins_start_releases_only_the_checks_it_orders(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("when", ["before the run", "while it runs"])
-def test_a_restart_keeps_the_exemption_of_the_run_it_was_given_for(tmp_path: Path, when: str) -> None:
-    """The ledger keeps the release of a check that waits for room, with its key and its workgroup, and nothing of one
-    that began: that check is followed by its ID."""
+def test_a_restart_ends_the_release_that_waits_and_follows_the_check_that_runs(tmp_path: Path, when: str) -> None:
+    """A release that was not spent lives only in the memory of the controller: the ledger names it as ended, so nothing
+    starts after the restart, the status of the check says why, and an admin starts it again. A check that began is
+    followed by its ID, and nothing of its release is kept."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     if when == "before the run":
         link.fits = dict(NO_ROOM)
     assert _pass_over(control, link, clock, past_start()) == ("taken", None)
     kept = {"repo": KEY[0], "number": 7, "sha": SHA, "wg": WG, "version": version_of(MIXED)}
-    waits = [{**kept, "given": [], "runs": {"lint": 0}, "sent": {}}] if when == "before the run" else None
-    assert _ledger(tmp_path).get("past_review") == waits
+    waits = {**kept, "given": [], "runs": {}, "sent": {}, "ended": ["lint"]}
+    assert _ledger(tmp_path).get("past_review") == ([waits] if when == "before the run" else None)
     again, clock = _restarted(tmp_path, link, github)
     link.fits = {}
     _ticks(again, clock, 4)
     assert again.past_review == {}
-    assert {name for _number, _sha, name in _started(link)} == {"lint"}
-    assert len(set(_lint_keys(link))) == 1
+    assert len(_lint_keys(link)) == (0 if when == "before the run" else 1)
+    if when == "before the run":
+        assert _statuses(github, "agent/lint")[-1] == ("pending", f"{HELD}; {RESTARTED}")
+        assert _pass_over(again, link, clock, past_start(FOURTH)) == ("taken", None)
+        assert _started(link) == [(7, SHA, "lint")]
+        assert _statuses(github, "agent/lint")[-1] == ("pending", "running")
 
 
 @pytest.mark.parametrize("when", ["before the write", "sent", "taken"])
@@ -1903,8 +1916,7 @@ def test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_r
     """Red on `4a52f00a` for `taken`: the runner had the released check, the controller died before it wrote that down,
     and a member's rerun after the restart took the release along to the next key, which started without the Review 1.
 
-    - The controller dies before the write that spends the release: the release still waits for the first key; the rerun
-      gives the check another key, so the release ends and nothing starts.
+    - The controller dies before the write that spends the release: the restart ends the release, and nothing starts.
     - After the write and before the runner has it (`sent`): the runner says that nothing runs or ran under the key, so
       the release is lost and nothing starts (Review 2 of #4463: a second `check` of the key is never sent).
     - After the runner took and ended it (`taken`): the runner names that check, and the rerun's own key waits for the
@@ -2294,15 +2306,21 @@ def test_two_starts_of_the_admin_add_up_and_the_oldest_release_is_dropped_past_t
     assert control.past_review == {(KEY[0], 8): _release(ALL_HEAVY, sha=NEW)}
 
 
-KEPT_FIELDS = ("repo", "sha", "wg", "version", "given", "runs", "sent")
+KEPT_FIELDS = ("repo", "sha", "wg", "version", "given", "runs", "sent", "ended")
 
 
-def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None:
+def test_the_ledger_keeps_what_was_spent_and_drops_an_entry_that_does_not_fit() -> None:
+    """What still waited is named as over, also where an older controller wrote it as `given` and `runs`."""
     kept = _release("lint", ALL_HEAVY, runs={"unit": 0, "lint": 2}, sent={"unit": 1})
+    spent, waited = _release(sent={"unit": 1}), {"lint", ALL_HEAVY, "unit"}
     entry = json.loads(json.dumps(kept.entry(KEY)))
-    assert exemption_of(entry) == (KEY, kept)
+    assert (entry["given"], entry["runs"]) == ([], {})
+    assert exemption_of(entry) == (KEY, spent, waited)
+    older = {**entry, "given": ["lint", ALL_HEAVY], "runs": {"unit": 0, "lint": 2}}
+    del older["ended"]
+    assert exemption_of(older) == (KEY, spent, waited)
     changes: list[dict[str, Any]] = [{name: None} for name in KEPT_FIELDS]
-    changes += [{"wg": "x"}, {"version": "x"}, {"given": ["!lint"]}, {"given": [ALL_LIGHT]}]
+    changes += [{"wg": "x"}, {"version": "x"}, {"given": ["!lint"]}, {"given": [ALL_LIGHT]}, {"ended": ["!lint"]}]
     odd: tuple[object, ...] = (["lint"], {"-lint": 0}, {"lint": -1}, {"lint": "0"}, {"lint": True})
     changes += [{name: found} for name in ("runs", "sent") for found in odd]
     for broken in changes:
@@ -2310,16 +2328,20 @@ def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None
     assert exemption_of([KEY[0], 7, SHA]) is None  # the form of the ledger before the checks and the workgroup
 
 
-def test_the_ledger_keeps_an_admins_start_with_its_workgroup() -> None:
-    kept = StartIntent(*KEY, SHA, ("lint",), member=True, wg=WG, past=True, version=version_of(MIXED))
-    kept.poll_only = kept.seen = kept.over = True
-    assert start_intent_of(kept.entry(OTHER)) == (OTHER, kept)
+@pytest.mark.parametrize("end", [None, "taken", PULL_LEFT])
+def test_the_ledger_never_says_that_an_admins_start_is_live(end: str | None) -> None:
+    """The one rule of `StartIntent`: whatever the controller asked, and whatever an older one wrote, the entry reads
+    as revoked, and an older controller finds the end `pull_request_left` in it, which it asks and nothing more."""
+    live = StartIntent(*KEY, SHA, ("lint",), end, member=True, wg=WG, past=True, version=version_of(MIXED), since=5.0)
+    revoked = StartIntent(*KEY, SHA, ("lint",), PULL_LEFT, member=True, wg=WG, past=True, poll_only=True, since=5.0)
+    entry = json.loads(json.dumps(live.entry(OTHER)))
+    assert (entry["end"], start_intent_of(entry)) == (PULL_LEFT, (OTHER, revoked))
+    older = {**entry, "version": version_of(MIXED), "seen": True}
+    del older["end"], older["since"]
+    for form in (older, {**older, "end": "taken"}, {**older, "since": "x"}, {**older, "since": float("nan")}):
+        assert start_intent_of(form) == (OTHER, replace(revoked, since=0.0))
     for broken in ({"wg": None}, {"names": ["!lint"]}):
-        assert start_intent_of({**kept.entry(OTHER), **broken}) is None
-    for unknown in ("x", None):  # the start stays, but it names no definition any more, so it releases nothing
-        found = start_intent_of({**kept.entry(OTHER), "version": unknown})
-        assert found is not None
-        assert (found[1].past, found[1].version) == (True, None)
+        assert start_intent_of({**entry, **broken}) is None
 
 
 def test_the_review_1_after_an_admins_start_still_starts_the_gate(tmp_path: Path) -> None:
