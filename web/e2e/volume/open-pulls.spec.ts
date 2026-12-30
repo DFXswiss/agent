@@ -10,7 +10,7 @@
 // devices at volume.
 // The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one page of ADR-1516 section 12
 // (the feature `pulls_one_page`): each of its lists shows the first ten entries and leads to its list page, every
-// repository of the setting at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
+// repository the hub counts at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
 // `/o/:org/pulls/open` (`list:open-pulls.every`, `list:open-pulls.every.release`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
@@ -50,7 +50,7 @@ const all: Pick<ViewSpec, 'primary' | 'ready'> = {
 };
 
 test('route:/o/:org/pulls', async ({ volume }, info) => {
-  // the first ten open pull requests of the setting's repositories, the feature and the release ones in two lists
+  // the first ten open pull requests of the counted repositories, the feature and the release ones in two lists
   // (ADR-1516 section 10): the core repository's, whose read the seed keeps current
   await openView(volume, info, {
     id: 'route:/o/:org/pulls',
@@ -70,6 +70,8 @@ test('route:/o/:org/pulls/open', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('pulls.every.row').first(),
     also: ['list:open-pulls.every'],
   });
+  // the filter "Repository" offers every repository the hub counts, so many that it is a searched field
+  await expect(volume.page.locator('input[data-key="orepo"]')).toHaveCount(1);
 });
 
 // the release pull requests are the same page with `?kind=release`: the seed's two

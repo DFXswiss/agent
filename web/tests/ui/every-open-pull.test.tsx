@@ -371,6 +371,59 @@ describe('every open pull request on the one page', () => {
     expect(served.targets.filter((query) => query.has('after'))).toEqual([]);
   });
 
+  it('finds each of 150 repositories, also one outside the setting, and shows its pull request without a task', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const served = serve(t, (query) =>
+      query.get('repo') === 'other-org/r149' && query.get('kind') !== 'release'
+        ? {
+            total: 1,
+            uncounted: 0,
+            pulls: [row(5, { repo: 'other-org/r149', state: 'conflict', blockers: ['conflict'] })],
+            more: false,
+            next: null,
+          }
+        : { total: 0, uncounted: 0, pulls: [], more: false, next: null },
+    );
+    const repos = Array.from({ length: 150 }, (_, index) => ({ repo: `other-org/r${index}`, open: 1 }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => ({
+      repos: target.includes('limit=10') ? repos.slice(0, 10) : repos,
+      repos_total: 150,
+      total: 150,
+      uncounted: 0,
+      unreadable_total: 1,
+      unreadable: [{ name: 'other-org/closed', reason: 'forbidden' }],
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    const section = await screen.findByTestId('pulls.every');
+    // the overview of the page names what the hub cannot read and leads to it
+    expect(await screen.findByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '1');
+    expect(screen.getByTestId('open-pulls.unreadable.link')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/pulls/repos?person=all`,
+    );
+    // so many choices are a searched field, which draws a part of them only
+    const field = await waitFor(() => {
+      const found = section.querySelector<HTMLInputElement>('input[data-key="orepo"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.change(field, { target: { value: 'r149' } });
+    const options = within(section).getAllByRole('option', { name: 'other-org/r149' });
+    expect(options).toHaveLength(1);
+    fireEvent.click(options[0]!);
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get('orepo')).toBe('other-org/r149'),
+    );
+    await waitFor(() => expect(reads(served).at(-1)!.get('repo')).toBe('other-org/r149'));
+    const line = await within(section).findByTestId('pulls.every.row');
+    expect(within(line).getByTestId('pulls.every.number')).toHaveTextContent('other-org/r149#5');
+    expect(within(line).getByTestId('pulls.every.task.none')).toHaveTextContent('No task');
+    expect(within(section).getByTestId('pulls.every.feature.total')).toHaveTextContent('1 open');
+    // a row says what happens and starts nothing
+    expect(within(line).queryAllByRole('button')).toEqual([]);
+  });
+
   it('shows no number and still leads to the whole list where the hub keeps no figure for the filters', async () => {
     const t = await taskWorld();
     switches(t);

@@ -1,15 +1,16 @@
 // "Every open pull request" of the one page "Pull Requests" (ADR-1516 sections 10 and 12, the owner's orders of
 // 2026-12-22 and 2026-12-26; contracts/changes/PULLS-EVERY-OPEN.md; the feature `pulls_one_page`): the open pull requests
-// GitHub lists of the repositories of the organization's overview setting, also those linked to no task and those of
-// other authors, as the hub answers them (`GET /v1/orgs/{org}/pulls/open-all`, `core/repos/openAll.ts`).
+// GitHub lists of the repositories of the organization's overview setting, of its core repositories and of every other
+// repository of a GitHub owner with an active webhook into the hub, also those linked to no task and those of other
+// authors, as the hub answers them (`GET /v1/orgs/{org}/pulls/open-all`, `core/repos/openAll.ts`).
 //
 // - The section `#open` holds two previews: the feature pull requests, and below them under a heading of their own the
 //   release pull requests, which the hub never merges by itself. Each states the hub's total of the whole list with
 //   the chosen filters (counted in the same statement as its page), shows its first ten rows - no more are read - and
 //   leads with "Show all {n}" to its list page (`EveryOpenScreen`), which takes the chosen person, age, filters and
 //   order along.
-// - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository of
-//   the setting (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
+// - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository
+//   (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
 //   page, the pull requests without a responsible task (`otask=none`); the order (`osort`): newest, oldest, last change
 //   or state. The responsible person of the filter at the top of the page is the lists' `person`, asked for in
 //   the workgroup of the address (`wg`). While the feature
@@ -44,7 +45,7 @@ import {
   STATES,
   type WorkKind,
 } from '../../../core/repos/openAll';
-import { loadOverviewSetting, type OverviewSetting } from '../../../core/repos/openCounts';
+import { loadOpenCounts, type OpenCounts } from '../../../core/repos/openCounts';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { CopyButton } from '../../calm/CopyButton';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
@@ -131,9 +132,10 @@ export function queryOf(
   };
 }
 
-/** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are the
- *  entries of the organization's setting; `own` adds the lists' own age, `person` (chosen) leaves "No task" out. The
- *  former state `REVIEW` is a choice only while it is chosen (`state`), by a kept address. */
+/** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are
+ *  every one the hub counts (`loadOpenCounts` without a limit), a searched field above ten; `own` adds the lists' own
+ *  age, `person` (chosen) leaves "No task" out. The former state `REVIEW` is a choice only while it is chosen (`state`),
+ *  by a kept address. */
 export function useEveryFilters(
   org: string,
   person: string | null,
@@ -141,8 +143,8 @@ export function useEveryFilters(
   state: string | undefined,
 ): readonly FilterDef[] {
   const { t } = useI18n();
-  const load = useCallback((tasks: TasksContext) => loadOverviewSetting(tasks, org), [org]);
-  const setting = useOrgRead<OverviewSetting>(org, 'pull-overview', load).answer;
+  const load = useCallback((tasks: TasksContext) => loadOpenCounts(tasks, org), [org]);
+  const counted = useOrgRead<OpenCounts>(org, 'every repository', load).answer;
   const former = state === REVIEW;
   return useMemo((): FilterDef[] => {
     const states = former ? [...STATES, REVIEW] : STATES;
@@ -155,7 +157,7 @@ export function useEveryFilters(
       {
         key: EVERY_KEYS.repo,
         label: t('pulls.every.filter.repo'),
-        options: (setting?.repos ?? []).map((value) => ({ value, label: value })),
+        options: (counted?.repos ?? []).map(({ repo }) => ({ value: repo, label: repo })),
       },
     ];
     if (own) {
@@ -173,7 +175,7 @@ export function useEveryFilters(
       });
     }
     return found;
-  }, [t, setting, person, own, former]);
+  }, [t, counted, person, own, former]);
 }
 
 /** The section `#open` (module comment). `person` is the user ID of the filter at the top of the page (null: everyone),

@@ -10,17 +10,22 @@
 //   tiles, search card and controls of the DFX Work prototype: its head with the (i) of what it counts, its summary
 //   (C14) in one line: the open pull requests of the repositories the hub holds a count of, and the repositories
 //   without a current count, both as the hub computes them (E-58). Below it the first ten rows of the card table
-//   "Organization" / "Repository" / "Open PRs" in the setting's order (C3) and "Show all {n}" to the sub-page when the
-//   setting names more. The search stays on the sub-page; the setting is reached from the navigation of the
+//   "Organization" / "Repository" / "Open PRs" in the hub's order (C3) and "Show all {n}" to the sub-page when there are
+//   more. The search stays on the sub-page; the setting is reached from the navigation of the
 //   organization.
-// - The sub-page `/o/:org/pulls/repos` is the one place of the whole table (C4): every repository of the setting in
-//   the shared sub-page shell, with its search, each row with the same three parts.
+// - The sub-page `/o/:org/pulls/repos` is the one place of the whole table (C4): every repository in the shared
+//   sub-page shell, with its search, each row with the same three parts.
+//
+// The hub counts the repositories of the setting first and in its order, then the core repositories it does not name and
+// every other repository of a GitHub owner with an active webhook into the hub, all alike. One of such an owner that it
+// cannot read, or an archived one, is in no figure: the pages say how many there are (`Unreadable`), and an admin of the
+// organization, whom the hub tells their names, finds each with its reason at the end of the sub-page's table.
 //
 // The organization and the repository are the hub's `owner/name` split at its first slash for display only
 // (`splitRepo`), in the casing the hub answers; the key of a row, its `data-repo` and the search keep the full
 // `owner/name`, so the identity of a row does not change. The repository's name is the link to its open pull requests.
 //
-// The rows are the repositories of the organization's setting (`/o/:org/settings/pull-overview`) as the hub answers
+// The rows are those repositories (the setting is edited at `/o/:org/settings/pull-overview`) as the hub answers
 // them (`GET /v1/orgs/{org}/pulls/open-counts`, read with every visit and again on every live frame `pulls` of the org);
 // a count the hub does not hold shows a dash, never a zero. The count is GitHub's open pull requests of the repository -
 // drafts, every author and base, release pull requests and ignored ones -, a figure of its own beside the count "Open"
@@ -90,11 +95,11 @@ export function withPerson(path: string, person: string, age = '', wg = ''): str
 export const openPullsPath = (org: string, person = '', age = '', wg = ''): string =>
   withPerson(`/o/${encodeURIComponent(org)}/pulls`, person, age, wg);
 
-/** The address of the sub-page of every repository of the setting. */
+/** The address of the sub-page of every repository the overview counts. */
 export const allReposPath = (org: string, person = '', age = '', wg = ''): string =>
   withPerson(`/o/${encodeURIComponent(org)}/pulls/repos`, person, age, wg);
 
-/** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it); an
+/** The address of the open pull requests of one counted repository (`owner/name` as the hub answers it); an
  *  identifier without an owner has no page. */
 export function repoPullsPath(org: string, repo: string, person: string, age: string, wg: string): string | null {
   const { owner, name } = splitRepo(repo);
@@ -228,7 +233,7 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. The counts of a
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories are. The counts of a
  *  person are those in the workgroup of the address (`useWgChoice`). */
 export function useOpenCounts(
   org: string,
@@ -417,12 +422,37 @@ export function Read({ read }: { readonly read: OpenCountsRead }) {
   return <ReadState read={read} failed="repos.open.failed" loading="repos.open.loading" testId="open-pulls" />;
 }
 
-/** The sentence of a setting without a repository. */
+/** The sentence of an overview without a repository. */
 export function Empty() {
   const { t } = useI18n();
   return (
     <p className="text-sm text-gray-600" data-testid="open-pulls.empty">
       {t('repos.open.empty')}
+    </p>
+  );
+}
+
+/** How many repositories stand outside every figure because the hub cannot read them or they are archived; nothing
+ *  without one. An admin of the organization, whom the hub tells their names, gets the way to the page that lists each
+ *  with its reason (`to`); any other member reads the number alone. */
+export function Unreadable({ counts, to }: { readonly counts: OpenCounts; readonly to?: string }) {
+  const { t, locale } = useI18n();
+  if (counts.unreadableTotal === 0) return null;
+  return (
+    <p className="text-sm text-yellow-800" data-testid="open-pulls.unreadable" data-total={counts.unreadableTotal}>
+      {t('repos.open.unreadable', { count: formatNumber(counts.unreadableTotal, locale) })}
+      {to !== undefined && counts.unreadable.length > 0 && (
+        <>
+          {' '}
+          <Link
+            to={to}
+            className="inline-flex min-h-11 items-center text-blue-800 underline md:min-h-6"
+            data-testid="open-pulls.unreadable.link"
+          >
+            {t('repos.open.unreadable.link')}
+          </Link>
+        </>
+      )}
     </p>
   );
 }
@@ -467,7 +497,7 @@ function PhoneLabel({ text }: { readonly text: string }) {
 }
 
 /** The columns of the card table: the organization, the repository (blue) and GitHub's open pull requests of it (bold,
- *  at the end, in tabular figures), in the setting's order and without sorting. On a phone the repository is the first
+ *  at the end, in tabular figures), in the hub's order and without sorting. On a phone the repository is the first
  *  line and the second line holds the organization at its start and the count at its end (the place of kind
  *  `status`, which pushes the cells after it to the end). */
 export function useColumns(org: string): Column<OpenCount>[] {
@@ -575,6 +605,7 @@ function Landing({ org }: { readonly org: string }) {
               </Card>
             ))}
         </Overview>
+        {answer !== null && <Unreadable counts={answer} to={allReposPath(org, choice, '', wg)} />}
         <WorkgroupPulls org={org} />
       </div>
     </Page>
@@ -637,13 +668,32 @@ export function FormerAllOpenPulls() {
   return <Former to={(org) => allReposPath(org)} />;
 }
 
+/** A row of the full table: a repository with its count, or one the hub cannot read with the hub's `reason`. */
+interface RepoLine extends OpenCount {
+  readonly reason: string | null;
+}
+
+/** The texts of the reasons the hub gives (`UnreadableRepo`); any other one reads as a failed read. */
+const UNREADABLE_REASONS: Readonly<Record<string, string>> = {
+  archived: 'repos.read.error.archived',
+  not_installed: 'repos.read.error.not_installed',
+  forbidden: 'repos.read.error.forbidden',
+};
+
+/** The rows of the full table: the counted repositories in the hub's order, then the ones it cannot read. */
+const repoLines = (counts: OpenCounts): RepoLine[] => [
+  ...counts.repos.map((item) => ({ ...item, reason: null })),
+  ...counts.unreadable.map(({ name, reason }) => ({ repo: name, open: null, reason })),
+];
+
 /** One row of the full table: the organization, the repository and its count, as a row of the landing page shows
- *  them; each part is named for a screen reader. The organization takes a third of the row at every width, so the parts
+ *  them; each part is named for a screen reader. A repository the hub cannot read has its reason in place of the count
+ *  and no link, because it has no list. The organization takes a third of the row at every width, so the parts
  *  of every row stand under each other; a long name breaks inside its part and the count stays at the end. */
-function OpenPullLine({ item }: RowProps<OpenCount>) {
+function OpenPullLine({ item }: RowProps<RepoLine>) {
   const { t } = useI18n();
   const { org } = useParams() as { readonly org: string };
-  const { owner } = splitRepo(item.repo);
+  const { owner, name } = splitRepo(item.repo);
   return (
     <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="open-pulls.all.row">
       <span
@@ -655,12 +705,22 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
       </span>
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="open-pulls.all.name">
         <span className="sr-only">{t('repos.open.column.repo')}: </span>
-        <RepoName org={org} repo={item.repo} testId="open-pulls.all.link" />
+        {item.reason === null ? <RepoName org={org} repo={item.repo} testId="open-pulls.all.link" /> : name}
       </span>
-      <span className="ml-auto text-right text-sm tabular-nums text-gray-700" data-testid="open-pulls.all.open">
-        <span className="sr-only">{t('repos.open.column.open')}: </span>
-        <Count open={item.open} />
-      </span>
+      {item.reason === null ? (
+        <span className="ml-auto text-right text-sm tabular-nums text-gray-700" data-testid="open-pulls.all.open">
+          <span className="sr-only">{t('repos.open.column.open')}: </span>
+          <Count open={item.open} />
+        </span>
+      ) : (
+        <span
+          className="ml-auto min-w-0 text-right text-sm text-red-800 [overflow-wrap:anywhere]"
+          data-testid="open-pulls.all.unreadable"
+          data-reason={item.reason}
+        >
+          {t(UNREADABLE_REASONS[item.reason] ?? 'repos.read.error.other')}
+        </span>
+      )}
     </div>
   );
 }
@@ -673,22 +733,29 @@ function All({ org }: { readonly org: string }) {
   const read = useOpenCounts(org, person, age, ready);
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
+  const answer = read.answer;
+  const items = useMemo(() => (answer === null ? [] : repoLines(answer)), [answer]);
   return (
-    <FullListPage<OpenCount>
+    <FullListPage<RepoLine>
       title={t('repos.open.all.title')}
       back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.title') }}
-      intro={<AgeFilter />}
+      intro={
+        <>
+          <AgeFilter />
+          {answer !== null && <Unreadable counts={answer} />}
+        </>
+      }
       filters={filters}
       filteredByHub
       listId="open-pulls.all"
-      items={read.answer?.repos ?? []}
+      items={items}
       getKey={(item) => item.repo}
       Row={OpenPullLine}
       rowAttributes={(item) => ({ 'data-repo': item.repo })}
       text={(item) => item.repo}
       searchLabel={t('repos.open.all.search')}
-      ready={read.answer !== null}
-      empty={read.answer === null ? <Read read={read} /> : <Empty />}
+      ready={answer !== null}
+      empty={answer === null ? <Read read={read} /> : <Empty />}
       testId="open-pulls.all"
     />
   );

@@ -107,6 +107,40 @@ describe('the chart of the open pull requests over time', () => {
     expect(cells).toEqual(['6', '–', '–', '4', '5']);
   });
 
+  it('marks each slot from which the points count another number of repositories, and names the newest', async () => {
+    const t = await taskWorld();
+    const coverage = [
+      { slot: slot(0), repos: 9 },
+      { slot: slot(1), repos: 11 },
+      { slot: slot(4), repos: 150 },
+    ];
+    serve(t, () => ({ ...SERIES, coverage }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    const chart = await screen.findByTestId('monitoring.chart');
+    const said = screen.getByTestId('open-pulls.history.coverage');
+    expect(said).toHaveAttribute('data-repos', '150');
+    expect(said).toHaveTextContent(/^The line counts 150 repositories from .+ on: a step there comes from/);
+    // no point is changed or invented
+    expect(JSON.parse((await within(chart).findByTestId('uplot')).dataset.values!)).toEqual([5, 4, null, null, 6]);
+    fireEvent.click(within(chart).getByTestId('monitoring.chart.table-toggle'));
+    const marks = within(chart)
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => / · (.*)$/.exec(row.firstElementChild?.textContent ?? '')?.[1] ?? null);
+    // newest first; the start of the window is no change
+    expect(marks).toEqual(['150 repositories from here', null, null, '11 repositories from here', null]);
+  });
+
+  it('marks nothing while the number of repositories stays the same', async () => {
+    const t = await taskWorld();
+    serve(t, () => ({ ...SERIES, coverage: [{ slot: slot(0), repos: 9 }] }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    const chart = await screen.findByTestId('monitoring.chart');
+    expect(screen.queryByTestId('open-pulls.history.coverage')).toBeNull();
+    fireEvent.click(within(chart).getByTestId('monitoring.chart.table-toggle'));
+    expect(chart).not.toHaveTextContent('from here');
+  });
+
   it('reads the window and the responsible person of the address', async () => {
     const t = await taskWorld();
     const queries = serve(t, (query) => ({ ...SERIES, days: Number(query.get('days')), person: query.get('person') }));
@@ -328,6 +362,11 @@ describe('the core read of the history', () => {
       { ...SERIES, first_at: 5 },
       { ...SERIES, slot_seconds: 0 },
       { ...SERIES, days: 90 },
+      { ...SERIES, coverage: 'x' },
+      { ...SERIES, coverage: ['x'] },
+      { ...SERIES, coverage: [{ slot: slot(0), repos: -1 }] },
+      { ...SERIES, coverage: [{ slot: null, repos: 1 }] },
+      { ...SERIES, coverage: [{ slot: 'x', repos: 1 }] },
     ]) {
       const other = await taskWorld();
       other.client.on(`GET /v1/orgs/${other.org}/pulls/open-history`, () => wrong);

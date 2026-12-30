@@ -121,10 +121,14 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
   return hub;
 }
 
+/** The read of every repository's name for the filter "Repository" of the lists, which no choice changes: the one read of
+ *  the counts without a query (the page's own names the first ten, `limit`). */
+const namesRepos = (target: string): boolean => target.endsWith('/pulls/open-counts');
+
 /** The queries of every read of the page's data. */
 const reads = (t: TaskWorld): URLSearchParams[] =>
   t.client.calls
-    .filter((call) => /\/pulls\/open-|\/pr-links\?/.test(call.target))
+    .filter((call) => /\/pulls\/open-|\/pr-links\?/.test(call.target) && !namesRepos(call.target))
     .map((call) => new URL(call.target, 'https://hub.example').searchParams);
 
 /** Each part of the page read once at least: the counts, the chart, both lists of every open one, the workgroup's. */
@@ -545,7 +549,7 @@ describe('the links of the page', () => {
       t.client.calls.slice(from).flatMap((call) => {
         const { pathname, searchParams } = new URL(call.target, 'https://hub.example');
         const part = /\/pulls\/(open-[a-z]+)$/.exec(pathname)?.[1];
-        if (part === undefined) return [];
+        if (part === undefined || namesRepos(call.target)) return [];
         const [person, wg, form] = ['person', 'wg', 'form'].map((name) => searchParams.get(name));
         return [{ part, person, wg, form }];
       });

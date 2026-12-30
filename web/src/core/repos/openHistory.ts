@@ -29,6 +29,13 @@ export interface HistoryPoint {
   readonly state: PointState;
 }
 
+/** From when on the points count how many repositories. */
+export interface HistoryCoverage {
+  /** The start of the slot, Unix milliseconds. */
+  readonly at: number;
+  readonly repos: number;
+}
+
 /** The answer of `GET /v1/orgs/{org}/pulls/open-history` (module comment). */
 export interface OpenHistory {
   readonly slotSeconds: number;
@@ -43,6 +50,9 @@ export interface OpenHistory {
   /** With an age: the first slot whose snapshot holds the figures by age, null while none does; undefined without an
    *  age (ADR-1516 section 11). */
   readonly ageSince?: number | null;
+  /** How many repositories the points count: the first entry holds from the start of the window, each later one from
+   *  the slot at which their number changed, oldest first; empty of a hub that does not name them. */
+  readonly coverage: readonly HistoryCoverage[];
 }
 
 function invalid(): never {
@@ -67,6 +77,13 @@ function point(value: unknown): HistoryPoint {
   // a count only on a complete slot, and a complete slot always with one
   if (state === 'complete' ? !isCount(open) : open !== null) invalid();
   return { at: when, open: open as number | null, state: state as PointState };
+}
+
+function covered(value: unknown): HistoryCoverage {
+  if (!isRecord(value) || !isCount(value.repos)) invalid();
+  const at = time(value.slot);
+  if (at === null) invalid();
+  return { at, repos: value.repos };
 }
 
 /** The address of the read of `org` for the window, the person in the workgroup `wg` (null: the default one) and the
@@ -101,6 +118,7 @@ export async function loadOpenHistory(
     !HISTORY_DAYS.includes(body.days as HistoryDays) ||
     !(body.person === null || typeof body.person === 'string') ||
     !Array.isArray(body.points) ||
+    !(body.coverage === undefined || Array.isArray(body.coverage)) ||
     // with an age the hub names it and the first slot of its figures; without one neither
     (age === null ? body.age_since !== undefined : body.age !== age || body.age_since === undefined)
   ) {
@@ -117,8 +135,13 @@ export async function loadOpenHistory(
     latestAt: time(body.latest_at),
     points,
     ...(age !== null && { ageSince: time(body.age_since) }),
+    coverage: (body.coverage ?? []).map(covered),
   };
 }
+
+/** The slots of the window from which on the points count another number of repositories: every entry of the coverage
+ *  after the first, which holds from the start of the window. */
+export const coverageChanges = (history: OpenHistory): readonly HistoryCoverage[] => history.coverage.slice(1);
 
 /** The points as the shared chart draws them (module comment): Unix seconds and one series. */
 export function historyChartData(history: OpenHistory): ChartData {

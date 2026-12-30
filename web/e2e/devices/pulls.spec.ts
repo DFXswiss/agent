@@ -1,8 +1,8 @@
 // Pull requests at a glance (KOR-48, ADR-084, 06-web.md section 5.6) against the real hub, on the desktop and both
 // phones: a person pastes a pull-request address in the workgroup's "Pull requests" view and links it to a task (the
 // hub stores an opaque tag and a sealed body only). The state of a pull request comes from the hub alone (ADR-1137,
-// ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
-// organization, so the row names that the hub does not keep it (`not_kept`). The fix of a conflict, its instruction and
+// ADR-1316 work package P2): no device is asked; the hub of these tests keeps no repository for a fresh
+// organization (no core one, no GitHub owner with a webhook), so the row names that the hub does not keep it (`not_kept`). The fix of a conflict, its instruction and
 // "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`. The history of the
 // open pull requests spans its card below 861 px and is drawn by uPlot above it (ADR-3670).
 import { expect, type Page } from '@playwright/test';

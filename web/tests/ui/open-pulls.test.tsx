@@ -429,6 +429,63 @@ describe('the page "Open pull requests"', () => {
     expect(within(shown()[0]!).getByTestId('open-pulls.all.open')).toHaveTextContent(/49$/);
   });
 
+  it('finds each of 150 repositories, and names to an admin the ones the hub cannot read with the reason', async () => {
+    const t = await taskWorld();
+    const unreadable = [
+      { name: 'other-org/old', reason: 'archived' },
+      { name: 'other-org/closed', reason: 'not_installed' },
+      { name: 'other-org/refused', reason: 'forbidden' },
+      { name: 'other-org/new', reason: 'a_later_reason' },
+    ];
+    serveCounts(t, () => ({ ...long(150), unreadable_total: 4, unreadable }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(10));
+    expect(screen.getByTestId('open-pulls.overview.show-all')).toHaveTextContent('Show all 150');
+    // the landing page says how many and leads to the names; no figure counts them
+    expect(screen.getByTestId('open-pulls.unreadable')).toHaveTextContent('they are archived: 4.');
+    expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('11,175');
+    const way = screen.getByTestId('open-pulls.unreadable.link');
+    expect(way).toHaveAttribute('href', `/o/${t.org}/pulls/repos`);
+    fireEvent.click(way);
+    expect(await screen.findByTestId('open-pulls.all.count')).toHaveAttribute('data-count', '154');
+    // the page that holds the names leads nowhere for them
+    expect(screen.getByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '4');
+    expect(screen.queryByTestId('open-pulls.unreadable.link')).toBeNull();
+    const search = (value: string) =>
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search a repository' }), { target: { value } });
+    search('r149');
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(1));
+    expect(screen.getByTestId('open-pulls.all.open')).toHaveTextContent(/149$/);
+    search('other-org/');
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(4));
+    expect(
+      screen.getAllByTestId('open-pulls.all.unreadable').map((reason) => [reason.dataset.reason, reason.textContent]),
+    ).toEqual([
+      ['archived', 'not counted: archived on GitHub'],
+      ['not_installed', "read failed: the hub's GitHub App is not installed on this repository"],
+      ['forbidden', "read failed: GitHub refuses the hub's GitHub App access to this repository"],
+      ['a_later_reason', 'read failed'],
+    ]);
+    // it has no list of its own: a name, no link, no count
+    const line = screen.getAllByTestId('open-pulls.all.row')[0]!;
+    expect(within(line).getByTestId('open-pulls.all.name')).toHaveTextContent('Repository: old');
+    expect(within(line).queryByRole('link')).toBeNull();
+    expect(within(line).queryByTestId('open-pulls.all.open')).toBeNull();
+  });
+
+  it('tells a member only how many repositories the hub cannot read, and nothing when it reads them all', async () => {
+    const t = await taskWorld();
+    let total = 2;
+    serveCounts(t, () => ({ ...COUNTS, unreadable_total: total, unreadable: null }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '2');
+    expect(screen.queryByTestId('open-pulls.unreadable.link')).toBeNull();
+    total = 0;
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(screen.queryByTestId('open-pulls.unreadable')).toBeNull());
+    expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3);
+  });
+
   it('shows the organization and the repository apart for mixed owners, keeping the full identifier', async () => {
     const t = await taskWorld();
     const mixed = {
@@ -765,11 +822,21 @@ describe('the core reads of the overview', () => {
       { repos: [], total: -1, uncounted: 0 },
       { repos: [], total: null, uncounted: null },
       { repos: [], total: 1.5, uncounted: 0 },
+      // the repositories the hub cannot read: a count, and with names each a name and a reason
+      { repos: [], total: null, uncounted: 0, unreadable_total: -1 },
+      { repos: [], total: null, uncounted: 0, unreadable_total: null },
+      { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: 'x' },
+      { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: ['a/b'] },
+      { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: [{ name: 1, reason: 'archived' }] },
+      { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: [{ name: 'a/b' }] },
     ];
     for (const answer of answers) {
       t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => answer);
       await expect(loadOpenCounts(t.context, t.org)).rejects.toThrow('response_invalid');
     }
+    // a hub from before these fields names none
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({ repos: [], total: null, uncounted: 0 }));
+    expect(await loadOpenCounts(t.context, t.org)).toMatchObject({ unreadableTotal: 0, unreadable: [] });
     for (const answer of [null, { repos: [1], set_at: null }, { repos: [], set_at: 1 }, { set_at: null }]) {
       t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, () => answer);
       await expect(loadOverviewSetting(t.context, t.org)).rejects.toThrow('response_invalid');

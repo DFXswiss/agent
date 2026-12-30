@@ -16,7 +16,7 @@
 // - The way back leads to the landing page with the chosen person and age, "All" named as `all`: an address of this page
 //   without a filter shows all, the landing page has defaults (`filters.ts`). Each number leads to the pull request on
 //   GitHub, a link the person follows; the page itself reads only the Agent API.
-// - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
+// - A repository the overview does not count is the hub's `not_found`: the page says so and shows no row.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useParams } from 'react-router-dom';

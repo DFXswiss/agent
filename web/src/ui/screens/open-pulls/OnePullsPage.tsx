@@ -21,10 +21,11 @@
 //    not told or not read, auto-merge waiting, older than 24 hours with "should be 0"), each a button that sets its
 //    filter on the list below and leads there; the chart, the repositories and the lists of every open pull request
 //    ask for the chosen person in this workgroup, and every link of the page keeps it;
-// 6. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
-//    the first ten repositories in the setting's order, each the link to the repository's page, and behind the (i) of
-//    its heading why its count and the workgroup's "Open" may differ;
-// 7. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10): the first
+// 6. GitHub's open pull requests per repository (`#repos`: the setting's, the core ones and every other of a GitHub
+//    owner with an active webhook, `OpenPullsScreen`): the hub's two figures and the first ten repositories in its
+//    order, each the link to the repository's page, how many the hub cannot read, and behind the (i) of its heading why
+//    its count and the workgroup's "Open" may differ;
+// 7. every open pull request of these repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10): the first
 //    ten feature and the first ten release pull requests with the hub's totals, filters and orders; with the age filter
 //    at the top it reads the page's age and shows no age control of its own;
 // 8. the open pull requests linked to tasks of the workgroup (`#list`, `LinkedPreview`) with their actions, which
@@ -80,6 +81,7 @@ import {
   PersonBar,
   Read,
   ReadAt,
+  Unreadable,
   useColumns,
   useOpenCounts,
   withPerson,
@@ -252,7 +254,7 @@ const listOf = (wg: string, query: LinkQuery | null) => (state: StoreState) =>
   linkList(state.pulls, query === null ? '' : queryKey(wg, linkSearch(query)));
 
 /** One sentence and "Show all" when nothing matches the chosen filters (`person`, `age`): the hub's totals of the
- *  setting's repositories (which are those of every open pull request as well), of the workgroup's open list and of its
+ *  counted repositories (which are those of every open pull request as well), of the workgroup's open list and of its
  *  merged ones are zero. Nothing while an answer is missing, after a failed read, while the
  *  workgroup is locked and while the hub has no current count of a repository. "Show all" names both filters as `all` in
  *  one entry of the history and leaves the focus on the filter. The component reads nothing: it takes the answers the
@@ -305,8 +307,8 @@ function NothingMatches({
   );
 }
 
-/** GitHub's open pull requests per repository of the organization's setting (module comment, part 6): the hub's two
- *  figures and the first ten repositories of the setting. */
+/** GitHub's open pull requests per repository (module comment, part 6): the hub's two figures, the first ten
+ *  repositories in its order (those of the setting first) and how many it cannot read. */
 function ReposSection({ org, read }: { readonly org: string; readonly read: OpenCountsRead }) {
   const { t, locale } = useI18n();
   const columns = useColumns(org);
@@ -361,6 +363,7 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
             </Card>
           </Overview>
         ))}
+      {answer !== null && <Unreadable counts={answer} to={allReposPath(org, named.person, named.age, named.wg)} />}
     </section>
   );
 }

@@ -4,7 +4,9 @@
 // - `loadOpenCounts`: `GET /v1/orgs/{org}/pulls/open-counts` - per repository of the setting, in its order, the pull
 //   requests GitHub lists as open; null where the hub holds no current read (the page shows a dash, never a zero); and
 //   the two figures of the page's summary as the hub computes them: the sum of the counts it holds (null while it holds
-//   none) and how many repositories have no count.
+//   none) and how many repositories have no count. After the setting's repositories follow every core repository and
+//   every other repository of a GitHub owner with an active webhook into the hub. The ones of such an owner the hub
+//   cannot read are in none of these figures: `unreadableTotal` says how many, `unreadable` names them to an admin.
 // - `loadOpenList`: `GET /v1/orgs/{org}/pulls/open-list` - one page of the open pull requests of one repository of the
 //   setting, exactly the ones its count counts (owner decision of 2026-12-19 on the one entry "Pull Requests").
 // - `loadOverviewSetting`, `saveOverviewSetting`: `GET` and `PUT /v1/orgs/{org}/pull-overview` - the setting as the
@@ -23,6 +25,12 @@ export interface OpenCount {
   readonly open: number | null;
 }
 
+/** A repository the hub counts nothing of, with the hub's reason (`archived`, `not_installed`, `forbidden`). */
+export interface UnreadableRepo {
+  readonly name: string;
+  readonly reason: string;
+}
+
 /** The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module comment). */
 export interface OpenCounts {
   readonly repos: readonly OpenCount[];
@@ -30,8 +38,12 @@ export interface OpenCounts {
   readonly total: number | null;
   /** The repositories without a current count. */
   readonly uncounted: number;
-  /** The repositories of the whole setting, only in an answer that was asked for its first ones (`limit`). */
+  /** The number of all repositories, only in an answer that was asked for the first ones (`limit`). */
   readonly reposTotal?: number;
+  /** The repositories outside every figure above (0 of a hub that does not name them). */
+  readonly unreadableTotal: number;
+  /** Those repositories by name, only for an admin of the organization; empty for every other member. */
+  readonly unreadable: readonly UnreadableRepo[];
 }
 
 export interface OverviewSetting {
@@ -50,6 +62,11 @@ const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}`;
 function count(value: unknown): OpenCount {
   if (!isRecord(value) || typeof value.repo !== 'string' || !(value.open === null || isCount(value.open))) invalid();
   return { repo: value.repo, open: value.open };
+}
+
+function unreadableRepo(value: unknown): UnreadableRepo {
+  if (!isRecord(value) || typeof value.name !== 'string' || typeof value.reason !== 'string') invalid();
+  return { name: value.name, reason: value.reason };
 }
 
 /** The form of the answers this client reads (`agent_hub.pulls.every.FORM`). */
@@ -110,11 +127,15 @@ export async function loadOpenCounts(
   if (limit !== null) params.set('limit', String(limit));
   const query = params.size === 0 ? '' : `?${params.toString()}`;
   const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person, 'counted_at');
+  if (!isRecord(body)) invalid();
+  // a hub from before these two fields sends neither
+  const { unreadable_total: unreadableTotal = 0, unreadable = null } = body;
   if (
-    !isRecord(body) ||
     !Array.isArray(body.repos) ||
     !(body.total === null || isCount(body.total)) ||
     !isCount(body.uncounted) ||
+    !isCount(unreadableTotal) ||
+    !(unreadable === null || Array.isArray(unreadable)) ||
     (limit !== null && !isCount(body.repos_total))
   ) {
     invalid();
@@ -124,6 +145,8 @@ export async function loadOpenCounts(
     total: body.total,
     uncounted: body.uncounted,
     ...(limit !== null && { reposTotal: body.repos_total as number }),
+    unreadableTotal,
+    unreadable: (unreadable ?? []).map(unreadableRepo),
   };
 }
 
