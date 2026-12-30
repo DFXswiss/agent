@@ -110,6 +110,9 @@ A failure stays where it happened:
 - **A new pull request:** when its first full read fails, the hub stores what GitHub's list says of it, so the count lacks none.
   Where the list has no values the hub can store either, the repository is not current.
 - **A refusal:** when GitHub refuses the repository during any read, the repository is named as not readable.
+- **The chart:** a covered repository without a current read at the end of a slot is not counted in that slot.
+  The slot stays complete with the others, and its coverage says how many repositories it counts.
+  A core repository without a current read makes the slot partial, as before.
 
 ### 6. The rate limit
 
