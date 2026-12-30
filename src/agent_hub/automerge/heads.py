@@ -38,11 +38,12 @@ A row is decided at once: after the commit the hub has auto-merge decide the pul
 `20261230100000_core_default_ancestry`). A row's walk stopped at the commits of the default branch as it was at the
 push, whose head it names (`base_sha`). The walk proves the row's part only while every commit of the default branch
 then is still in it now, that is while `base_sha` is an ancestor of the default branch's tip. The hub asks GitHub
-exactly that, in the request its reader makes anyway (`agent_hub.pulls.reader`, the first page of a reconciliation): for each
-`base_sha` the proofs of the open pull requests need (`wanted`, at most `BASES_MAX`), `defaultBranchRef.compare` with
-it as the head (`BEHIND` or `IDENTICAL`, nothing ahead, and compared with exactly the tip the same answer names). The
-answer of the newest read stands in `hub.core_repo` (`answered`): when the read began by the hub's clock, before it
-asked; the repository's GitHub ID; the default branch; its tip; the bases GitHub named contained.
+exactly that, in the request its reader makes anyway (`agent_hub.pulls.reader`, the first page of a reconciliation):
+for each `base_sha` the proofs of the open pull requests need (`wanted`, at most `BASES_MAX`),
+`defaultBranchRef.compare` with it as the head (`BEHIND` or `IDENTICAL`, nothing ahead, and compared with exactly the
+tip the same answer names). The answer of the newest read stands in `hub.core_repo` (`answered`): when the read began
+by the hub's clock, before it asked; the repository's GitHub ID; the default branch; its tip; the bases GitHub named
+contained.
 
 `hub.core_head_chain` counts a row only when its `base_sha` is one of those bases and nothing since may mean that the
 default branch went back:
@@ -222,9 +223,9 @@ def answered(
     """Keep what the hub's read of the repository found (`agent_hub.pulls.reader`, first in the transaction that writes
     the read, before the rows of the repository and its branches): GitHub's ID of the repository, the default branch,
     its tip and the asked heads GitHub named contained in it (`bases`), and `began`, the hub's time before the read
-    asked GitHub; `now` the hub's time it keeps the answer (`_ANSWERED`: another default branch is a doubt). An older read
-    never replaces a newer one. True when this answer names a base: the caller has auto-merge decide the repository's
-    pull requests again after the commit (`decide_again`)."""
+    asked GitHub; `now` the hub's time it keeps the answer (`_ANSWERED`: another default branch is a doubt). An older
+    read never replaces a newer one. True when this answer names a base: the caller has auto-merge decide the
+    repository's pull requests again after the commit (`decide_again`)."""
     kept = sorted(set(bases))[:BASES_MAX] if branch is not None and tip is not None else []
     values = {
         "repo": repo,

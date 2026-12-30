@@ -582,8 +582,9 @@ def test_the_statements_of_the_default_line_are_measured(
     over the seed's repositories (the first statement of `test_pulls_read_timing.SEED`), each with its answer of
     `heads.BASES_MAX` heads and `GAPS` gaps (`HEADS`): its statements read and write `hub.core_repo` and read
     `hub.gh_delivery_gap` only, so the pull requests of the seed of
-    `test_the_statements_of_the_merge_owners_are_measured` are left out and each test stays well within pytest's limit (Review 1 of #4440 at 362b5d17); `heads.wanted`, which
-    reads the open pull requests, is measured there (`heads_of`)."""
+    `test_the_statements_of_the_merge_owners_are_measured` are left out and each test stays well within pytest's limit
+    (Review 1 of #4440 at 362b5d17); `heads.wanted`, which reads the open pull requests, is measured there
+    (`heads_of`)."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org = str(scene_.org)
     values = {"org": org, "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}

@@ -7,8 +7,8 @@ Three queries, each asking `rateLimit { remaining resetAt }` (the guard of `gith
   decision), and on the first page the repository's facts (GitHub's ID, `private`, default branch, open issues), the
   default branch's tip and GitHub's comparison of the default branch with each head a merge owner's proof rests on
   (variables `base0`, `base1`, ..., ADR-695 addendum of 2026-12-30), the head and CI of each listed branch (variables
-  `branch0`, `branch1`, ...), the blob IDs of the lists of test runs and response times (variables `list0`, `list1`, ..., ADR-2784) and, when asked, `.github/pr-guard.json` of the default
-  branch;
+  `branch0`, `branch1`, ...), the blob IDs of the lists of test runs and response times (variables `list0`, `list1`,
+  ..., ADR-2784) and, when asked, `.github/pr-guard.json` of the default branch;
 - `lists_query(files, folders)`: the content of such lists by their blob IDs, with the entries of their folders
   (variables `entries0`, ..., `agent_hub.pulls.list_entries`), asked only for an ID the hub does not hold;
 - `PULL_QUERY`: one pull request by number with every field the reader keeps (among them `changedFiles`, the count of

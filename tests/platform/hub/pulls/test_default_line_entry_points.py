@@ -202,8 +202,8 @@ def test_finding_4_the_default_branch_renamed_to_a_branch_the_hub_does_not_list(
 ) -> None:
     """Review 2 of #4440, finding 4 (MEDIUM): GitHub's default branch is renamed to `trunk`, which the hub does not
     list. On #4440 the reader asked the tips of the listed branches only, so the tip of the default branch was never
-    asked and no proof counted again. Now the answer names the default branch's own tip (`defaultBranchRef.target`) whatever the
-    hub lists, and the proofs measured against what it contains count from the second read on."""
+    asked and no proof counted again. Now the answer names the default branch's own tip (`defaultBranchRef.target`)
+    whatever the hub lists, and the proofs measured against what it contains count from the second read on."""
     scene = Scene(writer, pool, key, github(A))
     known(scene)
     core = scene.github.repos[NAME]
