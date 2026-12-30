@@ -1,12 +1,17 @@
 // Every agent ever connected to the account, the list page `/settings/agents` below the page "Account" (06-web.md
 // section 8.3): newest first, read page by page as the list is scrolled; `?state=live|ended` shows the orchestrators or
-// the earlier agents alone, which the hub filters. A live agent has "Disconnect" in its row menu, as in the section.
+// the earlier agents alone, which the hub filters. The order by name and the search over the name and the computer
+// are made here, because the hub holds both only sealed (E-58, E-101). Both are of the whole list: until its last page is
+// read the rows keep the hub's order, a search shows no result, and the page says so. A live agent has "Disconnect" in
+// its row menu, as in the section.
 import { useCallback, useMemo, useState } from 'react';
+import { SEARCH_KEY, SORT_KEY } from '../../../../core/calm/query';
 import { AGENT_HALVES } from '../../../../core/agents/list';
 import '../../../../core/i18n/lazy/agents';
 import { type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agents';
 import type { FilterDef } from '../../../calm/FilterBar';
-import { FullListPage } from '../../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../../../calm/orders';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useI18n } from '../../../i18n';
@@ -30,8 +35,14 @@ interface Item {
   readonly onDisconnect: (entry: AgentEntry) => void;
 }
 
+/** The order by name in the address. */
+const NAME = 'name';
+
 const keyOf = (item: Item): string => item.entry.agentId;
 const attributesOf = (item: Item) => agentAttributes(item.entry);
+/** An agent whose label does not open has no name to order by: it stands last, and no search finds it. */
+const nameOf = (item: Item): string => item.entry.label?.name ?? '';
+const textOf = ({ entry: { label } }: Item): string => (label === null ? '' : `${label.name} ${label.host}`);
 
 function AgentRow({ item }: RowProps<Item>) {
   const { entry, onDisconnect } = item;
@@ -57,7 +68,7 @@ function AgentRow({ item }: RowProps<Item>) {
 
 export function AgentsScreen() {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const reason = useReason();
   const [state] = useQueryParam('state');
   const [turn, setTurn] = useState(0);
@@ -67,6 +78,17 @@ export function AgentsScreen() {
   useFreshReload(app.store, load, PRESENCE_REFRESH_MS);
   const { rows } = list;
   const items = useMemo(() => (rows ?? []).map((entry): Item => ({ entry, onDisconnect: setTarget })), [rows]);
+  const { hasMore } = list.paging;
+  const searching = useQueryParam(SEARCH_KEY)[0].trim() !== '';
+  const named = useQueryParam(SORT_KEY)[0] === NAME;
+  const sorts = useMemo(
+    (): readonly SortDef<Item>[] => [
+      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      { id: NAME, label: t('calm.list.sort.name'), compare: hasMore ? asGiven : byText(nameOf, locale) },
+    ],
+    [t, locale, hasMore],
+  );
+  useWholeList(sorts, list.paging, searching);
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -86,31 +108,41 @@ export function AgentsScreen() {
         listId="settings.agents"
         title={t('agents.title')}
         back={{ to: '/settings', label: t('shell.page.account-title') }}
-        {...(list.code !== null && {
-          intro: (
-            <div role="alert" className="flex flex-wrap items-center gap-2" data-testid="agents.load-failed">
-              <span>{t('agents.load-failed', { reason: reason(list.code) })}</span>
-              <button type="button" className="min-h-11 underline" onClick={load} data-testid="agents.retry">
-                {t('agents.retry')}
-              </button>
-            </div>
-          ),
+        {...((list.code !== null || (hasMore && (searching || named))) && {
+          intro:
+            list.code === null ? (
+              <p role="status" className="text-sm text-gray-600" data-testid="agents.all.reading">
+                {t('agents.all.reading')}
+              </p>
+            ) : (
+              <div role="alert" className="flex flex-wrap items-center gap-2" data-testid="agents.load-failed">
+                <span>{t('agents.load-failed', { reason: reason(list.code) })}</span>
+                <button type="button" className="min-h-11 underline" onClick={load} data-testid="agents.retry">
+                  {t('agents.retry')}
+                </button>
+              </div>
+            ),
         })}
         filters={filters}
         filteredByHub
+        searchLabel={t('agents.all.search')}
+        searchPlaceholder={t('agents.all.search')}
+        text={textOf}
+        sorts={sorts}
         items={items}
         getKey={keyOf}
         Row={AgentRow}
         rowAttributes={attributesOf}
-        ready={rows !== null}
+        // the search says nothing of a list that is not whole: neither a result nor that there is none
+        ready={rows !== null && !(searching && hasMore)}
         empty={
           rows === null ? (
             list.code === null && <p data-testid="agents.loading">{t('agents.loading')}</p>
-          ) : (
+          ) : searching && hasMore ? null : (
             <p data-testid="agents.empty">{t('agents.empty')}</p>
           )
         }
-        hasMore={list.paging.hasMore}
+        hasMore={hasMore}
         loading={list.paging.loading}
         failed={list.paging.failed}
         onLoadMore={list.paging.loadMore}

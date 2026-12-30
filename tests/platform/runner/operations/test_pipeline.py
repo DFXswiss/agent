@@ -16,7 +16,7 @@ import pytest
 
 from agent_runner.github import pulls, rights
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.operations import contentfree, drain, records
+from agent_runner.operations import contentfree, drain, records, review_record
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -416,6 +416,38 @@ def test_a_reading_operation_names_what_it_reads(rig: Rig, api: int) -> None:
         await kit_.run(sid, "github.list_reviews", {"repo": REPO, "number": 7})
         named = {"mirror_target": rights.target(REPO, "number", 7)} if api == rights.HUB_API else {}
         assert {key: value for key, value in kit_.hub.requests[0].items() if key == "mirror_target"} == named
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("api", [review_record.HUB_READ - 1, review_record.HUB_READ])
+def test_a_verdict_with_a_record_names_the_tasks_newest_read_of_the_pull_request(rig: Rig, api: int) -> None:
+    """ADR-4405: the hub takes a head the session's task read on GitHub after its own last read; without a read the
+    registration asks for the details alone, and an older hub gets it as before."""
+
+    async def body(env: Any) -> None:
+        heads = iter(("a" * 40, "b" * 40, SHA.upper()))
+
+        async def read(_ctx: OperationContext) -> dict[str, Any]:
+            return {"head": {"sha": next(heads)}}
+
+        kit_, _ = await comment_kit(env, executors={"github.get_pull_request": read, "review.verdict": ok})
+        kit_.pipeline.env.desired = {"limits": {"api": api}}
+        sid = await kit_.session()
+        record = {"run": 1, "passes": 1, "models": ["model-a"], "findings": []}
+        verdict = {"repo": REPO, "number": 7, "head_sha": SHA, "outcome": "passed", "summary": "Clean."}
+        await kit_.run(sid, "review.verdict", {**verdict, "record": record})
+        await kit_.run(sid, "github.get_pull_request", {"repo": REPO, "number": 7})
+        await kit_.run(sid, "github.get_pull_request", {"repo": REPO.upper(), "number": 8})
+        newest = await kit_.run(sid, "github.get_pull_request", {"repo": REPO, "number": 7})
+        await kit_.run(sid, "review.verdict", {**verdict, "summary": "Clean again.", "record": record})
+        told = [
+            {name: body["review_record"][name] for name in ("details", "read") if name in body["review_record"]}
+            for body in kit_.hub.requests
+            if body["type"] == "review.verdict"
+        ]
+        read_of = {"operation_id": newest.id, "head_sha": SHA}
+        assert told == ([{"details": True}, {"details": True, "read": read_of}] if api == 21 else [{}, {}])
 
     run(rig, body)
 

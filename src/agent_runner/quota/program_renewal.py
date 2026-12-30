@@ -821,9 +821,9 @@ class ProgramRenewer(OwnLogins):
             force = force or refused == _login(record)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False
-            if not force and ahead.only_new(self.context):
-                return False  # only due: a new login is read first
-            return await self._exchange(slot, record, body, now, forced=force)
+            # only due: a new login is read first
+            made = force or ahead.takes(self.context, f"renewal:{record_id}")
+            return made and await self._exchange(slot, record, body, now, forced=force)
         finally:
             body.clear()
 

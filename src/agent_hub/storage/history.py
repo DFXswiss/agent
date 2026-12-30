@@ -940,7 +940,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
         # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
         # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
-        # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none
+        # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
+        # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -955,6 +956,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_failure",
                     "merge_built_at",
                     "merge_asked",
+                    "head_read_at",
+                    "head_confirmed_at",
                 ),
             ),
         ),
@@ -1671,8 +1674,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_default_head": (
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
-            " repository's default branch with the head it left and its line (ADR-695 addendum of 2026-12-29,"
-            " 20261229160000_core_default_head, automerge/heads.py)",
+            " repository's default branch or read that added a head or a doubt, with the head and its line (ADR-695"
+            " addendum of 2026-12-29, 20261229160000_core_default_head, 20261229214500_core_default_head_confirmed,"
+            " automerge/heads.py)",
         ),
         "audit_read_wait": (
             "kept",

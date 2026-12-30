@@ -434,6 +434,27 @@ describe('loadSubscriptions', () => {
     },
   );
 
+  it.each(['unverifiable', 'unloaded'] as const)(
+    'takes the mark of the answer also for a record that is %s here',
+    async (how) => {
+      const t = await credWorld();
+      const shown = [];
+      for (const primary of [true, false]) {
+        t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1, { primary: !primary })] }));
+        const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
+        const sent = how === 'unverifiable' ? { ...record, sig: 'A'.repeat(86) } : record;
+        serve(t, 1, () => ({ owner_id: t.me.id, primary, record: sent }));
+        if (how === 'unloaded') {
+          t.client.on('GET /v1/wraps', () => {
+            throw new HubError('unavailable', 503);
+          });
+        }
+        shown.push((await loadSubscriptions(t.context)).map((row) => [row.primary, row.code !== null]));
+      }
+      expect(shown).toEqual([[[true, true]], [[false, true]]]);
+    },
+  );
+
   it('opens nothing without a session or an unlocked identity', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));

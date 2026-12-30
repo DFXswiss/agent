@@ -13,7 +13,8 @@ import { FullListPage } from '../../calm/FullListPage';
 import { asGiven, useWholeList } from '../../calm/orders';
 import { useI18n } from '../../i18n';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { InviteFailure, statusAttributes, type StatusEntry, statusKey, useInviteStatuses } from './invite-list';
+import { statusAttributes, type StatusEntry, statusKey, useInviteStatuses } from './invite-list';
+import { InviteErrors } from './InviteErrors';
 import { sameValue } from './lists';
 import { PagedNotes } from './PagedNotes';
 import { membersPath } from './paths';
@@ -31,7 +32,7 @@ export function MemberInvitesScreen() {
   const directory = useDirectory(org, state !== null);
   // the invitations are the admins', as on the members page
   const admin = state !== null && userId !== null && state.member(userId) !== null && canManage(state, userId);
-  const { list, code, entries, columns, dialog } = useInviteStatuses({
+  const { list, failed, entries, columns, dialog } = useInviteStatuses({
     org,
     state: admin ? state : null,
     version: 0,
@@ -61,10 +62,10 @@ export function MemberInvitesScreen() {
         listId="members.invites"
         title={t('members.invites.title')}
         back={{ to: membersPath(org), label: t('members.title') }}
-        {...((code !== null || list.truncated) && {
+        {...((failed !== null || list.code !== null || list.truncated) && {
           intro: (
             <>
-              <InviteFailure code={code} />
+              <InviteErrors failed={failed} list={list} testId="members.invites" />
               <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
             </>
           ),
@@ -79,7 +80,7 @@ export function MemberInvitesScreen() {
         sorts={sorts}
         ready={list.rows !== null}
         empty={
-          list.rows === null && code !== null ? null : (
+          list.rows === null && list.code !== null ? null : (
             <p className="text-gray-600" data-testid={none}>
               {t(none)}
             </p>

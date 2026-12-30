@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.contexts import involvement, store
 from agent_runner.crypto import context as crypto
+from agent_runner.operations import records
 from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
@@ -542,10 +543,10 @@ def test_a_newer_read_of_a_closed_pull_request_never_takes_the_write(rig: Rig) -
 
 
 def test_a_commit_a_fork_write_only_found_never_books_it_upstream(rig: Rig) -> None:
-    """Red without the repair (Review 1 of #4448, finding 1): a member's task that may only read the repository read
-    the owner's #548 (head S0) through the hub, committed on S0 and pushed; the push went to the fork, whose branch
-    still stood at S0 (its `before`). That commit was found in the fork, not made there: it books nothing to the
-    owner's pull request, and a later push to the repository itself that found S0 there is not excluded by it."""
+    """Review 1 of #4448, finding 1: a member's task that may only read the repository read the owner's #548 (head S0)
+    through the hub, committed on S0 and pushed; the push went to the fork, whose branch still stood at S0 (its
+    `before`). A read without the fork's ID never takes a fork's write, whatever commit it saw: nothing is booked to the
+    owner's pull request, and a later push to the repository itself takes it (Review 2 of #4448: no commit decides)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -573,12 +574,89 @@ def test_a_commit_a_fork_write_only_found_never_books_it_upstream(rig: Rig) -> N
     run(rig, body)
 
 
-def test_reads_the_hub_answered_are_placed_by_the_tasks_own_commits(rig: Rig) -> None:
-    """The open point of #4439 (finding 2 of #4423 for the reads the hub serves): the task read the owner's #544 and a
-    member's #545 of a fork with the same branch name through the hub, which names no ID of a head's repository. The
-    push to the repository itself found the branch at the head the read of #544 saw (its `before`), so #544 is placed
-    there and comes first, although #545 was read later; a read whose head is a commit the task made and pushed to the
-    fork never takes a write to the repository itself, and a write to the fork takes #547 by that commit."""
+def test_a_fast_forward_upstream_never_books_a_fork_write_there(rig: Rig) -> None:
+    """Red at fd2daf35 (Review 2 of #4448, finding 1, HIGH): the task committed S and pushed it to the member's fork; a
+    maintainer then fast-forwarded the repository's branch to S, and a later read the hub answered (no ID of the head's
+    repository) of the owner's #550 saw S. The task's own history took S for a commit of the fork alone and booked the
+    fork's write to #550. A commit decides nothing now: a read without the fork's ID never takes a fork's write, which
+    waits for its own pull request and takes it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        branch, shared = "feature/f1", "5" * 40
+        await op(ck, "github.commit", {"repo": REPO, "branch": branch, "message": "m"}, {"commit_sha": shared})
+        to_fork = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": branch, "commit_sha": shared},
+            {"sha": shared, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        await op(ck, "github.get_pull_request", pull(550), {"head": {"ref": branch, "sha": shared}}, head=None)
+        assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[to_fork] == "pending"
+        create = {"repo": REPO, "head": branch, "base": "develop"}
+        await op(ck, "github.create_pull_request", create, {"number": 551, "fork": MEMBER_FORK}, head=MEMBER_ID)
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[to_fork] == (session_id(1), tag(551), "pushed")
+
+    run(rig, body)
+
+
+def test_a_read_whose_id_differs_from_a_kept_one_never_outranks_one_that_fits(rig: Rig) -> None:
+    """Red at fd2daf35 (Review 2 of #4448, finding 2, HIGH): a push to the repository itself whose ID the response
+    cache kept found the branch at S. An older read of the member's #601 of a fork, with the fork's ID and head S, and a
+    newer read the hub answered of the owner's #600 at T: S lifted #601 over #600, so the fork's pull request took the
+    write that its different ID had excluded before. Now a row whose ID differs from a kept one ranks below every row
+    that fits by the ID or the names, for a write to the repository itself it counts for none (Review 1 of #4454), and
+    #600 takes the write."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        shared, later = "5" * 40, "6" * 40
+        await op(ck, "github.get_pull_request", pull(601), {"head": {"ref": BRANCH, "sha": shared}}, head=MEMBER_ID)
+        await op(ck, "github.get_pull_request", pull(600), {"head": {"ref": BRANCH, "sha": later}}, head=None)
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "before": shared, "head_repo_id_kept": True},
+        )
+        assert await involvement.round(ck.contexts) == 3
+        assert roles(ck)[pushed] == (session_id(1), tag(600), "pushed")
+
+    run(rig, body)
+
+
+def test_a_known_other_id_never_takes_a_write_to_the_repository_itself_with_a_kept_id(rig: Rig) -> None:
+    """Red at d839e944 (Review 1 of #4454): a push to the repository itself whose ID the response cache kept, and the
+    task's only candidate a read of the member's #602 with the fork's ID. Rank 3 booked the push to the fork's pull
+    request. The repository itself is not made anew within the cache's minutes, so a different known ID excludes the
+    row for a write to it, kept or fresh; the push waits (no link is better than a wrong one)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(602), {"head": {"ref": BRANCH, "sha": "5" * 40}}, head=MEMBER_ID)
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "head_repo_id_kept": True},
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert (await states(ck))[pushed] == "pending"
+
+    run(rig, body)
+
+
+def test_reads_without_an_id_are_never_placed_by_a_commit(rig: Rig) -> None:
+    """Review 2 of #4448: the task read the owner's #544 and a member's #545 of a fork with the same branch name through
+    the hub, which names no ID of a head's repository. Neither the head a read saw nor the head the write found tells
+    the repository (a fast-forward copies a commit), so the push to the repository itself takes the newest read, #545,
+    as before #4403 (the open point of #4439 stays open; no owner's exemption follows from a fork's pull request).
+    A write to the fork never takes a read without the fork's ID, whatever commit it saw; it waits."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -591,32 +669,16 @@ def test_reads_the_hub_answered_are_placed_by_the_tasks_own_commits(rig: Rig) ->
             {"sha": "b" * 40, "before": "a" * 40},
             head=None,
         )
-        assert await involvement.round(ck.contexts) == 3
-        assert roles(ck)[pushed] == (session_id(1), tag(544), "pushed")
-        other = "feature/z"
-        await op(ck, "github.commit", {"repo": REPO, "branch": other, "message": "m"}, {"commit_sha": "e" * 40})
         to_fork = await op(
             ck,
             "github.push",
-            {"repo": REPO, "branch": other, "commit_sha": "e" * 40},
-            {"sha": "e" * 40, "fork": MEMBER_FORK},
-            head=None,
-        )
-        await op(ck, "github.get_pull_request", pull(547), {"head": {"ref": other, "sha": "e" * 40}}, head=None)
-        upstream = await op(
-            ck, "github.push", {"repo": REPO, "branch": other, "commit_sha": "f" * 40}, {"sha": "f" * 40}, head=None
-        )
-        again = await op(
-            ck,
-            "github.push",
-            {"repo": REPO, "branch": other, "commit_sha": "9" * 40},
-            {"sha": "9" * 40, "before": "e" * 40, "fork": MEMBER_FORK},
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "c" * 40},
+            {"sha": "c" * 40, "before": "c" * 40, "fork": MEMBER_FORK},
             head=None,
         )
         assert await involvement.round(ck.contexts) == 4
-        assert (await states(ck))[upstream] == "pending"  # #547's head is the task's commit in the fork
-        assert roles(ck)[again] == (session_id(1), tag(547), "pushed")
-        assert roles(ck)[to_fork] == (session_id(1), tag(547), "pushed")  # the later read saw the push's commit
+        assert roles(ck)[pushed] == (session_id(1), tag(545), "pushed")
+        assert (await states(ck))[to_fork] == "pending"
 
     run(rig, body)
 
@@ -762,6 +824,43 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
         assert "pull" not in ck.store.involved[headless]
         assert "pull" not in ck.store.involved[commented]
         assert ck.store.involved[core]["pull"] == {"repo": "Owner/Core", "number": 3}
+
+    run(rig, body)
+
+
+def test_every_read_outside_the_core_repositories_that_showed_a_head_is_registered(rig: Rig) -> None:
+    """ADR-4405: while the hub keeps the pull requests outside the core repositories, every read of one that showed a
+    head is registered, as opaque as every read, also one of the same head again: the hub proves by the row which pull
+    request the read of a review record was of, and only a later read may be late enough to count. The runner names the
+    newest read the hub heard of. A read that showed no head, one of a core repository, and every read toward a hub that
+    does not ask, counts once per session and pull request."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos = ORG, ["owner/core"]
+
+        async def read(sha: str, **params: Any) -> str:
+            shown = {"head": {"ref": BRANCH, "sha": sha}}
+            return await op(ck, "github.get_pull_request", {**pull(), **params}, shown)
+
+        async def rounds(*operations: str) -> list[str]:
+            assert await involvement.round(ck.contexts) == len(operations)
+            found = await states(ck)
+            return [found[operation] for operation in operations]
+
+        first, second = "a" * 40, "b" * 40
+        assert await rounds(await read(first), await read(second)) == ["done", "skipped"]
+        ck.store.all_repositories = True
+        moved, same, listed = await read("c" * 40), await read("c" * 40), await op(ck, "github.list_commits", pull())
+        headless = await op(ck, "github.get_pull_request", pull(), {"state": "open"})
+        assert await rounds(moved, same, listed, headless) == ["done", "done", "skipped", "skipped"]
+        for registered in (moved, same):
+            row = ck.store.involved[registered]
+            assert (row["role"], "pull" in row, "c" * 40 in str(row)) == ("read", False, False)
+        async with ck.contexts.sessions.transaction() as conn:
+            assert await records.pull_read(conn, TASK, REPO, 544) == (same, "c" * 40)
+        core = {"repo": "Owner/Core", "number": 3}
+        assert await rounds(await read(first, **core), await read(second, **core)) == ["done", "skipped"]
 
     run(rig, body)
 

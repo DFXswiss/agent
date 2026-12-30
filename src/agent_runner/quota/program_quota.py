@@ -366,7 +366,7 @@ class ProgramQuotaPoller:
         if self._another(item, state):  # a new record or a new login: read at once, but never within a wait
             if now < state.limited_until:
                 return
-        elif now < state.next_at or ahead.only_new(self.context):  # read already: a new login goes first
+        elif now < state.next_at or not ahead.takes(self.context, f"read:{item.id}"):  # a new login goes first
             return
         await self.poll(item, state, now)
 

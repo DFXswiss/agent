@@ -165,7 +165,8 @@ class LookupFailed(Exception):
 
 async def _same_name(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | None:
     """`owner`'s repository with the name of `repo` when it is a fork of `repo`: only a shortcut, None for any other
-    answer that is no transient failure (a renamed fork's old name answers a redirect, HOT-56)."""
+    answer that is no transient failure (a renamed fork's old name answers a redirect, HOT-56). Its `id` is marked
+    where the response cache gave it (`ops.confirmed`), as on the way through the fork list (Review 2 of #4448)."""
     name = repo.split("/", 1)[1]
     try:
         answer = await client.request("GET", f"/repos/{owner}/{name}")
@@ -174,7 +175,7 @@ async def _same_name(client: GitHubClient, repo: str, owner: str) -> dict[str, A
             raise
         return None
     found = answer.data
-    return found if isinstance(found, dict) and _forks(found, repo) else None
+    return ops.confirmed(answer) if isinstance(found, dict) and _forks(found, repo) else None
 
 
 async def find(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | None:

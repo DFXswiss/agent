@@ -566,6 +566,11 @@ class RunUsageBody(Strict):
     """The subscription record that served the requests (only towards a hub with `subscriptions.run_usage_records`)."""
     at: Time
 
+    @model_validator(mode="after")
+    def _optional_not_null(self) -> RunUsageBody:
+        _absent_not_null(self, ("subscription_id",))
+        return self
+
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}
 """The id field each bearer kind of a `runtime` item names, and only that one (`contracts/outbox/objects.json`)."""

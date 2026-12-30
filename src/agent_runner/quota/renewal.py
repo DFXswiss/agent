@@ -110,7 +110,7 @@ from agent_runner.credentials.subscriptions import Login, Subscription
 from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.model import gateways
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import claims, refusals
+from agent_runner.quota import ahead, claims, refusals
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -593,7 +593,9 @@ class Renewer:
             forced = force and current.login == item.login  # the `401` says nothing about a login that replaced it
             if expiry is None or not (forced or now >= expiry - RENEW_BEFORE_S):
                 return False
-            return await self._exchange(current, body, now, forced=forced)
+            # only due: a new login is read first
+            made = forced or ahead.takes(self.context, f"renewal:{current.id}")
+            return made and await self._exchange(current, body, now, forced=forced)
         finally:
             body.clear()
 

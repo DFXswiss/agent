@@ -30,6 +30,25 @@ class Kind:
     kept: Callable[[Any], dict[str, Any]]
     refused: Callable[[Any], str | None]
     message: Callable[[str], str]
+    named: Callable[[Any], Mapping[str, str] | None] | None = None
+    """What the hub named beside the reason of a review record, for the kinds worded with it
+    (`review_record.message`)."""
+
+
+REVIEW_READ = "review_read"
+"""The kind of a review record's facts towards a hub that decides with the session's read of the pull request."""
+
+
+def _read_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`review_record` with the class and `details` (`review_record.read_field`); empty for a verdict without one."""
+    found = review_record.field(op_type, params, enabled=True, classes=True)
+    return {name: review_record.read_field(facts, None) for name, facts in found.items()}
+
+
+def _visual_read_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`visual_record` with `details`; empty for a verdict without `visual`."""
+    found = review_record.visual_field(op_type, params, enabled=True)
+    return {name: review_record.read_field(facts, None) for name, facts in found.items()}
 
 
 KINDS: tuple[Kind, ...] = (
@@ -39,10 +58,14 @@ KINDS: tuple[Kind, ...] = (
         hub_takes=review_record.hub_takes,
         field=lambda op_type, params: review_record.field(op_type, params, enabled=True),
         kept=lambda decision: review_record.kept(
-            decision.review_record, decision.record_refused, decided=decision.record_decides
+            decision.review_record,
+            decision.record_refused,
+            decided=decision.record_decides,
+            named=decision.record_named,
         ),
         refused=lambda decision: decision.record_refused,
         message=review_record.message,
+        named=lambda decision: decision.record_named,
     ),
     # the auto-merge class a review record confirms: no record of its own, but the review's facts with the class,
     # towards a hub that takes it (`review_record.hub_takes_class`); its field replaces the review's (`fields` takes
@@ -52,6 +75,17 @@ KINDS: tuple[Kind, ...] = (
         types=frozenset({review_record.TYPE}),
         hub_takes=review_record.hub_takes_class,
         field=lambda op_type, params: review_record.field(op_type, params, enabled=True, classes=True),
+        kept=lambda decision: {},
+        refused=lambda decision: None,
+        message=review_record.message,
+    ),
+    # that this runner reads what the answer names (ADR-4405): the review's facts with `details`, towards a hub that
+    # takes it; the registration adds the session's read of the pull request (`agent_runner.operations.register.build`)
+    Kind(
+        name=REVIEW_READ,
+        types=frozenset({review_record.TYPE}),
+        hub_takes=review_record.hub_takes_read,
+        field=_read_field,
         kept=lambda decision: {},
         refused=lambda decision: None,
         message=review_record.message,
@@ -80,9 +114,23 @@ KINDS: tuple[Kind, ...] = (
         hub_takes=review_record.hub_takes_visual,
         field=lambda op_type, params: review_record.visual_field(op_type, params, enabled=True),
         kept=lambda decision: review_record.kept(
-            decision.review_record, decision.record_refused, decided=decision.record_decides
+            decision.review_record,
+            decision.record_refused,
+            decided=decision.record_decides,
+            named=decision.record_named,
         ),
         refused=lambda decision: decision.record_refused,
+        message=review_record.message,
+        named=lambda decision: decision.record_named,
+    ),
+    # the same of a visual review's facts, whose field it replaces; the visual review's line keeps and words the answer
+    Kind(
+        name="visual_read",
+        types=frozenset({review_record.TYPE}),
+        hub_takes=review_record.hub_takes_read,
+        field=_visual_read_field,
+        kept=lambda decision: {},
+        refused=lambda decision: None,
         message=review_record.message,
     ),
     Kind(
@@ -140,5 +188,7 @@ def refusal(op_type: str, decision: Any) -> str | None:
     for kind in KINDS:
         reason = kind.refused(decision)
         if reason is not None and op_type in kind.types:
+            if kind.named is not None:
+                return review_record.message(reason, kind.named(decision))
             return kind.message(reason)
     return None

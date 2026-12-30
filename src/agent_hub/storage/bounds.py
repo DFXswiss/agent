@@ -766,6 +766,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
             " record per session and run at a head and one release record per type, head and task, append-only",
         ),
+        "pull_record_wait": (
+            "record",
+            "at most one per verdict that waited for an observation of the hub, append-only (ADR-4405)",
+        ),
         "pull_record_comparison": (
             "record",
             "at most one per run of a review and head of a pull request that moved on after it, append-only (ADR-2930)",
@@ -784,8 +788,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
         "core_default_head": (
             "record",
-            "one per delivered push to a listed core repository's default branch, append-only (ADR-695); a second"
-            " copy of the newest push adds none",
+            "one per delivered push to a listed core repository's default branch, and one per read that added a head"
+            " or found the line in doubt, append-only (ADR-695); a second copy of the newest push adds none",
         ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),

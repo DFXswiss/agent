@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
 import { createI18n } from '../../src/core/i18n';
+import { HubError } from '../../src/core/net/signedFetch';
 import type { Invite, OrgState, Principal } from '../../src/core/log/state';
 import type { InviteRow } from '../../src/core/org/invites';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -169,8 +170,25 @@ describe('the inviter’s invitation list at volume', () => {
     const revoke = screen.getByTestId('members.invites.revoke');
     // the revocation reads the store's log; the stub has none: refused, the row stays
     await act(async () => fireEvent.click(revoke));
-    expect(await screen.findByTestId('members.invites.error')).toBeInTheDocument();
+    expect(await screen.findByTestId('members.invites.revoke-error')).toBeInTheDocument();
+    // reading the list again would not revoke anything: the refusal offers no "Try again"
+    expect(screen.queryByTestId('members.invites.error.retry')).toBeNull();
     expect(screen.getAllByTestId('members.invites.item')).toHaveLength(1);
+  });
+
+  it('says why the list did not load and reads it again', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/orgs/${ORG_ID}/invites`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    show(client);
+    const failed = await screen.findByTestId('members.invites.error');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('members.invites.revoke-error')).toBeNull();
+    paged(client, [hint(id(1))], 100);
+    fireEvent.click(screen.getByTestId('members.invites.error.retry'));
+    expect(await screen.findAllByTestId('members.invites.item')).toHaveLength(1);
+    expect(screen.queryByTestId('members.invites.error')).toBeNull();
   });
 
   it('shows older ones only after their hub page was read', async () => {
