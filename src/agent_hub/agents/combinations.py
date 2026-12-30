@@ -241,6 +241,14 @@ def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | 
     return model in catalog.allowed.get(combination.kind, ())
 
 
+def models_of(catalog: ModelCatalog, combination: Combination) -> tuple[str, ...]:
+    """Every model `model_allowed` allows for `combination`, in the order of its list."""
+    if combination.further:
+        table = programs.FAMILY_MODELS.get(combination.family, ())
+        return tuple(item.model_id for item in table if item.runs(combination.kind))
+    return tuple(catalog.allowed.get(combination.kind, ()))
+
+
 def published() -> list[dict[str, Any]]:
     """`agent_combinations` of `GET /v1/workgroups/{wg}`: every allowed combination with the device feature it needs,
     whether it runs through the relay, and `held` - why it cannot be chosen now (`owner_decision_open` for a

@@ -4798,6 +4798,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
   What is built today stands under [Offene Abweichungen](#d-offen).
 
+<a id="e-104"></a>
+
+### E-104 – The implementer and Review 1 always run on the same agent program
+
+- **Datum:** 2026-12-30
+- **Rule:**
+  1. The implementation and Review 1 of a pull request always run on the same agent program: Codex reviews what Codex implemented, Claude Code what Claude Code implemented.
+  2. A Review 1 requested without a model runs on the implementer's program by itself.
+     Where that program has no access, Review 1 does not run, and no other program takes its place.
+  3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
+- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
+- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull request #4487.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
