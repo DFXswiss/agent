@@ -659,6 +659,11 @@ class Estate:
                 (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, "f" * 40, now),
             ),
             (
+                # a verdict that waited for an observation of the hub (ADR-4405)
+                "INSERT INTO hub.pull_record_wait (operation_id, org_id, first_at) VALUES (%s, %s, %s)",
+                (new_id(), org, now),
+            ),
+            (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
                 " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
                 " done_number, done_head_sha, done_session_id)"
@@ -687,18 +692,21 @@ class Estate:
                 # a pull request outside the core repositories a session of the task pushed to and its review record
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
-                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light and
-                # 20261224121328_pull_record_pull_merge)
+                # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light,
+                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
-                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked)"
+                " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked,"
+                " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by, head_observed,"
+                " head_observed_at, registered_at, left_read_at)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
                 " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
-                " '{\"open\": true}', 'held:review2', %s, %s)",
+                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
-                    *("d" * 40, now, now, "d" * 40, now, "d" * 40),
+                    *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now, now, now, outside_record),
+                    *("d" * 40, now, now, now),
                 ),
             ),
             (

@@ -58,12 +58,54 @@ def _request(repo: str = "DFXswiss/agent", org: str = TENANT) -> Pinned:
     return Pinned("req-1", repo, 7, "develop", HEAD, "v1", 0, org=org)
 
 
-class NoPool:
-    """A pool that fails the test on any use: the executor must not touch the database while the writer is not
-    available (no claim, no assessment, no audit row)."""
+class _NoRows:
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return []
 
-    def connection(self) -> None:
-        raise AssertionError("the executor touched the database before the provider was ready")
+
+class _Transaction:
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+class _Connection:
+    """Answers only the two statements that run without a writer, with no rows: `_EXPIRED` (leases that ran out go
+    back to the queue) and `_WAITING_BASES` (requests waiting for the hub's facts, which no write reaches; ADR-1660
+    section 4). Every other statement - the bases of the ordinary queue (`_BASES`), a claim, an assessment, an audit
+    row - fails the test."""
+
+    def __init__(self, seen: list[str]) -> None:
+        self.seen = seen
+
+    def __enter__(self) -> _Connection:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def transaction(self) -> _Transaction:
+        return _Transaction()
+
+    def execute(self, statement: str, _params: object = None) -> _NoRows:
+        if statement not in (executor._EXPIRED, executor._WAITING_BASES):
+            raise AssertionError(f"the executor claimed before the provider was ready: {statement}")
+        self.seen.append(statement)
+        return _NoRows()
+
+
+class NoClaimPool:
+    """A pool on which the executor can claim nothing while the writer is not available (ADR-1759 section 4: before
+    the provider is verified it claims nothing a writer must write): it may only take back leases that ran out and
+    look for requests waiting for the hub's facts, both without a writer by the table of ADR-1660 section 4."""
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+
+    def connection(self) -> _Connection:
+        return _Connection(self.seen)
 
 
 def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_background_job(
@@ -78,9 +120,12 @@ def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_back
         HubTokens(lambda: made), access=lambda _org, _repo: True, transport=httpx.MockTransport(github.handler)
     )
     clock = lambda: datetime(2026, 12, 19, tzinfo=UTC)  # noqa: E731
-    # cold: settings present, no verification yet - not available, and the executor stops before the database
+    # cold: settings present, no verification yet - not available, and the executor claims nothing: it only settles
+    # what no write reaches, then stops before the ordinary queue
     assert writer.available() is False
-    assert executor.run_pass(NoPool(), clock, writer=writer) == 0  # type: ignore[arg-type]
+    cold = NoClaimPool()
+    assert executor.run_pass(cold, clock, writer=writer) == 0  # type: ignore[arg-type]
+    assert cold.seen == [executor._EXPIRED, executor._WAITING_BASES]
     assert not github.calls  # readiness is read from memory: no request
     # the background job verifies: ready
     made.verify()
@@ -90,7 +135,11 @@ def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_back
     with pytest.raises(DfxAppError):
         made.verify()
     assert writer.available() is False
-    assert executor.run_pass(NoPool(), clock, writer=writer) == 0  # type: ignore[arg-type]
+    calls = len(github.calls)
+    lost = NoClaimPool()
+    assert executor.run_pass(lost, clock, writer=writer) == 0  # type: ignore[arg-type]
+    assert lost.seen == [executor._EXPIRED, executor._WAITING_BASES]
+    assert len(github.calls) == calls  # no request to GitHub while not ready
     # the binding is back: the next pass of the background job makes it ready again, without a restart
     bindings.bound[(TENANT, APP_ID)] = OURS
     made.verify()

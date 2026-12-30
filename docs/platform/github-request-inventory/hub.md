@@ -431,6 +431,7 @@ Notes:
     A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
     `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.
     `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, the base (#2598), whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    Since [ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) the read also keeps the head it names; a verdict that waits for the head or moves it asks for no read and moves no row's turn.
     A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.

@@ -2937,6 +2937,10 @@ A hub that went back to a version from before them gets none: what waits is writ
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill).
+  A read counts once per session and pull request; outside the core repositories, while the hub keeps those, every
+  `github.get_pull_request` that showed a head is registered, never with the head, and without the repository or the
+  number unless the installation of the core organization reaches the repository, as for every other operation
+  ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, by the same rule (ADR-650, addendum of 2026-12-30): in and outside the core repositories, with
@@ -4226,6 +4230,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
   Until that round ends the pollers of both programs pass over every login they have read already, and no renewal begins that is only due (`quota/ahead.py`), so a new login waits for the one read or renewal under way; the regular round after it makes up for the rest.
   After two rounds in a row that passed something over, the next one first makes one read or renewal that is due, so notices without a pause keep no login from being read or renewed; a login noticed during that read is the next to be read, and one whose own round it is waits for that one read as well.
+  What is due stands in a queue, and the one that waits longest goes first, so neither a renewal that keeps failing nor logins that become due anew hold another one up; the read after a renewal of this device counts as due, not as a new login, also when the answer to its write was lost; a login stored under the same ID after the record was removed is a new one.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
