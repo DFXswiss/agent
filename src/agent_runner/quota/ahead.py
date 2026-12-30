@@ -51,7 +51,8 @@ class Pass:
     asked: set[str] = field(default_factory=set)
     """What the round under way found due."""
     renewed: dict[str, frozenset[Login]] = field(default_factory=dict)
-    """Record ID -> the logins this device sent with its last renewal, one per try of its write."""
+    """Record ID -> the logins this device sent with its last renewal, one per try of its write, and those of the
+    version this one replaces, which the record holds until a try succeeds."""
     passed: bool = False
     """The round under way passed something over."""
     rounds: int = 0
@@ -105,7 +106,7 @@ def stored(context: Any, login: Login) -> None:
     """This device writes `login` with a renewal. Said before each try, since its answer may be lost: every one seals
     the login anew, and the hub may hold that of any try."""
     known = of(context).renewed
-    tries = {tried for tried in known.get(login[0], ()) if tried[1] == login[1]}
+    tries = {tried for tried in known.get(login[0], ()) if login[1] - 1 <= tried[1] <= login[1]}
     known[login[0]] = frozenset({*tries, login})
 
 
