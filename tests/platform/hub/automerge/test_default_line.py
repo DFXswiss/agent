@@ -430,8 +430,8 @@ class Run:
             self.sign(event.at, None)
         elif current and quiet and self.base in ask.asked and self.base in state.contained:
             assert hub.proves(), (
-                f"(b) the good read that began at {data['began']} did not give the proof back: {hub.explain(self.base)},"
-                f" ask {ask}, signs {self.signs[-3:]}"
+                f"(b) the good read that began at {data['began']} did not give the proof back:"
+                f" {hub.explain(self.base)}, ask {ask}, signs {self.signs[-3:]}"
             )
             self.recovered += 1
 
