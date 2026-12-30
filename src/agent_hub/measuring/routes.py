@@ -141,7 +141,7 @@ def _cursor(name: str, value: str | None) -> UUID | None:
         raise HubError("request_invalid", detail={"pointers": [f"/{name}"]}) from None
 
 
-@router.get("/v1/orgs/{org}/measuring-runs",auth="browser", right="org:member", read_resource="org.measuring_runs")
+@router.get("/v1/orgs/{org}/measuring-runs", auth="browser", right="org:member", read_resource="org.measuring_runs")
 async def get_runs(
     context: Context,
     principal: CurrentPrincipal,

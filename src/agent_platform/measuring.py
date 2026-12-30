@@ -25,7 +25,6 @@ from agent_platform.hub import segment
 from agent_platform.repos import ALIAS_RE, REPO_RE
 from agent_runner.crypto.ids import is_uuid7
 
-
 NO_SETTING = (
     "No measuring run of these repositories starts, neither at night nor by hand: an organization admin has to name the"
     " task its VMs belong to first (agent-platform measure setting --org <org_id> --task <task_id>)."

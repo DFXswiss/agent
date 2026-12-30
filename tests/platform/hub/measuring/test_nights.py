@@ -4,8 +4,10 @@ names them page by page."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -36,7 +38,7 @@ def measure(monkeypatch: pytest.MonkeyPatch, *keys: str) -> None:
     monkeypatch.setattr(repositories, "measured", lambda: found)
 
 
-def silent(desk: Desk, **params: str) -> list[tuple[str, str, str]]:
+def silent(desk: Desk, **params: Any) -> list[tuple[str, str, str]]:
     return [(row["repo"] or row["alias"], row["night"], row["reason"]) for row in listed(desk, **params)["nights"]]
 
 
@@ -63,7 +65,8 @@ def test_a_night_is_over_at_five(moment: str, expected: date) -> None:
         (NO_SETTING, plan.NO_TASK),
         (NO_HEAD, plan.NOT_READ),
         ("UPDATE hub.core_list SET blob_sha = NULL, written_at = NULL", plan.LISTS_NOT_READ),
-        ("UPDATE hub.core_list SET failed_at = seen_at", plan.LISTS_MOVED),
+        ("UPDATE hub.core_list SET failed_at = seen_at", plan.LISTS_NOT_READ),
+        ("UPDATE hub.core_list SET failed_at = seen_at WHERE list = 'response-times'", plan.LISTS_NOT_READ),
     ],
 )
 def test_a_night_without_a_run_names_what_the_last_pass_found(desk: Desk, seed: Seed, gap: str, reason: str) -> None:
@@ -73,6 +76,19 @@ def test_a_night_without_a_run_names_what_the_last_pass_found(desk: Desk, seed: 
     assert silent(desk) == []  # the window has not passed
     assert begun(desk, MORNING) == 0
     assert silent(desk) == [(CORE, DAY, reason)]
+
+
+def test_lists_that_change_while_the_pass_reads_them(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pass reads the repository first and then holds its lists: a reader that commits in between moved them."""
+    read = plan.repositories
+
+    def before(connection: Any, org_id: UUID, name: str | None = None) -> list[plan.Listed]:
+        return [replace(repo, lists=["0" * 40 for _list in repo.lists]) for repo in read(connection, org_id, name)]
+
+    monkeypatch.setattr(plan, "repositories", before)
+    assert begun(desk) == 0
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, plan.LISTS_MOVED)]
 
 
 def test_a_run_by_hand_that_held_the_whole_night(desk: Desk, seed: Seed) -> None:
@@ -189,9 +205,9 @@ def test_a_repository_that_left_after_a_pass_of_the_night_keeps_its_reason(
 
 def test_two_repositories_have_their_own_nights(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     measure(monkeypatch, CORE, "alias:back")
-    assert begun(desk) == 1  # the other one is not read yet
+    assert begun(desk) == 1  # the lists of the other one are not read yet
     begun(desk, MORNING)
-    assert silent(desk) == [("back", DAY, plan.NOT_READ)]
+    assert silent(desk) == [("back", DAY, plan.LISTS_NOT_READ)]
 
 
 def test_the_database_takes_every_reason_and_no_other(desk: Desk, seed: Seed) -> None:

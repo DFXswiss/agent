@@ -67,17 +67,17 @@ def test_list_shows_the_nights_without_a_run(tool: Tool, hub: HubFake, org: str)
 
 
 @pytest.mark.parametrize(
-    ("repositories", "setting", "said"),
+    ("page", "said"),
     [
-        ([{"repo": None, "alias": "back"}], None, True),
-        ([{"repo": None, "alias": "back"}], {"task_id": RUN, "free_percent": 30}, False),
-        ([], None, False),
+        ({"repositories": [{"repo": None, "alias": "back"}], "setting": None}, True),
+        ({"repositories": [{"repo": None, "alias": "back"}], "setting": {"task_id": RUN, "free_percent": 30}}, False),
+        ({"repositories": [], "setting": None}, False),
     ],
 )
 def test_list_says_that_an_organization_without_a_setting_gets_no_run(
-    tool: Tool, hub: HubFake, org: str, repositories: list[Any], setting: Any, said: bool
+    tool: Tool, hub: HubFake, org: str, page: dict[str, Any], said: bool
 ) -> None:
-    answer(hub, "GET", ROUTE, {"runs": [], "next_before": None, "repositories": repositories, "setting": setting})
+    answer(hub, "GET", ROUTE, {"runs": [], "next_before": None, **page})
     code, shown = tool.run("measure", "list", "--org", org)
     assert (code, shown["nights"]) == (0, [])  # a hub from before the nights
     assert ("note" in shown) is said
