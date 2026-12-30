@@ -1155,7 +1155,7 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.TASK_ORG: "task_pkey",
         store.REPO_ORG: "core_repo_pkey",
         store.RECORD: "pull_record_pkey",
-        store.REVIEW_TEXTS: "operation_session",
+        store.REVIEW_TEXTS: "operation_verdict",
     }
     for query, plan in explaining.plans:
         assert "Seq Scan" not in plan, plan

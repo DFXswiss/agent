@@ -133,6 +133,43 @@ def test_a_device_without_work_vms_refuses_a_placed_check_so_the_next_device_get
     assert placed.state_of(context).area is None
 
 
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_device_whose_work_vms_come_later_refuses_first_and_then_takes_its_checks_up(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    """Both halves of the step in one runner (#4531, #4528): without work VMs it refuses each `placed` order and takes
+    nothing up; its first pass with them takes up what the runner before began, with or without a list, and then starts
+    the orders."""
+    taken: list[bool] = []
+    carried: list[str] = []
+
+    async def take_up(area: Area, *, placed: bool = False) -> list[Any]:
+        del area
+        taken.append(placed)
+        return []
+
+    async def carry(client: Any, keys: Any, item: Mapping[str, Any], kept: placed.TargetState) -> None:
+        del client, keys, kept
+        carried.append(str(item["id"]))
+
+    monkeypatch.setattr(Area, "take_up", take_up)
+    monkeypatch.setattr(placed, "carry", carry)
+    context = Context()
+    desired = {"ci_placements": [order()]} if listed else {}
+    refused = [{"id": "p1", "state": "refused"}] if listed else []
+    service = SimpleNamespace(env=SimpleNamespace(db="db", storage_key=b"s" * 32))
+
+    async def passes() -> None:
+        _devices(monkeypatch, workvms=None, service=service)
+        await _pass(context, desired)
+        assert (hub.reports, taken, carried) == (refused, [], [])
+        _devices(monkeypatch, workvms=SimpleNamespace(), service=service)
+        await _pass(context, desired)
+
+    asyncio.run(passes())
+    assert (hub.reports, taken, carried) == (refused, [True], ["p1"] if listed else [])
+
+
 def test_the_first_order_makes_the_area_once_and_a_later_pass_starts_nothing_twice(
     hub: Hub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

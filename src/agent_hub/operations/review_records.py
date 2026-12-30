@@ -25,7 +25,11 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
   newer of the two (`agent_hub.pulls.unchanged.known`), so there is nothing a review could pass: `no_change_yet`, for
   both runs, never while neither knows it of the head;
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
-  `review_recorded`.
+  `review_recorded`;
+- last, after the to-dos of the findings (below), a Review 1 names a model none of its lanes ran (`RAN`, KONZEPT
+  E-104): `review_model`. A lane is the session that gives the record or a direct child of it that worked, its model the
+  one its device reported or the one it began with; while one is not known, or with more than `MAX_CHILDREN` children,
+  nothing is refused. Review 1 runs the implementer's agent program, and so the model its record shows is one of it.
 
 `not_core`, `not_kept` and `other_task` (`ACCEPTING`) refuse nothing. For the first two the hub keeps no row of the
 pull request, so it has nowhere to store a record; for the third the row belongs to another task ("Outside the core
@@ -236,6 +240,7 @@ REASONS = (
     "findings_limit",
     "harm_missing",
     "finding",
+    "review_model",
     "visual_facts",
     "not_kept",
     "other_task",
@@ -250,8 +255,8 @@ REASONS = (
 )
 """Every reason H3f names (module docstring); the facts first, `finding` of a to-do to open again and
 `open_todos_limit` after `review_recorded` (module docstring, "To-dos from findings", only while findings open to-dos,
-`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment,
-`note_instead` only of a plain comment (`decide_plain`)."""
+`review.classes`), `review_model` of a Review 1 last; `visual_facts` only of a visual review record, `visual_recorded`
+only of a visual review comment, `note_instead` only of a plain comment (`decide_plain`)."""
 HEAD_NOTE, TASK_NOTE, ADMIN_NOTE = "review_record_head", "review_record_task", "review_record_admin"
 MOVED_NOTE = "review_record_moved"
 NOTES = (HEAD_NOTE, TASK_NOTE, ADMIN_NOTE, MOVED_NOTE)
@@ -285,6 +290,18 @@ REPO_LISTED = (
 and whether it is coordinated, no row when the organization does not list it. `decide` reads it in the place of `REPO`
 only while `pull_records_all_repositories` is on, so one statement tells a coordinated core repository, one read only
 for the overview and one the organization does not list at all apart; while the switch is off `REPO` is read."""
+MAX_CHILDREN = 100
+"""The most direct children of a reviewing session `RAN` judges by; a session with more is not judged. The read happens
+while the pull request's row is held, so it never grows with the children a session ever had (KONZEPT E-87)."""
+RAN = (
+    "(SELECT true, model_id, bound_model_id FROM hub.session WHERE id = %(session)s)"
+    " UNION ALL (SELECT first_working_at IS NOT NULL, model_id, bound_model_id FROM hub.session"
+    " WHERE parent_session_id BETWEEN %(session)s AND %(session)s ORDER BY parent_session_id LIMIT %(children)s)"
+)
+"""The lanes of a review: the session that gives its record (primary key) and its direct children (`session_parent`), at
+most one more than `MAX_CHILDREN`. The range with its order keeps the read in that index: with `=` and a limit
+PostgreSQL scans the table once a session has thousands of children. Of each: whether it ever worked (the giving session
+does), the model its device reported last and the one it was bound to, with which a session that worked began."""
 PULL_HELD = guard.PULL + " FOR NO KEY UPDATE OF p"
 """The pull request's row as the one rule reads it (`agent_hub.records.guard.PULL`), held to the end of the registration
 (module docstring)."""
@@ -763,6 +780,21 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
     return None
 
 
+def _model_refused(connection: Connection, facts: RecordFacts, session: UUID) -> str | None:
+    """`review_model` of a Review 1 that names a model no lane of it ran (`RAN`, module docstring); None for a Review 2,
+    which names its model when it is requested, while the model of a lane that worked is not known, and for a session
+    with more than `MAX_CHILDREN` children. A child that never worked, as a failed start, ran no model: its binding says
+    nothing, and its missing model keeps nothing open."""
+    if facts.run != 1:
+        return None
+    found = connection.execute(RAN, {"session": session, "children": MAX_CHILDREN + 1}).fetchall()
+    lanes = [models for worked, *models in found if worked]
+    if not lanes or len(found) > MAX_CHILDREN + 1 or any(reported is None for reported, _bound in lanes):
+        return None
+    ran = {model for models in lanes for model in models}
+    return None if ran.issuperset(facts.models) else "review_model"
+
+
 _KNOWN = _Head()
 
 
@@ -822,7 +854,7 @@ def _decide(
     asked = _Asked(operation, org, task, now, switches)
     refused, head = _pull_refused(connection, pull, repo, facts, run=facts.run, asked=asked)
     if refused is None:
-        refused = review.todo_refusal(new.findings, found)
+        refused = review.todo_refusal(new.findings, found) or _model_refused(connection, facts, session)
     if refused is not None:
         return Decision(reason=refused, kept_head=_kept_head(refused, pull), again=head.again)
     return Decision(record=new, todo_task=review.todo_task_of(new.findings, found))
@@ -874,7 +906,7 @@ def _decide_outside(
         return Decision(reason=given.refused, kept_task=pull.task)
     refused, head = _outside_refused(connection, pull, given, facts, _Asked(operation, org, task, now, switches))
     if refused is None:
-        refused = review.todo_refusal(placeholder.findings, found)
+        refused = review.todo_refusal(placeholder.findings, found) or _model_refused(connection, facts, session)
     if refused is not None:
         return Decision(reason=refused, kept_head=pull.head if refused in OTHER_HEAD else None, again=head.again)
     new = facts.new_record(org=org, wg=wg, repo=pull.id, session=session, task=task, at=now, todos=todos)

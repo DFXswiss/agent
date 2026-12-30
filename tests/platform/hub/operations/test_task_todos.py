@@ -580,6 +580,15 @@ def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(
         connection.execute(
             "UPDATE hub.operation SET created_at = created_at - interval '3 days' WHERE id = %s", (verdicts[1],)
         )
+    # and the session asked for thousands of operations since: neither their number nor the time hides the verdict
+    ops.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at, decided_at) SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, org_id,"
+        " wg_id, task_id, session_id, device_id, actor_id, 'github.comment', 'succeeded',"
+        " created_at + n * interval '1 second', created_at + n * interval '1 second' FROM hub.operation"
+        " CROSS JOIN generate_series(1, 3000) n WHERE id = %s",
+        verdicts[1],
+    )
     path = f"/v1/tasks/{task}/todos"
     expected = {
         record: {"operation_id": verdict, "wg_id": ops.desk.wg, "task_id": task}
