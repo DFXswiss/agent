@@ -460,10 +460,15 @@ def _hub_schedule() -> dict[str, Any]:
     return schedule
 
 
+def _older_hub_schedule() -> dict[str, Any]:
+    """The schedule of a hub from before the owner's rule of 2026-12-30: it lets a cut heavy check run again."""
+    return {**_hub_schedule(), "heavy": {"attempts": 2, "reasons": ["runner_restarted"]}}
+
+
 def _heavy_cut(control: Controller, link: FakeLink, late: int) -> LateLink:
     """The runner restarted under the heavy check `unit` and the light check `lint` of `_ordered`, while `lint` had
-    passed: `result` of `unit` answers `not_found`, and the runner knows the hub's schedule after `late` ticks."""
-    restarted = LateLink(_hub_schedule(), late=late)
+    passed: `result` of `unit` answers `not_found`, and the runner knows an older hub's schedule after `late` ticks."""
+    restarted = LateLink(_older_hub_schedule(), late=late)
     link.finish("ck-000000000002")
     del link.results["ck-000000000001"]
     restarted.results, restarted.next_check = link.results, link.next_check
@@ -474,9 +479,9 @@ def _heavy_cut(control: Controller, link: FakeLink, late: int) -> LateLink:
 
 @pytest.mark.parametrize("late", [0, 2])
 def test_a_heavy_check_restarts_of_the_runner_cut_runs_again_each_time(tmp_path: Path, late: int) -> None:
-    """The heavy checks of DFXswiss/backend#7169 of 2026-12-28 and 2026-12-30 stayed `error (runner_restarted)`. The
-    hub's schedule runs such a check again by itself, on the same head, under a new key and with a status that says so -
-    also when the restarted runner has no device state yet (`late`), and also when it is cut again and again."""
+    """An older hub that still sends `heavy`: the controller carries its schedule out, on the same head, under a new key
+    and with a status that says so - also when the restarted runner has no device state yet (`late`), and also when the
+    check is cut again and again."""
     control, link, github, clock, _orders = _ordered(tmp_path)
     restarted = _heavy_cut(control, link, late)
     for _ in range(late):
@@ -528,7 +533,7 @@ def test_a_restart_of_the_controller_keeps_the_wait_of_a_cut_heavy_check(tmp_pat
     _heavy_cut(control, link, 0)
     clock[0] += 10.0
     _tick(control, poll=False)
-    again, link2, github2, clock2, _logs2 = _scene(tmp_path, _hub_schedule())
+    again, link2, github2, clock2, _logs2 = _scene(tmp_path, _older_hub_schedule())
     github2.files["develop"] = ONE_HEAVY
     link2.next_check = 10
     again.wall = lambda: wall[0]
@@ -571,7 +576,7 @@ def test_an_ordered_heavy_check_runs_again_on_a_draft_when_runner_and_controller
     """Review 1 of #3866: the ledger did not keep that a command had ordered a check whose retry decision waited, so
     its run again stayed paused on a draft without the label `ci`. It runs there as without a restart."""
     clock = _heavy_waits(tmp_path)
-    again, link2, github2, clock2, _logs2 = _scene(tmp_path, _hub_schedule())
+    again, link2, github2, clock2, _logs2 = _scene(tmp_path, _older_hub_schedule())
     github2.files["develop"] = ONE_HEAVY
     github2.open = [Pull(7, SHA, "develop", draft=True)]
     link2.next_check = 10
@@ -591,7 +596,7 @@ def test_a_waiting_heavy_decision_gets_its_last_word_with_aggregate_statuses(tmp
     repositories = [_statuses_entry("aggregate")]
     clock = _heavy_waits(tmp_path, repositories=repositories)
     again, _link, github2, clock2, _logs2 = _controller(tmp_path, repositories=repositories)
-    link2 = ScheduleLink(_hub_schedule())
+    link2 = ScheduleLink(_older_hub_schedule())
     link2.next_check = 10
     again.link = link2
     github2.files["develop"] = ONE_HEAVY + (b"\n" if ending == "definition" else b"")
@@ -637,11 +642,13 @@ def test_a_waiting_light_decision_gets_its_last_word_on_the_aggregate_alone(tmp_
     assert _of(github2, SHA, "agent/unit") == []
 
 
-def test_without_the_hubs_heavy_schedule_a_cut_heavy_check_stays_as_it_ended(tmp_path: Path) -> None:
-    """An older hub sends no `heavy`: the device has no default of its own (KONZEPT E-76), so nothing runs again."""
+def test_a_heavy_check_a_restart_cut_stays_as_it_ended(tmp_path: Path) -> None:
+    """The owner's rule of 2026-12-30 (ADR-1929, last amendment): the hub sends no `heavy`, and the device has no
+    default of its own (KONZEPT E-76), so no heavy check runs again by itself."""
     control, link, github, clock, _orders = _ordered(tmp_path)
     restarted = _heavy_cut(control, link, 0)
-    restarted.schedule = SCHEDULE  # lists `runner_restarted` for light checks only
+    restarted.schedule = _hub_schedule()  # lists `runner_restarted` for light checks only
+    assert "runner_restarted" in restarted.schedule["reasons"]
     for _ in range(3):
         clock[0] += 400.0
         _tick(control)

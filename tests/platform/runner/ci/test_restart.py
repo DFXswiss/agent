@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from pathlib import Path
@@ -815,7 +816,9 @@ ENDED = {"state": "ended", "result_sealed": SEALED}
         # the row may be the one of this question, without a link to the head: withdrawn, then run here
         (REQUESTED, {"state": "ended"}, {}, ("passed", None), [("p1", "stopped")], 1),
         (REQUESTED, {"state": "ended"}, {"archive": None}, LOST, [("p1", "stopped")], 0),
-        # the hub holds none
+        # it was placed before the withdrawal, and its target found no link
+        (REQUESTED, {"state": "ended", "result_sealed": "unlinked"}, {}, ("passed", None), [("p1", "stopped")], 1),
+        # refused until a run elsewhere would be over
         ({"state": placed.NO_ROOM}, None, {}, ("passed", None), [], 1),
         # cancelled: its placement is cancelled too, and nothing runs again
         (RUNNING, {"state": "ended"}, {"cancel": "closed"}, ("cancelled", "closed"), [("p1", "closed")], 0),
@@ -836,7 +839,7 @@ def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
     """The runner stopped after the hub took the check and before its placement was kept: the next one asks with the
     same ticket, so no second attempt starts while the first may still run on the other device."""
     placer = Placer(places=(None,), polls=(poll,))
-    placer.results[SEALED] = RESULT
+    placer.results = {SEALED: RESULT, "unlinked": placed.ERROR_RESULT}
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         settings = _source(world, vms.deps.db, spool, placer)
@@ -848,14 +851,120 @@ def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
         await old.close()
         if changes:
             await _changed(old, check_id, **changes)
-        placer.places = [answer]
-        return await _ended(await _next(world, old, **settings), check_id)
+        placer.places, asked = [answer], len(placer.placed)
+        new = await _next(world, old, **settings)
+        await _until(lambda: len(placer.placed) > asked)
+        if ran and "id" not in answer:
+            await _until(lambda: len(placer.placed) > asked + 2)  # a refusal alone starts nothing
+            assert world.started == []
+            new.clock = lambda: time.monotonic() + new.checks[check_id].spec.timeout_seconds + new.lost_s
+        return await _ended(new, check_id)
 
     found = world.run(body)
     assert (found["state"], found["reason"]) == end
     assert placer.cancels == cancels
     assert len({order["nonce"] for order in placer.placed}) == 1  # the same ticket
     assert len(world.started) == ran
+
+
+async def _unsure(world: World, db: Any, spool: Path, placer: Placer, settings: dict[str, Any]) -> tuple[Area, str]:
+    """A runner that stopped before the hub's answer to its hand-over came."""
+    world.scripts[PASSING] = (TAIL, "exited", 0)
+    old = _runner(world, db, spool, **settings)
+    _full(old)
+    check_id = str((await old.handle("check", {**request(), "fetch": {"url": URL}}))["check_id"])
+    await _until(lambda: placer.placed)
+    await old.close()
+    return old, check_id
+
+
+def test_neither_a_refusal_nor_a_silent_store_proves_that_no_placement_exists(world: World, spool: Path) -> None:
+    """The switch is off for a moment, or the store does not give the workgroup key: asked again, never a second run."""
+    placer = Placer(places=(None,), polls=(ENDED,))
+    placer.results[SEALED] = RESULT
+    place, answers = placer.place, [psycopg.OperationalError("away"), {"state": placed.NO_ROOM}, RUNNING]
+
+    async def answered(*args: Any) -> Any:
+        await place(*args)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        settings = _source(world, vms.deps.db, spool, placer)
+        old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
+        placer.place = answered  # type: ignore[method-assign]
+        return await _ended(await _next(world, old, **settings), check_id)
+
+    assert world.run(body)["state"] == "passed"
+    assert (answers, placer.cancels, world.started) == ([], [], [])
+
+
+def test_a_second_restart_while_a_placement_is_withdrawn_runs_the_check_once(world: World, spool: Path) -> None:
+    placer = Placer(places=(None,), polls=({"state": "requested"},))
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        settings = _source(world, vms.deps.db, spool, placer)
+        old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
+        placer.places = [REQUESTED]
+        second = await _next(world, old, **settings)
+        await _until(lambda: placer.cancels and placer.polled)
+        placer.places, placer.polls = [{**PLACED, "state": "ended"}], [{"state": "ended"}]
+        return await _ended(await _next(world, second, **settings), check_id)
+
+    assert world.run(body)["state"] == "passed"
+    assert placer.cancels == [("p1", "stopped")]
+    assert len(world.started) == 1
+
+
+def test_a_cancel_while_a_found_placement_is_followed_reaches_it(world: World, spool: Path) -> None:
+    placer = Placer(places=(None,), polls=({"state": "running"},))
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        settings = _source(world, vms.deps.db, spool, placer)
+        old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
+        placer.places = [RUNNING]
+        new = await _next(world, old, **settings)
+        await _until(lambda: placer.polled)
+        await new.handle("cancel", {"check_id": check_id, "reason": "closed"})
+        await _until(lambda: placer.cancels)
+        placer.polls = [{"state": "ended"}]
+        return await _ended(new, check_id)
+
+    answer = world.run(body)
+    assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
+    assert placer.cancels == [("p1", "closed")]
+    assert world.started == []
+
+
+@pytest.mark.parametrize("begun", [False, True])
+def test_a_placed_check_whose_task_fails_in_a_runner_that_goes_on_is_reported(
+    world: World, monkeypatch: pytest.MonkeyPatch, begun: bool
+) -> None:
+    """The store does not answer: the check ends and its end reaches the hub, whose row would else stay `running`."""
+    world.browser.codeload[URL] = head_archive()
+    hub = Hub()
+
+    async def failing(*_args: Any, **_kwargs: Any) -> Any:
+        raise psycopg.OperationalError("away")
+
+    async def body(vms: WorkVms) -> None:
+        area = _runner(world, vms.deps.db, None)
+        if begun:
+            monkeypatch.setattr(area, "_execute", failing)
+        else:
+            monkeypatch.setattr(area.workvms, "obtain", failing)
+        kept = placed.TargetState(area=area, keys=_keys)
+        await _until_settled(hub, kept, [order(command=WAITING)])
+        assert kept.left == set()
+        assert await records.live(vms.deps.db) == []
+
+    world.run(body)
+    assert _states(hub.reports) == ["running", "ended"]
+    end = _opened(hub.reports[1])
+    assert (end["state"], end["reason"]) == ("error", "vm_lost" if begun else "workvm_unavailable")
+    assert any(line.startswith("runner.ci check_failed") for line in world.logs)
 
 
 Step = Callable[[Area, placed.TargetState], Awaitable[Any]]

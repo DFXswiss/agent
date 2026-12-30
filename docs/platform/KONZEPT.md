@@ -2329,8 +2329,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
-  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
-  Since 2026-12-30 a restart of the runner hands its checks over to the next runner, and one it still cuts runs again each time (`ci_retry.uncounted`, second amendment of the ADR).
+  Since 2026-12-30 a restart of the runner hands its checks over to the next runner, and a light check it still cuts runs again each time (`ci_retry.uncounted`, second amendment of the ADR).
+  No heavy check runs again by itself any more (the owner's rule of 2026-12-30, third amendment of the ADR; it ends the repetition of 2026-12-28).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).

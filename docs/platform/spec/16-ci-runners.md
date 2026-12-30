@@ -2247,7 +2247,6 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
    The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
-   A heavy check that a restart of the runner cut (`runner_restarted`) runs again by itself, on the same head, each time (`heavy` and `uncounted` of `ci_retry`).
    The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
@@ -2261,7 +2260,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
-   the bound the hub's); a heavy check runs again by itself only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 1/2 after runner_restarted"; such an end counts as no run, [ADR-1929, amendments](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
+   the bound the hub's); a light check that a restart of the runner cut uses up no run by it (`ci_retry.uncounted`).
+   No heavy check runs again by itself, whatever ended it: the hub sends no `ci_retry.heavy` ([ADR-1929, last amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment
@@ -2329,7 +2329,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
-   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
+   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`); one its controller had cancelled ends `cancelled` instead.
+   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); a heavy one keeps that end.
+   A check handed to the hub whose placement was not kept is asked for with the same ticket: a refusal is no proof that none exists, so it starts here only when a run elsewhere would be over by its own time limit.
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`

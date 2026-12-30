@@ -1015,14 +1015,22 @@ class Area:
         """A check handed to the hub whose placement the runner before this one did not keep: the hub may hold one, so
         it is asked again with the same ticket, which answers the row as it stands, before anything is repeated or
         cancelled. A row still `requested` may be the one this question made, whose order has no link to the head
-        (`ci.keep.HANDED`): it is withdrawn. The check runs here only once its placement ended without having run it."""
+        (`ci.keep.HANDED`): it is withdrawn. The check runs here only once its placement ended without having run it.
+
+        A refusal is no proof that the hub holds none (the route is gone while the switch `ci_check_anywhere` is off, a
+        placement goes on): it is asked again until such a run would be over by its own time limit."""
         from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
 
         if self.placer is None:
             self._cut(found)
             return
-        answer = await self._ask(found, None)
-        ident = answer.get("id")
+        over = self.clock() + found.spec.timeout_seconds + self.lost_s
+        while True:
+            answer = await self._ask(found, None)
+            ident = answer.get("id")
+            if isinstance(ident, str) or found.cancel is not None or self.clock() >= over:
+                break
+            await self.workvms.deps.sleep(self.poll_s)
         if isinstance(ident, str):
             self.log(f"runner.ci placement_found check_id={found.check_id} placement={ident}")
             found.placement = ident
@@ -1032,6 +1040,7 @@ class Area:
                 return  # it came back and ran here, or this is its end
             found.placement, found.ended_at, found.finished, found.job_id = None, None, None, None
             found.summary, found.log, found.tail = None, None, None
+            found.duration_ms = found.output_bytes = 0
             found.end("queued")
         await self._here(found)
 
@@ -1320,10 +1329,21 @@ class Area:
         self._carry(found, lambda: self._run(found))
 
     def _carry(self, found: Check, work: Callable[[], Awaitable[None]]) -> None:
-        """`work` in the check's own task, then its end kept."""
+        """`work` in the check's own task, then its end kept. A failure nobody expected (the store does not answer, for
+        example) ends the check too: only a cancelled task leaves one without an end, for the next runner."""
 
         async def carried() -> None:
-            await work()
+            try:
+                await work()
+            except Exception as error:
+                self.log(f"runner.ci check_failed check_id={found.check_id} error={type(error).__name__}")
+                if found.state not in FINAL:
+                    if found.cancel is not None:
+                        found.end("cancelled", reason=found.cancel)
+                    else:
+                        nowhere = found.workvm_id is None and found.placement is None
+                        found.end("error", reason="workvm_unavailable" if nowhere else "vm_lost")
+                    self._closed(found)
             await self._save(found)
 
         found.task = asyncio.ensure_future(carried())
@@ -1422,9 +1442,10 @@ class Area:
         }
         owner = found.owner
         while True:
-            answer: Mapping[str, Any] | None = await self.placer.place(
-                owner.wg_id, owner.session_id, found.key, found.spec.cpus, order
-            )
+            answer: Mapping[str, Any] | None = None
+            # a store that does not give the workgroup key now says nothing about the hub either: asked again
+            with contextlib.suppress(psycopg.Error):
+                answer = await self.placer.place(owner.wg_id, owner.session_id, found.key, found.spec.cpus, order)
             if answer is not None:
                 return answer
             # the answer was lost: a placement may exist, so the same ticket is asked again (the hub answers its row)

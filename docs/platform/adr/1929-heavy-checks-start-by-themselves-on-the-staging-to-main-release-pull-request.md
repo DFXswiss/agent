@@ -4,6 +4,7 @@ Status: Accepted (2026-12-21, the owner's decision of that day); amends [ADR-889
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the rule never serves `DFXswiss/agent`; its controller entry does not name `release=staging>main`.
 Amended 2026-12-28 (section "Amendment: a heavy check a restart cut runs again once"): point 2 and the second consequence no longer hold for a check a restart of the runner cut.
 Amended 2026-12-30 (section "Amendment: a check goes on over a restart of the runner"): a restart hands the checks over, and one it still cuts runs again each time.
+Amended 2026-12-30 (section "Amendment: no heavy check runs again by itself"): the repetition of heavy checks of the two amendments before is withdrawn; point 2 and the second consequence hold again without exception.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -111,3 +112,20 @@ Rejected:
 - A drain that waits for the checks, for the reasons above.
 - More runs in `heavy`: any number is used up by enough restarts, and it also repeats real faults more often.
 - An endless repetition of every reason: a VM that is lost each time is a fault that must show.
+
+## Amendment: no heavy check runs again by itself
+
+2026-12-30, the owner's rule of that day, verbatim: "schwere prüfungen sind vollständig strengstens verboten in der ci! das einzige was erlaubt ist, ist zu prüfen ob die doku der schweren prüfungen die krietieren erfüllt."
+
+Context: heavy checks do not belong in the CI, so the platform must not repeat one there either.
+
+Decision:
+
+1. The hub sends no `heavy` in `ci_retry`, so no controller runs a heavy check again by itself, whatever ended it.
+   This withdraws points 1 to 3 of the amendment of 2026-12-28 and the word "heavy" in point 5 of the amendment before this one.
+2. A heavy check that a restart cut stays `error` (`runner_restarted`).
+3. A light check that a restart cut runs again each time, as decided before.
+4. The handover over a restart stays for every check of the runner: it goes on with a run and starts none a second time.
+5. The field `heavy` stays optional in the contract, and a controller still carries out the one an older hub sends.
+
+This amendment does not change which heavy checks start in the first place.
