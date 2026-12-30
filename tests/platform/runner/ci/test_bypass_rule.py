@@ -28,8 +28,9 @@ from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 from .kit import PR_OWNER, REPO, SHA, WG
 from .test_controller import DEFINITION, NEW, _statuses, _tick
 from .test_controller_elsewhere import URL, LinkingGitHub
-from .test_start_lifecycle import DRAFT, _leaves
+from .test_start_lifecycle import _leaves
 from .test_starts_controller import (
+    DRAFT,
     FOURTH,
     KEY,
     NO_ROOM,
