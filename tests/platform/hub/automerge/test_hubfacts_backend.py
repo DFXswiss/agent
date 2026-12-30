@@ -630,6 +630,247 @@ def test_the_list_agrees_only_with_the_same_newest_status(
     assert hubfacts._agrees(newest, shown) is agrees
 
 
+# -- the aggregate as a check run of the platform's App (ADR-871 section 10, the setting `reports`) --------------------
+
+
+APP: dict[str, Any] = {"id": identity.load().app_id, "slug": identity.load().slug}
+OTHER_APP = {"id": APP["id"] + 1, "slug": "other-app"}
+EARLIER = "0123456789ab"
+AT, SOON, LONG_AFTER = "2026-12-15T10:00:00Z", "2026-12-15T10:00:20Z", "2026-12-15T11:00:00Z"
+"""A time, one within `hubfacts.APART_S` of it and one beyond."""
+
+
+def reported(
+    conclusion: str | None,
+    *,
+    ident: int = 500,
+    status: str = "in_progress",
+    digest: str | None = DIGEST,
+    app: dict[str, Any] | None = APP,
+    at: str | None = AT,
+) -> dict[str, Any]:
+    """The aggregate as the CI controller's check run in GitHub's form: ended with `conclusion`, else `status`."""
+    found = run_(platform_light.STATUS, suite=3, ident=ident, status="completed" if conclusion else status)
+    ended = {"started_at": at, "completed_at": at if conclusion else None}
+    return {**found, "conclusion": conclusion, "external_id": digest, "app": app, **ended}
+
+
+def posted_at(state: str, at: str | None, **named: Any) -> dict[str, Any]:
+    return {**posted(state, **named), "created_at": at}
+
+
+class Reported(Answers):
+    """A head with the statuses `status` of the aggregate and its check runs `runs`; GitHub's list of that name alone
+    (`hubfacts._own_runs`), which counts the times it is asked, gives `full` where that is set."""
+
+    def __init__(self, runs: list[dict[str, Any]], status: list[dict[str, Any]], full: Any = None) -> None:
+        read = listing(with_statuses(finished(), ()), status)
+        super().__init__(answers=read.answers, files=read.files, pulls=read.pulls)
+        self.full, self.asked = full, 0
+        self.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+        for item in runs:
+            self.answers[f"/repos/{JUDGED}/check-runs/{item['id']}/annotations"] = []
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        if not path.endswith(f"/commits/{HEAD}/check-runs"):
+            return await super().get(path, params)
+        assert (params["check_name"], params["filter"]) == (platform_light.STATUS, "all")
+        self.asked += 1
+        if isinstance(self.full, Exception):
+            raise self.full
+        return await super().get(path, params) if self.full is None else {"check_runs": self.full}
+
+
+@pytest.mark.parametrize(
+    ("runs", "state", "reason"),
+    [
+        ([reported("success")], "success", None),
+        ([reported(None)], "pending", None),
+        ([reported(None, status="queued")], "pending", None),
+        ([reported("failure")], "failure", None),
+        ([reported("timed_out")], "failure", None),
+        ([reported("cancelled")], "failure", None),
+        ([reported("neutral")], "failure", None),
+        ([reported("success", digest=EARLIER)], "pending", check_details.AGGREGATE_EARLIER),
+        ([reported("success", digest=None)], "pending", check_details.AGGREGATE_EARLIER),
+        ([reported("success", app=OTHER_APP)], "pending", check_details.AGGREGATE_FOREIGN),
+        ([reported(None, ident=500), reported("success", ident=501)], "success", None),
+        ([reported("success", ident=500), reported(None, ident=501)], "pending", None),
+        ([reported("success", ident=500), reported("failure", ident=501)], "failure", None),
+        ([reported("success"), reported("success", ident=501, app=OTHER_APP)], "success", None),
+        ([reported("failure"), reported("success", ident=501, app=OTHER_APP)], "failure", None),
+        ([reported("success"), reported("failure", ident=501, app=OTHER_APP)], "failure", None),
+    ],
+    ids=[
+        "passed", "running", "queued", "failed", "timed out", "cancelled", "neutral", "an earlier definition",
+        "no digest", "another App", "a leftover running one below a passed one", "a newer running one",
+        "a newer failed one", "a newer passed one of another App", "a foreign passed one over a failed one",
+        "a failed check of another App stays one",
+    ],
+)  # fmt: skip
+def test_the_aggregate_counts_as_a_check_run_alone(
+    rules: JudgedRules, runs: list[dict[str, Any]], state: str, reason: str | None
+) -> None:
+    """With `check_runs` the head carries no status of the controller. Only the App's own newest run under the base's
+    current definition counts. Red on the old state: the aggregate was always missing, so no head merged."""
+    read = Reported(runs, [])
+    facts, faults = built_with_faults(read, triage=True)
+    assert (facts["checks"], facts["triage"]["checks"], facts["light_missing"]) == (state, state, reason is not None)
+    assert held(facts) == ([] if reason is None else [[platform_light.STATUS, reason]])
+    assert facts[check_details.KEY]["not_started"] == []
+    assert faults == []
+
+
+@pytest.mark.parametrize(
+    ("status", "run", "state", "reason"),
+    [
+        (posted_at("success", AT), reported("success", at=SOON), "success", None),
+        (posted_at("success", SOON), reported(None), "pending", None),
+        (posted_at("pending", AT), reported("success", at=SOON), "pending", None),
+        (posted_at("failure", AT), reported("success", at=SOON), "failure", None),
+        (posted_at("success", AT), reported("failure", at=SOON), "failure", None),
+        (posted_at("success", None), reported("failure", at=LONG_AFTER), "failure", None),
+        (posted_at("failure", LONG_AFTER), reported("success", at=None), "failure", None),
+        (posted_at("pending", AT), reported("success", at=LONG_AFTER), "success", None),
+        (posted_at("failure", AT), reported("success", at=LONG_AFTER), "success", None),
+        (posted_at("success", AT), reported("failure", at=LONG_AFTER), "failure", None),
+        (posted_at("success", AT), reported(None, at=LONG_AFTER), "pending", None),
+        (posted_at("success", LONG_AFTER), reported(None), "success", None),
+        (posted_at("failure", LONG_AFTER), reported("success"), "failure", None),
+        (posted_at("success", AT, digest=EARLIER), reported("success", at=LONG_AFTER), "success", None),
+        (
+            posted_at("success", AT, digest=EARLIER),
+            reported("success", at=SOON),
+            "pending",
+            check_details.AGGREGATE_EARLIER,
+        ),
+        (
+            posted_at("success", AT),
+            reported("success", digest=EARLIER, at=LONG_AFTER),
+            "pending",
+            check_details.AGGREGATE_EARLIER,
+        ),
+        (posted_at("success", LONG_AFTER, login="someone-else"), reported("failure"), "failure", None),
+    ],
+    ids=[
+        "both passed", "the run still runs", "the status still waits", "the status failed", "the run failed",
+        "a status without a time", "a run without a time", "check runs since a waiting status",
+        "check runs since a failed status", "a newer failed run", "a newer running run", "statuses since a leftover run",
+        "a newer failed status", "a newer run after an earlier definition", "one of both of an earlier definition",
+        "a newer run of an earlier definition", "a newer status of another account",
+    ],
+)  # fmt: skip
+def test_where_status_and_check_run_stand_the_newer_or_the_worse_decides(
+    rules: JudgedRules, status: dict[str, Any], run: dict[str, Any], state: str, reason: str | None
+) -> None:
+    """The setting `both`, and a head on which `reports` changed: two reports of one change lie seconds apart, and the
+    worse one counts; further apart the newer one does (`hubfacts._deciding`)."""
+    facts, faults = built_with_faults(Reported([run], [status]))
+    assert (facts["checks"], facts["light_missing"], faults) == (state, reason is not None, [])
+    assert held(facts) == ([] if reason is None else [[platform_light.STATUS, reason]])
+
+
+@pytest.mark.parametrize(
+    ("listed", "status", "full", "state", "fault"),
+    [
+        (reported("success"), [], [], "pending", hubfacts.DISAGREED),
+        (reported("success"), [], [reported("failure")], "failure", hubfacts.DISAGREED),
+        (reported("failure"), [], [reported("success")], "failure", hubfacts.DISAGREED),
+        (reported("success"), [], [reported(None)], "pending", hubfacts.DISAGREED),
+        (reported("success"), [posted("failure")], [], "failure", hubfacts.DISAGREED),
+        (reported("success"), [], [reported("success", app=None)], "pending", hubfacts.UNREAD),
+        (reported("success"), [], [{**reported("success"), "id": None}], "pending", hubfacts.UNREAD),
+        (reported("success"), [], GitHubAppError("unavailable", 502), "pending", hubfacts.UNREAD),
+        (reported("success"), [posted("failure")], GitHubAppError("unavailable", 502), "failure", hubfacts.UNREAD),
+        (
+            reported("success"),
+            [],
+            [reported("success", ident=1000 + index) for index in range(hubfacts.PAGE)],
+            "pending",
+            hubfacts.UNREAD,
+        ),
+    ],
+    ids=[
+        "not named", "failed there", "passed there", "running there", "not named beside a failed status",
+        "no App named", "no ID", "no answer", "no answer beside a failed status", "more than the pages hold",
+    ],
+)  # fmt: skip
+def test_a_list_of_the_check_runs_that_does_not_read_or_agree_passes_no_head(
+    rules: JudgedRules, listed: dict[str, Any], status: list[dict[str, Any]], full: Any, state: str, fault: str
+) -> None:
+    """The head is held as unread, never better than the worst entry either read named, and built again soon."""
+    facts, faults = built_with_faults(Reported([listed], status, full))
+    assert (facts["checks"], facts["light_missing"], faults) == (state, True, [fault])
+    assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]]
+
+
+@pytest.mark.parametrize(
+    ("listed", "full", "state"),
+    [
+        (reported(None, status="queued"), [reported(None)], "pending"),
+        (reported("success"), [reported("success"), reported(None, ident=501)], "pending"),
+        (reported("success"), [reported("success"), reported("failure", ident=501)], "failure"),
+    ],
+    ids=["a start GitHub delivers not", "a newer one that runs", "a newer failed one"],
+)
+def test_the_newest_run_of_github_s_full_list_decides(
+    rules: JudgedRules, listed: dict[str, Any], full: list[dict[str, Any]], state: str
+) -> None:
+    facts, faults = built_with_faults(Reported([listed], [], full))
+    assert (facts["checks"], held(facts), faults) == (state, [], [])
+
+
+def test_a_head_without_an_own_check_run_of_the_aggregate_costs_no_request(rules: JudgedRules) -> None:
+    for runs in ([], [reported("success", app=OTHER_APP)]):
+        read = Reported(runs, [posted("success")])
+        assert (build(read)["checks"], read.asked) == ("success", 0)
+    read = Reported([reported("success")], [])
+    assert (build(read)["checks"], read.asked) == ("success", 1)
+
+
+def mirror_run(app: int | None = APP["id"], status: str = "completed") -> ci.Run:
+    conclusion = "success" if status == "completed" else None
+    return ci.Run(500, app, "dfx-agent", platform_light.STATUS, 3, status, conclusion)
+
+
+def test_a_build_that_read_the_check_runs_is_renewed_only_while_the_mirror_shows_the_same() -> None:
+    """The read of the aggregate's check runs stands on the mirror's digest like that of its statuses (`_stamped`)."""
+    path = f"/repos/{JUDGED}/commits/{HEAD}/check-runs"
+    params = {"check_name": platform_light.STATUS, "filter": "all", "per_page": hubfacts.PAGE, "page": 1}
+
+    def held_with(*runs: ci.Run, flows: bool = True) -> mirrored.Mirrored:
+        checked = ci.HeadChecks("success", runs=runs)
+        head = heldchecks.Head(JUDGED, NUMBER, HEAD, checked, whole=True, flows=flows)
+        return replace(mirrored_with(), head=head, digest=mirrored.checks_digest(checked))
+
+    query = hubfacts._query(params)
+    assert hubfacts._stamped(held_with(mirror_run()), path, query)
+    assert held_with(mirror_run()).answer(path, query, None) is None  # the mirror names no digest: GitHub is asked
+    assert not hubfacts._stamped(held_with(mirror_run(app=None)), path, query)
+    assert not hubfacts._stamped(held_with(mirror_run(), flows=False), path, query)
+    assert not hubfacts._stamped(held_with(mirror_run()), path, hubfacts._query({**params, "check_name": "lint"}))
+    assert held_with(mirror_run()).digest != held_with(mirror_run(status="in_progress")).digest
+
+
+def test_the_migration_check_counts_as_a_check_run_as_well(
+    rules: JudgedRules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`rules.migrations.state` gets the App's own run of `agent/migrations` among the statuses, no other App's."""
+    given: list[list[dict[str, Any]]] = []
+
+    async def state(_read: Any, _repo: str, _base: str, statuses: list[dict[str, Any]], _files: Any) -> str:
+        given.append([status for status in statuses if status["context"] == hubfacts.MIGRATIONS])
+        return "success"
+
+    modules = rules.modules()
+    modules["migrations"].state = state
+    monkeypatch.setattr(hubfacts, "_rules", lambda: modules)
+    own = {**reported("failure", ident=600), "name": hubfacts.MIGRATIONS}
+    foreign = {**reported("success", ident=601, app=OTHER_APP), "name": hubfacts.MIGRATIONS}
+    build(Reported([reported("success"), own, foreign], []))
+    assert given == [[{"context": hubfacts.MIGRATIONS, "state": "failure", "id": 600}]]
+
+
 # -- the definition at the base's SHA (finding 2 of Review 2 of #3884) ------------------------------------------------
 
 

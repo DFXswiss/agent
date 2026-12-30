@@ -722,6 +722,34 @@ def test_a_running_check_run_of_the_head_is_no_missing_head(ops: Ops) -> None:
     assert (stuck.kind, stuck.reason) == ("ask", "no_push")
 
 
+@pytest.mark.parametrize(
+    ("name", "status", "checking"),
+    [
+        ("agent/ci", "queued", False),  # it may wait for the very review the machine would hold back for it
+        ("agent/ci", "in_progress", True),
+        ("agent/ci", "completed", False),
+        ("test", "queued", True),
+    ],
+)
+def test_a_queued_check_of_the_ci_controller_is_no_work_that_goes_on(
+    ops: Ops, name: str, status: str, checking: bool
+) -> None:
+    _task, _session, repo, now, _job = _first_job(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', %s, %s, 1, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        HEAD,
+        name,
+        status,
+        now,
+    )
+    with transaction(ops.hub.pool) as connection:
+        assert store.checking(connection, UUID(str(repo)), HEAD)["checking"] is checking
+
+
 def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
     """`records_decide` and `pull_records_closing` on (the test hub's state): the review rows of the head come from
     review records and name no comment (`comment_id` NULL); the closing job names no closing comment and no comment

@@ -122,4 +122,27 @@ describe('fromHub', () => {
     expect(isHubPull(row({ checks: [status('success')] }))).toBe(true);
     expect(isHubPull(row({ checks: 'x' }))).toBe(false);
   });
+
+  it('takes the check run of the CI controller as well, and the worse of it and the status (ADR-871)', () => {
+    const entry = (kind: string, conclusion: string | null, workflow = '') => ({
+      kind,
+      name: 'agent/migrations',
+      workflow,
+      status: conclusion === null ? 'in_progress' : 'completed',
+      conclusion,
+    });
+    expect(migrationStatus([{ ...entry('check_run', null), status: 'queued' }])).toBe('pending');
+    expect(migrationStatus([entry('check_run', null)])).toBe('pending');
+    expect(migrationStatus([entry('check_run', 'success')])).toBe('passed');
+    for (const conclusion of ['failure', 'timed_out', 'cancelled'])
+      expect(migrationStatus([entry('check_run', conclusion)])).toBe('failed');
+    // both stand: neither hides a failed or unfinished other one
+    expect(migrationStatus([entry('status', 'success'), entry('check_run', 'success')])).toBe('passed');
+    expect(migrationStatus([entry('status', 'success'), entry('check_run', null)])).toBe('pending');
+    expect(migrationStatus([entry('status', null), entry('check_run', 'success')])).toBe('pending');
+    expect(migrationStatus([entry('status', 'success'), entry('check_run', 'failure')])).toBe('failed');
+    expect(migrationStatus([entry('status', 'failure'), entry('check_run', null)])).toBe('failed');
+    // a job of a GitHub workflow of that name is not the migration check
+    expect(migrationStatus([entry('check_run', 'failure', 'CI')])).toBeUndefined();
+  });
 });

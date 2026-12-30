@@ -92,6 +92,7 @@ from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, re
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app import display
 from agent_hub.features import (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
@@ -259,7 +260,7 @@ _PULLS = (
     " coalesce(p.mergeable_head_sha = p.head_sha, false),"
     # what GitHub's deliveries say of the head, also while the reader is throttled (`Delivered`)
     " ARRAY(SELECT c.name FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
-    " AND c.kind = 'status'),"
+    " AND (c.kind = 'status' OR (c.kind = 'check_run' AND c.name = '" + light.STATUS + "'))),"
     " ARRAY(SELECT DISTINCT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
     " AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'"
     # a run without a name counts only until the mirror tells its workflow by its check suite, or that it has none
@@ -493,10 +494,14 @@ def operating(connection: Connection, task_id: UUID) -> bool:
 
 
 CHECK_RUNS = (
-    "SELECT coalesce(bool_or(status <> 'completed'), false), max(completed_at) FROM hub.core_check"
+    "SELECT coalesce(bool_or(status <> 'completed' AND NOT (status = 'queued' AND starts_with(name, '"
+    + display.OWN_PREFIX
+    + "'))), false), max(completed_at) FROM hub.core_check"
     " WHERE repo_id = {repo} AND head_sha = {head} AND kind = 'check_run'"
 )
-"""The check runs of one head (`_CHECKING`); `nextstep` reads them for the heads of a page."""
+"""The check runs of one head (`_CHECKING`); `nextstep` reads them for the heads of a page. A check of the platform's CI
+controller (`display.OWN_PREFIX`) that is only queued is no work that goes on: it may wait for the very review or push
+the machine would hold back for it, as its `pending` status did."""
 _CHECKING = CHECK_RUNS.format(repo="%s", head="%s")
 """Whether a check run of the head has not ended, and when the newest one ended, through the unique key `(repo_id,
 head_sha, kind, workflow, name)` (`checking`). A commit status is no run: nothing works while it is pending."""
@@ -1283,6 +1288,8 @@ class Delivered:
     """What GitHub's deliveries say of the checks of a head, without a read of the hub (`_PULLS`)."""
 
     statuses: Sequence[str] = ()
+    """The names of the commit statuses, and `light.STATUS` as well where a check run of that name stands there: the
+    platform's CI controller reports its aggregate in either form (ADR-871 section 10)."""
     workflows: Sequence[str] = ()
     """The workflows of the check runs that were not skipped (`hub.core_check`), `''` for a run whose workflow neither
     the reader named yet (`agent_hub.pulls.handoff._suite_workflow`) nor the mirror, by the run's check suite."""
@@ -1308,8 +1315,8 @@ def light_absent(
 ) -> bool:
     """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
-    delivered statuses, whatever else lies on the head; one that is there but shows no begun check is judged by
-    `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`) say whether a
+    delivered statuses and check runs, whatever else lies on the head; one that is there but shows no begun check, or
+    is not the platform's own, is judged by `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`) say whether a
     required workflow has no run (`light_missing`), unless their build could not read the runs
     (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
     (`Delivered.light_missing`). There the hub

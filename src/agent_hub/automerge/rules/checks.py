@@ -31,6 +31,9 @@ DISPLAY = "display"
 """The key of a run that is a check run of the hub's App and only shows a run or the state of the light checks on the
 page of the pull request (`agent_hub.dfx_app.display`, ADR-3794): no check of the head and never a verdict, so it is
 left out wherever the checks of a head are judged (`judged`)."""
+OWN = "own"
+"""The key of a run that is a verdict of the platform's own App (`display.is_verdict`), such as the check runs of the CI
+controller (ADR-871 section 10): a check of the head like any other, but the only one whose name is trusted."""
 HEAVY_ROWS = "heavy test rows"
 """The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
 (`scripts/list_checks.py --rows`, ADR-3478). It holds Ready and every merge like any other check, but it is no light
@@ -52,8 +55,23 @@ Run = Mapping[str, Any]
 
 
 def marked(run: Run) -> dict[str, Any]:
-    """`DISPLAY` for a check run of GitHub's REST API that is a display; nothing for a check of the head."""
-    return {DISPLAY: True} if display.is_display(run) else {}
+    """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App; nothing
+    for every other check of the head."""
+    if display.is_display(run):
+        return {DISPLAY: True}
+    return {OWN: True} if display.is_verdict(run) else {}
+
+
+def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`statuses` with the App's newest own check run `name` (`OWN`, by GitHub's ID) read as a status of that context;
+    where a status of it stands as well, the worse of the two, so neither hides a red or unfinished other one."""
+    own = [run for run in runs if run["name"] == name and run.get(OWN)]
+    if not own:
+        return statuses
+    newest = max(own, key=lambda run: run.get("id") or 0)
+    states = [run_state(newest), *(status_state(status) for status in statuses if status["context"] == name)]
+    rest = [status for status in statuses if status["context"] != name]
+    return [*rest, {"context": name, "state": worst(states), "id": newest.get("id")}]
 
 
 def judged(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:

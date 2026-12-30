@@ -21,6 +21,7 @@ from agent_hub.cistart import jobs, store
 from agent_hub.coordinator import light, light_begun
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import display
 from agent_hub.features import CI_START_ACTION
 from tests.platform.hub.cistart.support import MANY, RECORD_ROW, REVIEW_ROW, device_end, device_open, estate, plan
 from tests.platform.hub.cistart.test_owed_timing import MINE, OWING
@@ -231,6 +232,106 @@ def test_checks_that_ended_before_the_review_bring_one_taken_order_and_no_more(
     assert _begun(checkpoints, repo) is True
     assert [_pass(checkpoints, jobs.AGAIN_AFTER_S + 60), _pass(checkpoints, 3 * store.OPEN_FOR_S)] == [0, 0]
     assert _starts(checkpoints) == 1
+
+
+OWN_APP = display.app()[0]
+
+
+def _run(
+    checkpoints: Checkpoints, repo: str, ident: int, status: str, *, ago: int = 0, app: int | None = OWN_APP
+) -> None:
+    """The check run `ident` of the aggregate's name as the mirror keeps GitHub's delivery: `status` since `ago`
+    seconds, of the App `app`."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", repo)
+    desk.execute(
+        "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, status, conclusion,"
+        " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, 3, %s, %s, %s, sha256('f'), 1, %s,"
+        " now(), 'delivery', %s) ON CONFLICT (id, owner) DO UPDATE SET status = EXCLUDED.status,"
+        " conclusion = EXCLUDED.conclusion, as_of = EXCLUDED.as_of",
+        ident,
+        HEAD,
+        light.STATUS,
+        app,
+        status,
+        "success" if status == "completed" else None,
+        checkpoints.outbox.hub.clock() - timedelta(seconds=ago),
+        BACKEND.split("/")[0],
+    )
+
+
+@pytest.mark.parametrize(
+    ("age", "ago", "status", "orders"),
+    [
+        (180, 100, "queued", 1),  # it waits, for room or for the review: nothing has begun
+        (180, 179, "in_progress", 0),
+        (180, 180, "in_progress", 1),  # from before the Review 1
+        (2 * BOUND, BOUND - 1, "in_progress", 0),  # a running check may still be silent
+        (2 * BOUND, BOUND, "in_progress", 1),  # no check runs that long: the controller stopped
+        (180, 179, "completed", 0),
+        (180, 180, "completed", 1),  # says nothing about the checks the review releases
+        (2 * BOUND, BOUND, "completed", 0),
+    ],
+)
+def test_a_check_run_counts_as_begun_like_a_status_but_a_queued_one_never(
+    checkpoints: Checkpoints, age: int, ago: int, status: str, orders: int
+) -> None:
+    """ADR-871 section 10: the controller reports `agent/ci` as a check run alone. Red on the old state: the hub read
+    the status only, so it ordered the start of running and finished checks again and again."""
+    repo = _scene(checkpoints, age=age)
+    _run(checkpoints, repo, 5, status, ago=ago)
+    assert _begun(checkpoints, repo) is (orders == 0)
+    assert (_pass(checkpoints), _starts(checkpoints)) == (orders, orders)
+
+
+@pytest.mark.parametrize("app", [OWN_APP + 1, None], ids=["another App", "no App named"])
+def test_a_check_run_the_platform_s_app_did_not_write_says_nothing(checkpoints: Checkpoints, app: int | None) -> None:
+    repo = _scene(checkpoints)
+    _run(checkpoints, repo, 5, "completed", app=app)
+    assert (_begun(checkpoints, repo), _pass(checkpoints)) == (False, 1)
+
+
+def test_the_newest_check_run_decides_over_one_left_unfinished(checkpoints: Checkpoints) -> None:
+    """A run a stopped controller left as running says nothing beside a newer one, whichever of them changed last; a
+    foreign one above it is passed over."""
+    repo = _scene(checkpoints)
+    _run(checkpoints, repo, 5, "in_progress", ago=10)
+    _run(checkpoints, repo, 6, "queued", ago=20)
+    _run(checkpoints, repo, 7, "completed", app=OWN_APP + 1)
+    assert _begun(checkpoints, repo) is False
+    _run(checkpoints, repo, 6, "completed", ago=20)
+    _run(checkpoints, repo, 5, "in_progress", ago=3 * BOUND)
+    assert _begun(checkpoints, repo) is True
+
+
+@pytest.mark.parametrize(
+    ("status", "run", "begun"),
+    [
+        (None, "in_progress", True),
+        (3600, "in_progress", True),  # the status stood before the repository's form of report changed
+        (100, "queued", True),
+        (3600, "queued", False),
+    ],
+)
+def test_either_form_of_the_report_says_that_the_checks_began(
+    checkpoints: Checkpoints, status: int | None, run: str, begun: bool
+) -> None:
+    """The setting `both`, or a head on which `reports` changed: a status posted `status` seconds ago and a run."""
+    repo = _scene(checkpoints)
+    if status is not None:
+        _status(checkpoints, repo, light.STATUS, ago=status)
+    _run(checkpoints, repo, 5, run, ago=100)
+    assert (_begun(checkpoints, repo), _pass(checkpoints)) == (begun, 0 if begun else 1)
+
+
+def test_a_check_run_that_ended_before_the_review_brings_one_taken_order_and_no_more(checkpoints: Checkpoints) -> None:
+    repo = _scene(checkpoints)
+    _run(checkpoints, repo, 5, "completed", ago=3600)
+    assert (_pass(checkpoints), _begun(checkpoints, repo)) == (1, False)
+    ident = device_open(checkpoints)[1]["automatic"][0]["id"]
+    assert device_end(checkpoints, ident, "taken")[0] == 200
+    assert _begun(checkpoints, repo) is True
+    assert [_pass(checkpoints, jobs.AGAIN_AFTER_S + 60), _pass(checkpoints, 3 * store.OPEN_FOR_S)] == [0, 0]
 
 
 def test_only_an_order_of_the_hub_taken_since_the_review_ends_that_wait(checkpoints: Checkpoints) -> None:

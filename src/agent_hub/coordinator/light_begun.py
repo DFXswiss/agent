@@ -2,7 +2,10 @@
 hub's records can tell: what the hub orders again (`agent_hub.cistart.jobs`) and what it names late
 (`agent_hub.coordinator.store`) read the same answer here.
 
-The hub keeps of the status `light.STATUS` its state and the time GitHub took its newest post (`hub.core_check`), never
+The CI controller reports the aggregate `light.STATUS` as a commit status, as a check run of the platform's App, or as
+both (ADR-871 section 10, the setting `reports` of a repository). The checks have begun when either says so.
+
+The hub keeps of the status its state and the time GitHub took its newest post (`hub.core_check`), never
 its text: "waiting for Review 1", "queued" and "running" are all `pending`. The CI controller posts it again on every
 change: when it takes the head, when the Review 1 releases it, when a check starts and when one ends. So the status
 says that the checks have begun only when it was posted after the head's first clean Review 1, recorded for the head or
@@ -17,12 +20,17 @@ status, `pending` or final, says nothing about the checks the review releases. A
   `error` counts as begun;
 - a `pending` one says so while it is younger than `PENDING_FOR_S`.
 
+Of the check runs of that name the newest of the head decides, by GitHub's ID, and only one the platform's own App
+wrote: the mirror names the App (`hub.gh_check_run`), `hub.core_check` does not. One that is `queued` has not begun,
+whenever it was made; one that runs counts like a `pending` status and one that ended like a final one, each at the time
+GitHub names for its start or its end (`as_of`). An older run that was left unfinished says nothing beside a newer one.
+
 A controller starts no check again that passed or failed on the head, so where all of them ended before the review, an
-order brings no new status. A final status older than the review therefore counts as well once a controller took a start
+order brings no new report. A final one older than the review therefore counts as well once a controller took a start
 the hub ordered after that review: it has judged the head by then, and the wait ends after one order. A refused or
 expired order and a member's start, which may name other checks, end no wait.
 
-Within `PENDING_FOR_S` a queued check cannot be told from a running one. The job asks GitHub nothing."""
+Within `PENDING_FOR_S` a queued check cannot be told from a running one by a status. The job asks GitHub nothing."""
 
 from __future__ import annotations
 
@@ -32,25 +40,26 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.dfx_app import display
 from agent_hub.pulls import review_source
 
 from . import light
 
 PENDING_FOR_S = 7200
-"""How long an unchanged `pending` status after the Review 1 counts as begun. A running check is silent from its start
-to its end, at most the 90 minutes a CI VM works (`agent_runner.ci.definition.TIMEOUT_MAX`, ADR-1849), and a wait the
-hub's retry schedule sets lasts at most an hour (`agent_runner.ci.area.BACKOFF_MAX_S`); a check that waits 15 minutes
-for room already raises the alert `ci-platform-checks-wait`. So neither a running check nor a normally queued one stays
-unchanged for two hours."""
+"""How long an unchanged `pending` status or running check run after the Review 1 counts as begun. A running check is
+silent from its start to its end, at most the 90 minutes a CI VM works (`agent_runner.ci.definition.TIMEOUT_MAX`,
+ADR-1849), and a wait the hub's retry schedule sets lasts at most an hour (`agent_runner.ci.area.BACKOFF_MAX_S`); a
+check that waits 15 minutes for room already raises the alert `ci-platform-checks-wait`. So neither a running check nor
+a normally queued one stays unchanged for two hours."""
 
 
 def begun(records: bool) -> str:
     """The scalar subquery that is not NULL exactly when the light checks of the head of `p` have begun (module
     docstring), with the parameters of `params`; `records` is the switch `records_decide` (`review_source.row`). It
-    reads one row of the unique index of `hub.core_check`, the head's reviews by `core_review_number` and, for a final
-    status older than the review, the pull request's starts since that review by `ci_start_newest`, each as a scalar
-    subquery and no `EXISTS` (ADR-1191)."""
-    posted = "coalesce(c.started_at, c.read_at)"
+    reads one row of the unique index of `hub.core_check`, where that says nothing the newest own check run of the name
+    among the head's (`gh_check_run_head`), the head's reviews by `core_review_number` and, for a final report older
+    than the review, the pull request's starts since that review by `ci_start_newest`, each as a scalar subquery and no
+    `EXISTS` (ADR-1191)."""
     review = (
         f"(SELECT min(v.at) {review_source.HEAD_ROWS} AND v.run = 1 AND v.result = 'no_defect'"
         f" AND {review_source.row(records)})"
@@ -61,18 +70,35 @@ def begun(records: bool) -> str:
         f" AND j.created_at > {review} AND j.head_sha = p.head_sha AND j.state = 'taken' AND j.actor_id IS NULL"
         " LIMIT 1)"
     )
+
+    def counts(posted: str, final: str) -> str:
+        """The rule of the module docstring for a report posted at `posted` that is `final` or says it runs."""
+        return (
+            f"(({posted} > {review} AND ({final} OR {posted} > %(pending)s)) OR ({final} AND {judged} IS NOT NULL))"
+        )
+
     # `<> 'pending'` is every final state, also the `error` of a head the controller gave up (module docstring)
-    return (
+    of_status = counts("coalesce(c.started_at, c.read_at)", "c.status <> 'pending'")
+    of_run = counts("g.as_of", "g.status = 'completed'")
+    status = (
         "(SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
         " AND c.kind = 'status' AND c.name = %(status)s"
-        f" AND (({posted} > {review} AND (c.status <> 'pending' OR {posted} > %(pending)s))"
-        f" OR (c.status <> 'pending' AND {judged} IS NOT NULL)) LIMIT 1)"
+        f" AND {of_status} LIMIT 1)"
     )
+    run = (
+        "(SELECT 1 FROM (SELECT g.status, g.as_of FROM hub.gh_check_run g"
+        " WHERE g.repository_id = (SELECT m.github_id FROM hub.core_repo m WHERE m.id = p.repo_id)"
+        " AND g.head_sha = p.head_sha"
+        " AND g.owner = (SELECT lower(split_part(m.full_name, '/', 1)) FROM hub.core_repo m WHERE m.id = p.repo_id)"
+        " AND g.app_id = %(app)s AND g.name = %(status)s ORDER BY g.id DESC LIMIT 1) g"
+        f" WHERE g.status IN ('in_progress', 'completed') AND {of_run})"
+    )
+    return f"coalesce({status}, {run})"
 
 
 def params(now: datetime) -> dict[str, Any]:
     """The parameters of `begun` at `now`."""
-    return {"status": light.STATUS, "pending": now - timedelta(seconds=PENDING_FOR_S)}
+    return {"status": light.STATUS, "app": display.app()[0], "pending": now - timedelta(seconds=PENDING_FOR_S)}
 
 
 ONE = {

@@ -84,6 +84,17 @@ def is_display(run: Mapping[str, Any]) -> bool:
     return shown(found.get("id"), found.get("slug"), run.get("name"))
 
 
+def is_verdict(run: Mapping[str, Any]) -> bool:
+    """Whether a check run in the form of `is_display` is one of the App's own verdicts: a check run of any other App,
+    and one that names no App, is none, whatever its name."""
+    found = run.get("app")
+    found = found if isinstance(found, Mapping) else {}
+    own_id, own_slug = app()
+    ident = found.get("id")
+    own = ident == own_id or (ident is None and found.get("slug") == own_slug)
+    return own and not is_display(run)
+
+
 def _belongs(text: str, names: Iterable[str]) -> bool:
     return any(text == name or text.startswith(name + " / ") for name in names)
 

@@ -14,9 +14,10 @@ the base, so it never starts a heavy check (`store.open_starts`). A head is owed
   workgroup the start belongs to, and no conflict with its base;
 - its Review 1 found no defect, for exactly this head and from the source that counts (`review_source.row`), whether
   recorded for the head or carried to it, and is older than `OWED_AFTER_S`, so the controller's own start comes first;
-- its light checks have not begun: the aggregate status `light.STATUS` is missing, was last posted before the Review 1
-  (a final one only until a controller took one order made since), or has been pending without a change for longer than
-  any check runs (`light_begun`; the job asks GitHub nothing);
+- its light checks have not begun: the aggregate `light.STATUS`, a commit status or a check run of the platform's App,
+  is missing, was last posted before the Review 1 (a final one only until a controller took one order made since), is a
+  check run that is still queued, or has been pending without a change for longer than any check runs (`light_begun`;
+  the job asks GitHub nothing);
 - no start of the head is under way, but for one the hub refused before ADR-4463 (`store`, "A start of a member beside
   them"), which may wait for an hour and starts what it orders beside this one: none open, and
   in the task's workgroup none that ended `refused` within `store.OPEN_FOR_S` or `taken` within `AGAIN_AFTER_S`, both
@@ -87,7 +88,8 @@ def _owed(records: bool, only: str = "") -> str:
 OWED = {records: _owed(records) for records in (False, True)}
 """The heads owed a start, by whether the switch `records_decide` is on: the open pull requests of the few repositories
 of `light.PLATFORM` (`core_pull_open_number`), each with one lookup of its reviews (`core_review_number`), its status
-(the unique index of `core_check`) and its starts (`ci_start_open_head`, `ci_start_newest`). Each lookup is a scalar
+(the unique index of `core_check`), its check runs where the status says nothing (`gh_check_run_head`) and its starts
+(`ci_start_open_head`, `ci_start_newest`). Each lookup is a scalar
 subquery and no `EXISTS`, which the planner may turn into a join that reads the workgroup's whole history of starts
 (ADR-1191). The review is that of `review_source.held`, with its time. A start ends at most `store.OPEN_FOR_S` after it
 was created, so one that ended within `store.OPEN_FOR_S` was created within twice that time: this bound (`created`)

@@ -527,6 +527,23 @@ def test_a_rerun_takes_the_row_of_its_name_and_an_older_run_does_not(writer: Con
     assert checks(writer) == [(HEAD, "check_run", "", "test", "completed", "success", 9)]
 
 
+def test_a_newer_run_keeps_the_row_when_an_older_one_ends_after_it_began(writer: Connection) -> None:
+    """Two check runs of one name on one head, as when the CI controller starts a check anew: the one with the higher ID
+    decides. Red on the old state: the later time won, so the end of the older run hid the newer one that runs, and a
+    newer run whose start GitHub names earlier was dropped."""
+    listed(writer)
+    opened(writer)
+    newer = CheckRun(9, "agent/ci", HEAD, "in_progress", None)
+    hand(writer, "check_run", gh.check_run(double(), newer, "created", 1100), 2)
+    older = CheckRun(5, "agent/ci", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), older, "completed", 1200), 3)
+    assert checks(writer) == [(HEAD, "check_run", "", "agent/ci", "in_progress", None, 9)]
+    assert row(writer)["ci"] == "pending"
+    newest = CheckRun(12, "agent/ci", HEAD, "completed", "failure")
+    hand(writer, "check_run", gh.check_run(double(), newest, "completed", 1050), 4)
+    assert checks(writer) == [(HEAD, "check_run", "", "agent/ci", "completed", "failure", 12)]
+
+
 def test_a_run_the_reader_named_a_workflow_for_keeps_its_row(writer: Connection) -> None:
     listed(writer)
     opened(writer)
