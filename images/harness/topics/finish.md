@@ -14,7 +14,8 @@
 The list of the task (`task.todo_list`) says what is left; a task with an open to-do is not finished.
 
 - Add one with `task.todo_add` for work of your task that you leave for a later pull request.
-- Close one with `task.todo_done` and the pull request that did it: one of your task, or a merged one of another task.
+- Close one with `task.todo_done` and the pull request that did it: one of your task, or a merged one of
+  another task in the repository the to-do came from.
 - A session drops none: when one does not apply any more, write "The to-do <ID> does not apply any more." in your last
   answer and the reason in the next sentence.
 - An open to-do holds no merge and no release.

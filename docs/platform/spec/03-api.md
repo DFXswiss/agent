@@ -9423,7 +9423,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{todo, open_todos}`; a to-do of the session's own task done by a pull request at its head (a to-do that is not open ⇒ `params_invalid` `todo_state`);
     the repository is a listed and coordinated core repository of the organization (another repository, also one the hub reads only for the overview ⇒ `not_found` reason `repo`);
-    the pull request is the task's own: its `hub.core_pull` row names the task as responsible (otherwise ⇒ `not_found` reason `pull`);
+    the pull request is the task's own (its `hub.core_pull` row names the task as responsible) or a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise ⇒ `not_found` reason `pull`;
     the head is the one that row keeps (otherwise ⇒ `params_invalid` reason `head`); a to-do of another task or none ⇒ `not_found`;
     `task.todo_drop` is always `denied` `rights_denied`: only a person drops a to-do (`POST /v1/tasks/{task}/todos/{todo}/drop`, `agent-platform todo drop`)
 - `task.complete` towards a hub of `limits.api` 10 carries `task_todo {}`; while the feature `task_todos` is on and the task has an open to-do the hub answers `todo {error: params_invalid, reason: open_todos, open_todos}` and the operation fails naming their count (the second condition of a finished task)

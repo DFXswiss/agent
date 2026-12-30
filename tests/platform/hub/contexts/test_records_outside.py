@@ -26,12 +26,13 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.operations import limits, review_records
 from agent_hub.records import review
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import (
@@ -63,10 +64,13 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
 
 
-def noted(ops: Ops, session: str, op_type: str, role: str, *, head: str = HEAD, number: int = 544) -> tuple[Any, ...]:
+def noted(
+    ops: Ops, session: str, op_type: str, role: str, *, head: str = HEAD, number: int = 544, **changes: Any
+) -> tuple[Any, ...]:
     """An operation of the session and its involvement row naming the pull request with its head: the answer."""
     operation = done(ops, session, op_type)
-    return involve(ops, session, operation, role, pull={"repo": REPO, "number": number, "head_sha": head})
+    pull = {"repo": REPO, "number": number, "head_sha": head}
+    return involve(ops, session, operation, role, pull=pull, **changes)
 
 
 def rows(ops: Ops) -> list[tuple[Any, ...]]:
@@ -339,6 +343,68 @@ def test_a_merged_pull_request_outside_of_another_task_does_a_todo_of_its_reposi
     ops.desk.execute("UPDATE hub.pull_record_pull SET repo = %s WHERE number = 545", REPO.lower())
     assert marked(ops, stranger, left)["todo"]["done"]["number"] == 544
     assert marked(ops, stranger, own)["open_todos"] == 0
+
+
+def test_a_merge_a_device_reported_does_a_todo_of_another_task_outside(ops: Ops) -> None:
+    """`todos.OUTSIDE_PULL`: while the hub reads no pull request outside the core repositories itself, its row has no
+    state; the outcome a device reported for the link of that very pull request says that it is merged - not a link
+    without an outcome, and not the outcome of another pull request."""
+    _task, session = ops.session()
+    other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert noted(ops, session, "github.create_pull_request", "created", number=546, tag=OTHER)[0] == 200
+    todo = added(ops, stranger)
+    refusal = {"error": "not_found", "reason": "pull"}
+    assert marked(ops, stranger, todo) == refusal
+    device = ops.fleet.client(ops.device)
+    for tag, expected in ((OTHER, refusal), (TAG, None)):
+        link = {"session_id": session, "epoch": 1, "tag": tag}
+        assert error(device.post("/v1/device/pr-links", json=link))[0] == 200
+        assert marked(ops, stranger, todo) == refusal
+        ops.hub.clock.advance(1)
+        item = {**link, "outcome": "merged", "at": format_time(ops.hub.clock())}
+        reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
+        assert reported.status_code == 200, reported.text
+        answer = marked(ops, stranger, todo)
+        assert answer == refusal if expected else answer["todo"]["state"] == "done", answer
+    assert ops.desk.rows("SELECT state FROM hub.pull_record_pull") == [(None,), (None,)]
+    assert done_rows(ops, other) == [("done", True, True, 544, HEAD)]
+
+
+def test_a_todo_keeps_its_repository_when_the_organization_lists_or_unlists_it(ops: Ops) -> None:
+    """`todos._same_repo`: a to-do a review left while its repository was outside the core repositories is done by a
+    merged pull request of the same repository once it is listed, and the other way round."""
+    task, session = ops.session()
+    other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert told(ops.register(verdict(ops, session, repo=REPO, number=544)).json()) == ACCEPTED
+    [(left,)] = ops.desk.rows("SELECT id::text FROM hub.task_todo_item WHERE task_id = %s", task)
+    listed, now = new_id(), ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, %s, %s)",
+        listed,
+        ops.desk.org,
+        REPO.lower(),
+        now,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
+        " VALUES (%s, %s, %s, 547, 'Invented change', 'dev-one', false, 'merged', 'develop', 'feature/x', %s, %s, %s,"
+        " %s, %s, 'waiting', true, false, false, %s, 'reconcile')",
+        *(new_id(), ops.desk.org, listed, HEAD, now, now, now, now, now),
+    )
+    named = {"todo_id": left, "repo": REPO, "number": 547, "head_sha": HEAD}
+    listing = ops.register({**ops.request(session, "task.todo_done"), "task_todo": named}).json()["todo"]
+    assert listing["todo"]["state"] == "done", listing
+    # the other way round: the to-do names the listed repository, which the organization no longer lists
+    ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", now, listed)
+    assert noted(ops, stranger, "github.create_pull_request", "created", number=545)[0] == 200
+    assert told(ops.register(verdict(ops, stranger, repo=REPO, number=545)).json()) == ACCEPTED
+    [(later,)] = ops.desk.rows("SELECT id::text FROM hub.task_todo_item WHERE task_id = %s", other)
+    ops.desk.execute("UPDATE hub.task_todo_item SET repo_id = %s, pull_id = NULL WHERE id = %s", listed, later)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET state = 'merged' WHERE number = 544")
+    assert marked(ops, stranger, later)["todo"]["state"] == "done"
 
 
 @outside_off
