@@ -276,23 +276,25 @@ def _in_from(before: str) -> bool:
 
 
 def _behind(inner: str, derived: list[set[str]]) -> set[str]:
-    """The tables behind a derived table, read from the text in its parentheses; `HIDDEN` for one it does not show."""
+    """The tables behind a derived table, read from the text in its parentheses, and `HIDDEN` when a part of it is not
+    shown: that part may name one more."""
+    if inner.strip().startswith("VALUES"):
+        return set()
     tables = set[str]().union(*_sources(inner, derived).values())
-    if re.search(rf"\b(?:FROM|JOIN)\s*{GAP}", inner):
-        return tables | {HIDDEN}
-    shown = inner.strip().startswith("VALUES") or (GAP not in inner and not re.search(r"\bFROM\b", inner))
-    return tables or (set() if shown else {HIDDEN})
+    hidden = GAP in inner or (not tables and re.search(r"\bFROM\b", inner))
+    return tables | {HIDDEN} if hidden else tables
 
 
 def _sources(text: str, derived: list[set[str]]) -> dict[str, set[str]]:
-    """The tables behind each name of one level of a statement: its tables, their aliases and its derived tables."""
+    """The tables behind each name of one level of a statement: its tables, their aliases and its derived tables. A name
+    that stands there twice has the tables of both."""
     names: dict[str, set[str]] = {}
     for table, alias in _TABLE.findall(text):
-        names[table] = {table}
+        names.setdefault(table, set()).add(table)
         if alias:
-            names[alias] = {table}
+            names.setdefault(alias, set()).add(table)
     for number, alias in _DERIVED.findall(text):
-        names[alias or number] = derived[int(number)]
+        names.setdefault(alias or number, set()).update(derived[int(number)])
     return names
 
 
@@ -317,12 +319,15 @@ def _locked(before: str, after: str) -> set[str]:
                 levels[-1] += f"\0{len(derived) - 1}\0 "
         else:
             levels[-1] += part
-    names = _sources(" ".join(levels), derived)
+    scopes = [_sources(level, derived) for level in reversed(levels)]  # the lock's own level first
     of = _OF.match(after)
     if of is None:
-        return set[str]().union(*names.values()) or {UNKNOWN}
-    listed = [name.strip() for name in of[1].split(",")]
-    return set[str]().union(*((names.get(name) or {UNKNOWN}) if name else {HIDDEN} for name in listed))
+        return set[str]().union(*(tables for names in scopes for tables in names.values())) or {UNKNOWN}
+    locked: set[str] = set()
+    for name in (name.strip() for name in of[1].split(",")):
+        nearest = next((names[name] for names in scopes if name in names), None)
+        locked |= (nearest or {UNKNOWN}) if name else {HIDDEN}
+    return locked
 
 
 def offenders(
@@ -431,7 +436,14 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "_NAMED = (\n"
         '    "SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR UPDATE OF t"\n'
         ")\n"
-        '"""The rows of an `OF` list whose constant has a docstring."""\n',
+        '"""The rows of an `OF` list whose constant has a docstring."""\n'
+        "def h(c, kind):\n"
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.credential) t WHERE EXISTS (SELECT 1 FROM hub.task t"\n'
+        '              " WHERE t.id = %s FOR UPDATE OF t)", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c, {kind} k) t"\n'
+        '              " ON true FOR UPDATE OF t")\n'
+        '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c JOIN hub.{kind} k"\n'
+        '              " ON true) t ON true FOR UPDATE")\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
@@ -471,7 +483,12 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '              " (SELECT id FROM hub.pr_link) l ON true FOR UPDATE")\n'
         '    c.execute("SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR UPDATE OF"\n'
         '              " c", (x,))\n'
-        "    c.execute(f\"SELECT 1 FROM hub.credential WHERE id = %s{' FOR UPDATE' if x else ''}\", (x,))\n",
+        "    c.execute(f\"SELECT 1 FROM hub.credential WHERE id = %s{' FOR UPDATE' if x else ''}\", (x,))\n"
+        "def i(c, kind):\n"
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.task) t WHERE EXISTS (SELECT 1 FROM hub.credential t"\n'
+        '              " WHERE t.id = %s FOR UPDATE OF t)", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c WHERE EXISTS"\n'
+        '              f" (SELECT 1 FROM {kind})) t ON true FOR UPDATE OF t")\n',
         encoding="utf-8",
     )
     # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
@@ -485,7 +502,8 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
     # cannot tell, and in a constant that stands in `FROM`; not those of a subquery elsewhere (also in a constant of the
     # columns, `workplace.store._COLUMNS`), of a `WITH`, or of a derived table the `OF` leaves out
     # Last: a constant that ends inside a parenthesis is read in its place, a derived table of a local text fails, a
-    # comment between two literals is no SQL, and an `OF` list goes on in the next literal or fails
+    # comment between two literals is no SQL, and an `OF` list goes on in the next literal or fails; an alias is the one
+    # of the lock's own level, and a derived table with a part the source does not show fails beside its known table
     assert offenders(tmp_path) == [
         "bad.py:3",
         "bad.py:6",
@@ -513,6 +531,9 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "bad.py:44",
         "bad.py:45",
         "bad.py:47",
+        "bad.py:52",
+        "bad.py:54",
+        "bad.py:56",
     ]
 
 
@@ -1146,15 +1167,25 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
         "_NAMED = (\n"
         '    "SELECT 1 FROM hub.credential c JOIN hub.task t ON true FOR NO KEY UPDATE OF t"\n'
         ")\n"
-        '"""The rows of an `OF` list whose constant has a docstring."""\n',
+        '"""The rows of an `OF` list whose constant has a docstring."""\n'
+        "def scoped(c, kind):\n"
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.credential) t WHERE EXISTS (SELECT 1 FROM hub.task t"\n'
+        '              " WHERE t.id = %s FOR NO KEY UPDATE OF t)", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c, {kind} k) t"\n'
+        '              " ON true FOR NO KEY UPDATE OF t")\n'
+        '    c.execute("SELECT 1 FROM (SELECT id FROM hub.task) t WHERE EXISTS (SELECT 1 FROM hub.credential t"\n'
+        '              " WHERE t.id = %s FOR NO KEY UPDATE OF t)", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.org o JOIN (SELECT c.id FROM hub.credential c WHERE EXISTS"\n'
+        '              f" (SELECT 1 FROM {kind})) t ON true FOR NO KEY UPDATE OF t")\n',
         encoding="utf-8",
     )
     graph = LockOrder(tmp_path)
     # `early` updates before its lock; `helper` is called by `unlocked` too; `lock_session` by `late`, which only a
     # table names; `removed` deletes a session's row without the lock; `derived` locks the rows of a derived table,
     # through a constant and by itself, and none of the scalar subquery; `placed` locks through a constant that ends
-    # inside a parenthesis, a derived table of a local text, one after a comment and one an `OF` names a line later
-    lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51)
+    # inside a parenthesis, a derived table of a local text, one after a comment and one an `OF` names a line later;
+    # `scoped` locks a task whose alias an outer derived table has too, and a derived table that is shown in part
+    lines = (3, 5, 26, 30, 35, 40, 41, 43, 44, 51, 56, 58)
     writes = [f"writes.py:{line}" for line in lines]
     assert graph.unordered(()) == ["locks.py:5", *writes]
     assert graph.unordered([("writes.py", "late")]) == writes
