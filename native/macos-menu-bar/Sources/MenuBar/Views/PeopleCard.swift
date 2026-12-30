@@ -9,15 +9,16 @@ struct PeopleCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 8) {
-                Text(verbatim: t(.peopleTitle)).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 16) {
+                // The unit of the figures is said once, here.
+                Text(verbatim: t(.peopleTitle)).cardTitle().accessibilityLabel(Text(verbatim: t(.peopleTitleSpoken)))
                 Spacer(minLength: 0)
                 GlassSegment(label: t(.period), options: UsagePeriod.allCases.map { ($0, $0.label) }, selection: $period)
-                    .frame(width: 230)
+                    .frame(width: 200)
             }
             if let message = model.message { status(message) }
             if !model.rows.isEmpty {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                     ForEach(model.rows, id: \.id) { row in person(row) }
                 }
             }
@@ -27,7 +28,7 @@ struct PeopleCard: View {
             }
         }
         .monospacedDigit()
-        .windowCard(fill: fill)
+        .pageCard(fill: fill)
     }
 
     private func status(_ message: String) -> some View {
@@ -42,15 +43,13 @@ struct PeopleCard: View {
     // Only the name is cut off, never a figure; the whole name stands in its tooltip.
     private func person(_ row: PeopleModel.Row) -> some View {
         GridRow {
-            Text(verbatim: row.name).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: row.name).lineLimit(1).truncationMode(.tail)
                 .frame(minWidth: 60, idealWidth: 130, maxWidth: 130, alignment: .leading)
                 .help(Text(verbatim: row.name))
             ShareBar(share: row.share).frame(minWidth: 32, maxWidth: .infinity)
                 .accessibilityElement()
                 .accessibilityLabel(Text(verbatim: row.barLabel))
                 .accessibilityValue(Text(verbatim: row.percent))
-            Text(verbatim: row.percent).font(.system(size: 12)).foregroundStyle(Ink.sub)
-                .fixedSize().gridColumnAlignment(.trailing).accessibilityHidden(true)
             Text(verbatim: row.tokens).fontWeight(.semibold).fixedSize().gridColumnAlignment(.trailing)
             Text(verbatim: row.sessions).font(.system(size: 12)).foregroundStyle(Ink.sub)
                 .fixedSize().gridColumnAlignment(.trailing)

@@ -29,19 +29,19 @@ There is no download, no updater and no release workflow; a signed and notarised
 - It runs `agent-platform` with reading commands only and shows the hub's answers.
   Signing in, keys and requests stay in that tool; the app holds no credential.
 - Answers and decrypted task titles stay in memory and are gone when the app ends.
-- Who used how many tokens, and the names of these people, it reads only while the page My subscriptions is shown.
-  They stay in memory as well and stand in no error text.
+- The tokens per hour, who used how many of them, and the names of these people it reads only while the page My subscriptions is shown.
+  The names stay in memory as well and stand in no error text.
 - Its settings (how often it reads, which notifications it sends, what the last notification was about) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.
 - It logs nothing.
 
 ## Files
 
 - Directory: `Sources/MenuBar/Model`
-  - Content: the answers of the hub and what the app derives from them, among them the outlook (`Outlook.swift`) and the next releases (`Release.swift`)
+  - Content: the answers of the hub and what the app derives from them, among them the next releases (`Release.swift`) and the tokens of a day (`TokenUse.swift`)
 - Directory: `Sources/MenuBar/Texts`, file `texts.json`
   - Content: the one catalog of both languages, and the forms of numbers and times; `web` names the entry of the web client a text equals
 - Directory: `Sources/MenuBar/Data`
-  - Content: the calls of `agent-platform`, the state of the app, the notifications and the demo data
+  - Content: the calls of `agent-platform`, the state of the app, what each card shows, the values of the motion (`HeadModel.swift`), the notifications and the demo data
 - Directory: `Sources/MenuBar/Views`, `Sources/MenuBar/App`
   - Content: SwiftUI views; status item, overview and window (AppKit)
 - Directory: `Sources/DFXAgentMenu`
@@ -61,7 +61,7 @@ DFX_AGENT_MENU_DEMO=1 DFX_AGENT_MENU_OPEN=overview swift run DFXAgentMenu
 ```
 
 - `DFX_AGENT_MENU_DEMO=1` shows invented data and calls nothing.
-- `DFX_AGENT_MENU_STATE` chooses them: `live` (default), `big` (more than ten people), `low` (one person), `quiet` (no release, nobody used anything), `offline` (also the use of the people failed) or `unpaired`.
+- `DFX_AGENT_MENU_STATE` chooses them: `live` (default), `big` (more than ten people, action needed), `low` (one person), `quiet` (no release, nobody used anything), `offline` (also the use of the people failed) or `unpaired`.
 - `DFX_AGENT_MENU_OPEN` opens `overview`, `subscriptions`, `tasks` or `settings` at the start.
 - On Linux the package leaves out `Views`, `App` and the tests in `Tests/MenuBarTests/Mac`; everything else builds and is tested there with a Swift toolchain.
 - CI builds and tests no Swift: the platform has no macOS runner.

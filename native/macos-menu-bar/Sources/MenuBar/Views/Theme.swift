@@ -20,85 +20,71 @@ enum Ink {
     static let series = Color(hex: 0x1D4ED8)
     /// The series of a chart with a part per provider, in the order of the hub.
     static let parts = [series, Color(hex: 0xB45309), Color(hex: 0x047857), Color(hex: 0x7C3AED)]
-    static let chartNow = Color(hex: 0x111827)
     static let chartGrid = Color(hex: 0x000000, opacity: 0.07)
     static let urgent = Color(hex: 0xDC2626)
     static let success = Color(hex: 0x15803D)
     static let warning = Color(hex: 0xD97706)
     static let tip = Color(hex: 0x0B1426)
-    static let barWarning = Color(hex: 0xF59E0B)
     static let goodText = Color(hex: 0x166534)
     static let badText = Color(hex: 0x991B1B)
 
-    static func bar(_ level: FreeLevel) -> Color {
-        switch level {
-        case .ok: return blue
-        case .warn: return barWarning
-        case .low: return urgent
-        }
-    }
+    // The approved design of the page "My subscriptions" adds these.
+    /// The upper end of a bar and the first colour of the ring.
+    static let barTop = Color(hex: 0x4B8DFB)
+    static let arcEnd = Color(hex: 0x175FDB)
+    /// The arc to the share after a release.
+    static let reach = Color(hex: 0xA9C9FD)
+    static let dot = Color(hex: 0xA9B8CC)
+    static let tileTrack = Color(hex: 0xE3EAF4)
 }
 
 /// A share of 0 to 100 as a bar.
 struct ShareBar: View {
     let share: Double
-    var color = Ink.blue
-    var height: CGFloat = 8
+    var track = Ink.sunken
 
     var body: some View {
         GeometryReader { proxy in
             let part = CGFloat(min(100, max(0, share))) / 100
-            Capsule().fill(Ink.sunken)
+            Capsule().fill(track)
             // As on the web, a share above zero never looks like none.
-            Capsule().fill(color).frame(width: share > 0 ? max(2, proxy.size.width * part) : 0)
+            Capsule().fill(LinearGradient(colors: [Ink.barTop, Ink.blue], startPoint: .top, endPoint: .bottom))
+                .frame(width: share > 0 ? max(2, proxy.size.width * part) : 0)
         }
-        .frame(height: height)
+        .frame(height: 8)
         .clipShape(Capsule())
     }
 }
 
 extension View {
     func raisedSurface() -> some View {
-        shadow(color: Ink.text.opacity(0.06), radius: 1, y: 1)
-            .shadow(color: Ink.text.opacity(0.07), radius: 8, y: 3)
+        shadow(color: Ink.text.opacity(0.06), radius: 0.5, y: 1)
+            .shadow(color: Ink.text.opacity(0.06), radius: 4, y: 3)
     }
 
     func pageTitle() -> some View {
-        font(.system(size: 24, weight: .semibold)).frame(height: 32)
+        font(.system(size: 24, weight: .semibold)).tracking(-0.24).frame(height: 32)
     }
 
-    /// The title of a section of a page, in the size of the web client's card titles.
-    func sectionTitle() -> some View {
-        font(.system(size: 18, weight: .bold)).tracking(-0.3)
+    /// The title of a card of the page "My subscriptions".
+    func cardTitle() -> some View {
+        font(.system(size: 15, weight: .semibold))
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// A card of the window; with `fill` it takes the height it is given.
-    func windowCard(fill: Bool = false) -> some View {
-        padding(16)
+    /// A card of the window.
+    func windowCard() -> some View { card(padding: 16, fill: false) }
+
+    /// A card of the page "My subscriptions"; with `fill` it takes the height it is given.
+    func pageCard(fill: Bool = false) -> some View { card(padding: 24, fill: fill) }
+
+    private func card(padding: CGFloat, fill: Bool) -> some View {
+        self.padding(padding)
             .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
             .background(Ink.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.line))
             .raisedSurface()
-    }
-}
-
-/// The explanation of a figure behind an i symbol, as the calm pages of the platform show it.
-struct InfoButton: View {
-    let topic: String
-    let text: String
-    @ViewLocal private var shown = false
-
-    var body: some View {
-        Button { shown.toggle() } label: { Image(systemName: "info.circle").font(.system(size: 13)) }
-            .buttonStyle(.plain)
-            .foregroundStyle(Ink.sub)
-            .accessibilityLabel(Text(verbatim: t(.about, ["topic": topic])))
-            .popover(isPresented: $shown, arrowEdge: .bottom) {
-                Text(verbatim: text).font(.system(size: 13)).frame(width: 260, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true).padding(16)
-            }
     }
 }
 

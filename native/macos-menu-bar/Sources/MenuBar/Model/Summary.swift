@@ -20,10 +20,8 @@ struct FreeCurve: Sendable {
 struct TotalCounts: Sendable {
     /// The subscriptions "usable" is counted of.
     var counted: Int?
-    var nextRelease: Date?
     /// How many ask the person to act.
     var asking = 0
-    var unverifiable = 0
 }
 
 /// The subscriptions of one provider, as the hub groups them.
@@ -112,9 +110,7 @@ struct SummaryResponse: Decodable {
         let total: Int?
         let usable: Int?
         let counted: Int?
-        let nextRelease: String?
         let asking: Int?
-        let unverifiable: Int?
         let headline: Headline?
         let subscriptions: [Subscription]?
         let groups: [Group]?
@@ -128,9 +124,7 @@ struct SummaryResponse: Decodable {
         let total: Int?
         let usable: Int
         let counted: Int?
-        let nextRelease: String?
         let asking: Int?
-        let unverifiable: Int?
         let headline: Headline?
         let subscriptions: [Subscription]?
     }
@@ -187,14 +181,9 @@ struct SummaryResponse: Decodable {
 /// The counts a section and a group of the answer share.
 protocol Counted {
     var counted: Int? { get }
-    var nextRelease: String? { get }
     var asking: Int? { get }
-    var unverifiable: Int? { get }
 }
 
 extension Counted {
-    var counts: TotalCounts {
-        TotalCounts(counted: counted, nextRelease: nextRelease.flatMap(HubTime.parse), asking: asking ?? 0,
-                    unverifiable: unverifiable ?? 0)
-    }
+    var counts: TotalCounts { TotalCounts(counted: counted, asking: asking ?? 0) }
 }

@@ -156,7 +156,7 @@ final class ViewTests: XCTestCase {
     }
 
     /// Several people, more than ten, one person, no release and nobody, a failed use, and no answer at all.
-    func testAvailabilityAndPeopleKeepTheirWidthInEveryStateAndLanguage() throws {
+    func testHeadCardAndPeopleKeepTheirWidthInEveryStateAndLanguage() throws {
         func height(_ card: some View, width: CGFloat, _ name: String) throws -> Int {
             let renderer = ImageRenderer(content: card.fixedSize(horizontal: false, vertical: true))
             renderer.proposedSize = ProposedViewSize(width: width, height: nil)
@@ -172,38 +172,100 @@ final class ViewTests: XCTestCase {
                 var heights: [DemoState: Int] = [:]
                 for name in [DemoState.live, .big, .low, .quiet, .offline] {
                     let store = sample(name)
-                    let model = AvailabilityModel(store.summary, now: store.summary.fetchedAt ?? Date())
-                    let first = AvailabilityContent(model: model)
-                    XCTAssertGreaterThan(try height(first, width: width, "\(language) \(name)"), 150)
+                    let model = HeadModel(store.summary, now: store.summary.fetchedAt ?? Date())
+                    let head = try height(HeadContent(model: model), width: width, "\(language) \(name)")
+                    // The ring stands beside the releases, or above them when the width is not enough for both.
+                    if width < 700 {
+                        XCTAssertGreaterThan(head, 380, "\(language) \(name)")
+                    } else {
+                        XCTAssertLessThan(head, 340, "\(language) \(name)")
+                    }
                     let people = PeopleModel(store.people[.fiveHour], period: .fiveHour)
                     let card = PeopleCard(model: people, period: .constant(.fiveHour), reload: {})
                     heights[name] = try height(card, width: min(width, 440), "\(language) \(name) people")
                 }
                 XCTAssertGreaterThan(try XCTUnwrap(heights[.live]), try XCTUnwrap(heights[.low]))
                 XCTAssertGreaterThan(try XCTUnwrap(heights[.big]), try XCTUnwrap(heights[.live]))
-                let empty = AvailabilityContent(model: AvailabilityModel(Reading(), now: Date()))
-                XCTAssertGreaterThan(try height(empty, width: width, "\(language) empty"), 80)
+                let empty = HeadContent(model: HeadModel(Reading(), now: Date()))
+                XCTAssertGreaterThan(try height(empty, width: width, "\(language) empty"), 240)
             }
         }
     }
 
+    /// Releases of other days, one, two or no release, and one, three or ten providers.
+    func testHeadCardKeepsItsHeightWithOtherDaysAndFewerReleases() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func height(days: Double, releases: Int, providers: Int) throws -> Int {
+            let dates = (0...releases).map { now.addingTimeInterval(Double($0) * (days * 86400 + 4860)) }
+            let curve = FreeCurve(dates: dates, values: dates.indices.map { 40 + Double($0) })
+            let groups = (0..<providers).map { ProviderGroup("provider-\($0)", free: 40, curve: curve) }
+            let reading = Reading(value: Summary(free: 40, groups: groups), fetchedAt: now)
+            let card = HeadContent(model: HeadModel(reading, now: now)).fixedSize(horizontal: false, vertical: true)
+            let renderer = ImageRenderer(content: card)
+            renderer.proposedSize = ProposedViewSize(width: 807, height: nil)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            XCTAssertLessThanOrEqual(image.width, 807)
+            return image.height
+        }
+        for language in Reader.Language.allCases {
+            read(as: language)
+            let today = try height(days: 0, releases: 5, providers: 2)
+            for releases in [1, 2, 5] {
+                XCTAssertEqual(try height(days: 1, releases: releases, providers: 2), today, "\(language) \(releases)")
+            }
+            XCTAssertLessThanOrEqual(try height(days: 1, releases: 0, providers: 2), today)
+            XCTAssertGreaterThan(try height(days: 0, releases: 5, providers: 3), today)
+            XCTAssertGreaterThan(try height(days: 0, releases: 5, providers: 10), today)
+        }
+    }
+
+    /// The ring at a point of its circle: the share there is 0 to 100, from the top and clockwise.
+    private func colour(of ring: HeadRing, at share: Double) throws -> (red: CGFloat, blue: CGFloat) {
+        let renderer = ImageRenderer(content: ring.background(.white))
+        renderer.scale = 1
+        let image = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        let angle = (share * 3.6 - 90) * .pi / 180
+        let colour = try XCTUnwrap(image.colorAt(x: Int(108 + 83 * cos(angle)), y: Int(108 + 83 * sin(angle)))?
+            .usingColorSpace(.sRGB))
+        return (colour.redComponent, colour.blueComponent)
+    }
+
+    func testTheRingShowsNowInBlueAndTheReleaseInLightBlue() throws {
+        read(as: .en)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let curve = FreeCurve(dates: [now, now.addingTimeInterval(600), now.addingTimeInterval(1200)], values: [40, 60, 80])
+        let summary = Summary(free: 40, groups: [ProviderGroup("one", free: 40, curve: curve)])
+        let model = HeadModel(Reading(value: summary, fetchedAt: now), now: now)
+        func ring(filled: Bool = true, focus: Int? = nil) -> HeadRing {
+            HeadRing(model: model, pose: HeadPose(model, filled: filled, focus: focus),
+                     cause: Motion.Cause(filled: filled, figure: model.figure, focus: focus), still: true)
+        }
+        XCTAssertLessThan(try colour(of: ring(), at: 20).red, 0.4, "free now")
+        XCTAssertEqual(try colour(of: ring(), at: 70).red, 169.0 / 255, accuracy: 0.05, "after the last release")
+        XCTAssertGreaterThan(try colour(of: ring(), at: 90).red, 0.9, "used")
+        XCTAssertEqual(try colour(of: ring(focus: 0), at: 52).red, 169.0 / 255, accuracy: 0.05)
+        XCTAssertGreaterThan(try colour(of: ring(focus: 0), at: 70).red, 0.9, "the first release ends before it")
+        XCTAssertGreaterThan(try colour(of: ring(filled: false), at: 20).red, 0.9, "empty at the start")
+    }
+
     func testCardsRenderWithoutValuesAndWithManySubscriptions() throws {
         read(as: .en)
-        let now = Date(timeIntervalSince1970: 0)
-        let store = MenuBarStore(defaults: isolatedDefaults(), locate: { false }, demo: .live, now: { now })
-        let model = SubscriptionsModel(store: store, provider: nil)
+        let use = sample(.live).tokenUse
+        let providers = Kinds.shared.kinds.map(\.family)
         for count in [0, 1, 600] {
-            let outlook = Outlook(course: count == 0 ? nil : store.course.value, provider: nil,
-                                  summary: store.summary.value, now: now)
+            let model = TokenModel(count == 0 ? Reading() : use, provider: count == 1 ? providers[0] : nil,
+                                   providers: providers)
             let histogram = Histogram((0..<count).map { Double($0 % 101) })
-            for card in [AnyView(CourseCard(outlook: outlook, expanded: .constant(count == 1))),
-                         AnyView(UsageCard(model: model)),
-                         AnyView(HistogramCard(histogram: histogram, usable: model.usable))] {
-                let renderer = ImageRenderer(content: card.frame(width: 700))
-                renderer.scale = 1
-                let image = try XCTUnwrap(renderer.cgImage)
-                XCTAssertEqual(image.width, 700)
-                XCTAssertGreaterThan(image.height, 40)
+            for card in [AnyView(TokenCard(model: model, provider: .constant(model.shown.count == 1 ? providers[0] : nil))),
+                         AnyView(HistogramCard(histogram: histogram))] {
+                for width in [288.0, 527, 807] {
+                    let renderer = ImageRenderer(content: card.frame(width: width))
+                    renderer.scale = 1
+                    let image = try XCTUnwrap(renderer.cgImage)
+                    XCTAssertEqual(image.width, Int(width))
+                    XCTAssertGreaterThan(image.height, 40)
+                }
             }
         }
     }

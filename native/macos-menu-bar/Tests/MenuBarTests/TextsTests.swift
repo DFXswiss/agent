@@ -38,6 +38,7 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(Format.percent(48.1), "48.1%")
         XCTAssertEqual(Format.percent(48.0), "48%")
         XCTAssertEqual(Format.wholePercent(48.6), "49%")
+        XCTAssertEqual([48.1, 48, nil, 101].map(Format.number), ["48.1", "48", "—", "—"])
         XCTAssertEqual([nil, -1, 101, .nan].map(Format.percent), ["—", "—", "—", "—"])
         XCTAssertEqual([32.7e9, 96.6e6, 950].map(Format.compact), ["32.7B", "96.6M", "950"])
         XCTAssertEqual(Format.count(1000), "1,000")
@@ -80,7 +81,7 @@ final class TextsTests: XCTestCase {
         XCTAssertEqual(Format.day(now), "Mi. 30.12.")
     }
 
-    func testAColumnKeepsItsDecimal() {
+    func testAGainKeepsItsDecimal() {
         read(as: .en)
         XCTAssertEqual(Format.fixedPercent(50), "50.0%")
         XCTAssertEqual([1, 0.94, 12.25].map(Format.points), ["1.0", "0.9", "12.2"])

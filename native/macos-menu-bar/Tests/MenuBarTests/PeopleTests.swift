@@ -162,7 +162,7 @@ final class PeopleTests: XCTestCase {
         let names = PeopleNames(members: [Fixture.id(1): "Person A"])
         let model = PeopleModel(PeopleReading(value: Fixture.people([1], names: names)), period: .fiveHour)
         let row = try XCTUnwrap(model.rows.first)
-        XCTAssertEqual([row.name, row.percent, row.tokens, row.sessions], ["Person A", "62.5%", "1.5M tokens", "3 sessions"])
+        XCTAssertEqual([row.name, row.percent, row.tokens, row.sessions], ["Person A", "62.5%", "1.5M", "3 sessions"])
         XCTAssertEqual(row.share, 62.5)
         XCTAssertEqual(row.barLabel, "Share of Person A of all tokens")
         XCTAssertNil(model.message)
@@ -191,7 +191,9 @@ final class PeopleTests: XCTestCase {
         XCTAssertTrue(failed.retry)
         XCTAssertEqual(failed.rows.count, 1)
         XCTAssertEqual(Set([ReadError.timeout, .processFailed, .badResponse, .unpaired].map(\.reason)).count, 4)
-        XCTAssertEqual(UsagePeriod.allCases.map(\.label), ["5-hour window", "Week"])
+        XCTAssertEqual(UsagePeriod.allCases.map(\.label), ["5 hours", "Week"])
+        read(as: .de)
+        XCTAssertEqual(UsagePeriod.allCases.map(\.label), ["5 Stunden", "Woche"])
     }
 }
 

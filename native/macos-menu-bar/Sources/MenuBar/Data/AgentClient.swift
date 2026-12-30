@@ -3,7 +3,7 @@ import Foundation
 /// What the app reads. Every read goes through the paired agent tool `agent-platform`.
 protocol AgentReading: Sendable {
     func fetchSummary() async throws -> Summary
-    func fetchCourse() async throws -> Course
+    func fetchTokenUse() async throws -> TokenUse
     func fetchCounts() async throws -> TaskCounts
     /// The use of a period with the names of its people; `known` are the names of an earlier read.
     func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People
@@ -11,7 +11,7 @@ protocol AgentReading: Sendable {
 }
 
 extension AgentReading {
-    func fetchCourse() async throws -> Course { throw ReadError.badResponse }
+    func fetchTokenUse() async throws -> TokenUse { throw ReadError.badResponse }
     func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People { throw ReadError.badResponse }
 }
 
@@ -24,8 +24,8 @@ struct AgentClient: AgentReading {
     }
 
     private let run: @Sendable ([String]) async throws -> Data
-    // A long history order must never occupy a summary, counter or list slot.
-    private let courseRun: @Sendable ([String]) async throws -> Data
+    // A long order of the hours must never occupy a summary, counter or list slot.
+    private let tokenRun: @Sendable ([String]) async throws -> Data
     private let directory: TitleDirectory
     private let sleep: @Sendable (Int) async throws -> Void
     private let now: @Sendable () -> Date
@@ -48,7 +48,7 @@ struct AgentClient: AgentReading {
                 throw error
             }
         }
-        self.courseRun = trackedRun
+        self.tokenRun = trackedRun
         self.now = now
         self.run = { arguments in
             await slots.enter()
@@ -64,39 +64,23 @@ struct AgentClient: AgentReading {
         self.sleep = sleep
     }
 
-    private static let summary = "/v1/me/subscriptions/summary"
-
     func fetchSummary() async throws -> Summary {
-        let response = try await ordered(Self.summary, using: run, decode: SummaryResponse.decode) {
+        let response = try await ordered("/v1/me/subscriptions/summary", using: run, decode: SummaryResponse.decode) {
             $0.answer.general == nil ? $0.answer.order?.id ?? "" : nil
         }
         return try response.summary()
     }
 
-    func fetchCourse() async throws -> Course {
-        let date = now()
-        let until = Date(timeIntervalSince1970: (floor(date.timeIntervalSince1970 / Course.step) + 1) * Course.step)
-        let since = until.addingTimeInterval(-28 * 86400)
+    func fetchTokenUse() async throws -> TokenUse {
         let calendar = Reader.calendar
-        guard let start = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: date)) else {
+        guard let start = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: now())) else {
             throw ReadError.badResponse
         }
-        let query = "\(Self.summary)?since=\(HubTime.query(since))&until=\(HubTime.query(until))&step=\(Int(Course.step))"
-        let history = try await ordered(query, using: courseRun, decode: CourseResponse.decode) {
-            $0.answer.general?.history == nil ? $0.answer.order?.id ?? "" : nil
+        let response = try await ordered("/v1/me/subscriptions/usage/hours?since=" + HubTime.query(start),
+                                         using: tokenRun, decode: TokenUseResponse.decode) {
+            $0.answer.hours == nil ? $0.answer.order?.id ?? "" : nil
         }
-        var course = try history.course()
-        do {
-            let usage = try await ordered("/v1/me/subscriptions/usage/hours?since=" + HubTime.query(start),
-                                          using: courseRun, decode: CourseResponse.decode) {
-                $0.answer.hours == nil ? $0.answer.order?.id ?? "" : nil
-            }
-            course.usage = try usage.usage()
-        } catch {
-            try Task.checkCancellation()
-            // The token use is optional. A failed read must not discard the history.
-        }
-        return course
+        return try response.tokenUse()
     }
 
     private func ordered<Response>(_ endpoint: String, using read: @Sendable ([String]) async throws -> Data,

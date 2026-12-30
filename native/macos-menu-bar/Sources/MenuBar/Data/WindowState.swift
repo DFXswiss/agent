@@ -16,9 +16,8 @@ struct TaskFilters: Equatable {
 final class WindowState: ObservableObject {
     let store: MenuBarStore
     @Published var page: WindowPage
-    /// The provider of the figures, nothing for all of them.
+    /// The provider of the card of the tokens, nothing for all of them.
     @Published var provider: String?
-    @Published var expanded = false
     /// The period of the card "Who used how much".
     @Published var usagePeriod = UsagePeriod.fiveHour {
         didSet { if usagePeriod != oldValue { showPeople() } }
@@ -54,8 +53,8 @@ final class WindowState: ObservableObject {
 
     func load(force: Bool = false) {
         guard !store.unpaired else { return }
-        if page == .subscriptions, store.course.value == nil || store.course.failed { store.requestCourse() }
         showPeople()
+        if page == .subscriptions { store.requestTokenUse() }
         guard page == .tasks else { return }
         store.load(filters.key, force: force)
         search()
@@ -141,55 +140,18 @@ struct TasksModel {
     }
 }
 
-/// The charts of the page of the subscriptions, for one provider or all of them.
+/// What the page of the subscriptions shows. The provider switch belongs to the card of the tokens alone.
 struct SubscriptionsModel {
-    let outlook: Outlook
-    let historyPrepared: Bool
-    /// Every provider in the order of the hub. Its place is its colour, also when only one is shown.
-    let providers: [String]
-    let shown: [String]
-    let hours: [Course.HourPart]
-    let tokensPerDay: [Course.Day]?
-    let usagePrepared: Bool
+    let tokens: TokenModel
+    /// The subscriptions of every provider.
     let histogram: Histogram
-    let usable: String?
+    let people: PeopleModel
 
-    @MainActor init(store: MenuBarStore, provider: String?) {
+    @MainActor init(_ state: WindowState) {
+        let store = state.store
         let summary = store.summary.value
-        let course = store.course.value
-        let date = store.summary.fetchedAt ?? store.course.fetchedAt ?? Date()
-        outlook = Outlook(course: course, provider: provider, summary: summary, now: date,
-                          offline: store.summary.failed, failed: store.course.failed)
-        historyPrepared = course?.prepared ?? true
-        let counted = max(date, store.course.fetchedAt ?? date)
-        tokensPerDay = course?.tokensPerDay(provider: provider, now: counted)
-        providers = summary?.groups.map(\.provider) ?? []
-        shown = provider.map { [$0] } ?? providers
-        hours = course?.tokensPerHour(providers: shown, from: outlook.start, now: counted) ?? []
-        usagePrepared = course?.usage?.prepared ?? true
-        let group = summary?.group(provider)
-        histogram = Histogram((provider == nil ? summary?.subscriptions : group?.subscriptions) ?? [])
-        let figures = provider == nil ? summary.map { ($0.usable, $0.counts.counted ?? $0.total) }
-                                      : group.map { ($0.usable, $0.counts.counted ?? $0.total) }
-        usable = figures.map { t(.usable, ["n": Format.count($0.0), "total": Format.count($0.1)]) }
-    }
-
-    /// What the chart of the hours says for the hour a time lies in, a line per provider.
-    func use(at date: Date) -> (hour: Date, lines: [String])? {
-        let parts = Course.parts(hours, at: date)
-        guard let hour = parts.first?.hour else { return nil }
-        return (hour, parts.map { part in
-            "\(Kinds.shared.name(part.provider)): \(t(.tokens, ["tokens": Format.compact(Double(part.tokens))]))"
-        })
-    }
-
-    var average: String? {
-        tokensPerDay.map { t(.usageAverage, ["n": Format.compact(Course.average($0))]) }
-    }
-
-    var usageText: String {
-        guard let today = tokensPerDay?.last else { return t(outlook.missing == nil ? .usageMissing : .loading) }
-        let text = t(.usageToday, ["n": Format.compact(Double(today.tokens))])
-        return usagePrepared ? text : "\(text) \(t(.usageUnprepared))"
+        tokens = TokenModel(store.tokenUse, provider: state.provider, providers: summary?.groups.map(\.provider) ?? [])
+        histogram = Histogram(summary?.subscriptions ?? [])
+        people = PeopleModel(store.people[state.usagePeriod], period: state.usagePeriod)
     }
 }

@@ -84,16 +84,20 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(WindowState(store: sample(.unpaired)).connection, "Not paired")
     }
 
-    func testDemoShowsEveryStateOfTheAvailabilityAndOfThePeople() async {
-        func models(_ state: DemoState) -> (AvailabilityModel, PeopleModel) {
+    func testDemoShowsEveryStateOfTheHeadCardAndOfThePeople() async {
+        func models(_ state: DemoState) -> (HeadModel, PeopleModel) {
             let store = sample(state)
-            return (AvailabilityModel(store.summary, now: store.summary.fetchedAt ?? Date()),
+            return (HeadModel(store.summary, now: store.summary.fetchedAt ?? Date()),
                     PeopleModel(store.people[.fiveHour], period: .fiveHour))
         }
         let (live, several) = models(.live)
-        XCTAssertEqual(live.free, "35.9% free")
+        XCTAssertEqual(live.figure, Figure("35.9"))
+        XCTAssertEqual(live.usable, "82 of 84 subscriptions usable")
         XCTAssertEqual(live.releases.count, 5)
-        XCTAssertEqual(live.releases.first?.free, "36.7% free")
+        XCTAssertEqual(live.releases.first?.share, 36.7)
+        XCTAssertEqual(live.tiles.map(\.name), Kinds.shared.kinds.map(\.name))
+        XCTAssertNil(live.asking)
+        XCTAssertEqual(models(.big).0.asking, "action needed: 2")
         XCTAssertEqual(several.rows.count, 6)
         XCTAssertEqual(several.rows.map(\.name).prefix(5),
                        ["Person A", "you", "Person C", "Name not known yet", "Agent of Person B"])
@@ -105,48 +109,28 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(quiet.message, "No release in the next 7 days.")
         XCTAssertEqual(nobody.message, "Nobody used a subscription in this period.")
         let (offline, failed) = models(.offline)
-        XCTAssertEqual(offline.free, live.free)
+        XCTAssertEqual(offline.figure, live.figure)
+        XCTAssertTrue(offline.offline)
         XCTAssertTrue(failed.retry)
     }
 
-    func testChartNamesTheTokensOfItsHourPerProvider() async throws {
-        let model = SubscriptionsModel(store: sample(.live), provider: nil)
-        let last = try XCTUnwrap(model.hours.last?.hour)
-        let use = try XCTUnwrap(model.use(at: last.addingTimeInterval(1800)))
-        XCTAssertEqual(use.hour, last)
-        XCTAssertEqual(use.lines.count, model.providers.count)
-        XCTAssertTrue(use.lines.first?.hasPrefix(Kinds.shared.kinds[0].name + ": ") == true)
-        XCTAssertNil(model.use(at: last.addingTimeInterval(3600)))
-        let one = SubscriptionsModel(store: sample(.live), provider: model.providers.last)
-        XCTAssertEqual(one.providers, model.providers, "a colour belongs to the place among all providers")
-        XCTAssertEqual(Set(one.hours.map(\.provider)), Set(model.providers.suffix(1)))
-    }
-
-    func testSubscriptionsOfOneProviderAndOfAll() async throws {
-        for state in DemoState.allCases where state != .unpaired {
-            let store = sample(state)
-            let summary = try XCTUnwrap(store.summary.value)
-            for provider in [nil] + summary.groups.map({ Optional($0.provider) }) {
-                let model = SubscriptionsModel(store: store, provider: provider)
-                XCTAssertEqual(model.outlook.measured.last?.free,
-                               provider == nil ? summary.free : summary.group(provider)?.free)
-                XCTAssertEqual(model.outlook.measured.count, 336)
-                XCTAssertEqual(model.outlook.ranges.isEmpty, state == .offline)
-                XCTAssertEqual(model.outlook.historyDays, 28)
-                XCTAssertEqual(model.tokensPerDay?.count, 8)
-                XCTAssertTrue(model.historyPrepared && model.usagePrepared)
-                let subscriptions = provider == nil ? summary.subscriptions : summary.group(provider)?.subscriptions
-                XCTAssertEqual(model.histogram.columns.reduce(0, +), subscriptions?.compactMap { $0 }.count)
+    func testTheProviderSwitchChangesTheTokensAndNeverTheDistribution() async throws {
+        for name in DemoState.allCases where name != .unpaired {
+            let state = WindowState(store: sample(name))
+            let summary = try XCTUnwrap(state.store.summary.value)
+            let all = SubscriptionsModel(state)
+            XCTAssertEqual(all.tokens.shown, summary.groups.map(\.provider))
+            XCTAssertEqual(all.histogram.columns.reduce(0, +), summary.subscriptions.compactMap { $0 }.count)
+            XCTAssertTrue(all.tokens.line.hasSuffix(" per day on average"))
+            XCTAssertNil(all.tokens.note)
+            for provider in all.tokens.providers {
+                state.provider = provider
+                let one = SubscriptionsModel(state)
+                XCTAssertEqual(Set(one.tokens.hours.map(\.provider)), [provider])
+                XCTAssertNotEqual(one.tokens.line, all.tokens.line)
+                XCTAssertEqual(one.histogram, all.histogram)
             }
         }
-        let live = SubscriptionsModel(store: sample(.live), provider: nil)
-        XCTAssertEqual(live.usable, "82 of 84 subscriptions usable")
-        XCTAssertTrue(live.usageText.hasSuffix("tokens so far today."))
-        XCTAssertTrue(live.average?.hasSuffix(" per day on average") == true)
-        let empty = SubscriptionsModel(store: sample(.unpaired), provider: nil)
-        XCTAssertEqual(empty.usageText, "Loading…")
-        XCTAssertNil(empty.usable)
-        XCTAssertNil(empty.average)
     }
 
     func testPagesFollowTheFilteredOrder() async throws {

@@ -2,7 +2,7 @@ import XCTest
 @testable import MenuBar
 
 private actor Stub: AgentReading {
-    private(set) var courseCalls = 0
+    private(set) var tokenCalls = 0
     private(set) var summaries = 0
     private(set) var counters = 0
     private var empty = false
@@ -28,10 +28,10 @@ private actor Stub: AgentReading {
         gate = nil
     }
 
-    func fetchCourse() async throws -> Course {
-        courseCalls += 1
-        guard courseCalls == 1 else { throw ReadError.unpaired }
-        return Course(dates: [Date(timeIntervalSince1970: 0)], values: ["one": [34]])
+    func fetchTokenUse() async throws -> TokenUse {
+        tokenCalls += 1
+        guard tokenCalls == 1 else { throw ReadError.unpaired }
+        return TokenUse(hours: [Date(timeIntervalSince1970: 0)], tokens: ["one": [34]])
     }
 
     func fetchSummary() async throws -> Summary {
@@ -73,35 +73,44 @@ final class MenuBarStoreTests: XCTestCase {
         MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true }, now: now)
     }
 
-    func testFailedCourseKeepsTheFirstOneAndDoesNotTakeTheAppOffline() async {
+    func testTokensAreReadOnlyForTheirPageAndAFailureKeepsTheLastAnswer() async {
         var date = Date(timeIntervalSince1970: 0)
         let stub = Stub()
         let store = store(stub, now: { date })
+        let state = WindowState(store: store)
         defer { store.stop() }
+        func calls() async -> Int {
+            await store.tokenJob?.value
+            return await stub.tokenCalls
+        }
         func refresh() async -> Int {
             await store.refreshAll()
-            await store.courseJob?.value
-            return await stub.courseCalls
+            return await calls()
         }
-        let first = await refresh()
-        XCTAssertEqual(first, 1)
-        XCTAssertEqual(store.course.fetchedAt, date)
+        var count = await refresh()
+        XCTAssertEqual(count, 0, "no window, no read")
+        state.load()
+        count = await calls()
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(store.tokenUse.fetchedAt, date)
         date = date.addingTimeInterval(1799)
-        let before = await refresh()
-        XCTAssertEqual(before, 1)
+        count = await refresh()
+        XCTAssertEqual(count, 1)
         date = date.addingTimeInterval(1)
-        let after = await refresh()
-        XCTAssertEqual(after, 2)
-        XCTAssertTrue(store.course.failed)
-        XCTAssertEqual(store.course.value?.values["one"], [34])
-        XCTAssertEqual(store.course.fetchedAt, Date(timeIntervalSince1970: 0))
+        count = await refresh()
+        XCTAssertEqual(count, 2)
+        XCTAssertTrue(store.tokenUse.failed)
+        XCTAssertEqual(store.tokenUse.value?.tokens["one"], [34])
+        XCTAssertEqual(store.tokenUse.fetchedAt, Date(timeIntervalSince1970: 0))
         XCTAssertEqual(store.readAt, date)
         XCTAssertFalse(store.offline)
         XCTAssertFalse(store.unpaired)
-        WindowState(store: store).load()
-        await store.courseJob?.value
-        let opened = await stub.courseCalls
-        XCTAssertEqual(opened, 3)
+        state.navigate(.settings)
+        count = await refresh()
+        XCTAssertEqual(count, 2)
+        state.navigate(.subscriptions)
+        count = await calls()
+        XCTAssertEqual(count, 3)
     }
 
     func testZeroCountHidesTheLoadedQuestionAndOffersARetry() async {
@@ -265,7 +274,7 @@ final class MenuBarStoreTests: XCTestCase {
             XCTAssertEqual(store.summary.value == nil, state == .unpaired)
             XCTAssertEqual(store.summary.value?.paused ?? [], state == .low ? ["low"] : [])
         }
-        let calls = await [stub.summaries, stub.counters, stub.courseCalls]
+        let calls = await [stub.summaries, stub.counters, stub.tokenCalls]
         XCTAssertEqual(calls, [0, 0, 0])
     }
 

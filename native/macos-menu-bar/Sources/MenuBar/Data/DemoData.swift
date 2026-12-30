@@ -15,7 +15,7 @@ struct DemoData {
     let date: Date
     let offline: Bool
     let summary: Summary
-    let course: Course
+    let tokenUse: TokenUse
     let counts: TaskCounts
     let people: [UsagePeriod: PeopleReading]
     let rows: [TaskListKey: [TaskRow]]
@@ -24,7 +24,7 @@ struct DemoData {
         offline = state == .offline
         date = offline ? now.addingTimeInterval(-600) : now
         summary = Self.summary(state, now: now)
-        course = Self.course(summary, at: date)
+        tokenUse = Self.tokenUse(summary, at: date)
         let big = state == .big
         counts = TaskCounts(
             mine: big ? ["answer": 120, "person": 300, "working": 40, "stuck": 60]
@@ -46,15 +46,11 @@ struct DemoData {
         default: first = [33, 33.9, 33.91,35.1, 36.9, 37.6, 50, 76, 100]
         }
         let others = state == .quiet ? quiet : [92, 92, 92, 92, 92, 92, 92, 95, 100]
-        func counts(_ values: [Double], asking: Int = 0) -> TotalCounts {
-            let release = zip(dates, values).first { $0.1 > values[0] }?.0
-            return TotalCounts(counted: nil, nextRelease: release, asking: asking)
-        }
         let groups = Kinds.shared.kinds.enumerated().map { index, kind -> ProviderGroup in
             guard index == 0 else {
                 return ProviderGroup(provider: kind.family, total: 4, usable: 4, accounts: 4, free: others[0],
                                      subscriptions: state == .quiet ? [100, 100, 100, 100] : [99, 95, 90, 84],
-                                     curve: FreeCurve(dates: dates, values: others), counts: counts(others))
+                                     curve: FreeCurve(dates: dates, values: others))
             }
             let free = first[0]
             let measured = state == .big ? 594 : 78
@@ -62,38 +58,29 @@ struct DemoData {
             let samples = (0..<measured).map { Optional(free + Double($0 % 13 - 6) * spread) }
             return ProviderGroup(provider: kind.family, total: measured + 2, usable: measured, accounts: measured,
                                  free: free, subscriptions: samples + [nil, nil],
-                                 curve: FreeCurve(dates: dates, values: first),
-                                 counts: counts(first, asking: state == .big ? 2 : 0))
+                                 curve: FreeCurve(dates: dates, values: first))
         }
         let accounts = groups.reduce(0.0) { $0 + Double($1.accounts) }
         let sum = groups.reduce(0.0) { $0 + Double($1.accounts) * ($1.free ?? 0) }
         return Summary(free: (sum / accounts * 10).rounded() / 10, total: groups.reduce(0) { $0 + $1.total },
                        usable: groups.reduce(0) { $0 + $1.usable }, subscriptions: groups.flatMap(\.subscriptions),
                        groups: groups, thresholds: ["low": 10, "normal": 6, "high": 3], organizationFree: nil,
-                       counts: counts(first))
+                       counts: TotalCounts(asking: state == .big ? 2 : 0))
     }
 
-    private static func course(_ summary: Summary, at date: Date) -> Course {
-        let dates = (0..<336).reversed().map { date.addingTimeInterval(-Double($0) * Course.step) }
+    private static func tokenUse(_ summary: Summary, at date: Date) -> TokenUse {
         let calendar = Reader.calendar
         let start = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: date)) ?? date
         let hours = Array(stride(from: start, through: date, by: 3600))
-        var values: [String: [Double?]] = [:]
         var tokens: [String: [Int?]] = [:]
         for (index, group) in summary.groups.enumerated() {
-            guard let free = group.free else { continue }
-            values[group.provider] = dates.indices.map { step -> Double? in
-                if step == dates.count - 1 { return free }
-                let wave = 9 * sin(Double(step) / 8 + Double(index) * 1.7) + 5 * cos(Double(step) / 17)
-                return min(100, max(0, free + wave))
-            }
             tokens[group.provider] = hours.enumerated().map { number, hour -> Int? in
                 let time = Double(calendar.component(.hour, from: hour))
                 let day = 1 + 0.7 * sin((time - 9) / 24 * 2 * .pi) + 0.2 * sin(Double(number) * 1.3)
                 return Int(day * (index == 0 ? 1_200_000_000 : 90_000_000))
             }
         }
-        return Course(dates: dates, values: values, usage: .init(hours: hours, tokens: tokens, prepared: true))
+        return TokenUse(hours: hours, tokens: tokens)
     }
 
     /// Several people, one, nobody, or a read that failed. Among many stand the reader, an agent and one without a name.

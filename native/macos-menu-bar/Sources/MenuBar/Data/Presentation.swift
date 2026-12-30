@@ -70,7 +70,7 @@ struct OverviewModel {
         offline = store.offline
         readAt = store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline)
         free = store.status.free == nil ? Format.none : store.status.text
-        freeLabel = AvailabilityModel.label(free)
+        freeLabel = HeadModel.label(free)
 
         let paused = summary?.paused ?? []
         if store.summary.failed || summary?.urgencyKnown != true || summary?.compared == nil {

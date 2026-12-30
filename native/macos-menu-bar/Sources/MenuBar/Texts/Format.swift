@@ -26,16 +26,21 @@ enum Format {
     /// A figure of the hub with at most one decimal.
     static func percent(_ value: Double?) -> String { percent(value, digits: 0...1) }
 
-    /// A figure with its decimal even when that is zero, so the digits of a column stand under each other.
+    /// A figure with its decimal even when that is zero, so the figures of a row look alike.
     static func fixedPercent(_ value: Double) -> String { percent(value, digits: 1...1) }
 
-    /// An estimate of the app, which a decimal would make look exact.
+    /// The end of a tenth of the scale.
     static func wholePercent(_ value: Double) -> String { percent(value, digits: 0...0) }
 
+    /// The figure of `percent` without its sign.
+    static func number(_ value: Double?) -> String { number(value, digits: 0...1) ?? none }
+
+    private static func number(_ value: Double?, digits: ClosedRange<Int>) -> String? {
+        value.asPercent?.formatted(.number.locale(Reader.locale).precision(.fractionLength(digits)))
+    }
+
     private static func percent(_ value: Double?, digits: ClosedRange<Int>) -> String {
-        guard let value = value.asPercent else { return none }
-        let number = value.formatted(.number.locale(Reader.locale).precision(.fractionLength(digits)))
-        return number + (Reader.language == .de ? "\u{00A0}%" : "%")
+        number(value, digits: digits).map { $0 + (Reader.language == .de ? "\u{00A0}%" : "%") } ?? none
     }
 
     /// Percentage points with one decimal, without their unit.
@@ -59,7 +64,7 @@ enum Format {
     static func time(_ date: Date) -> String { pattern("HH:mm", date) }
     static func weekday(_ date: Date) -> String { pattern("EEE", date) }
 
-    /// The weekday and the date without its year, for an axis and a table.
+    /// The weekday and the date without its year.
     static func day(_ date: Date) -> String { pattern(Reader.language == .de ? "EEE dd.MM." : "EEE MM/dd", date) }
 
     private static func days(from: Date, to: Date) -> Int {
@@ -79,10 +84,8 @@ enum Format {
         }
     }
 
-    /// `14:05` today, else with the date in front: "Wed 12/30 14:05".
-    static func dateClock(_ date: Date, now: Date) -> String {
-        days(from: now, to: date) == 0 ? time(date) : "\(day(date)) \(time(date))"
-    }
+    /// The day of a time that is not today.
+    static func otherDay(_ date: Date, now: Date) -> String? { days(from: now, to: date) == 0 ? nil : day(date) }
 
     /// The time left, for example "in 2 hr 14 min", and "now" once it is reached.
     static func until(_ date: Date, now: Date) -> String {

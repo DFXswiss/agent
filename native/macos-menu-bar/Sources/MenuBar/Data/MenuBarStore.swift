@@ -32,8 +32,9 @@ final class MenuBarStore: ObservableObject {
     static let pollingChoices = [5, 10, 30]
 
     @Published private(set) var summary = Reading<Summary>()
-    @Published private(set) var course = Reading<Course>()
     @Published private(set) var counts = Reading<TaskCounts>()
+    /// The tokens per hour, read only while their page is shown.
+    @Published private(set) var tokenUse = Reading<TokenUse>()
     /// Who used how much, read only while its page is shown.
     @Published private(set) var people: [UsagePeriod: PeopleReading] = [:]
     @Published private(set) var lists = Dictionary(uniqueKeysWithValues: TaskListKey.all.map { ($0, TaskList()) })
@@ -46,7 +47,7 @@ final class MenuBarStore: ObservableObject {
 
     var offline: Bool { summary.failed || counts.failed }
     var readAt: Date? { [summary.fetchedAt, counts.fetchedAt].compactMap { $0 }.min() }
-    private(set) var courseJob: Task<Void, Never>?
+    private(set) var tokenJob: Task<Void, Never>?
     private(set) var peopleJob: Task<Void, Never>?
     private(set) var failures = 0
 
@@ -91,8 +92,8 @@ final class MenuBarStore: ObservableObject {
 
     private func show(_ data: DemoData) {
         summary = Reading(value: data.summary, fetchedAt: data.date, failed: data.offline)
-        course = Reading(value: data.course, fetchedAt: data.date)
         counts = Reading(value: data.counts, fetchedAt: data.date, failed: data.offline)
+        tokenUse = Reading(value: data.tokenUse, fetchedAt: data.date)
         people = data.people
         demoRows = data.rows
         for (key, rows) in data.rows {
@@ -142,7 +143,7 @@ final class MenuBarStore: ObservableObject {
 
     func stop() {
         running = false
-        cancelCourse()
+        cancelTokenUse()
         forgetPeople()
         timer?.invalidate()
         timer = nil
@@ -184,8 +185,10 @@ final class MenuBarStore: ObservableObject {
 
     func refreshAll() async {
         checkAvailability()
-        requestCourse()
-        if let visiblePeople, !unpaired { requestPeople(visiblePeople, force: true) }
+        if let visiblePeople, !unpaired {
+            requestPeople(visiblePeople, force: true)
+            requestTokenUse()
+        }
         guard available, !demo, refresh == nil else { return }
         timer?.invalidate()
         let job = Task {
@@ -253,24 +256,25 @@ final class MenuBarStore: ObservableObject {
         if let visibleList, visibleList != .questions { request(visibleList) }
     }
 
-    private func cancelCourse() {
-        courseJob?.cancel()
-        courseJob = nil
+    // MARK: The page of the subscriptions
+
+    private func cancelTokenUse() {
+        tokenJob?.cancel()
+        tokenJob = nil
     }
 
-    func requestCourse() {
-        guard available, !demo, courseJob == nil else { return }
-        if let fetchedAt = course.fetchedAt, now().timeIntervalSince(fetchedAt) < 1800 { return }
-        courseJob = Task { [weak self, client] in
-            let result: Result<Course, Error>
-            do { result = .success(try await client.fetchCourse()) } catch { result = .failure(error) }
+    /// Reads the tokens per hour unless their last answer is younger than half an hour.
+    func requestTokenUse() {
+        guard available, !demo, tokenJob == nil else { return }
+        if let fetchedAt = tokenUse.fetchedAt, now().timeIntervalSince(fetchedAt) < 1800 { return }
+        tokenJob = Task { [weak self, client] in
+            let result: Result<TokenUse, Error>
+            do { result = .success(try await client.fetchTokenUse()) } catch { result = .failure(error) }
             guard !Task.isCancelled, let self else { return }
-            self.course.update(result, now: self.now())
-            self.courseJob = nil
+            self.tokenUse.update(result, now: self.now())
+            self.tokenJob = nil
         }
     }
-
-    // MARK: People
 
     /// Their page is shown: reads the period unless its answer is younger than a minute.
     func showPeople(_ period: UsagePeriod, force: Bool = false) {
@@ -278,10 +282,11 @@ final class MenuBarStore: ObservableObject {
         requestPeople(period, force: force)
     }
 
-    /// Their page is gone: nothing reads them until it is shown again.
+    /// Their page is gone: nothing reads them or the tokens until it is shown again.
     func hidePeople() {
         visiblePeople = nil
         cancelPeople()
+        cancelTokenUse()
     }
 
     private func cancelPeople() {

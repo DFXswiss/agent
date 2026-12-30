@@ -43,9 +43,7 @@ struct WindowView: View {
         } else {
             switch state.page {
             case .subscriptions:
-                SubscriptionsPage(state: state, summary: store.summary,
-                                  model: SubscriptionsModel(store: store, provider: state.provider),
-                                  people: PeopleModel(store.people[state.usagePeriod], period: state.usagePeriod))
+                SubscriptionsPage(state: state, summary: store.summary, model: SubscriptionsModel(state))
             case .tasks:
                 TasksPage(state: state, model: state.tasks)
             case .settings:

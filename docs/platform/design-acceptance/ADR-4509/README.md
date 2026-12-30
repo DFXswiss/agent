@@ -2,7 +2,8 @@
 
 The pictures of the overview and the three pages of the app; the decision is [ADR-4509](../../adr/4509-native-macos-menu-bar-app.md).
 **They show an earlier state.**
-Since then the app is called `DFX Agent`, the overview lost a line, and the page My subscriptions was rebuilt after the web page.
+Since then the app is called `DFX Agent`, the overview lost a line, and the page My subscriptions was built anew after an approved design: a ring, the next releases on a rail and no course.
+New pictures follow after its acceptance on a Mac.
 A record of its time: they show the app as pull request #4509 built it at `13c8185e1cdceb4a109db4d99a56110036d27777` and are not kept up to date afterwards.
 
 **How they were made.**
