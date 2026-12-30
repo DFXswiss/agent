@@ -98,8 +98,8 @@ class _Connection:
 
 class NoClaimPool:
     """A pool on which the executor can claim nothing while the writer is not available (ADR-1759 section 4: before
-    the provider is verified it claims nothing a writer must write): it may only take back leases that ran out and look for requests
-    waiting for the hub's facts, both without a writer by the table of ADR-1660 section 4."""
+    the provider is verified it claims nothing a writer must write): it may only take back leases that ran out and
+    look for requests waiting for the hub's facts, both without a writer by the table of ADR-1660 section 4."""
 
     def __init__(self) -> None:
         self.seen: list[str] = []
