@@ -31,8 +31,9 @@ from agent_hub.merging import executor, requests
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
 from tests.platform.hub.merging.test_executor_workflows import DUE_AGAIN, Counted, later, merge_sha, run, state, waiting
-from tests.platform.hub.personacts.test_release_own import MERGED, Release
-from tests.platform.hub.release.support import HEAD, NUMBER
+from tests.platform.hub.personacts.support import right
+from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, Release
+from tests.platform.hub.release.support import HEAD, NUMBER, facts, overview_row, pull_facts
 
 
 def orders(events: tuple[str, ...], longest: int = 3) -> list[tuple[str, ...]]:
@@ -310,9 +311,20 @@ class Person:
         now = self.now()
         self.acts.append((mine, str(envelope["header"]["id"]), Act(now if began is None else began, now)))
 
+    def read_again(self) -> None:
+        """The hub's background reads of the open release pull request, its facts and the person's right at the hub's
+        time now, as its jobs keep them while time passes: they change nothing the table depends on."""
+        checkpoints = self.release.checkpoints
+        facts(checkpoints)
+        pull_facts(checkpoints, approvals=0)
+        overview_row(checkpoints)
+        right(checkpoints, "admin", name=AGENT)
+
     def apply(self, event: str) -> None:
         release = self.release
         mine, device, act = self.acts[-1]
+        if event in ("write", "again") and not self.proof:
+            self.read_again()
         if event == "cancel" and act.end is None:
             cancel = f"/v1/workgroups/{release.checkpoints.scene.wg}/merge-requests/{mine}/cancel"
             status, body = error(release.writer.browser.post(cancel, json={}))
