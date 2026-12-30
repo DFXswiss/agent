@@ -8,7 +8,8 @@ requests of the hub's own pass on 1,000 heads:
 
 - the selections of `agent_hub.automerge.unlinked` (`hubdecide._unlinked`: `_UNLINKED_PULLS`, and with the switch
   `hub_self_merge` `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), while every pull request has an open link (none is
-  found), while none has (the owner's are found) and while the pass leaves 600 alone (`unlinked.LEFT_OUT`);
+  found), while none has (the owner's are found) and while the pass leaves 600 alone (`unlinked.LEFT_OUT`), each state
+  in a test of its own (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
 - `unlinked.ROW` of one pull request;
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
@@ -492,13 +493,10 @@ def sites(
             )
 
 
-@pytest.mark.timing
-def test_the_statements_of_the_merge_owners_are_measured(
-    checkpoints: Checkpoints,
-    owner: psycopg.Connection[Any],
-    migrated_db: HubDatabase,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def seeded(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, Any, str, Any]:
+    """The volume of the module docstring, written and quieted: the hub, the scene, the organization and the time."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org = str(scene_.org)
     values = {"org": org, "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
@@ -511,19 +509,60 @@ def test_the_statements_of_the_merge_owners_are_measured(
             owner.execute(statement, values)
     quiet(migrated_db, *SEEDED, *OWNED_TABLES)
     monkeypatch.setattr(selfmerge, "_BOUND", [False])
-    now = hub.clock()
-    measured: dict[str, list[float]] = {}
-    selections(hub, now, "the seed's links", measured, found=None)
+    return hub, scene_, org, hub.clock()
+
+
+def closed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, org: str, now: Any) -> None:
+    """Every task of the seed closed, so no pull request has an open link."""
     owner.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE org_id = %s", (now, org))
     quiet(migrated_db, "hub.task")
-    selections(hub, now, "no pull request linked", measured, found=True)
-    left = finished_pulls(owner, org, 600)
-    unlinked.LEFT.clear()
-    unlinked.LEFT.update({(repo, number): (built, now + timedelta(hours=1)) for repo, number, built in left})
-    try:
-        selections(hub, now, "600 left alone", measured, found=True)
-    finally:
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("state", ["the seed's links", "no pull request linked", "600 left alone"])
+def test_the_selections_of_the_merge_owners_are_measured(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """The selections of `agent_hub.automerge.unlinked` in one `state` of the seed each, so that every test stays well
+    within pytest's limit of 180 seconds (Review 1 of #4440 at 362b5d17: the six selections of 200 calls each took most
+    of the 180 seconds of one test on a slower VM)."""
+    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    measured: dict[str, list[float]] = {}
+    if state == "the seed's links":
+        selections(hub, now, state, measured, found=None)
+    elif state == "no pull request linked":
+        closed(owner, migrated_db, org, now)
+        selections(hub, now, state, measured, found=True)
+    else:
+        closed(owner, migrated_db, org, now)
+        left = finished_pulls(owner, org, 600)
         unlinked.LEFT.clear()
+        unlinked.LEFT.update({(repo, number): (built, now + timedelta(hours=1)) for repo, number, built in left})
+        try:
+            selections(hub, now, state, measured, found=True)
+        finally:
+            unlinked.LEFT.clear()
+    report(measured)
+
+
+@pytest.mark.timing
+def test_the_statements_of_the_merge_owners_are_measured(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every statement of the module docstring but the selections of `unlinked`
+    (`test_the_selections_of_the_merge_owners_are_measured`) and the line of the default branch
+    (`test_the_statements_of_the_default_line_are_measured`)."""
+    hub, scene_, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    measured: dict[str, list[float]] = {}
+    closed(owner, migrated_db, org, now)
+    left = finished_pulls(owner, org, 600)
     one = left[0]
     [first] = owner.execute(  # a head with the three ended requests of the seed
         "SELECT repo_id, number, NULL FROM hub.core_pull WHERE org_id = %s AND number = 4 ORDER BY repo_id LIMIT 1",
