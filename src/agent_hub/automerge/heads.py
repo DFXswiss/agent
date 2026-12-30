@@ -465,7 +465,10 @@ def _wanted(connection: Connection, repo: UUID, now: datetime | None) -> Ask:
     turns: dict[str, list[tuple[str, int | None, datetime | None]]] = {lane: [] for lane in LANES}
     for lane, base, pull, due in rows:
         turns[str(lane)].append((str(base), pull, due))
-    new = [(base, number, None) for base, number in found if base not in have]  # never asked: they wait from now
+    # never asked: they wait from now
+    new: list[tuple[str, int | None, datetime | None]] = [
+        (base, pull, None) for base, pull in found if base not in have
+    ]
 
     def rank(item: tuple[str, int | None, datetime | None]) -> tuple[int, bool, float, str]:
         base, pull, due = item

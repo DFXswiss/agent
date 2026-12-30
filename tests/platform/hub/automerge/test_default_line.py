@@ -43,11 +43,12 @@ import heapq
 import itertools
 import json
 import random
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -288,7 +289,7 @@ class Hub:
         [(name,)] = self.desk.rows("SELECT full_name FROM hub.core_repo WHERE id = %s", self.repo)
         repository = {"id": github_id, "full_name": name, "owner": {"login": str(name).split("/")[0]}}
         body = json.dumps({"action": "created", "repository": repository}).encode()
-        stored = webhook_store.Stored(0, str(uuid7()), uuid7(), event, body, self.now(), kind)
+        stored = webhook_store.Stored(0, str(uuid7()), uuid4(), event, body, self.now(), kind)
         with storing(self.desk.hub.pool) as connection:
             relay._hand_on(connection, stored, self.now())
 
@@ -579,8 +580,8 @@ class Run:
             step = self.step_back(at)
             self.push(at, None, world.tip, forced=False, step=step, tag=rng.random() < 0.5)
             # its `repository` delivery, an event outside `deliveries.EVENTS`, through a hook of either kind (S3)
-            kind = rng.choice((webhook_store.OWNER, webhook_store.APP))
-            self.put(at + rng.randint(0, 60), "repository", github_id=world.github_id, step=step, kind=kind)
+            hook = rng.choice((webhook_store.OWNER, webhook_store.APP))
+            self.put(at + rng.randint(0, 60), "repository", github_id=world.github_id, step=step, hook=hook)
             self.put(at + rng.randint(heads.STALE_S + 1, 120), "read", fail=True)
         elif choice < 0.95:  # a tag pushed: no sign
             self.push(at, None, world.commit(world.tip, "7"), forced=False, step=None, tag=True)
@@ -611,13 +612,15 @@ class Run:
         self.hub.gap(data["github_id"], data["skew"], data["reason"], data.get("delivery"))
         if data["github_id"] == self.hub.kept()[1]:  # whatever its reason (point 2 of Review 2 of #4457)
             self.sign(event.at, data["step"])
+        elif data["github_id"] == self.world.github_id:  # it counts once a read keeps the new ID: no proof before
+            self.signs.append(event.at)
 
     def stored(self, event: Event) -> None:
         """The ledger closes a gap as `stored` before the relay hands the delivery on: the closing is a sign itself, so
         no window opens again between the two (follow-up of #4526, S1)."""
         data = event.data
         self.hub.stored(data["delivery"])
-        if data["github_id"] == self.hub.kept()[1]:
+        if data["github_id"] in (self.hub.kept()[1], self.world.github_id):
             self.sign(event.at, None)
 
     def repository(self, event: Event) -> None:
@@ -625,8 +628,8 @@ class Run:
         GitHub ID through every hook but an `app` hook while the relay hands those to no reader (S3)."""
         data = event.data
         kept_id = self.hub.kept()[1]
-        self.hub.relayed("repository", data["github_id"], data["kind"])
-        app = data["kind"] == webhook_store.APP and not relay.APP_HOOK_HANDOFF
+        self.hub.relayed("repository", data["github_id"], data["hook"])
+        app = data["hook"] == webhook_store.APP and not relay.APP_HOOK_HANDOFF
         if data["github_id"] != kept_id and not app:
             self.sign(event.at, data["step"])
 
@@ -767,28 +770,22 @@ class Run:
         while at < until + 400:
             self.put(at, "read")
             at += rng.choice((20, 45, 60, 90))
+        handlers: dict[str, Callable[[Event], None]] = {
+            "act": lambda event: self.act(event.at),
+            "delivery": self.delivered,
+            "gap": self.gap,
+            "stored": self.stored,
+            "repository": self.repository,
+            "send": self.send,
+            "read": self.began,
+            "answer": self.answered,
+            "owner": self.owner,
+        }
         while self.queue:
             event = heapq.heappop(self.queue)
             hub.at(event.at)
             self.expired(event.at)
-            if event.kind == "act":
-                self.act(event.at)
-            elif event.kind == "delivery":
-                self.delivered(event)
-            elif event.kind == "gap":
-                self.gap(event)
-            elif event.kind == "stored":
-                self.stored(event)
-            elif event.kind == "repository":
-                self.repository(event)
-            elif event.kind == "send":
-                self.send(event)
-            elif event.kind == "read":
-                self.began(event)
-            elif event.kind == "answer":
-                self.answered(event)
-            else:
-                self.owner(event)
+            handlers[event.kind](event)
             self.check(event.at)
 
     def recover(self) -> None:

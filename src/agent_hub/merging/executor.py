@@ -1223,6 +1223,13 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, assessment, assessed=assessed)
     if stopped is not None:
         return _proven(pool, clock, row, stopped)
+    return _write(pool, clock, row, assessment, writer)
+
+
+def _write(
+    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessment: Assessment, writer: Writer
+) -> str:
+    """The merge write of an assessed request and the record of its answer (`_run`)."""
     # the kept fact of exactly the pinned head decides the permissions of the write (`scoped`, ADR-1759), and a write on
     # a merge owner's exemption checks it again right before every send (`_proof`)
     check = _proof(pool, clock, row) if assessment.owned else None

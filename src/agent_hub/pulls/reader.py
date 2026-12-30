@@ -135,6 +135,17 @@ class Reconciling:
     keys: set[Key]
 
 
+@dataclass(frozen=True)
+class Paged:
+    """What one page of a reconciliation asked (`Reader._parsed`): whether it is the first, whether it read the guard
+    file, the list files it read and the commits it compared with the default branch."""
+
+    first: bool
+    guard: bool
+    files: int
+    bases: tuple[str, ...]
+
+
 def classes_on(context: Any) -> bool:
     """The switch `finding_classes` of the hub configuration a job's `context` carries (ADR-2294); off for a context
     without one (a test's)."""
@@ -445,19 +456,9 @@ class Reader:
             if error is not None:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
-            try:
-                page = parse_page(
-                    answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
-                )
-            except AnswerInvalid:
-                if first:  # what the answer proves against the chain is kept first (`_partial`)
-                    self._partial(context, repo, answer, now, ask=ask, bases=bases)
-                raise
+            page = self._parsed(context, repo, answer, now, ask=ask, page=Paged(first, guard, len(files), bases))
             if first:
-                answers, failed = await self._ancestry(repo, ask, page, compared=bool(bases))
-                if failed is not None:  # what the page proved is kept first (`_ancestry`), and no read is recorded
-                    self._chain(context, repo, now, ask=ask, page=page, answers=answers)
-                    raise failed
+                answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
                 changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
@@ -478,6 +479,32 @@ class Reader:
         else:
             self._complete(context, repo, now)
         return changed
+
+    def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
+        """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse
+        keeps what it proves against the chain of the default branch's ancestry before the failure is raised (`_partial`,
+        follow-up of #4526, point S5)."""
+        first, bases = page.first, page.bases
+        try:
+            return parse_page(
+                answer, first=first, guard=page.guard and first, branches=repo.branches, lists=page.files, bases=bases
+            )
+        except AnswerInvalid:
+            if first:
+                self._partial(context, repo, answer, now, ask=ask, bases=bases)
+            raise
+
+    async def _answers(
+        self, context: Any, repo: store.Repo, page: Page, now: datetime, *, ask: Any, compared: bool
+    ) -> dict[str, bool | None]:
+        """GitHub's answers of the default branch's ancestry of the first page and its REST compares (`_ancestry`); a
+        hold or another error of the REST compares keeps what the page proved first (`_chain`) and is raised then, so no
+        successful read is recorded (follow-up of #4526, point R3)."""
+        answers, failed = await self._ancestry(repo, ask, page, compared=compared)
+        if failed is not None:
+            self._chain(context, repo, now, ask=ask, page=page, answers=answers)
+            raise failed
+        return answers
 
     async def _ancestry(
         self, repo: store.Repo, ask: Any, page: Page, *, compared: bool
