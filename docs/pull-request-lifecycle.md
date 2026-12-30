@@ -393,7 +393,7 @@ While it is off, the rules above hold as written.
   Outside the core repositories only a pull request a platform task created counts: the hub has no row of any other there and cannot decide it.
   For it `not_admin`, `not_eligible` and `protected_path` fall away, the built-in list and `auto_merge.protected_paths` alike: a change of `.github/`, of the guard or of the auto-merge code is merged after its reviews and checks like any other.
   So a session of such a task can change the merge gate itself, with only the reviews and the checks in between; the owner accepted that.
-  What stays: the reviews the setting asks for, green checks, no conflict and no change request, the text, the merge method, the workgroup's criteria and switch, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, a fork, every release base and a base outside `auto_merge.bases` (a stacked pull request is never merged into its parent's branch).
+  What stays: [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need), green checks, no conflict and no change request, the text, the merge method, the workgroup's criteria and switch, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, a fork, every release base and a base outside `auto_merge.bases` (a stacked pull request is never merged into its parent's branch).
   A core pull request with no link to a task the hub decides in its own pass, in the organization's default workgroup; it asks once per head, again only after a refusal whose reason passes and at most three times; why it waits stands in the audit row `pr.merge_held`.
 - **Every finished pull request of an admin.**
   No class of ADR-1276 is needed: the class stays in the facts and in the audit as information, and neither `not_eligible` nor a missing request holds a merge.
@@ -404,7 +404,7 @@ While it is off, the rules above hold as written.
   "Draft" alone holds nothing: once the reviews Ready needs are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
   Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).
   A new commit starts the conditions anew, since a review names exactly one head.
-- **When the hub merges is a setting** per repository and target branch: which reviews each value asks for, and where the live value is read, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
+- **When the hub merges is a setting** per repository and target branch: which reviews the hub waits for, and where the live value is read, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.

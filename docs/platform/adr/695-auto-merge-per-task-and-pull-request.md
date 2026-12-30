@@ -701,7 +701,7 @@ The owner ordered that the platform refuses every such merge.
 Where the approval policy names `review2_model` for the base, a Review 2 of another model is `missing` too.
 Right before the merge call the attempt applies the review rule of every merge (`agent_runner.github.review_rule`) and refuses with `rights_denied` and `review_rule=<code>`.
 The word `waived` of an older runner no longer lets a head merge.
-Added on 2026-12-30: whether a merge waits for Review 2 is a setting of the organization since 2026-12-26, and [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone says which reviews a merge needs.
+Added on 2026-12-30: [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone says which reviews a merge needs, whether it waits for Review 2 and what decides it.
 
 ## Addendum of 2026-12-15: two reviews on the head, checks that ran, a row for every merge
 

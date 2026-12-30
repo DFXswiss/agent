@@ -2391,7 +2391,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Einen fertigen Entwurf nimmt der Hub selbst aus dem Draft, sobald beide Reviews an seinem Head festgehalten sind und keine Session eines Tasks mehr daran arbeitet; ein neuer Commit beginnt die Bedingungen von vorn.
   Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
   Seit dem Entscheid vom 2026-12-27 hält ein Merge-Blocker, den irgendein Review am selben Head eingetragen hat, den Merge auch dort („Amendment (2026-12-27)“).
-  Since 2026-12-26 this is a setting of the organization per repository and target branch, and the two sentences on the reviews above are the state of their date: [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need) says which reviews Ready and a merge need and where the live value is read.
+  The sentences on the reviews above are the state of their date: [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need) says which reviews Ready and a merge need today and what decides it.
   Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
   Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
 - **Nachtrag (Entscheid des Owners vom 2026-12-26):** Zum Satz „Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet“: „das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.“

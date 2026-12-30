@@ -435,7 +435,7 @@ The review does not change files.
     The hub reads and shows nothing of such a repository before GitHub itself named the person's account for their token.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and the reviews of [docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need).
-  That section alone says which reviews these are and where the organization's setting for it is read; no other text repeats either.
+  That section alone says which reviews these are and what decides it; no other text repeats either.
   Only **A person's own act** above passes over what this rule and the rules below ask for.
   A heavy suite that did not run is no missing check: it runs only by hand.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
@@ -474,7 +474,7 @@ The review does not change files.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  Where the organization's setting says so, Review 2 and its fixes may follow the merge (**Merge** above); the conditions on Review 2 below hold for every other merge.
+  Where the section named in **Merge** above says so, Review 2 and its fixes may follow the merge; the conditions on Review 2 below hold for every other merge.
   A person may merge without it (**A person's own act** above), which waives neither the review nor a fix: both follow the merge as the obligation at the end of this rule says.
   Before every other merge, Review 1 and Review 2 name exactly the head that is merged, and Review 2 reports zero defects.
   The two exceptions are the reviews the hub carried over to a head that only takes the base branch in or changes only CSV files (ADR-2930 and ADR-3588, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
@@ -519,10 +519,10 @@ The review does not change files.
   That holds also for one that changes `.github/`, the guard or the auto-merge code ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-28).
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
-  The reviews the setting asks for, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
+  The reviews of **Merge** above, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
-  Where the organization's setting names Review 1, the hub then asks for no Review 2 before the merge (**Merge** above).
+  Where Review 2 may follow the merge (**Merge** above), the hub then asks for no Review 2 before it.
   The hub does so also while a session of the task still works, and for a later head of the pull request as well.
   A merge blocker any review has recorded at the head holds every merge of the hub (ADR-1153, amendment of 2026-12-27).
   Where Review 2 follows the merge, the session runs it for the same head all the same and repairs what it finds after the merge in one follow-up pull request.

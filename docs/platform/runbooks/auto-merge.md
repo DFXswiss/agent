@@ -189,7 +189,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   To hold one of their pull requests, set it `off` or use the draft hold or the freeze; a fork and a release base stay with a person.
 - While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes an admin's finished draft out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
   An admin's finished draft that stays a draft then has `off`, a person's draft hold or another reason its page names; a session still at work holds nothing.
-  Which reviews the organization's setting asks for is in [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone.
+  Which reviews Ready and the merge need is in [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone.
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
   An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off] [--database-notice on|off]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.

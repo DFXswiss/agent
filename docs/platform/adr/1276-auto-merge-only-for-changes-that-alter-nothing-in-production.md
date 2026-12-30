@@ -226,9 +226,9 @@ This is the owner's change of the rule of 2026-12-15, for merges into an allowed
 - A finished draft is taken out of draft by the hub itself once both reviews are recorded at its head (`docs/pull-request-lifecycle.md`, "The hub merges by itself"); that it also waited for the sessions at work on it is superseded by the amendment below.
 - Nothing changes for a release pull request into `staging` or `main`.
 - Where the organization's setting lets Review 2 follow the merge, as for `develop` of DFXswiss/agent, Review 1 and the green checks decide, as long as no review has recorded a merge blocker at the head ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendments of 2026-12-24, 2026-12-26 and 2026-12-27).
-  Changed on 2026-12-30: [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone says which reviews a merge needs and where the live value is read; the value named here is the one of its date.
 - Built in: `agent_hub.automerge.selfmerge`, `conditions.Conditions.self_merge` and `review2_after`, `hubdecide._FINISHED_DRAFTS` and `_REVIEWED_ONCE`, migration `20261224130000_core_pull_finished_draft`.
 - Off, every decision is as before this amendment.
+- Added on 2026-12-30: [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone says which reviews a merge needs and what decides it; a value named here is the one of its date.
 
 ## Amendment (2026-12-26): only for the pull requests of an admin
 
