@@ -570,7 +570,7 @@ def read_pull(
         checks_cursor=None,
         changed_files=changed,
     )
-    context = pull_store.Context(frozenset(), records_decide=records_decide)
+    context = pull_store.Context(records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pull_store.write_pull(connection, kept, pull, context, cause="read", now=now)
 

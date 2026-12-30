@@ -865,8 +865,8 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   label or ready for review - with one exception (next point).
 - **The release pull request `staging` -> `main`** ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), the owner's decision of 2026-12-21): the head of the pull request of the release rule `staging>main` (own `staging`, no fork, into `main`) queues every heavy check of `main`'s `.agent/ci.json` by itself, as `/agent-ci run <head sha>` would.
   Each heavy check runs once per head and posts its `agent/<name>`; `agent/ci` counts them, and the merge gate requires them.
-  One exception: a check that a restart of the runner cut (`runner_restarted`) runs again on the same head by itself, each time (`heavy` and `uncounted` of `ci_retry`).
-  A running check normally outlives the restart: the next runner goes on with it in its VM.
+  A running check normally outlives a restart of the runner: the next runner goes on with it in its VM.
+  One the restart cut (`runner_restarted`) keeps that end; nothing runs it again by itself.
   The log shows `ci.release_heavy number=<n> sha=<head> checks=<k>` once when the heavy checks of the head are first queued: at its acceptance, or when a head accepted as a draft leaves draft or gets the label `ci`.
   A newer head (a further merge into `staging`) ends the older head's checks (`superseded`) and starts them all on the new head.
   Like the light checks they start only while the release pull request is no draft or carries the label `ci`: on a draft without it a queued one waits and a running one is stopped, and a command there starts only what it names.
@@ -911,8 +911,9 @@ Nothing runs again by itself except by the hub's retry schedule.
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
 device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
 `upstream_error`); the controller carries it out for light checks.
-A heavy check has its own part of it (`ci_retry.heavy`): one a restart of the runner cut (`runner_restarted`) runs again each time, its status `pending` "retry 1/2 after runner_restarted", because such an end counts as no run (`ci_retry.uncounted`; a controller older than this counts it and stops after the second); after every other `error` it runs again only by a new command (ADR-902).
-Such a check's status reads `pending` "retry 2/3 after vm_lost"
+A light check that a restart of the runner cut (`runner_restarted`) runs again each time, because such an end counts as no run (`ci_retry.uncounted`; a controller older than this counts it).
+No heavy check runs again by itself, whatever ended it (ADR-1929, amendment "no heavy check runs again by itself").
+A light check's status reads `pending` "retry 2/3 after vm_lost"
 (log `ci.check_again number=<n> check=<name> run=<k> reason=<reason> wait_s=<s>`), and after the last run `error`
 "... after 3 attempts"; a restart of the controller keeps the count, the rest of the wait (at most 3600 s) and the
 status.

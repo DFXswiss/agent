@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-123 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-124 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -305,7 +305,8 @@ One row per distinct call site: one endpoint in one function.
 | H-121 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.post` | REST | `POST …/statuses/{sha}` | `cicontrol.statuses` 5 s, a changed check or head whose name has a commit status there already (#4534, ADR-4550) | Per change of `agent/<check>` and `agent/ci`, never twice the same; none on another head | WRITE; DFX Agent App `status.hub` | The statuses the merge asks for | Not replaceable |
 | H-122 | src/agent_hub/cicontrol/migrations.py | `Writer.post` | REST | `POST …/statuses/{sha}` | `cicontrol.migrations` 15 s, a head whose migrations fit and that has no such status (#4534) | Once per head | WRITE; DFX Agent App `status.hub` | The status `agent/migrations` | Not replaceable |
 | H-123 | src/agent_hub/cicontrol/releases.py | `Opener.ahead`, `Opener.open` | REST | `GET …/compare/{base}...{head}?per_page=1`, `POST …/pulls` | `cicontrol.releases` 30 s, no open release pull request and two different commits (#4534) | Per pair of commits, again after 10 min | WRITE; DFX Agent App `pull.release` | The release pull request | Not replaceable |
-| H-124 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses` 5 s, a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` the merge asks for | Not replaceable |
+| H-124 | src/agent_hub/automerge/hubfacts.py | `_tip` | REST | `GET …/git/ref/heads/{base}` | Facts build of a repository of `light.PLATFORM` (#4579) | Twice per build, at first and at its last read | Reader, core bucket, 304 free (note 1) | The commit at which the definition of the checks is read | Now: a push may change the definition |
+| H-125 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `cicontrol.statuses` 5 s, a changed check or head, a run a device left (ADR-4550) | Four per name and head, one per change of words; budget of note 11 | WRITE; DFX Agent App `ci.checks` | The check runs `agent/<check>` and `agent/ci` the merge asks for | Not replaceable |
 
 Notes:
 
@@ -645,7 +646,8 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 | H-118 | 2 × dispatched runs on such heads, 1 × check runs no row names, within the 380 per hour of the shared budget (note 11) |
 | H-119 | ≤ 4 per reconciliation, only for the kept tip and bases its first page left unanswered (none while GitHub answers them) |
-| H-124 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
+| H-124 | 2 × the builds of B of repositories of `light.PLATFORM`; counted once per move of the base and client, else `304` |
+| H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
 
 Notes to the formulas:
 
@@ -877,7 +879,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-121 | `write` | Its own `status` delivery confirms it | The write | - |
 | H-122 | `write` | Its own `status` delivery confirms it | The write; the judgement is the stored fact | - |
 | H-123 | `write` | Its own `pull_request` delivery confirms it | The write; its comparison runs only when the two heads the deliveries gave differ | - |
-| H-124 | `write` | Its own `check_run` delivery confirms it, and names the check run of a creation without an answer | The write | - |
+| H-124 | `b` | `push` (the ref and `after`) | At the last read of a build, since a lost delivery would leave an old definition | S8 |
+| H-125 | `write` | Its own `check_run` delivery confirms it, and names the check run of a creation without an answer | The write | - |
 
 Notes to the verdicts:
 

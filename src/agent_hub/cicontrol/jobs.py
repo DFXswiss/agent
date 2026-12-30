@@ -123,7 +123,7 @@ class Pass:
         for key, pull in self.pulls.items():
             found, bearer = self.wanted(pull), self.bearers.get(key)
             if key not in taken and found is not None and bearer is not None:
-                self._change(store.open_head, pull, bearer, found, now, of=key)
+                self._change(store.open_head, pull, bearer, found, now, of=key, new=True)
 
     def starts(self) -> None:
         now, standing = self.context.clock(), self._standing()
@@ -135,9 +135,9 @@ class Pass:
                 continue  # over: `cistart.ended` ends it
             found = self.wanted(pull)
             if start.key not in self.bearers:
-                self._change(store.refuse, start, "not_from_session", now, of=start.key)
+                self._change(store.refuse, start, "not_from_session", now, of=start.key, new=True)
             elif head is not None and head.sha == start.sha and found is not None and found.digest == head.digest:
-                self._change(store.take, start, head, found, cleared=pull.cleared, now=now, of=start.key)
+                self._change(store.take, start, head, found, cleared=pull.cleared, now=now, of=start.key, new=True)
 
     def follow(self) -> None:
         self._change(store.follow, self.context.clock())
@@ -149,13 +149,16 @@ class Pass:
         with transaction(self.context.pool) as connection:
             return {head.key: head for head in store.open_heads(connection)}
 
-    def _change(self, work: Any, *args: Any, of: tuple[UUID, int] | None = None, **named: Any) -> None:
+    def _change(
+        self, work: Any, *args: Any, of: tuple[UUID, int] | None = None, new: bool = False, **named: Any
+    ) -> None:
         """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
-        process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A failure is
-        logged and never stops the other heads."""
+        process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A `new` head
+        or start is taken only while the hub still leads (`lead.holds`): a device's controller may have come back since
+        this pass began. A failure is logged and never stops the other heads."""
         try:
             with transaction(self.context.pool) as connection:
-                if not store.locked(connection):
+                if not store.locked(connection) or (new and not lead.holds(connection)):
                     return
                 if of is not None and store.pull(connection, self.records, of) != self.pulls.get(of):
                     return
