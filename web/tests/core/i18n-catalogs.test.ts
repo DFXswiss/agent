@@ -4,7 +4,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultMaxMs } from '../../e2e/volume/maximum.ts';
 import { LOCALES } from '../../src/core/i18n';
 import { WEB_DIR } from '../helpers';
 
@@ -148,18 +147,6 @@ describe('the German texts of the subscriptions', () => {
     const texts = textsOf('de').filter(([key]) => /^subscription(s|-login)\./.test(key));
     expect(texts.length).toBeGreaterThan(200);
     expect(texts.filter(([, text]) => text.includes('\u00df')).map(([key]) => key)).toEqual([]);
-  });
-});
-
-// the hub takes a measured value as the reason of an ignored test run only above this maximum (`over_maximum`)
-describe('the texts of an ignored test run', () => {
-  const maximum = defaultMaxMs(readFileSync(join(WEB_DIR, '../scripts/list_entries.py'), 'utf8'));
-
-  it.each(LOCALES)('%s name the default maximum of its one place', (locale) => {
-    const texts = new Map(textsOf(locale));
-    for (const key of ['merge.tree.found.ignore_unnamed', 'repos.rules.intro']) {
-      expect(texts.get(key)?.match(/\d+ ms/g)).toEqual([`${maximum} ms`]);
-    }
   });
 });
 

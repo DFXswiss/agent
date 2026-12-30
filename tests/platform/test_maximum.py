@@ -60,6 +60,15 @@ def test_the_two_readers_without_the_scripts_hold_the_default_of_the_list() -> N
     assert definition["lists"]["response-times"]["over"] == list_entries.DEFAULT_MAX_MS
 
 
+@pytest.mark.parametrize("locale", ["en", "de"])
+@pytest.mark.parametrize(("area", "key"), [("merge", "tree.found.ignore_unnamed"), ("repos", "rules.intro")])
+def test_the_texts_of_an_ignored_test_run_name_the_default(area: str, key: str, locale: str) -> None:
+    """The hub takes a measured value as the reason of an ignored test run only above this maximum."""
+    path = ROOT / "web" / "src" / "core" / "i18n" / "lazy" / f"{area}.{locale}.json"
+    text = json.loads(path.read_text(encoding="utf-8"))[key]
+    assert re.findall(r"[0-9.]+ ms\b", text) == [f"{list_entries.DEFAULT_MAX_MS:g} ms"]
+
+
 def test_every_row_of_the_repository_has_a_maximum_and_one_above_the_default_its_reason() -> None:
     rows = times.file_rows(times.FILE)
     assert times.listed() <= rows.keys(), "an endpoint without a row in the file, where its maximum stands"
