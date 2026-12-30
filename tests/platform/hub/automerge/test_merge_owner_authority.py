@@ -458,8 +458,11 @@ def test_a_rewritten_default_branch_ends_the_proofs_measured_against_it(
         delivered(checkpoints, before=BASE, after=NEXT, github_id=4343)
     assert hub_pass(checkpoints) == merged
     assert requests(checkpoints) == merged
-    if not merged:  # in doubt: one read of the hub alone gives the proof back
+    if not merged:  # in doubt: the hub's reads alone give the proof back
         repository = 4343 if how == "another repository under the name" else None
+        if repository is not None:  # the read that names the new GitHub ID is a doubt itself: the next one counts
+            assert read_found(checkpoints, NEXT, (BASE,), github_id=repository)
+            assert hub_pass(checkpoints) == 0
         assert read_found(checkpoints, NEXT, (BASE,), github_id=repository)
         assert hub_pass(checkpoints) == 1
 

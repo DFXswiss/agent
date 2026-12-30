@@ -157,7 +157,11 @@ def test_the_first_read_asks_github_and_a_plain_push_voids_nothing(
     began, github_id, branch, tip, bases = answer(scene)
     assert (github_id, branch, tip, sorted(bases)) == (4242, "develop", B, sorted([A, B]))
     assert began is not None
-    first = [variables for name, variables in scene.github.queries if name == "reconcile" and variables["first"]]
+    first = [
+        variables
+        for name, variables in scene.github.queries
+        if name == "reconcile" and variables["first"] and f"{variables['owner']}/{variables['name']}".lower() == NAME
+    ]
     assert first
     assert all(A in compared(variables) for variables in first)
     assert compared(first[-1])[0] == B, "the kept tip is asked first"

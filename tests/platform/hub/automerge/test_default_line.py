@@ -124,6 +124,23 @@ class Hub:
         )
         return bool(found)
 
+    def explain(self, base: str) -> str:
+        """What the hub keeps of the default branch and of `base`, for the message of a failed check."""
+        [repo] = self.desk.rows(
+            "SELECT default_branch, github_id, ancestry_read_at, ancestry_github_id, ancestry_branch, ancestry_tip,"
+            " ancestry_doubt_at, hub.core_default_since(id) FROM hub.core_repo WHERE id = %s",
+            self.repo,
+        )
+        answer = self.desk.rows(
+            "SELECT wanted_at, asked_at, contained_at FROM hub.core_default_answer WHERE repo_id = %s AND base = %s",
+            self.repo,
+            base,
+        )
+        rows = self.desk.rows(
+            "SELECT base_sha, at FROM hub.core_head_write WHERE repo_id = %s AND head_sha = %s", self.repo, self.head
+        )
+        return f"repo {tuple(repo)}, answer of {base}: {answer}, rows of the head {self.head}: {rows}"
+
     def wanted(self) -> heads.Ask:
         with storing(self.desk.hub.pool) as connection:
             return heads.wanted(connection, self.repo)
@@ -407,7 +424,10 @@ class Run:
             # contained before is outside is a doubt itself
             self.sign(event.at, None)
         elif current and quiet and self.base in ask.asked and self.base in state.contained:
-            assert hub.proves(), f"(b) the good read that began at {data['began']} did not give the proof back"
+            assert hub.proves(), (
+                f"(b) the good read that began at {data['began']} did not give the proof back: {hub.explain(self.base)},"
+                f" ask {ask}, signs {self.signs[-3:]}"
+            )
             self.recovered += 1
 
     def owner(self, event: Event) -> None:
