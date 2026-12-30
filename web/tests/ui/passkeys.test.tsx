@@ -2,7 +2,7 @@
 // adding on this device, another passkey answering the confirmation, refusals, a passkey without PRF, removal with a
 // failing reload, the dialog closed with Escape, the device key of this browser when IndexedDB refuses, and the
 // recovery code: created or renewed with one "Done" (KOR-01, KOR-22).
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -187,34 +187,60 @@ describe('passkeys section', () => {
     const { hub, router } = await settingsPage();
     const rows = Array.from({ length: 12 }, (_, at) => ({
       credential_id: `credential-${at}`,
-      created_at: new Date(Date.parse('2026-12-01T09:30:00.000Z') - at * 60_000).toISOString(),
+      // two of them in one minute each
+      created_at: new Date(Date.parse('2026-12-01T09:30:00.000Z') - at * 30_000).toISOString(),
       last_used_at: null,
       prf_seen: true,
     }));
+    // a row the client cannot read is left out
+    let unreadable: string | null = null;
+    const served = () =>
+      rows.map((row) => (row.credential_id === unreadable ? { ...row, created_at: 'no time' } : row));
     const targetOf = () => hub.log.findLast((call) => call.target.startsWith('/v1/me/passkeys'))!.target;
     hub.override.set('GET /v1/me/passkeys', () => {
       const target = targetOf();
-      if (target.includes('sort=oldest')) return { passkeys: [...rows].reverse(), next_before: null, total: 12 };
+      if (target.includes('sort=oldest')) return { passkeys: served().reverse(), next_before: null, total: 12 };
       return target === '/v1/me/passkeys?limit=10'
-        ? { passkeys: rows.slice(0, 10), next_before: 'next', total: 12 }
-        : { passkeys: rows, next_before: null, total: 12 };
+        ? { passkeys: served().slice(0, 10), next_before: 'next', total: 12 }
+        : { passkeys: served(), next_before: null, total: 12 };
     });
     await act(async () => router.navigate('/settings/passkeys'));
     await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(12));
-    // the newest has the highest number: the hub's total
     const names = () =>
-      screen.getAllByTestId('passkeys.item').map((item) => item.querySelector('[data-column="name"]')!.textContent);
-    const numbered = names();
-    expect(numbered[0]).toContain('12');
-    // the hub turns the list round; a passkey keeps its number
+      screen
+        .getAllByTestId('passkeys.item')
+        .map((item) => [
+          item.getAttribute('data-credential'),
+          within(item).getByTestId('passkeys.item.name').textContent,
+        ]);
+    const named = names();
+    // each is named by the stored time of its creation, to the second, so no two read the same
+    expect(named[0]![1]).toMatch(/^Passkey, created .*\d{2}:30:00$/);
+    expect(named[1]![1]).toMatch(/^Passkey, created .*\d{2}:29:30$/);
+    expect(new Set(named.map(([, name]) => name)).size).toBe(12);
+    // the hub turns the list round, and a row left out moves no name, in either order
+    unreadable = 'credential-3';
+    const left = named.filter(([credential]) => credential !== unreadable);
     fireEvent.change(screen.getByTestId('passkeys.all.sort'), { target: { value: 'oldest' } });
-    await waitFor(() => expect(names()).toEqual([...numbered].reverse()));
+    await waitFor(() => expect(names()).toEqual([...left].reverse()));
     expect(targetOf()).toBe('/v1/me/passkeys?sort=oldest&limit=100');
+    fireEvent.change(screen.getByTestId('passkeys.all.sort'), { target: { value: 'newest' } });
+    await waitFor(() => expect(names()).toEqual(left));
+    // the menu and the dialog of the removal name the passkey of the row, here one behind the row left out
+    const item = screen.getAllByTestId('passkeys.item')[4]!;
+    const [credential, name] = left[4]!;
+    expect(item).toHaveAttribute('data-credential', credential);
+    expect(within(item).getByTestId('passkeys.row.more')).toHaveAccessibleName(expect.stringContaining(name!));
+    fireEvent.click(removeIn(item));
+    expect(await screen.findByTestId('passkeys.remove.name')).toHaveTextContent(name!);
+    fireEvent.click(screen.getByTestId('passkeys.remove.cancel'));
+    unreadable = null;
     fireEvent.click(screen.getByTestId('passkeys.all.back'));
     const link = await screen.findByTestId('passkeys.first.show-all');
     expect(link).toHaveAttribute('href', '/settings/passkeys');
     expect(link).toHaveAttribute('data-total', '12');
-    expect(screen.getAllByTestId('passkeys.item')).toHaveLength(10);
+    // the short list names them the same way
+    expect(names()).toEqual(named.slice(0, 10));
   });
 
   it('says on the list page that the passkeys do not load, and reads them again', async () => {

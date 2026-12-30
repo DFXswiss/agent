@@ -101,8 +101,8 @@ describe('the order of the lists of an account and of the access of a member', (
     const client = clientOf(() => answer);
     const context = { client } as never;
     expect(await loadPasskeys(client, null, 10)).not.toHaveProperty('viewed');
-    expect(await loadPasskeys(client, null, 100, NEWEST)).toMatchObject({ viewed: true, meta: { oldestFirst: false } });
-    expect(await loadPasskeys(client, 'c', 100, OLDEST)).toMatchObject({ viewed: true, meta: { oldestFirst: true } });
+    expect(await loadPasskeys(client, null, 100, NEWEST)).toMatchObject({ viewed: true, total: 0 });
+    expect(await loadPasskeys(client, 'c', 100, OLDEST)).toMatchObject({ viewed: true, total: 0 });
     expect(await listDevices(client, 10, null)).not.toHaveProperty('viewed');
     expect(await listDevices(client, 20, 'ab', OLDEST)).toMatchObject({ viewed: true, total: 0 });
     expect(await readEntries(context, list, 'c', 10)).not.toHaveProperty('viewed');
@@ -119,18 +119,14 @@ describe('the order of the lists of an account and of the access of a member', (
     ]);
   });
 
-  it('is asked of an older hub once: the list then comes as before, and says in which order', async () => {
+  it('is asked of an older hub once: the list then comes as before', async () => {
     const client = clientOf(old(answer, ['limit', 'before', 'endpoint_sha256', 'kind']));
-    // the older hub gave the newest first, whatever was asked for
-    expect(await loadPasskeys(client, null, 100, OLDEST)).toMatchObject({
-      viewed: false,
-      meta: { oldestFirst: false },
-    });
+    expect(await loadPasskeys(client, null, 100, OLDEST)).toMatchObject({ viewed: false, total: 0 });
     expect(await listDevices(client, 20, null, OLDEST)).toMatchObject({ viewed: false, total: 0 });
     expect(await readEntries({ client } as never, list, null, 100, NEWEST)).toMatchObject({ viewed: false });
     client.targets.length = 0;
     await loadPasskeys(client, 'c', 100, OLDEST);
-    expect(client.targets).toEqual(['/v1/me/passkeys?limit=100&before=c']);
+    expect(client.targets).toEqual(['/v1/me/passkeys?before=c&limit=100']);
   });
 });
 
