@@ -1087,7 +1087,11 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, before=cursor, head=HEAD)
         store.head_records(explaining, scene.org, scene.repo, NUMBER, HEAD)
         store.findings(explaining, scene.org, stored.record.id)
-        store.todos_of_task(explaining, scene.org, scene.task, after=1)
+        listed = store.todos_of_task(explaining, scene.org, scene.task, after=1)
+        store.review_texts(explaining, scene.org, listed.rows)  # no review to-do on the page: no statement
+        assert store.REVIEW_TEXTS not in {query for query, _ in explaining.plans}
+        left = store.todos_of_pull(writer, scene.org, scene.repo, NUMBER)
+        assert store.review_texts(explaining, scene.org, left.rows) == {}  # no operation gave the scene's record
         store.todos_of_pull(explaining, scene.org, scene.repo, NUMBER)
         store.todos_of_pull(explaining, scene.org, scene.repo, NUMBER, before=todo)
         store.todo(explaining, scene.org, todo)
@@ -1120,6 +1124,7 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.HEAD_RECORDS,
         store.FINDINGS,
         store.TODOS_OF_TASK,
+        store.REVIEW_TEXTS,
         store.TODOS_OF_PULL,
         store.TODOS_OF_PULL_BEFORE,
         store.TODO,
@@ -1150,6 +1155,7 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.TASK_ORG: "task_pkey",
         store.REPO_ORG: "core_repo_pkey",
         store.RECORD: "pull_record_pkey",
+        store.REVIEW_TEXTS: "operation_session",
     }
     for query, plan in explaining.plans:
         assert "Seq Scan" not in plan, plan
@@ -1160,6 +1166,7 @@ def test_every_statement_reads_by_key_or_one_index_range(
     assert "pull_record_review" in dict(explaining.plans)[store.PULL_COUNTS]
     # the run of each to-do's record: one probe of the record's primary key per row of the page (#2413)
     assert "pull_record_pkey" in dict(explaining.plans)[store.TODOS_OF_TASK]
+    assert "pull_record_pkey" in dict(explaining.plans)[store.REVIEW_TEXTS]
 
 
 def test_a_review_row_comes_from_a_comment_or_a_record(writer: psycopg.Connection[Any], scene: Scene) -> None:

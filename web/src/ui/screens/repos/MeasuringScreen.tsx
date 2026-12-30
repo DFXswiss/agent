@@ -1,6 +1,7 @@
 // The measuring runs of an organization (ADR-2852): `/o/:org/repos/measuring`, a calm page below the repository
-// overview. The repositories a run can be started for with the setting of the runs, then the newest runs; every run is
-// on the list page the link below them leads to (`AllMeasuringScreen.tsx`). An administrator of the organization starts
+// overview. The repositories a run can be started for with the setting of the runs, beside them the newest nights without
+// a run when there are some (`measuringNights.tsx`), then the newest runs; every run is on the list page the link below
+// them leads to (`AllMeasuringScreen.tsx`). An administrator of the organization starts
 // one or all, stops a run and changes the setting; everyone else reads. The way of the agent tool:
 // `agent-platform measure`.
 import '../../../core/i18n/lazy/measuring';
@@ -27,11 +28,14 @@ import { Page, PageHead } from '../../calm/Page';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON, FIELD, LABEL, PRIMARY } from '../members/ActionDialog';
+import { Nights } from './measuringNights';
 import { Code, type DialogProps, Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
 import { measuringPath, repoPath } from './parts';
 
 /** The newest runs the page shows: one of each repository in a night. */
 const RUNS_SHOWN = 5;
+/** The repositories and the nights side by side on the desktop: so the nights keep the page within the height of C2. */
+const BESIDE = 'grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]';
 /** The reasons of a start that gave no run, with a sentence of their own. */
 const START_REASONS: ReadonlySet<string> = new Set(['no_task', 'not_read']);
 
@@ -307,7 +311,12 @@ function Measuring({ org }: { readonly org: string }) {
       )}
       {page !== null && (
         <>
-          <Repositories org={org} page={page} admin={admin} starts={said} onAsk={setAsked} />
+          <div className={page.nights.length > 0 ? BESIDE : 'min-w-0'}>
+            <Repositories org={org} page={page} admin={admin} starts={said} onAsk={setAsked} />
+            {page.nights.length > 0 && (
+              <Nights nights={page.nights} more={page.moreNights} allTo={`${measuringPath(org)}/nights/all`} />
+            )}
+          </div>
           <Newest org={org} items={items} more={items.length > RUNS_SHOWN || page.next !== null} />
         </>
       )}

@@ -23,6 +23,7 @@ import base64
 import secrets
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -336,51 +337,94 @@ def delivered(
     before: str | None,
     after: str | None,
     forced: bool = False,
-    pushed: int | None = None,
+    branch: str | None = None,
+    github_id: int | None = None,
 ) -> None:
-    """A push to the scene's repository's default branch as the hand-off keeps it (`heads.default_pushed`, from
-    `pulls.handoff`); `pushed` GitHub's time of the push, the hub's clock unless named."""
+    """A push to the scene's repository's default branch (`branch` unless named) as the hand-off keeps it
+    (`heads.doubted`, from `pulls.handoff._push`: plain is `forced` false with a head before and after); `github_id`
+    the repository's ID the payload names, the kept one unless named."""
     desk = checkpoints.outbox.desk
-    repo, branch = scene_repo(checkpoints)
-    now = desk.hub.clock()
-    when = int(now.timestamp()) if pushed is None else pushed
+    repo, kept = scene_repo(checkpoints)
+    [(stored,)] = desk.rows("SELECT github_id FROM hub.core_repo WHERE id = %s", repo)
+    plain = forced is False and before is not None and after is not None
+    named = stored if github_id is None else github_id
+    to = kept if branch is None else branch
     with storing(desk.hub.pool) as connection:
-        heads.default_pushed(connection, repo, branch, before=before, after=after, forced=forced, pushed=when, now=now)
+        heads.doubted(connection, repo, branch=to, plain=plain, github_id=named, now=desk.hub.clock())
 
 
 def read_found(
-    checkpoints: Checkpoints, tip: str | None, *, branch: str | None = None, pushed: int | None = None
+    checkpoints: Checkpoints,
+    tip: str,
+    contained: tuple[str, ...] = (),
+    *,
+    branch: str | None = None,
+    github_id: int | None = None,
 ) -> bool:
-    """The hub's background read of the scene's repository, which begins `heads.STALE_S` seconds after the hub's clock
-    stood (the clock advances), found its default branch (`branch`, the kept one unless named) at `tip` and GitHub's
-    newest push time `pushed`, with no delivery while GitHub answered (`heads.confirm_default`, from `pulls.reader`,
-    which has auto-merge decide again when a head joined the line); whether one joined."""
+    """The hub's background read of the scene's repository, which begins more than `heads.STALE_S` seconds after the
+    hub's clock stood (the clock advances): GitHub answered the default branch (`branch`, the kept one unless named) at
+    `tip`, `contained` and the tip contained in it, for the repository `github_id` (the kept one unless named), as
+    `pulls.reader._write_first` keeps it (`heads.answered`, then the repository's row, then `decide_again`); whether
+    the answer named a base."""
     desk = checkpoints.outbox.desk
     repo, kept = scene_repo(checkpoints)
+    [(stored, kept_tip)] = desk.rows("SELECT github_id, ancestry_tip FROM hub.core_repo WHERE id = %s", repo)
     named = kept if branch is None else branch
-    started = desk.hub.clock.advance(heads.STALE_S)
+    identity = stored if github_id is None else github_id
+    began = desk.hub.clock.advance(heads.STALE_S + 1)
+    inside = tuple(dict.fromkeys((tip, *contained)))
+    # the read asks the kept tip and the bases (`heads.wanted`), each named as wanted; GitHub's answer per commit
+    bases = tuple(base for base in inside if base != kept_tip)
+    ask = heads.Ask(kept_tip, bases, found=tuple((base, NUMBER) for base in inside))
     with storing(desk.hub.pool) as connection:
-        found = heads.newest(connection, repo)
-    mark = None if found is None else found.id
-    with storing(desk.hub.pool) as connection:
-        connection.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", (named, repo))
-        began = heads.confirm_default(
-            connection, repo, branch=named, tip=tip, mark=mark, started=started, pushed=pushed
+        found = heads.answered(
+            connection,
+            repo,
+            ask=ask,
+            github_id=identity,
+            branch=named,
+            tip=tip,
+            answers={commit: commit in inside for commit in ask.asked},
+            began=began,
+            now=began,
         )
-    if began:
+        connection.execute(
+            "UPDATE hub.core_repo SET default_branch = %s, github_id = %s WHERE id = %s", (named, identity, repo)
+        )
+    if found:
         heads.decide_again(repo)
-    return began
+    return found
+
+
+def gap(checkpoints: Checkpoints, *, event: str | None = "push", repository: int | None = None) -> None:
+    """The delivery ledger found, at the hub's clock, a delivery of `event` of the repository `repository` (the scene's
+    repository's GitHub ID unless named) that the hub never stored (`hub.gh_delivery_gap`, still open)."""
+    desk = checkpoints.outbox.desk
+    repo, _branch = scene_repo(checkpoints)
+    [(stored,)] = desk.rows("SELECT github_id FROM hub.core_repo WHERE id = %s", repo)
+    desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id) VALUES ('app:agent', %s, %s, 502, 'failed', %s, %s, %s)",
+        secrets.token_hex(8),
+        event,
+        desk.hub.clock() - timedelta(days=1),  # GitHub's time decides nothing
+        desk.hub.clock(),
+        stored if repository is None else repository,
+    )
 
 
 @pytest.mark.parametrize(
     ("how", "merged"),
     [
-        ("pushed on", 1),  # an ordinary push to the default branch: the line goes on, the proof stays
+        ("pushed on", 1),  # an ordinary push to the default branch only adds ancestors: the proof stays
         ("a second copy", 1),  # a second hook's copy of the newest push changes nothing
+        ("a plain push after a lost one", 1),  # GitHub's `forced` false: the branch moved forward all the same
         ("forced", 0),  # the branch was forced: commits the walk passed over may have left it
-        ("a lost delivery", 0),  # a push that does not start where the kept head is: a delivery was lost
+        ("a lost delivery the ledger found", 0),  # a push the hub never stored may have been forced
         ("deleted", 0),
-        ("a new default branch", 0),  # GitHub's default branch changed, its first push starts a line
+        ("created", 0),  # the branch came again: nothing ties it to the branch the read answered
+        ("a new default branch", 0),  # the read answered for another default branch
+        ("another repository under the name", 0),  # finding 3 of Review 2 of #4440: another GitHub ID
     ],
 )
 def test_a_rewritten_default_branch_ends_the_proofs_measured_against_it(
@@ -388,10 +432,9 @@ def test_a_rewritten_default_branch_ends_the_proofs_measured_against_it(
 ) -> None:
     """Finding 3 of Review 2 of #4172 at 1735f402 (HIGH): the owner's push measured its boundaries against the default
     branch; a forced update or a new default branch can take commits out of it that the walk passed over, and the
-    proof went on counting. Now it counts only while the head it was measured against lies on the default branch's
-    line since its last rewrite (`hub.core_default_head`), so the exemption breaks; after the hub's read confirmed the
-    head of the default branch (Review 2 of #4414: only a read begins a line), the owner's next push proves the head
-    anew."""
+    proof went on counting. Now a proof counts only while the head it was measured against is one GitHub's answer of
+    the hub's newest read names contained in the default branch, and nothing since may mean a step back (ADR-695,
+    addendum of 2026-12-30): the exemption breaks, and the hub's next read alone gives it back."""
     owners_pull(checkpoints, proved=False)
     _branch, sha = head_of(checkpoints)
     wrote(checkpoints, ops, "owner", sha, [])
@@ -400,26 +443,28 @@ def test_a_rewritten_default_branch_ends_the_proofs_measured_against_it(
         delivered(checkpoints, before=BASE, after=NEXT)
     elif how == "a second copy":
         delivered(checkpoints, before="8" * 40, after=BASE)
+    elif how == "a plain push after a lost one":
+        delivered(checkpoints, before="8" * 40, after=NEXT)
     elif how == "forced":
         delivered(checkpoints, before=BASE, after=NEXT, forced=True)
-    elif how == "a lost delivery":
-        delivered(checkpoints, before="8" * 40, after=NEXT)
+    elif how == "a lost delivery the ledger found":
+        gap(checkpoints)
     elif how == "deleted":
         delivered(checkpoints, before=BASE, after=None)
+    elif how == "created":
+        delivered(checkpoints, before=None, after=NEXT)
+    elif how == "a new default branch":  # the read that names it breaks the chain: the next one alone counts
+        assert not read_found(checkpoints, NEXT, (BASE,), branch="trunk")
     else:
-        checkpoints.outbox.desk.execute(
-            "UPDATE hub.core_repo SET default_branch = 'trunk' WHERE id = (SELECT repo_id FROM hub.core_pull"
-            " WHERE number = %s)",
-            NUMBER,
-        )
-        delivered(checkpoints, before=BASE, after=NEXT)
+        delivered(checkpoints, before=BASE, after=NEXT, github_id=4343)
     assert hub_pass(checkpoints) == merged
     assert requests(checkpoints) == merged
-    if not merged:  # in doubt: the owner's next push measured against the new head waits for the hub's read
-        wrote(checkpoints, ops, "owner", sha, [], base=NEXT, line=False)
-        assert hub_pass(checkpoints) == 0
-        read_found(checkpoints, NEXT)  # a deleted branch's row names no head: this first read only names it
-        read_found(checkpoints, NEXT)
+    if not merged:  # in doubt: the hub's reads alone give the proof back
+        repository = 4343 if how == "another repository under the name" else None
+        if repository is not None:  # the read that names the new GitHub ID breaks the chain: the next one counts
+            assert not read_found(checkpoints, NEXT, (BASE,), github_id=repository)
+            assert hub_pass(checkpoints) == 0
+        assert read_found(checkpoints, NEXT, (BASE,), github_id=repository)
         assert hub_pass(checkpoints) == 1
 
 
@@ -428,14 +473,16 @@ def test_a_walk_against_the_old_default_branch_reported_after_the_rewrite_proves
 ) -> None:
     """The race of finding 3: the owner's push walked against the default branch before it was forced, but its report
     reached the hub only after the rewrite was delivered (an offline device, a stalled outbox). The row is newer than
-    the rewrite, so a time alone would count it; the head it was measured against is not on the new line, so it does
-    not count."""
+    the rewrite, so a time alone would count it; GitHub's next answer does not name the head it was measured against
+    contained in the default branch any more, so it does not count, then or later."""
     owners_pull(checkpoints, proved=False)
     _branch, sha = head_of(checkpoints)
     on_line(checkpoints)
     delivered(checkpoints, before=BASE, after=NEXT, forced=True)  # the rewrite reaches the hub first
     wrote(checkpoints, ops, "owner", sha, [], base=BASE, line=False)  # the late report of the walk before it
     opened_at_the_write(checkpoints)
+    assert hub_pass(checkpoints) == 0
+    read_found(checkpoints, NEXT)  # GitHub: BASE is no longer contained in the default branch
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
     [(base,)] = checkpoints.outbox.desk.rows("SELECT base_sha FROM hub.core_head_write")

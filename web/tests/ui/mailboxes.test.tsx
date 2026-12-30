@@ -405,6 +405,17 @@ describe('MailboxesSection', () => {
     await waitFor(() => expect(cards()[0]).toBe(`mbcard.${id(0)}`));
   });
 
+  it('puts a mailbox without a name last in the order by name', async () => {
+    const { t, hub } = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000002${10 + n}`;
+    await hub.add(id(0), body());
+    await hub.add(id(1), body({ name: 'box-b' }));
+    await hub.add(id(2), body({ name: 'box-a' }));
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m?sort=name');
+    const cards = () => screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/).map((card) => card.dataset.testid);
+    await waitFor(() => expect(cards()).toEqual([2, 1, 0].map((n) => `mbcard.${id(n)}`)));
+  });
+
   it('keeps the draft of the mailbox being changed while a search does not find it', async () => {
     const { t, hub } = await world();
     await twelve(hub);

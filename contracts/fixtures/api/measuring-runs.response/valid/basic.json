@@ -27,6 +27,16 @@
     }
   ],
   "next_before": null,
+  "nights": [
+    {
+      "id": "44444444-4444-7444-8444-444444444444",
+      "repo": null,
+      "alias": "api",
+      "night": "2026-12-25",
+      "reason": "no_pass"
+    }
+  ],
+  "next_nights_before": null,
   "repositories": [
     {
       "repo": null,

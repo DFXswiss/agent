@@ -9,13 +9,17 @@ done or dropped one again, which only a person may.
 - **Sealed texts.** The text of a person's to-do is the sealed `task.todo` (`ref` the to-do, `task` the task, in the
   task's workgroup): `add` seals it with the user's keys under a new ID, stores it and then asks the hub to add the
   to-do with that ID (`POST /v1/tasks/{task}/todos`). The text of a session's to-do is the `operation.params` of its
-  `task.todo_add` (`ref` the operation, which is the to-do's ID). `list` reads the task's events of both kinds once
-  for the whole page and opens, for each to-do of the page by its `ref`, the newest verified one of its own kind; a
-  text that cannot be read is null with `text_state` `locked` (a key the user does not hold) or `none` (no readable
-  event). A to-do of origin `order` (its task's creation named it, `task create --todo`, DFXswiss/agent#2402) is read
-  like a person's, but only from the event the creation stored as its text, which the hub names with the to-do
-  (`text_event_id`), with the to-do's `ref` and its `created_by` (the author who signed the creation) as author; when
-  that event does not open, or the hub names none, the text is unavailable, never the one of another event. `pull`
+  `task.todo_add` (`ref` the operation, which is the to-do's ID). The text of a review's to-do stands in the
+  `review.verdict` the hub names for its record (`review_texts`): the finding's own words, else the review's whole
+  summary (`text_state` `review_summary`). `list` reads the task's events of both kinds once for the whole page and
+  opens, for each to-do of the page by its `ref`, the newest verified one of its own kind
+  (`agent_runner.queries.todo_words`, the rules the operation `task.todo_list` reads with). `text` is never null: when
+  the words cannot be read it says so, with `text_state` `locked` (a key the user does not hold), `unreadable` (a
+  workgroup the user does not read) or `none` (no readable event). A to-do of origin `order` (its task's creation named
+  it, `task create --todo`, DFXswiss/agent#2402) is read like a person's, but only from the event the creation stored as
+  its text, which the hub names with the to-do (`text_event_id`), with the to-do's `ref` and its `created_by` (the
+  author who signed the creation) as author; when that event does not open, or the hub names none, the text is
+  unavailable, never the one of another event. `pull`
   names the to-dos a pull request left without their texts: they belong to tasks of several workgroups; `todo list
   --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
@@ -47,15 +51,15 @@ from agent_platform.hub import segment
 from agent_platform.reader import scope_pages
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from agent_runner.queries import todo_words
 
 FEATURE = "task_todos"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "task_todos_off"
-KIND = "task.todo"
-SESSION_KIND = "operation.params"
-ADD_TYPE = "task.todo_add"
-ORDER = "order"
-"""The origin of a to-do its task's creation named (`task create --todo`, `agent_platform.ordertodos`)."""
+KIND = todo_words.PERSON_KIND
+SESSION_KIND = todo_words.SESSION_KIND
+UNREAD = frozenset({"not_found", "forbidden"})
+"""The hub's refusals of a workgroup the user does not read."""
 TEXT_MAX = 300
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 REASONS = {"quota_exceeded": "open_todos_limit"}
@@ -108,93 +112,79 @@ def _task(account: Account, task: str) -> dict[str, Any]:
     return row
 
 
-def _body_text(body: object, ref: str, session: bool) -> str | None:
-    """The text of an opened body: a person's `{text}`, or the `params.text` of the session's `task.todo_add` whose
-    operation is the to-do itself."""
-    if not isinstance(body, dict):
-        return None
-    if session:
-        if body.get("operation_id") != ref or body.get("type") != ADD_TYPE:
-            return None
-        params = body.get("params")
-        body = params if isinstance(params, dict) else {}
-    text = body.get("text")
-    return text if isinstance(text, str) else None
-
-
-TEXT_KINDS = {False: KIND, True: SESSION_KIND}
-"""The kind of the event that holds a to-do's text, by whether a session added it (module docstring)."""
-
-
 def _header(item: object) -> dict[str, Any]:
-    """The header of a stored item as stored, unchecked: it only picks the items worth opening (and, for a to-do of an
-    order, the one candidate), and the opened event's own checked fields decide (`_texts`)."""
+    """The header of a stored item as stored, unchecked: it only picks the items worth opening, and the opened event's
+    own checked fields decide (`_read`)."""
     event = item.get("event") if isinstance(item, dict) else None
     header = event.get("header") if isinstance(event, dict) else None
     return header if isinstance(header, dict) else {}
 
 
-def _named_event(todo: dict[str, Any], header: dict[str, Any]) -> bool:
-    """Whether a stored item is the event the creation of the to-do of an order `todo` stored as its text
-    (DFXswiss/agent#2402): its header's `id` is the to-do's `text_event_id`, which the hub answers with every to-do
-    (DFXswiss/agent#2412); without that field no item is."""
-    named = todo.get("text_event_id")
-    return isinstance(named, str) and header.get("id") == named
+Placed = tuple[dict[str, Any], todo_words.Place]
 
 
-def _order_event(todo: dict[str, Any], event: dict[str, Any]) -> bool:
-    """Whether the opened event is the text of the to-do of an order `todo`: the named event itself, written by the
-    to-do's `created_by`, the author who signed the task's creation."""
-    named = (todo.get("text_event_id"), todo.get("created_by"))
-    return isinstance(named[1], str) and (event.get("id"), event.get("author")) == named
+def _may_hold(todo: dict[str, Any], event: dict[str, Any]) -> bool:
+    return todo_words.may_hold(todo, event_id=event.get("id"), author=event.get("author"))
 
 
-def _text_state(event: dict[str, Any], ref: str, session: bool) -> dict[str, Any] | None:
-    """The text of an opened event of a to-do's own kind: locked, available, or None when it holds no text."""
-    if event.get("locked"):
-        return {"text": None, "text_state": "locked"}
-    text = _body_text(event.get("body"), ref, session)
-    return {"text": text, "text_state": "available"} if text is not None else None
-
-
-def _texts(account: Account, row: dict[str, Any], todos: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The text of each to-do of the page (module docstring): one read of the task's events of both text kinds - a
-    person's `task.todo`, a session's `operation.params` - for the whole page, as the web client reads them, not one
-    read per to-do. The read goes page by page (`reader.scope_pages`, `reader.PAGE` events a page, ascending), and each
-    page is passed over before the next is asked for, so only the to-dos' results are kept, never the task's other
-    events; only the events whose `ref` is a to-do of the page are opened, each must be of its to-do's own kind, and
-    the newest verified event decides. For a to-do of an order only the event its `text_event_id` names decides
-    (`_named_event`), held before it is opened, and only with the to-do's `ref` and its `created_by` as author
-    (`_order_event`): when it does not open or verify, is locked or holds no text, or the hub named no event, the text
-    is unavailable, never the one of another event."""
-    org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
-    wanted = {str(todo["id"]): todo for todo in todos}
+def _read(
+    account: Account, org: str, query: dict[str, str], placed: list[Placed], found: dict[str, dict[str, str]]
+) -> None:
+    """One read of the events of one workgroup and task `query` names, for the to-dos whose words stand there (`placed`,
+    all of the same workgroup and task), into `found`. It goes page by page (`reader.scope_pages`, `reader.PAGE` events
+    a page, ascending), and each page is passed over before the next is asked for, so only the to-dos' results are kept;
+    only an event whose `ref` is wanted is opened, it must be of its to-do's own kind, and the newest verified one
+    decides."""
+    wg, task = placed[0][1].wg_id, placed[0][1].task_id
+    wanted: dict[str, list[Placed]] = {}
+    for todo, place in placed:
+        wanted.setdefault(place.ref, []).append((todo, place))
     ring = account.keys(org)
-    found: dict[str, dict[str, Any]] = {}
-    held: set[str] = set()
-    query = {"kinds": f"{KIND},{SESSION_KIND}", "task": task}
     for item in (item for page in scope_pages(account, wg, query) for item in page):
         header = _header(item)
         ref = header.get("ref")
-        if not isinstance(ref, str) or ref not in wanted or ref in held:
+        if not isinstance(ref, str) or not any(_may_hold(todo, header) for todo, _place in wanted.get(ref, ())):
             continue
-        todo = wanted[ref]
-        order = todo.get("origin") == ORDER
-        if order:
-            if not _named_event(todo, header):
-                continue
-            held.add(ref)
-            found[ref] = {"text": None, "text_state": "none"}  # the named event decides, also unread
-        session = todo.get("origin") == "session"
         event = open_item(account, org, (WG, wg), item, ring=ring)
-        opened = (event.get("ref"), event.get("task"), event.get("kind")) if event is not None else None
-        if event is None or opened != (ref, task, TEXT_KINDS[session]):
+        if event is None or (event.get("ref"), event.get("task")) != (ref, task):
             continue
-        if order and not _order_event(todo, event):
+        for todo, place in wanted[ref]:
+            if event.get("kind") != place.kind or not _may_hold(todo, event):
+                continue
+            if event.get("locked"):
+                found[str(todo["id"])] = todo_words.shown(todo_words.LOCKED)
+            else:
+                state = todo_words.words(todo, ref=ref, body=event.get("body"))
+                found[str(todo["id"])] = state or found[str(todo["id"])]
+
+
+def _texts(
+    account: Account, row: dict[str, Any], todos: list[dict[str, Any]], review_texts: object = None
+) -> dict[str, dict[str, str]]:
+    """The text of each to-do of the page (module docstring), by its ID: one read of the task's events of both text
+    kinds for every to-do whose words stand in the task, not one read per to-do, and one read per verdict that belongs
+    to another task or workgroup; the words of one the user does not read are `unreadable`."""
+    org, wg, task = str(row["org_id"]), str(row["wg_id"]), str(row["task_id"])
+    found = {str(todo["id"]): todo_words.shown(todo_words.NONE) for todo in todos}
+    own: list[Placed] = []
+    other: dict[todo_words.Place, list[Placed]] = {}
+    for todo in todos:
+        place = todo_words.place(todo, wg_id=wg, task_id=task, review_texts=review_texts)
+        if place is None:
             continue
-        state = _text_state(event, ref, session)
-        if state is not None:
-            found[ref] = state
+        if (place.wg_id, place.task_id) == (wg, task):
+            own.append((todo, place))
+        else:
+            other.setdefault(place, []).append((todo, place))
+    if own:
+        _read(account, org, {"kinds": f"{KIND},{SESSION_KIND}", "task": task}, own, found)
+    for place, placed in other.items():
+        try:
+            _read(account, org, {"kinds": place.kind, "task": place.task_id, "ref": place.ref}, placed, found)
+        except PlatformError as error:
+            if error.fields.get("hub_error") not in UNREAD:
+                raise
+            found.update({str(todo["id"]): todo_words.shown(todo_words.UNREADABLE) for todo, _place in placed})
     return found
 
 
@@ -204,13 +194,12 @@ def todo_list(account: Account, task: str, after: int | None = None) -> dict[str
     path = f"/v1/tasks/{segment(task)}/todos"
     answer = _call(account, "GET", f"{path}?{urlencode({'after': after})}" if after is not None else path)
     listed = answer.get("todos")
-    if not isinstance(listed, list) or not all(isinstance(item, dict) for item in listed):
+    if not isinstance(listed, list) or not all(isinstance(item, dict) and "id" in item for item in listed):
         raise unverified("response_invalid")
-    texts = _texts(account, {**row, "task_id": task}, listed) if listed else {}
-    none = {"text": None, "text_state": "none"}
+    texts = _texts(account, {**row, "task_id": task}, listed, answer.get("review_texts")) if listed else {}
     return {
         "task_id": task,
-        "todos": [{**item, **texts.get(str(item.get("id")), none)} for item in listed],
+        "todos": [{**item, **texts[str(item["id"])]} for item in listed],
         "next_after": answer.get("next_after"),
         "open_todos": answer.get("open_todos"),
     }

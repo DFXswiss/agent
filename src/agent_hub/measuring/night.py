@@ -10,18 +10,20 @@ repository and night, in every organization that has set the task of its runs.
   even started (`plan.unread`), ends with the reason. Only a repository whose develop the hub never read has none.
 - A run by hand under way holds the night back until it ended. One that was stopped by hand does not start again.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
+- A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
+  lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import plan, store
+from agent_hub.measuring import nights, plan, settings, store
 
 LOG = logging.getLogger("agent_hub.measuring")
 ENVIRONMENT = "prd"
@@ -39,42 +41,65 @@ def night(now: datetime) -> date | None:
     return local.date() if FROM <= local.hour < UNTIL else None
 
 
+def over(now: datetime) -> date:
+    """The last night whose window has passed at this moment."""
+    local = now.astimezone(ZONE)
+    return local.date() if local.hour >= UNTIL else local.date() - timedelta(days=1)
+
+
 def _start(connection: store.Connection, org_id: UUID, repo_id: UUID, day: date, now: datetime) -> bool:
-    """Start and plan the night's run of a repository; False when it had one, or when it cannot start yet."""
+    """Start and plan the night's run of a repository; False when it had one, or when it cannot start yet, which the
+    night keeps."""
     repo = next((repo for repo in plan.repositories(connection, org_id) if repo.id == repo_id), None)
     had = connection.execute("SELECT 1 FROM hub.measuring_run WHERE repo_id = %s AND night = %s", (repo_id, day))
-    if repo is None or repo.running is not None or had.fetchone() is not None:
+    if repo is None or had.fetchone() is not None:
         return False
-    reason = plan.held(connection, repo_id, repo.lists)
     late = now.astimezone(ZONE).time() >= LAST
-    if reason is None or late:
-        outcome = plan.start(connection, org_id, repo, now, night=day)
-        if outcome.started is not None:
-            if not outcome.started.joined:
+    if repo.running is not None:
+        reason: str | None = nights.RUN_UNDER_WAY
+    elif settings.read(connection, org_id) is None:
+        reason = plan.NO_TASK
+    else:
+        reason = plan.held(connection, repo_id, repo.lists)
+        if reason is None or late:
+            outcome = plan.start(connection, org_id, repo, now, night=day)
+            if outcome.started is not None and not outcome.started.joined:
                 plan.plan_run(connection, outcome.started.run_id, now)
-            return not outcome.started.joined  # one somebody started by hand this moment: the night waits for it
-        reason = outcome.reason
-        if late and reason == plan.NOT_READ and plan.unread(connection, org_id, repo_id, day, now):
-            return True
+                return True
+            # a run somebody started by hand this moment is joined: the night waits for it
+            reason = nights.RUN_UNDER_WAY if outcome.started is not None else outcome.reason
+            if late and reason == plan.NOT_READ and plan.unread(connection, org_id, repo_id, day, now):
+                return True
+    assert reason is not None  # a start that gave no run names the reason
+    nights.note(connection, repo_id, day, reason)
     LOG.info("measuring: the night's run of repository %s waits: %s", repo_id, reason)
     return False
 
 
 def start_waiting(context: Any) -> int:
-    """The job `measuring.night`: the number of runs it started, each in a transaction of its own."""
+    """The job `measuring.night`: the number of runs it started, each in a transaction of its own. Before, at any hour,
+    it closes the nights that passed and opens the coming one."""
     now = context.clock()
-    day = night(now)
-    if day is None or context.config.features.environment != ENVIRONMENT:
+    if context.config.features.environment != ENVIRONMENT:
         return 0
     with transaction(context.pool) as connection:
-        orgs = [row[0] for row in connection.execute("SELECT org_id FROM hub.measuring_setting ORDER BY org_id")]
-        waiting = [(org, repo.id) for org in orgs for repo in plan.repositories(connection, org)]
+        measured = plan.measured(connection)
+        nights.keep(connection, measured, over(now), now)
+    day = night(now)
+    if day is None:
+        return 0
     count = 0
-    for org, repo_id in waiting:
+    failed: list[UUID] = []
+    for org, repo_id in measured:
         try:
             with transaction(context.pool) as connection:
                 begun = _start(connection, org, repo_id, day, now)
             count += begun
         except Exception:  # the other repositories have their night all the same
             LOG.exception("measuring: the night's run of repository %s did not start", repo_id)
+            failed.append(repo_id)
+    if failed:
+        with transaction(context.pool) as connection:
+            for repo_id in failed:
+                nights.note(connection, repo_id, day, nights.START_FAILED)
     return count

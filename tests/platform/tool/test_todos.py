@@ -17,6 +17,7 @@ from agent_platform import todos
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
+from agent_runner.queries import todo_words
 
 ORG = uuid7()
 TASK = uuid7()
@@ -247,7 +248,7 @@ def _event(ref: str, **fields: Any) -> dict[str, Any]:
 
 def _added(ref: str, text: str) -> dict[str, Any]:
     """The opened `operation.params` body of a session's `task.todo_add` whose operation is `ref`."""
-    return {"operation_id": ref, "type": todos.ADD_TYPE, "params": {"text": text}}
+    return {"operation_id": ref, "type": todo_words.ADD_TYPE, "params": {"text": text}}
 
 
 def test_list_opens_the_text_of_each_todo_of_its_page_in_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -281,7 +282,7 @@ def test_list_opens_the_text_of_each_todo_of_its_page_in_one_read(monkeypatch: p
         stored(foreign, _event(foreign, body={"text": "of a session's kind"}), kind="operation.params"),
         stored(other, _event(other, body={**_added(other, "done"), "type": "task.todo_done"})),
         stored(other, _event(other, body=_added(uuid7(), "of another operation"))),
-        stored(other, _event(other, body={"operation_id": other, "type": todos.ADD_TYPE, "params": "text"})),
+        stored(other, _event(other, body={"operation_id": other, "type": todo_words.ADD_TYPE, "params": "text"})),
         stored(other, _event(other, body=_added(other, "of a person's kind")), kind=todos.KIND),
         stored(outside, _event(outside, body={"text": "not on this page"})),
         {"event": "no header"},
@@ -326,15 +327,95 @@ def test_list_opens_the_text_of_each_todo_of_its_page_in_one_read(monkeypatch: p
     assert {todo["id"]: (todo["text"], todo["text_state"]) for todo in found["todos"]} == {
         person: ("a person's", "available"),
         newer: ("newer", "available"),
-        locked: (None, "locked"),
-        foreign: (None, "none"),
+        locked: (todo_words.SENTENCES["locked"], "locked"),
+        foreign: (todo_words.SENTENCES["none"], "none"),
         session: ("a session's", "available"),
-        sealed: (None, "locked"),
-        unknown: (None, "none"),
-        other: (None, "none"),
+        sealed: (todo_words.SENTENCES["locked"], "locked"),
+        unknown: (todo_words.SENTENCES["none"], "none"),
+        other: (todo_words.SENTENCES["none"], "none"),
     }
     assert [(todo["origin"], todo["state"]) for todo in found["todos"]] == [(o, "open") for o in origins.values()]
     assert (found["task_id"], found["next_after"], found["open_todos"]) == (TASK, 8, 8)
+
+
+def test_list_reads_the_words_of_a_review_todo_from_its_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`review_texts`: the finding's own words, else the verdict's whole summary; a verdict of the same task comes with
+    the page's one read, one of another task or workgroup is read by its reference once for all its to-dos, and a
+    workgroup the user does not read says so; a record without a named verdict has no text, and none is ever null."""
+    worded, plain, moved, closed, unnamed = (uuid7() for _ in range(5))
+    records = {todo: uuid7() for todo in (worded, moved, closed, unnamed)}
+    records[plain] = records[worded]
+    here, there, hidden = uuid7(), uuid7(), uuid7()
+    other_task, hidden_wg = uuid7(), uuid7()
+    pull = {"repo": "example-org/example-repo", "number": 42}
+
+    def verdict(ref: str, task: str, *findings: dict[str, Any], number: int = 42) -> dict[str, Any]:
+        params = {"number": number, "summary": f"Summary of {ref}.", "record": {"findings": list(findings)}}
+        body = {"operation_id": ref, "type": "review.verdict", "params": params}
+        opened = {"ref": ref, "task": task, "kind": todos.SESSION_KIND, "body": body}
+        return {"event": {"header": {"ref": ref}}, "opened": opened}
+
+    own = verdict(here, TASK, {"class": "hint"}, {"class": "task_todo", "text": "Name it."}, {"class": "task_todo"})
+    asked: list[tuple[str, dict[str, str]]] = []
+
+    def scope_pages(_account: Any, wg: str, query: dict[str, str]) -> Iterator[list[Any]]:
+        asked.append((wg, query))
+        if wg == hidden_wg:
+            raise refused("not_found")
+        yield [verdict(there, other_task, {"class": "task_todo"})] if "ref" in query else [own]
+
+    monkeypatch.setattr(todos, "scope_pages", scope_pages)
+    monkeypatch.setattr(todos, "open_item", lambda *args, **_ring: args[3]["opened"])
+    listed = [
+        {"id": todo, "origin": "review", "record_id": records[todo], "finding_position": position, "pull": pull}
+        for todo, position in ((worded, 2), (plain, 3), (moved, 1), (closed, 1), (unnamed, 1))
+    ]
+    named = {
+        records[worded]: {"operation_id": here, "wg_id": WG_ID, "task_id": TASK},
+        records[moved]: {"operation_id": there, "wg_id": WG_ID, "task_id": other_task},
+        records[closed]: {"operation_id": hidden, "wg_id": hidden_wg, "task_id": TASK},
+    }
+    hub: Any = Hub(TASK_ROW, {"todos": listed, "next_after": None, "open_todos": 5, "review_texts": named})
+    found = todos.todo_list(hub, TASK)
+    assert {todo["id"]: (todo["text"], todo["text_state"]) for todo in found["todos"]} == {
+        worded: ("Name it.", "available"),
+        plain: (f"Summary of {here}.", "review_summary"),
+        moved: (f"Summary of {there}.", "review_summary"),
+        closed: (todo_words.SENTENCES["unreadable"], "unreadable"),
+        unnamed: (todo_words.SENTENCES["none"], "none"),
+    }
+    assert "review_texts" not in found
+    assert asked == [
+        (WG_ID, {"kinds": "task.todo,operation.params", "task": TASK}),
+        (WG_ID, {"kinds": "operation.params", "task": other_task, "ref": there}),
+        (hidden_wg, {"kinds": "operation.params", "task": TASK, "ref": hidden}),
+    ]
+
+
+def test_a_verdict_of_another_pull_request_gives_no_words() -> None:
+    todo = {"origin": "review", "finding_position": 1, "pull": {"number": 42}}
+    ref = uuid7()
+    body = {"operation_id": ref, "type": "review.verdict", "params": {"number": 43, "summary": "Another one."}}
+    assert todo_words.words(todo, ref=ref, body=body) is None
+    assert todo_words.words(todo, ref=uuid7(), body=body) is None
+    assert todo_words.words({**todo, "pull": {"number": 43}}, ref=ref, body=body) == {
+        "text": "Another one.",
+        "text_state": "review_summary",
+    }
+
+
+def test_a_refusal_of_another_kind_ends_the_read_of_a_verdict(monkeypatch: pytest.MonkeyPatch) -> None:
+    def scope_pages(*_args: Any) -> Iterator[list[Any]]:
+        raise refused("rate_limited")
+
+    monkeypatch.setattr(todos, "scope_pages", scope_pages)
+    record = uuid7()
+    listed = [{"id": TODO, "origin": "review", "record_id": record, "finding_position": 1, "pull": {"number": 42}}]
+    named = {record: {"operation_id": uuid7(), "wg_id": uuid7(), "task_id": TASK}}
+    hub: Any = Hub(TASK_ROW, {"todos": listed, "next_after": None, "open_todos": 1, "review_texts": named})
+    with pytest.raises(PlatformError) as caught:
+        todos.todo_list(hub, TASK)
+    assert caught.value.fields.get("hub_error") == "rate_limited"
 
 
 def test_list_pages_by_position_and_an_empty_page_reads_no_event(monkeypatch: pytest.MonkeyPatch) -> None:

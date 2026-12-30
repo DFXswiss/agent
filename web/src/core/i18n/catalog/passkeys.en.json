@@ -1,6 +1,6 @@
 {
   "title": "Passkeys",
-  "item.name": "Passkey {n}",
+  "item.name": "Passkey, created {time}",
   "item.current": "(used for this sign-in)",
   "item.created": "Created {time}",
   "item.last-used": "Last used {time}",

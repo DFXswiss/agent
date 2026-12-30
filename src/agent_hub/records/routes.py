@@ -3,9 +3,10 @@ the feature `task_todos`: while it is off the route does not exist (`404 not_fou
 
 | Route | Right | |
 |---|---|---|
-| `GET /v1/tasks/{task}/todos?after&limit` | `task:read` | → `{todos, next_after, open_todos, review_runs, total}`,
-  `limit` (1 to 50, default 50) by position, with the run of each review record of the page (#2413) and the number of
-  the task's to-dos over all pages (#2825) |
+| `GET /v1/tasks/{task}/todos?after&limit` | `task:read` | → `{todos, next_after, open_todos, review_runs,
+  review_texts, total}`, `limit` (1 to 50, default 50) by position, with the run of each review record of the page
+  (#2413), the `review.verdict` whose sealed parameters hold the words of its to-dos (#4476) and the number of the
+  task's to-dos over all pages (#2825) |
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos?before` | `org:member` | → `{todos, next_before}`, the
   to-dos the pull request left, newest first, 50 a page |
 | `POST /v1/tasks/{task}/todos` | `task:write` | `{todo_id}` → `{todo, open_todos}`, a person's to-do (origin
@@ -25,7 +26,8 @@ not_found` otherwise, also for one the hub reads only for the overview, ADR-1516
 Each route is one transaction of a bounded number of statements, each one index range or primary key
 (`agent_hub.records.store`, `agent_hub.records.todos`): a list reads the right, the task or the repository, the
 store's read of the owning row's organization by its key, one page (`lists.PAGE` + 1 rows of `task_todo_item_position`
-or `task_todo_item_pull`), the names of the page's repositories, the task's kept count and its highest position, which
+or `task_todo_item_pull`), the names of the page's repositories, for a page of the task with review to-dos the verdicts
+that hold their words (`store.REVIEW_TEXTS`), the task's kept count and its highest position, which
 is the list's total (`store.todos_total`); a write reads the right and the task, then the store's three or four
 statements (module docstring of the store), one audit row and the answer's two reads. The store's refusals answer as
 they are (`404`, `409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with `open_todos_limit`), its
