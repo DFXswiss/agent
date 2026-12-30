@@ -659,6 +659,9 @@ def posted_at(state: str, at: str | None, **named: Any) -> dict[str, Any]:
     return {**posted(state, **named), "created_at": at}
 
 
+CHECK = "agent/checks"
+
+
 class Reported(Answers):
     """A head with the statuses `status` of the aggregate and its check runs `runs`; GitHub's list of that name alone
     (`hubfacts._own_runs`), which counts the times it is asked, gives `full` where that is set."""
@@ -669,6 +672,8 @@ class Reported(Answers):
         self.full, self.asked = full, 0
         self.migrations: list[dict[str, Any]] | None = None
         self.asked_migrations = 0
+        self.checks: Any = None
+        self.asked_checks: list[str] = []
         self.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
         for item in runs:
             self.answers[f"/repos/{JUDGED}/check-runs/{item['id']}/annotations"] = []
@@ -680,6 +685,11 @@ class Reported(Answers):
         if params["check_name"] == hubfacts.MIGRATIONS:
             self.asked_migrations += 1
             return await super().get(path, params) if self.migrations is None else {"check_runs": self.migrations}
+        if params["check_name"] == CHECK:
+            self.asked_checks.append(params["check_name"])
+            if isinstance(self.checks, Exception):
+                raise self.checks
+            return await super().get(path, params) if self.checks is None else {"check_runs": self.checks}
         assert params["check_name"] == platform_light.STATUS
         self.asked += 1
         if isinstance(self.full, Exception):
@@ -834,6 +844,46 @@ def test_a_head_without_an_own_check_run_of_the_aggregate_costs_no_request(rules
     assert (build(read)["checks"], read.asked) == ("success", 1)
 
 
+def check_run(conclusion: str | None, *, ident: int = 700, **named: Any) -> dict[str, Any]:
+    return {**reported(conclusion, ident=ident, **named), "name": CHECK}
+
+
+UNAVAILABLE = GitHubAppError("unavailable", 502)
+
+
+@pytest.mark.parametrize(
+    ("listed", "full", "state", "asked", "faults"),
+    [
+        ([check_run("cancelled")], [check_run("cancelled"), check_run("success", ident=701)], "success", 1, []),
+        ([check_run("cancelled")], [check_run("cancelled"), check_run(None, ident=701)], "pending", 1, []),
+        ([check_run("cancelled")], [check_run("cancelled"), check_run("failure", ident=701)], "failure", 1, []),
+        ([check_run("cancelled", ident=701)], [check_run("success"), check_run("cancelled", ident=701)], "failure", 1,
+         []),
+        ([check_run("cancelled")], [], "failure", 1, []),
+        ([check_run("cancelled")], UNAVAILABLE, "failure", 1, [hubfacts.UNREAD]),
+        ([check_run("cancelled"), check_run("success", ident=701)], None, "success", 0, []),
+        ([check_run("success"), check_run("failure", ident=701)], None, "failure", 0, []),
+        ([check_run("success")], None, "success", 0, []),
+        ([check_run("cancelled", app=OTHER_APP), check_run("success", ident=701)], None, "failure", 0, []),
+    ],
+    ids=[
+        "a newer passed one", "a newer running one", "a newer failed one", "itself the newest", "not named",
+        "no answer", "both listed", "a newer failed one listed", "no cancelled one", "one of another App stays",
+    ],
+)  # fmt: skip
+def test_of_the_check_runs_of_a_check_the_newest_by_its_id_counts(
+    rules: JudgedRules, *, listed: list[dict[str, Any]], full: Any, state: str, asked: int, faults: list[str]
+) -> None:
+    """ADR-4550: the end of a replaced check run that GitHub took only after the newer one completed ended last, so
+    GitHub's list of the latest runs may name it alone. Red on the old state: the `cancelled` one held a green head."""
+    read = Reported([reported("success"), *listed], [])
+    read.checks = full
+    for item in full if isinstance(full, list) else ():
+        read.answers[f"/repos/{JUDGED}/check-runs/{item['id']}/annotations"] = []
+    facts, noted = built_with_faults(read)
+    assert (facts["checks"], len(read.asked_checks), noted) == (state, asked, faults)
+
+
 def mirror_run(app: int | None = APP["id"], status: str = "completed") -> ci.Run:
     conclusion = "success" if status == "completed" else None
     return ci.Run(500, app, "dfx-agent", platform_light.STATUS, 3, status, conclusion)
@@ -856,7 +906,10 @@ def test_a_build_that_read_the_check_runs_is_renewed_only_while_the_mirror_shows
     assert held_with(mirror_run()).answer(path, query, None) is None  # the mirror names no digest: GitHub is asked
     assert not hubfacts._stamped(held_with(mirror_run(app=None)), path, query)
     assert not hubfacts._stamped(held_with(mirror_run(), flows=False), path, query)
-    assert not hubfacts._stamped(held_with(mirror_run()), path, hubfacts._query({**params, "check_name": "lint"}))
+    named = {name: hubfacts._query({**params, "check_name": name}) for name in ("lint", "agent/approval", CHECK)}
+    assert [hubfacts._stamped(held_with(mirror_run()), path, asked) for asked in named.values()] == [False, False, True]
+    for changed in ({"filter": "latest"}, {"page": hubfacts.CHECK_PAGES + 1}, {"status": "completed"}):
+        assert not hubfacts._stamped(held_with(mirror_run()), path, hubfacts._query({**params, **changed}))
     assert held_with(mirror_run()).digest != held_with(mirror_run(status="in_progress")).digest
 
 

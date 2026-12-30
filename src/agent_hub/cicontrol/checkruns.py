@@ -194,7 +194,11 @@ class Writes:
             self.budget.hold(self.now + live.HOLD)
 
     def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
-        outcome, made = self.writer.send(org, repo, ident, body)
+        try:
+            outcome, made = self.writer.send(org, repo, ident, body)
+        except Exception:
+            self.budget.spend(1)  # the request may have gone out
+            raise
         self.took(outcome)
         return str(outcome), made
 
@@ -342,7 +346,12 @@ def close(writes: Writes) -> None:
             continue
         writes.room()
         body = _body(name, texts.LEFT, COMPLETED, CANCELLED, now=now, target=None)
-        outcome, _ = writes.send(org, repo, int(ident), body)
+        try:
+            outcome, _ = writes.send(org, repo, int(ident), body)
+        except Exception:  # one check run's failure is logged and never stops the others' ends
+            LOG.exception("cicontrol.statuses repo=%s head=%s context=%s not_ended", repo, sha, name)
+            _TRIED[int(ident)] = now + TRIED_FOR
+            continue
         if outcome == RATE_LIMITED:
             raise Later
         _TRIED[int(ident)] = now + TRIED_FOR

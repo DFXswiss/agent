@@ -11,7 +11,7 @@ import pytest
 from agent_hub.cicontrol import checkruns, jobs, lead, statuses, texts
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
-from tests.platform.hub.cicontrol.support import NUMBER, Scene, document, github, scene
+from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.merging.support import HEAD
 
@@ -23,6 +23,7 @@ SETTLED_S = int(checkruns.SETTLED.total_seconds()) + 1
 SILENT_S = int(lead.SILENT.total_seconds())
 REPLACED = ("error", texts.REPLACED)
 UNFINISHED = {("agent/checks", HEAD), ("agent/format", HEAD), ("agent/ci", HEAD)}
+LEFT_THERE = ((1, "agent/checks"), (2, "agent/ci"))
 
 
 def running(scene: Scene) -> dict[str, dict[str, Any]]:
@@ -91,6 +92,108 @@ def test_the_writes_of_a_head(scene: Scene) -> None:
     scene.turn()
     names = [name for _method, name, _status, _conclusion in scene.github.sent]
     assert {name: names.count(name) for name in set(names)} == {"agent/checks": 4, "agent/format": 4, "agent/ci": 4}
+
+
+def test_what_the_real_writer_sends_for_a_creation_a_change_and_an_end(scene: Scene) -> None:
+    """Every write of these tests goes through the hub's own `ReportWriter` and `CheckWriter` to a provider that keeps
+    the request (`support.Wire`). Red on the old state: a change names no `head_sha`, so taking it out raised a
+    `KeyError` before anything was sent, and no check run ever changed or ended."""
+    scene.review()
+    scene.turn()
+    first, second = scene.orders()
+    scene.report(first, "running")
+    scene.turn()
+    aggregate = scene.github.named()[-1]
+    scene.report(first, "ended")
+    scene.turn()
+    scene.report(second, "running")
+    scene.report(second, "ended")
+    scene.turn()
+    sent = [
+        (method, path, set(body), body["status"], body.get("conclusion"))
+        for method, path, body in statuses.WRITER[0].app.requests
+        if body["name"] == "agent/ci"
+    ]
+    runs = f"/repos/{BACKEND}/check-runs"
+    waited = scene.github.named()[0]
+    said = {"name", "status", "output", "details_url", "external_id"}
+    ended = said | {"conclusion", "completed_at"}
+    assert sent == [
+        ("POST", runs, said | {"head_sha"}, "queued", None),
+        ("POST", runs, said | {"head_sha", "started_at"}, "in_progress", None),
+        ("PATCH", f"{runs}/{waited.id}", ended, "completed", "cancelled"),
+        ("PATCH", f"{runs}/{aggregate.id}", said, "in_progress", None),
+        ("PATCH", f"{runs}/{aggregate.id}", ended, "completed", "success"),
+    ]
+
+
+# -- one head's failure ------------------------------------------------------------------------------------------------
+
+
+def failing(scene: Scene, monkeypatch: pytest.MonkeyPatch, *idents: int) -> None:
+    """An unexpected error, none the writer knows, at every write of these check runs."""
+    real = scene.github.send
+
+    def send(org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
+        if ident in idents:
+            raise RuntimeError("invented")
+        return real(org, repo, ident, body)
+
+    monkeypatch.setattr(scene.github, "send", send)
+
+
+def test_an_unexpected_error_of_one_head_ends_no_write_of_another(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The head before is pushed over, so its ends go first, and each of them fails. Red on the old state: the error
+    ended the pass, and no head got a check run any more."""
+    running(scene)
+    old = [run.id for run in scene.github.named(sha=HEAD)] + [
+        run.id for name in ("agent/checks", "agent/format") for run in scene.github.named(name, HEAD)
+    ]
+    scene.set(head_sha=NEXT)
+    jobs.plan(scene.context)
+    with monkeypatch.context() as patch:
+        failing(scene, patch, *old)
+        assert scene.write() == 3
+        assert {run.name for run in scene.github.runs.values() if run.sha == NEXT} == {
+            "agent/checks", "agent/format", "agent/ci",
+        }  # fmt: skip
+        assert set(scene.github.unfinished()) >= UNFINISHED
+    assert scene.write() == 0  # its claim still stands
+    assert scene.write(AGAIN_S) == 3
+    assert {sha for _name, sha in scene.github.unfinished()} == {NEXT}
+
+
+def test_a_head_that_cannot_be_judged_ends_no_write_of_another(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    running(scene)
+    scene.set(head_sha=NEXT)
+    jobs.plan(scene.context)
+    real = statuses.entries
+
+    def judged(head: statuses.Head, *args: Any, **named: Any) -> list[statuses.Entry]:
+        if head.sha == HEAD:
+            raise RuntimeError("invented")
+        return real(head, *args, **named)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(statuses, "entries", judged)
+        assert scene.write() == 3
+    assert scene.write() == 0  # it is left alone for as long as a head whose write failed
+    assert scene.write(AGAIN_S) == 3
+    assert {sha for _name, sha in scene.github.unfinished()} == {NEXT}
+
+
+def test_a_left_check_run_that_cannot_be_ended_holds_up_no_other(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = (scene.left(name, ident=index, sha="b" * 40, ago=SILENT_S) for index, name in LEFT_THERE)
+    with monkeypatch.context() as patch:
+        failing(scene, patch, first.id)
+        assert scene.write() == 1
+        assert (first.status, second.shown) == ("in_progress", ("error", texts.LEFT))
+    assert scene.write(5) == 0
+    scene.mirror(second)
+    assert scene.write(int(checkruns.TRIED_FOR.total_seconds())) == 1
+    assert first.shown == ("error", texts.LEFT)
 
 
 # -- who ends a check run ----------------------------------------------------------------------------------------------

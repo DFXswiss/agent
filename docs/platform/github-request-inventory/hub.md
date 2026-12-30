@@ -382,6 +382,7 @@ Notes:
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
    `_own_runs` (ADR-4550) reads the head's runs of one name with `check_name=agent/ci&filter=all`, one request more per build and never from the mirror.
    It does so only where the head lists a check run `agent/ci` of the platform's App.
+   For a name `agent/<check>` it does so only where the newest run listed is `cancelled`, since a run replaced long ago may have ended last (`_newest_reported`).
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
    `checks_of` and `head_statuses` in `gate.py` are reached only from there.
 10. The writer identity is the DFX Agent App with the operations `merge.read`, `merge` and `merge.workflows` through `HubTokens`, or the reader App's own installation with `writer=yes`.

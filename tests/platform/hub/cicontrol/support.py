@@ -16,6 +16,8 @@ import pytest
 from agent_hub.cicontrol import checkruns, definition, jobs, lead, statuses, texts
 from agent_hub.ciplace import jobs as places
 from agent_hub.dfx_app import ci_checks, display
+from agent_hub.dfx_app.identity import CI_CHECKS
+from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import sources
 from agent_hub.prflow import checkrun, live
 from tests.platform import feature_switches
@@ -136,6 +138,52 @@ class GitHub:
 
     def unfinished(self) -> list[tuple[str, str]]:
         return [(run.name, run.sha) for _, run in sorted(self.runs.items()) if run.status != "completed"]
+
+
+class App:
+    """The provider behind the hub's real writer (`Wire`): it answers each request about a check run as GitHub does with
+    what `GitHub.send` makes of it, and keeps every request as it left the writer."""
+
+    def __init__(self, github: GitHub) -> None:
+        self.github = github
+        self.requests: list[tuple[str, str, dict[str, Any]]] = []
+
+    def ready(self) -> bool:
+        return True
+
+    def role(self, role: str) -> App:
+        assert role == "coordinator"
+        return self
+
+    def client(self, operation: str, repo: str, *, tenant: str) -> Any:
+        assert operation == CI_CHECKS
+
+        def request(method: str, path: str, *, json: dict[str, Any]) -> Any:
+            self.requests.append((method, path, json))
+            whole, _, ident = path.partition("/check-runs/")
+            assert (method, whole) == (("PATCH", f"/repos/{repo}") if ident else ("POST", f"/repos/{repo}/check-runs"))
+            outcome, made = self.github.send(tenant, repo, int(ident) if ident else None, json)
+            kind, _, code = outcome.partition(":")
+            if code.startswith("http_"):
+                return SimpleNamespace(status=int(code.removeprefix("http_")), data=None)
+            if outcome != checkrun.DONE:
+                raise DfxAppError(code or outcome, unsent=kind == "held")
+            return SimpleNamespace(status=200 if ident else 201, data={"id": made})
+
+        return SimpleNamespace(request=request)
+
+
+class Wire(statuses.ReportWriter):
+    """The hub's real writer of the check runs over `App`; only a commit status goes straight to the double."""
+
+    def __init__(self, github: GitHub) -> None:
+        self.app = App(github)
+        scope: Any = SimpleNamespace(known=True, permits=lambda _org, repo: repo == BACKEND)
+        source: Any = lambda: self.app  # noqa: E731 - stands for the shared provider (`shared.current`)
+        super().__init__(source, lambda: scope)
+
+    def post(self, head: Any, entry: statuses.Entry, url: str) -> None:
+        self.app.github.post(head, entry, url)
 
 
 class Scene:
@@ -311,7 +359,7 @@ class Scene:
 def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     found = GitHub()
     monkeypatch.setattr(definition, "READER", [found])
-    monkeypatch.setattr(statuses, "WRITER", [found])
+    monkeypatch.setattr(statuses, "WRITER", [Wire(found)])
     monkeypatch.setattr(live, "PACE", [live.Pace(burst=200)])  # `test_checkruns.py` tests the real one
     monkeypatch.setattr(checkruns, "_TRIED", {})
     monkeypatch.setattr(sources, "SOURCE", [found])

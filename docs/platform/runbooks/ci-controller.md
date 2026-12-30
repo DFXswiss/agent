@@ -758,6 +758,15 @@ Carry the steps out in this order:
    - Each name is listed once, and not as `CANCELLED` while its check runs.
    - The page of the pull request in a browser shows the turning symbol at the running check.
    - After the end, each is `COMPLETED` with its result, and the head's light checks were ordered once only.
+   - The result of each name is that of its newest check run, the one with the highest ID, also where an older one ended later:
+
+     ```sh
+     gh api 'repos/DFXswiss/backend/commits/<sha>/check-runs?filter=all&per_page=100' \
+       --jq '[.check_runs[] | select(.name | startswith("agent/"))] | group_by(.name)[] | max_by(.id) | [.name, .id, .status, .conclusion] | @tsv'
+     ```
+
+     A name whose newest run here is `success` but that the page shows as `CANCELLED` had the end of its replaced run taken late.
+     The hub counts the newest run then (ADR-4550, "What the hub reads"); only GitHub's page is wrong, until the next push.
 
 What to expect and to look for:
 

@@ -16,8 +16,8 @@ the base, so it never starts a heavy check (`store.open_starts`). A head is owed
   recorded for the head or carried to it, and is older than `OWED_AFTER_S`, so the controller's own start comes first;
 - its light checks have not begun: the aggregate `light.STATUS`, a commit status or a check run of the platform's App,
   is missing, was last posted before the Review 1 (a final one only until a controller took one order made since), is a
-  check run that is still queued, or has been pending without a change for longer than any check runs (`light_begun`;
-  the job asks GitHub nothing);
+  check run that is still queued, or is a status that has been pending without a change for longer than any check runs
+  (`light_begun`; the job asks GitHub nothing);
 - no start of the head is under way, but for one the hub refused before ADR-4463 (`store`, "A start of a member beside
   them"), which may wait for an hour and starts what it orders beside this one: none open, and
   in the task's workgroup none that ended `refused` within `store.OPEN_FOR_S` or `taken` within `AGAIN_AFTER_S`, both

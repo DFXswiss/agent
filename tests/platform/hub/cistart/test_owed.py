@@ -265,23 +265,35 @@ def _run(
     [
         (180, 100, "queued", 1),  # it waits, for room or for the review: nothing has begun
         (180, 179, "in_progress", 0),
-        (180, 180, "in_progress", 1),  # from before the Review 1
-        (2 * BOUND, BOUND - 1, "in_progress", 0),  # a running check may still be silent
-        (2 * BOUND, BOUND, "in_progress", 1),  # no check runs that long: the controller stopped
+        (180, 3600, "in_progress", 0),  # it began before the Review 1, by an admin's start, and still runs
+        (2 * BOUND, BOUND, "in_progress", 0),  # it runs for more than two hours: its start stays while its words change
+        (3 * BOUND, 5 * BOUND, "in_progress", 0),  # both
         (180, 179, "completed", 0),
         (180, 180, "completed", 1),  # says nothing about the checks the review releases
         (2 * BOUND, BOUND, "completed", 0),
     ],
 )
-def test_a_check_run_counts_as_begun_like_a_status_but_a_queued_one_never(
+def test_a_running_check_run_has_begun_a_queued_one_never_and_an_ended_one_like_a_final_status(
     checkpoints: Checkpoints, age: int, ago: int, status: str, orders: int
 ) -> None:
     """ADR-871 section 10: the controller reports `agent/ci` as a check run alone. Red on the old state: the hub read
-    the status only, so it ordered the start of running and finished checks again and again."""
+    the status only, so it ordered the start of running and finished checks again and again; then it held the start of
+    a running check run against the times of a `pending` status, and ordered the start of what ran already."""
     repo = _scene(checkpoints, age=age)
     _run(checkpoints, repo, 5, status, ago=ago)
     assert _begun(checkpoints, repo) is (orders == 0)
     assert (_pass(checkpoints), _starts(checkpoints)) == (orders, orders)
+
+
+def test_an_early_start_holds_the_order_back_only_while_it_runs(checkpoints: Checkpoints) -> None:
+    """An admin's start past the review rule may name one light check only. While it runs nothing is ordered; once it is
+    over, the aggregate waits for the others, a new `queued` check run, and the hub orders what the review released."""
+    repo = _scene(checkpoints)
+    _run(checkpoints, repo, 5, "in_progress", ago=3600)
+    assert (_begun(checkpoints, repo), _pass(checkpoints)) == (True, 0)
+    _run(checkpoints, repo, 5, "completed")
+    _run(checkpoints, repo, 6, "queued")
+    assert (_begun(checkpoints, repo), _pass(checkpoints)) == (False, 1)
 
 
 @pytest.mark.parametrize("app", [OWN_APP + 1, None], ids=["another App", "no App named"])

@@ -87,7 +87,7 @@ class CheckWriter(Coordination):
         path = f"/repos/{repo}/check-runs"
         sent = dict(body)
         if ident is not None:
-            del sent["head_sha"]
+            sent.pop("head_sha", None)  # a caller may leave it out itself (`cicontrol.checkruns`)
         try:
             client = provider.role(ROLE).client(self.operation, repo, tenant=org)
             if ident is None:

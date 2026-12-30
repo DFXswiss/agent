@@ -4,7 +4,8 @@ of DFX Agent (`checkruns`, ADR-4550), written through the coordinator's operatio
 
 A pass compares what each name should say with what GitHub took last (`hub.ci_report`) and writes only a difference. It
 claims the head first (`post_after`), so two hub processes never write it at once; a write that failed is tried again
-after `AGAIN`. The checks come before the aggregate, so the aggregate never says more than they do.
+after `AGAIN`. The checks come before the aggregate, so the aggregate never says more than they do. An unexpected error
+of one head is logged and ends neither the pass nor the writes of the other heads.
 
 **A commit status that stands is kept true.** A status can never be deleted, so one written before the hub reported
 check runs would stay `pending`, or red after the check passed. Where one of a name stands on the commit, from the hub
@@ -220,7 +221,9 @@ class Turn:
         return min(found, default=None)
 
 
-def _due(connection: Any, now: datetime, records: bool) -> list[Turn]:
+def _due(connection: Any, now: datetime, records: bool) -> list[tuple[Head, Turn | None, int | None]]:
+    """The heads that are due, each with its turn and the turn's rank; without a turn where judging it failed, which is
+    logged and never stops the others."""
     heads = [Head(*row) for row in connection.execute(_DUE, (now, HEADS)).fetchall()]
     ids = [head.id for head in heads]
     checks: dict[UUID, list[Check]] = {ident: [] for ident in ids}
@@ -235,17 +238,22 @@ def _due(connection: Any, now: datetime, records: bool) -> list[Turn]:
         runs[row[0]][run.name] = (*runs[row[0]].get(run.name, ()), run)
     for ident, name in connection.execute(_STANDING, {"heads": ids}).fetchall():
         standing[ident].add(name)
-    return [
-        Turn(
-            head,
-            tuple(entries(head, checks[head.id], now, records=records)),
-            {None: head.posted, **{check.id: check.posted for check in checks[head.id]}},
-            runs[head.id],
-            frozenset(standing[head.id]),
-            head.ended_at is not None and head.ended_at <= now - GIVE_UP,
-        )
-        for head in heads
-    ]
+    found: list[tuple[Head, Turn | None, int | None]] = []
+    for head in heads:
+        try:
+            turn = Turn(
+                head,
+                tuple(entries(head, checks[head.id], now, records=records)),
+                {None: head.posted, **{check.id: check.posted for check in checks[head.id]}},
+                runs[head.id],
+                frozenset(standing[head.id]),
+                head.ended_at is not None and head.ended_at <= now - GIVE_UP,
+            )
+            found.append((head, turn, turn.rank))
+        except Exception:
+            LOG.exception("cicontrol.statuses head=%s not_judged", head.id)
+            found.append((head, None, None))
+    return found
 
 
 def _keep(connection: Any, head: Head, entry: Entry) -> None:
@@ -331,18 +339,24 @@ def write(context: Any, *, led: bool = True) -> int:
     else does (`checkruns.close`)."""
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
     with transaction(context.pool) as connection:
-        found = [(turn, turn.rank) for turn in _due(connection, now, records)]
+        found = _due(connection, now, records)
     writes = Writes(context, WRITER[0], live.PACE[0])
     owing: list[tuple[int, Turn]] = []
-    for turn, rank in found:
-        ended_at = turn.head.ended_at
-        if rank is not None and (ended_at is None or ended_at > now - FORGOTTEN):
+    for head, turn, rank in found:
+        if turn is None:
+            _move(context, head, head.post_after, now + AGAIN)
+        elif rank is not None and (head.ended_at is None or head.ended_at > now - FORGOTTEN):
             owing.append((rank, turn))
-        elif turn.head.state == "ended":
-            _settle(context, turn.head)
+        elif head.state == "ended":
+            _settle(context, head)
     try:
-        for _rank, turn in sorted(owing, key=lambda one: one[0]):
-            _write(context, turn, writes)
+        for _rank, one in sorted(owing, key=lambda each: each[0]):
+            try:
+                _write(context, one, writes)
+            except Later:
+                raise
+            except Exception:  # one head's failure is logged and never stops the others; its claim ends after `AGAIN`
+                LOG.exception("cicontrol.statuses head=%s failed", one.head.id)
         if led:
             checkruns.close(writes)
     except Later:

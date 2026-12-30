@@ -72,6 +72,7 @@ It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-379
      `agent/migrations` stays a commit status there: it says `success` or `failure` and never waits.
    - Each write takes its room from the one budget of the hub's writes to GitHub (`agent_hub.prflow.live`, at most 380 an hour).
      When it is used up the pass ends, and the next one begins with the ends, then the new phases, then other words.
+   - An unexpected error of one head is logged and ends no write of another; the head is tried again after a minute.
 10. **The right of the hub's controller is the narrowest one** (`agent_hub.dfx_app.ci_checks`).
     `ci.checks` holds metadata at read and checks at write, creates and changes check runs and sends one form of body only.
     It refuses, before anything reaches GitHub:
@@ -125,8 +126,11 @@ The hub reads the controller's checks from check runs, from statuses or from bot
    It is told by the App's ID and slug, and its name begins with `agent/`; `agent/light-checks` is a display and none of them.
    A run of another App with such a name never passes a head, and a failed one stays a failed check.
 2. **The start of the light checks** (`coordinator/light_begun.py`) is the status `agent/ci`, else the App's newest check run of that name in the hub's mirror.
-   A `queued` run has not begun.
-   One that runs counts like a `pending` status, one that ended like a final one, with the same rules of time after the clean Review 1.
+   A `queued` run has not begun, and one that ended counts like a final status, by the same rule of time after the clean Review 1.
+   One that is `in_progress` has begun, whenever it started: a check run keeps its start while its words change, so an early start of an admin or a head that runs for more than two hours would else be ordered again.
+   - A status needs those times because `pending` also says "waits for the review" and may be the last word of a controller that stopped.
+   - A check run says `queued` for the first.
+   - For the second, a run is ended or replaced by a newer one as the tables above say: at the first poll of a device's controller that restarts, else by the hub, which leads after 5 minutes and checks the head itself.
 3. **The aggregate of a merge** (`automerge/hubfacts.py`) is the status, the check run, or the deciding one of both.
    The digest of the definition stands in `external_id`, which the mirror does not keep, so GitHub's full list of the runs `agent/ci` of the head is read, one request more, and only where such a run is listed.
    The run with the highest ID counts.
@@ -137,6 +141,9 @@ The hub reads the controller's checks from check runs, from statuses or from bot
    One case is different: a `success` of the App posted more than 60 seconds after an unfinished run began wins over that run, as a controller that stopped leaves it.
    A run that ended is never lifted.
 5. **Of two runs of one name the higher ID stays** (`pulls/handoff.py`, `pulls/graphql.py`), so an earlier run that ends late replaces no newer one that runs.
+   The facts of a merge do the same for the runs `agent/<check>` (`automerge/hubfacts.py`, `_newest_reported`).
+   GitHub's list of the latest runs goes by the time of the end, and a replaced run whose end GitHub took late may have ended last.
+   So where the newest run listed is `cancelled`, GitHub's full list of that name is read, one request for such a name, and the highest ID counts.
 6. **A queued check of the controller is no work that goes on** (`coordinator/store.py`), since it can wait for the very review it would hold back.
 
 ## Consequences

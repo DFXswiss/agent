@@ -254,7 +254,7 @@ from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.coordinator import light as platform_light
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.deliveryledger import ledger
-from agent_hub.dfx_app import display
+from agent_hub.dfx_app import ci_checks, display
 from agent_hub.features import FINDING_CLASSES
 from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
@@ -1462,7 +1462,8 @@ def _rows_beside(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]
 async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
     """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them,
     with the hub's own rows beside them after a loss (`_rows_beside`); None when they read only in part or not at all
-    (`automerge._lists`)."""
+    (`automerge._lists`). Of the check runs a CI controller of the platform reports the newest of each name alone
+    (`_newest_reported`)."""
     path = f"/repos/{repo}/commits/{sha}"
     try:
         runs = _runs_in(await read.items(f"{path}/check-runs", key="check_runs", max_pages=CHECK_PAGES))
@@ -1476,10 +1477,46 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(statuses)
     if len(runs) > CHECK_PAGES * PAGE or len(statuses) > CHECK_PAGES * PAGE or unseen:
         return None
-    return (
-        [*runs, *(run for run in own[0] if run not in runs)],
-        [*statuses, *(status for status in own[1] if status not in statuses)],
-    )
+    runs = [*runs, *(run for run in own[0] if run not in runs)]
+    if platform_light.platform_runs(repo):
+        runs = await _newest_reported(read, repo, sha, runs)
+    return runs, [*statuses, *(status for status in own[1] if status not in statuses)]
+
+
+def _reported(name: object) -> bool:
+    """Whether a CI controller of the platform reports a check under `name`: `agent/<check>` or the aggregate."""
+    return ci_checks.reports(name) and name != "agent/approval"
+
+
+async def _newest_reported(read: Any, repo: str, sha: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`runs` with the newest check run by GitHub's ID alone of each `agent/<check>` the platform's App wrote. The
+    controller creates the check run of a new phase first and then ends the one before as `cancelled` (ADR-4550). When
+    GitHub takes that end late, after the newer one completed, the older one ended last, and GitHub's list of the latest
+    runs goes by the time of the end. So where the newest one listed is `cancelled`, GitHub's full list of that name
+    says whether a newer one stands (`_own_runs`, one request for such a name, none for another). A list that does not
+    read leaves the `cancelled` one, which passes no head, and notes `UNREAD`. The aggregate is judged by itself
+    (`_aggregate`)."""
+    newest: dict[str, dict[str, Any]] = {}
+    for run in runs:
+        name = run["name"]
+        if run.get(checks.OWN) and name != platform_light.STATUS and _reported(name):
+            newest[name] = max(newest.get(name, run), run, key=lambda one: one["id"] or 0)
+    if not newest:
+        return runs
+    rest = [run for run in runs if not (run.get(checks.OWN) and run["name"] in newest)]
+    for name, run in newest.items():
+        if run["conclusion"] != "cancelled":
+            continue
+        try:
+            own = await _own_runs(read, repo, sha, name)
+            listed = [] if own is None else _runs_in(own.values())
+        except GitHubAppError as error:
+            _swallow(error)
+            own, listed = None, []
+        if own is None:
+            _fault(UNREAD)
+        newest[name] = max([run, *listed], key=lambda one: one["id"] or 0)
+    return [*rest, *newest.values()]
 
 
 async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dict[str, Any]]:
@@ -1736,11 +1773,11 @@ decide alone (`_deciding`): it posts both of one change within seconds, and eith
 async def _own_runs(
     read: Any, repo: str, head: str, name: str = platform_light.STATUS
 ) -> dict[int, dict[str, Any]] | None:
-    """The check runs `name` (the aggregate's, or that of the migrations for `_migration_statuses`) the platform's App
-    wrote on the head, every one of them (`filter=all`), by GitHub's ID, from GitHub's list, which alone names the
-    digest in `external_id`: the hub's mirror keeps none, and the query with a page keeps it from answering
-    (`heldchecks.Head.answer`). None where an entry of that name has no ID or names no App, so its owner is unproven, or
-    the list goes on beyond `CHECK_PAGES` pages."""
+    """The check runs `name` (the aggregate's, that of the migrations for `_migration_statuses`, or that of a check for
+    `_newest_reported`) the platform's App wrote on the head, every one of them (`filter=all`), by GitHub's ID, from
+    GitHub's list, which alone names the digest in `external_id`: the hub's mirror keeps none, and the query with a page
+    keeps it from answering (`heldchecks.Head.answer`). None where an entry of that name has no ID or names no App, so
+    its owner is unproven, or the list goes on beyond `CHECK_PAGES` pages."""
     path = f"/repos/{repo}/commits/{head}/check-runs"
     own: dict[int, dict[str, Any]] = {}
     for number in range(1, CHECK_PAGES + 1):
@@ -3878,10 +3915,16 @@ def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
 
 STATUS_PAGES = frozenset((("page", str(number)), ("per_page", str(PAGE))) for number in range(1, CHECK_PAGES + 1))
 """The queries of the pages of the head's statuses the aggregate reads (`_newest_own`)."""
-RUN_PAGES = frozenset(
-    tuple(sorted((*page, ("check_name", platform_light.STATUS), ("filter", "all")))) for page in STATUS_PAGES
-)
-"""The queries of the pages of the head's check runs the aggregate reads (`_own_runs`)."""
+
+
+def _run_page(query: heldchecks.Query) -> str | None:
+    """The name whose check runs `query` asks a page of as `_own_runs` does for a check or the aggregate, None for
+    another query."""
+    asked = dict(query)
+    name = asked.pop("check_name", None)
+    if asked.pop("filter", None) != "all" or not _reported(name):
+        return None
+    return name if tuple(sorted(asked.items())) in STATUS_PAGES else None
 
 
 def _stamped(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> bool:
@@ -3897,14 +3940,15 @@ def _stamped(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
     disagree the build noted `DISAGREED` and is never remembered (finding 1 of Review 2 of #3884). The base's
     definition stands on the base's proven tip (`_defined`).
 
-    The same holds for a page of the aggregate's list of the check runs of its name (`_own_runs`) where the mirror names
-    the App of every run of that name: a new run, and one that starts or ends, changes the digest. The controller names
-    the digest of the definition anew only on a run that has not ended, which passes no head."""
+    The same holds for a page of the list of the check runs of the aggregate's name, or of a check's (`_own_runs`),
+    where the mirror names the App of every run of that name: a new run, and one that starts or ends, changes the
+    digest. The controller names the digest of the definition anew only on a run that has not ended, which passes no
+    head."""
     head, commit = held.head, f"/repos/{held.repo}/commits/{held.sha}"
     if head is None or not head.flows or head.sha != held.sha:
         return False
-    if path == f"{commit}/check-runs" and query in RUN_PAGES:
-        return all(run.app_id is not None for run in head.checks.runs if run.name == platform_light.STATUS)
+    if path == f"{commit}/check-runs" and (name := _run_page(query)) is not None:
+        return all(run.app_id is not None for run in head.checks.runs if run.name == name)
     return (
         path == f"{commit}/statuses"
         and query in STATUS_PAGES

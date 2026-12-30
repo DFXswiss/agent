@@ -22,8 +22,23 @@ status, `pending` or final, says nothing about the checks the review releases. A
 
 Of the check runs of that name the newest of the head decides, by GitHub's ID, and only one the platform's own App
 wrote: the mirror names the App (`hub.gh_check_run`), `hub.core_check` does not. One that is `queued` has not begun,
-whenever it was made; one that runs counts like a `pending` status and one that ended like a final one, each at the time
-GitHub names for its start or its end (`as_of`). An older run that was left unfinished says nothing beside a newer one.
+whenever it was made. One that ended counts like a final status, at the time GitHub names for its end (`as_of`). An
+older run that was left unfinished says nothing beside a newer one.
+
+One that is `in_progress` has begun, whenever it started. The two rules of time a `pending` status needs would be wrong
+for it: a check run keeps its start while its words change, so an aggregate that began before the review, by an admin's
+start, or that takes longer than `PENDING_FOR_S` over several checks would read as not begun. What the rules are for
+holds without them:
+
+- a `pending` status from before the review may only say that the head waits. A check run says that itself: the
+  aggregate of a head that waits for its review is `queued`. One that runs from an admin's start is `queued` again, or
+  ended, once the checks that start named are over, and is judged by that then;
+- a `pending` status may be the last word of a controller that stopped. An unfinished check run of such a one is ended
+  or replaced, never left as the newest: a device's controller ends what no head of its own reports at its first poll
+  after a restart (`agent_runner.ci.controller`, `_tidy_runs`); where none asks any more, the hub leads after
+  `lead.SILENT` and checks the head itself, so its own newer check run decides, which it keeps true in every pass, and
+  it ends the one that was left (`agent_hub.cicontrol.checkruns`). A check that hangs is ended by the time limit of its
+  CI VM.
 
 A controller starts no check again that passed or failed on the head, so where all of them ended before the review, an
 order brings no new report. A final one older than the review therefore counts as well once a controller took a start
@@ -46,11 +61,12 @@ from agent_hub.pulls import review_source
 from . import light
 
 PENDING_FOR_S = 7200
-"""How long an unchanged `pending` status or running check run after the Review 1 counts as begun. A running check is
-silent from its start to its end, at most the 90 minutes a CI VM works (`agent_runner.ci.definition.TIMEOUT_MAX`,
-ADR-1849), and a wait the hub's retry schedule sets lasts at most an hour (`agent_runner.ci.area.BACKOFF_MAX_S`); a
-check that waits 15 minutes for room already raises the alert `ci-platform-checks-wait`. So neither a running check nor
-a normally queued one stays unchanged for two hours."""
+"""How long an unchanged `pending` status after the Review 1 counts as begun; a check run needs no such bound (module
+docstring). A running check is silent from its start to its end, at most the 90 minutes a CI VM works
+(`agent_runner.ci.definition.TIMEOUT_MAX`, ADR-1849), and a wait the hub's retry schedule sets lasts at most an hour
+(`agent_runner.ci.area.BACKOFF_MAX_S`); a check that waits 15 minutes for room already raises the alert
+`ci-platform-checks-wait`. So the status of neither a running check nor a normally queued one stays unchanged for two
+hours: the controller posts it again on every change."""
 
 
 def begun(records: bool) -> str:
@@ -70,14 +86,10 @@ def begun(records: bool) -> str:
         f" AND j.created_at > {review} AND j.head_sha = p.head_sha AND j.state = 'taken' AND j.actor_id IS NULL"
         " LIMIT 1)"
     )
-
-    def counts(posted: str, final: str) -> str:
-        """The rule of the module docstring for a report posted at `posted` that is `final` or says it runs."""
-        return f"(({posted} > {review} AND ({final} OR {posted} > %(pending)s)) OR ({final} AND {judged} IS NOT NULL))"
-
     # `<> 'pending'` is every final state, also the `error` of a head the controller gave up (module docstring)
-    of_status = counts("coalesce(c.started_at, c.read_at)", "c.status <> 'pending'")
-    of_run = counts("g.as_of", "g.status = 'completed'")
+    posted, final = "coalesce(c.started_at, c.read_at)", "c.status <> 'pending'"
+    of_status = f"(({posted} > {review} AND ({final} OR {posted} > %(pending)s)) OR ({final} AND {judged} IS NOT NULL))"
+    of_run = f"(g.status = 'in_progress' OR (g.status = 'completed' AND (g.as_of > {review} OR {judged} IS NOT NULL)))"
     status = (
         "(SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
         " AND c.kind = 'status' AND c.name = %(status)s"
@@ -89,7 +101,7 @@ def begun(records: bool) -> str:
         " AND g.head_sha = p.head_sha"
         " AND g.owner = (SELECT lower(split_part(m.full_name, '/', 1)) FROM hub.core_repo m WHERE m.id = p.repo_id)"
         " AND g.app_id = %(app)s AND g.name = %(status)s ORDER BY g.id DESC LIMIT 1) g"
-        f" WHERE g.status IN ('in_progress', 'completed') AND {of_run})"
+        f" WHERE {of_run})"
     )
     return f"coalesce({status}, {run})"
 
