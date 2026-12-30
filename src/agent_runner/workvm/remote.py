@@ -451,6 +451,19 @@ class Sent:
     """The word of the target's `x` record that refused the call. None of them says whether it ran: `call_expired` is
     also the word for a call whose input could not be stored, the others also for one whose kept answer the target may
     not read any more (module docstring, "Each call once" and "The target's scratch files")."""
+    carried: int = 0
+    """The input records the furthest attempt sent whole."""
+    told: int = 0
+    """The output records the furthest attempt received."""
+    moved: float | None = None
+    """When the call's input or output last came further than in any attempt before (the loop's clock); None: not yet."""
+
+    def travelled(self, *, carried: int = 0, told: int = 0) -> None:
+        """An attempt sent its input record `carried`, or received its output record `told`. One an earlier attempt
+        reached as well is no progress, so repetitions alone never lengthen a call."""
+        if carried > self.carried or told > self.told:
+            self.carried, self.told = max(carried, self.carried), max(told, self.told)
+            self.moved = asyncio.get_running_loop().time()
 
     @property
     def ran(self) -> bool | None:
@@ -951,13 +964,14 @@ class RemoteShell:
         """The call's input as call.data records 1, 2, ...; the last one closes it with their count."""
         if stdin is None:
             return
-        number = 0
+        number, pending = 0, self._pending[call]
         async for piece, more in _chunks(stdin):
             number += 1
             header: dict[str, Any] = {"call": call, "more": more}
             if not more:
-                header["count"] = self._pending[call].last = number
+                header["count"] = pending.last = number
             await self._put(link, call, number, record(DATA, header, piece))
+            pending.sent.travelled(carried=number)
 
     async def _read(self, link: Link) -> None:
         """Hand each answer record to its call at the number it expects (module docstring, "Numbered records"); a
@@ -1000,6 +1014,7 @@ class RemoteShell:
         pending.sent.heard |= kind in (OUT, CLOSE)
         if kind == OUT:
             pending.outs += 1
+            pending.sent.travelled(told=pending.outs)
             self._take(pending, body)
         elif kind == CLOSE:
             code, truncated = header.get("returncode"), header.get("truncated")

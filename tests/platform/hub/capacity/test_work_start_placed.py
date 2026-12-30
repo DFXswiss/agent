@@ -34,7 +34,7 @@ from agent_hub.capacity import later as later_store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.errors import HubError
-from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
+from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import diskroom, occupancy
@@ -76,9 +76,6 @@ ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
 CAPPED = "capped"
 """The parameter of `switches` for the state #4319 brings to `stg` and `prd`: `work_vm_anywhere` and both switches of
 the one-core rule on."""
-HELD_TESTS = "held_tests"
-"""The parameter of `switches` for `work_vm_anywhere` on and `placed_test_runs` off (their environments:
-`src/agent_hub/features.json`): the runners start their test VMs with the kind `work` and the scope `run`."""
 BEFORE_REPAIR = KEPT_DISK_VERSION - 1
 """A runner of before #4329, whose target refused every placed VM above one core as a session's ordinary one: below
 `KEPT_DISK_VERSION`, so the hub places nothing on it or for it."""
@@ -87,13 +84,10 @@ BEFORE_REPAIR = KEPT_DISK_VERSION - 1
 @pytest.fixture
 def switches(request: pytest.FixtureRequest) -> Switches | None:
     """Every feature on but the one-core rule of every work VM (the suite's conftest), `work_vm_anywhere` on; a test
-    parametrized with `switches` True runs with it off, one parametrized with `CAPPED` with every feature on, one with
-    `HELD_TESTS` with every feature but `placed_test_runs`."""
+    parametrized with `switches` True runs with it off, one parametrized with `CAPPED` with every feature on."""
     off = getattr(request, "param", False)
     if off == CAPPED:
         return feature_switches.without()
-    if off == HELD_TESTS:
-        return feature_switches.without(PLACED_TEST_RUNS)
     return feature_switches.without(WORK_VM_ONE_CORE_ALL, *([WORK_VM_ANYWHERE] if off else []))
 
 
@@ -440,64 +434,6 @@ def test_a_larger_test_vm_is_placed_and_an_ordinary_larger_work_vm_nowhere(scene
     answer = poll(scene, session, 2, cpus=4, scope="run")
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
     assert cores(scene, session) == [(scene.room.id, 4)]
-
-
-@pytest.mark.parametrize("switches", [HELD_TESTS], indirect=True)
-@pytest.mark.parametrize("cpus", [1, 4])
-def test_a_test_vm_stays_on_its_own_device_while_placed_test_runs_are_off(scene: Moves, cpus: int) -> None:
-    """The failures of 2026-12-30 (`work_vm_anywhere` on, `placed_test_runs` off): the VM of a subagent's `test.run` is
-    granted on its session's device and never placed, although `B` is less occupied. The work VM of the same session is
-    placed as before."""
-    task, session = scene.task(state="working")
-    sub = child(scene, task, session)
-    operation(scene, sub)
-    busy(scene, scene.short, 1)
-    assert poll(scene, sub, cpus=cpus, scope="run") == {"state": "grant"}
-    assert placements(scene, sub) == []
-    answer = poll(scene, sub, 2)
-    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
-
-
-@pytest.mark.parametrize("switches", [HELD_TESTS], indirect=True)
-def test_the_test_vm_of_a_main_session_is_never_placed_while_placed_test_runs_are_off(scene: Moves) -> None:
-    """A main session's `test.run`, whose device is the more occupied one: its VM is judged for its own device, where
-    the task may still move with its session as with the switch `work_vm_anywhere` off (`starts._move`)."""
-    _, session = scene.task(state="working")
-    operation(scene, session)
-    busy(scene, scene.short, 1)
-    assert poll(scene, session, scope="run")["state"] in ("grant", "moving")
-    assert placements(scene, session) == []
-
-
-@pytest.mark.parametrize("switches", [HELD_TESTS], indirect=True)
-def test_a_test_vm_its_own_device_cannot_start_ends_with_the_devices_reason(scene: Moves) -> None:
-    """Its own device names `unready` and no other device may take the test VM: the ticket ends as with the switch
-    `work_vm_anywhere` off, so the runner names its own reason, and nothing is placed."""
-    _, session = scene.task(state="working")
-    operation(scene, session)
-    body = {**sized(session, 1, 1, scope="run"), "unready": "image"}
-    assert scene.fleet.client(scene.short).post(PATH, json=body).json() == {"state": "closed"}
-    assert placements(scene, session) == []
-
-
-def test_a_test_vm_placed_before_the_repair_comes_back_to_its_own_device(scene: Moves) -> None:
-    """The hub placed the test VM on `B`, whose VM has not started yet, when the release with the repair comes: the
-    next poll withdraws that placement and judges the start on its own device; no VM runs twice."""
-    _, session = scene.task(state="working")
-    operation(scene, session)
-    scene.desk.online(scene.short, FULL)
-    placed = poll(scene, session, scope="run")
-    assert (placed["state"], placed["device_id"]) == ("placed", scene.room.id)
-    state = scene.desk.hub.app.state
-    original = state.hub
-    features = feature_switches.without(WORK_VM_ONE_CORE_ALL, PLACED_TEST_RUNS)
-    state.hub = replace(original, config=replace(original.config, features=features))
-    try:
-        assert poll(scene, session, scope="run")["state"] == "waiting"  # `A` holds no work VM now
-        assert placements(scene, session) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
-        assert report(scene, scene.room, placed["placement_id"], "accepted").json() == {"state": "cancelled"}
-    finally:
-        state.hub = original
 
 
 @pytest.mark.parametrize("switches", [CAPPED], indirect=True)

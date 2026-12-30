@@ -16,8 +16,7 @@ every admission reads.
 (`agent_hub.device.features.WORK_PLACED`); a target must have announced it as well, take part in the organization's
 placements (`PARTICIPANT_SQL`: an active certified platform device or an own device of the task's organization, whose
 keys the source reads from its own verified logs) and have a known class. Every other runner keeps today's answers
-(`agent_hub.capacity.starts`), and the hub places no start on a target without the feature. The test VM of a `test.run`
-goes this way only while `placed_test_runs` is on as well (`starts._held_test_vm`).
+(`agent_hub.capacity.starts`), and the hub places no start on a target without the feature.
 
 **A session on an own device stays with its organization** (rule E-62, ADR-101): a start whose caller is an own device
 goes only to own devices of that organization, each judged alike (`eligible`). A command of its session may name vault
