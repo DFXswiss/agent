@@ -894,8 +894,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "merge_review": (
             "record",
-            "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
-            " link, kept by decision (E-66, ADR-1153), append-only",
+            "one per change of the review facts a device reported for a merged pull-request link, and at most one that"
+            " a device reported its merge: a few per merged link, kept by decision (E-66, ADR-1153), append-only",
         ),
         "task_supervision": (
             "record",
