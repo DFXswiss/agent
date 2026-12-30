@@ -353,8 +353,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
 # REPOSITORY_ACTIONS says nothing about it. While the controller serves this repository, its start rule
 # (docs/platform/runbooks/ci-controller.md sections 10 and 11) starts a light check on a pull request once its Review 1
 # exists, whatever its base, since the controller filters no base, and at once on the pull request of the one release
-# rule the repository would get, develop>staging. A heavy check starts only by hand: the rule staging>main, which starts
-# them by itself (ADR-1929), is one this repository never gets (ADR-2559).
+# rule the repository would get, develop>staging. The controller runs no heavy check, on nobody's order.
 # PLATFORM_CI says whether the controller serves the repository: no. Its switch is an entry in the controller's
 # configuration, no part of the repository. Read with github.get_checks on 2026-12-28 from 16:12Z to 16:13Z: no commit
 # status agent/<check> of .agent/ci.json and no aggregate agent/ci stands on develop cf8c728d, staging b8f7a476, main
@@ -371,18 +370,12 @@ CI_JSON_LINK = f"../{CI_JSON}"
 # since, so every platform runtime is `—`.
 PLATFORM_CUTOFF = "2026-12-17T23:39:47Z"
 PLATFORM_SAMPLES: dict[str, tuple[PlatformRun, ...]] = {
-    "agent/legacy": (),
-    "agent/platform": (),
     "agent/static": (),
-    "agent/web": (),
 }
 
 # The canonical branch cells and the kind of every check of .agent/ci.json.
 PLATFORM_CHECKS: dict[str, dict[str, str]] = {
-    "agent/legacy": {**OFF, "kind": "heavy"},
-    "agent/platform": {**OFF, "kind": "heavy"},
     "agent/static": {**OFF, "kind": "light"},
-    "agent/web": {**OFF, "kind": "heavy"},
 }
 
 HEADER = ("Workflow", *BRANCHES, "Ø mm:ss")

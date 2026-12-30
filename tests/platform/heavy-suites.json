@@ -6,13 +6,13 @@
       "name": "test",
       "workflow": "test.yml",
       "called_by": null,
-      "check": "legacy"
+      "check": null
     },
     {
       "name": "platform-runner",
       "workflow": "platform-runner.yml",
       "called_by": null,
-      "check": "platform"
+      "check": null
     },
     {
       "name": "platform-guest-linux",
@@ -30,7 +30,7 @@
       "name": "platform-web",
       "workflow": "platform-web.yml",
       "called_by": null,
-      "check": "web"
+      "check": null
     },
     {
       "name": "platform-web-e2e",
