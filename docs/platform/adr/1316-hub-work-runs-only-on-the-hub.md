@@ -216,7 +216,7 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   It writes through the shared provider's role `coordinator` and its operation `pull.comment` (pull requests write, metadata read; no contents, so no ref moves).
   It never writes through the merge executor, which sends only the merge ([E-93](../KONZEPT.md#e-93) point 7).
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
-  P6, P10 and P11a need it; P10 and P11a wait for the owner's decision on their permissions, and no code, App or key is built for them until then.
+  P6, P10 and P11a need it; P10 waits for the owner's decision on its permissions, and no code, App or key is built for it until then.
   Decided for P11a and P11b by the owner's order of 2026-12-30 to take the CI roles off the pool device: the hub writes commit statuses and release pull requests and starts workflows with the one App of DFX Agent and the role `coordinator`.
   Confirmed by the owner on 2026-12-30 (14:24 UTC) for the three write permissions of the App (checks, commit statuses, actions), with the order to finish the whole move.
   A permission the installation lacks at GitHub is refused (`permission_missing`), never worked around.

@@ -399,8 +399,13 @@ def _requested(db: Connection, now: datetime, places: int) -> list[Due]:
     found = read(places, None)
     if len(found) < places:
         return found
-    fresh = [item for item in read(places // 2, now - HOLDS_FOR) if item not in found]
-    return [*found[: places - len(fresh)], *fresh]
+    fresh = read(places // 2, now - HOLDS_FOR)
+    rest = [item for item in found if item not in fresh][: places - len(fresh)]
+    # `found` is the front of the queue, so what only `fresh` holds stands behind all of it
+    return [
+        *(item for item in found if item in fresh or item in rest),
+        *(item for item in fresh if item not in found),
+    ]
 
 
 def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:

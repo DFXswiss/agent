@@ -171,6 +171,30 @@ def test_checks_no_device_can_take_hold_the_queue_only_for_a_while(scene: Scene)
     assert {order["check"]["name"] for order in scene.orders()} == {"checks", "format"}
 
 
+def test_a_round_never_passes_over_the_first_of_the_newer_checks(scene: Scene) -> None:
+    """Old checks fill most of the round and the first newer ones the rest of it: the newer ones are taken in their
+    order, never the later before the earlier."""
+    scene.review()
+    jobs.plan(scene.context)
+    half = places.DUE_MAX // 2
+    old = places.DUE_MAX - half // 2
+    too_large(scene, old + half)
+    now = scene.hub.clock()
+    scene.desk.execute(
+        "UPDATE hub.ci_placement p SET created_at = %s::timestamptz + make_interval(secs => q.n - 100)"
+        " - CASE WHEN q.n <= %s THEN %s::interval ELSE interval '0' END"
+        " FROM (SELECT id, row_number() OVER (ORDER BY id) n FROM hub.ci_placement WHERE cpus = 64) q WHERE p.id = q.id",
+        now,
+        old,
+        places.HOLDS_FOR,
+    )
+    queue = [str(row[0]) for row in scene.desk.rows("SELECT id FROM hub.ci_placement WHERE cpus = 64 ORDER BY id")]
+    with scene.hub.pool.connection() as connection:
+        found = places.due(connection, now, scene.context.config.device_online_seconds)
+    assert [item.id for item in found] == [*queue[: places.DUE_MAX - half], *queue[old:]]
+    assert [item.holds for item in found] == [False] * (places.DUE_MAX - half) + [True] * half
+
+
 def test_a_full_queue_never_hides_a_check_on_a_lost_device(scene: Scene) -> None:
     scene.review()
     scene.turn()
