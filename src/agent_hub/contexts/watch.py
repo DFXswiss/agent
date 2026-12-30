@@ -376,32 +376,19 @@ _WATCHER = (
 auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
 
 
-def watched_for(link: str) -> str:
-    """SQL that holds when the link `link` (an alias or the table name of `hub.pr_link`) of a closed task is watched
-    for the task given as the only parameter `%s` (`_WATCHER`, module docstring "Adopted links"): no outcome, no
-    pending auto-merge outcome, and that task is the open task with the newest `hub.pr_involvement` row of the link in
-    a working role. The task's own rows narrow it first, so a task's list never scans the links of its workgroup."""
-    adopted, task = _watching(link)
-    return f"({adopted} AND {task} = %s)"
-
-
 def watching_sql(link: str) -> str:
-    """The open task the link `link` of a closed task is watched for (`watched_for`) as an SQL expression, null for any
-    other link: the job `contexts.link_states` stores it, and the total of a task's list counts by it."""
-    adopted, task = _watching(link)
-    return f"CASE WHEN {adopted} THEN {task} END"
-
-
-def _watching(link: str) -> tuple[str, str]:
-    """Whether a link may be watched for another task than its own, and the open task it then is watched for."""
+    """The open task the link `link` (an alias of `hub.pr_link`) of a closed task is watched for (`_WATCHER`, module
+    docstring "Adopted links") as an SQL expression, null for any other link: no outcome, no pending auto-merge outcome,
+    and the open task with the newest `hub.pr_involvement` row of the link in a working role. The job
+    `contexts.link_states` stores it, and a task's list and its total read the stored value."""
     pending = automerge.OUTCOME_PENDING.format(link=link)
     roles = ", ".join(f"'{role}'" for role in WORKING_ROLES)
     return (
-        f"{link}.outcome IS NULL AND NOT {pending}"
-        f" AND EXISTS (SELECT 1 FROM hub.task lt WHERE lt.id = {link}.task_id AND lt.state = 'closed')",
-        "(SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
+        f"CASE WHEN {link}.outcome IS NULL AND NOT {pending}"
+        f" AND EXISTS (SELECT 1 FROM hub.task lt WHERE lt.id = {link}.task_id AND lt.state = 'closed')"
+        " THEN (SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
         f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag AND it.state <> 'closed'"
-        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1)",
+        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) END"
     )
 
 

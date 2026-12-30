@@ -33,7 +33,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.support import without_auto_fix
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, shown_now
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, link_pass
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
@@ -570,7 +570,7 @@ def test_a_closed_tasks_link_is_listed_for_the_open_task_that_works_on_it(checkp
     involve(checkpoints, reader, session, "read")
 
     def listed(of: str) -> list[dict[str, Any]]:
-        shown_now(checkpoints)
+        link_pass(checkpoints)
         path = f"/v1/workgroups/{desk.wg}/pr-links?task={of}"
         status, body = error(checkpoints.scene.reader.browser.get(path))
         assert status == 200, body

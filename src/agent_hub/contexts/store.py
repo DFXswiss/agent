@@ -1017,14 +1017,14 @@ def _linked(
     link, in the columns of `_listed`."""
     where, params = "wg_id = %s", [cast(object, wg_id)]
     if task_id is not None:
-        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links");
-        # the workgroup is compared with the links, not a condition of its own: else the planner also read the index
-        # entries of every involvement row of the workgroup (ADR-1191)
+        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links") as
+        # the job stored them, by which the list's total counts (`linkstates._TOTALS`); the workgroup is compared with
+        # the links, not a condition of its own, so the index of the watching task finds the few rows (ADR-1191)
         where += (
-            " AND (task_id = %s OR ((wg_id, epoch, tag) IN (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i"
-            f" WHERE i.task_id = %s) AND {watch.watched_for('pr_link')}))"
+            " AND (task_id = %s OR (wg_id, epoch, tag) IN"
+            " (SELECT w.wg_id, w.epoch, w.tag FROM hub.pr_link_state w WHERE w.watcher_id = %s))"
         )
-        params = [*params, task_id, task_id, task_id]
+        params = [*params, task_id, task_id]
     if choice.state is not None:
         # a task's list keeps each of its links, not the counted one alone
         kept = "s.obligated" if choice.state == "obligation" else f"s.state = '{choice.state}'"
@@ -1172,8 +1172,8 @@ def list_links(
     every link whose merge left an obligation open (ADR-1153); by default newest first by the opening of the pull
     request, which is also each row's `created_at` there. Nothing is worked out or counted here (KONZEPT E-101). Every
     other list keeps the links newest first by their own time; a task's list also holds the links of closed tasks that
-    the task is the watching task of (ADR-608, "Adopted links"), each marked `watching_task_id`: its body stays bound to
-    the task that opened it.
+    the task is the watching task of (ADR-608, "Adopted links"; the stored `watcher_id`), each marked
+    `watching_task_id`: its body stays bound to the task that opened it.
 
     The first page of a workgroup's open list also carries `counts` and, with `by_person` (the feature
     `pulls_stale_by_person`, which adds the stored `person_id` to every row), `stale_people` and with `open_people_too`

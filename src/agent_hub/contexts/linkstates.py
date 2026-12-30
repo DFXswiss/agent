@@ -7,17 +7,24 @@ and work nothing out. A row also holds what the list shows of its link (`shown`:
 the obligation), read in the same snapshot as the values it is filtered and counted by, so a row never contradicts the
 figure it is counted in.
 
-**The state** (`_state_of`), of all links of one pull request together (`agent_hub.contexts.same`, one root), the first
-that applies:
+**The state of a pull request** (`_state_of`), of all its links together (`agent_hub.contexts.same`, one root), the
+first that applies:
 
 1. `ended`/`merged`: the hub holds the pull request as merged in any of its rows, a device reported the merge, or the
    conflict watch kept it. A merge is final, so no newer or better row that still says open hides it.
-2. `open`, or `ended`/`closed`: what the hub holds, in the row of its reader (`hub.core_pull`) of a listed repository it
+2. `ended`/`closed`: the hub holds it as closed, in the row of its reader (`hub.core_pull`) of a listed repository it
    can read, else in its own read of the named pull request (`hub.pr_link_pull`) while that read did not fail. An end in
-   the row of a repository the reader no longer keeps stays true until the hub's own read says otherwise. A device that
-   reported the end after the hub's row was read is newer: `closed`. So a pull request opened again is open again.
-3. `unknown` while a link of it has not ended by a device's report: nobody told the hub's reader of it.
-4. `ended`/`closed`: a device reported every link of it closed.
+   the row of a repository the reader no longer keeps stays true until the hub's own read says otherwise later.
+3. `ended`/`closed`: a device reported every link of it closed (`Fact.reported`), and the hub did not read it as open
+   strictly after the newest of these closes (`Fact.closed_at`). So a pull request opened again is open again, and a
+   read of the same moment as the close opens nothing.
+4. `open`: the hub holds it as open.
+5. `unknown`: neither.
+
+**The state of a link** (`_own`) is that of its pull request, except that a link reported closed stays `ended`/`closed`
+beside one that goes on, whatever the hub read since: it has ended for its own task, whose list holds each of its links,
+while the pull request stays open by the other link. The counted link therefore always has the state of the pull
+request.
 
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
@@ -38,10 +45,11 @@ class is the largest bound of `agent_hub.pulls.age.AGES` the pull request is ope
 which of the two times `opened_at` is: GitHub's opening, or the time of a link.
 
 **A pass** works out, workgroup by workgroup, every link that has not ended or owes an obligation, every link stored as
-closed whose pull request the hub holds as open again (`_REOPENED`), every link it was asked for (`ASKED`, "What is left
-to the pass") and `WALK` links of a walk over all others, which brings what an ended link shows up to date. It reads in
-batches of whole pull requests, at most about `BATCH` links a statement, each batch from one snapshot. One process
-passes at a time (`LOCK_KEY`); a second one does not wait. A failure of one workgroup is logged and leaves the others.
+closed whose pull request the hub holds as open again while none of its links goes on (`_REOPENED`), every link it was
+asked for (`ASKED`, "What is left to the pass") and `WALK` links of a walk over all others, which brings what an ended
+link shows up to date. It reads in batches of whole pull requests, at most about `BATCH` links a statement, each batch
+from one snapshot. One process passes at a time (`LOCK_KEY`); a second one does not wait. A failure of one workgroup is
+logged and leaves the others.
 
 **Whole pull requests.** The batches are planned before the snapshots of their facts are taken, and links can be marked
 the same in between. So each snapshot reads the links of its pull requests again and works out only those that have
@@ -67,9 +75,11 @@ while the rebuild waits for the pass. A pass never sees the moment between the t
   another writer keeps the lock for longer than `HOLD_WAIT_MS` or the storing fails, the request's change stands and
   the pass it wakes stores it.
 
-The share of a request is one batch (`BATCH` links, or one pull request with more), of a report every end and one batch
-of the links reported as open again: what a request names beyond it follows in the pass it wakes. Of an end a report
-stores the state and what is counted by it; what else the row holds and shows follows in that pass as well.
+The share of a request is one batch (`BATCH` links, or one pull request with more). Of a report it is every end of a
+whole pull request and one batch of the others: the links reported as closed beside one that goes on, which stands for
+the pull request from then on, and those reported as open again. What a request names beyond it follows in the pass it
+wakes. Of an end of a whole pull request a report stores the state and what is counted by it; what else the row holds
+and shows follows in that pass as well.
 
 **What is left to the pass** is asked of it by its keys (`ASKED`): a pass looks by itself at the links whose stored
 state goes on, not at one just stored as ended, nor at one reported as open again, whose stored state is still the end.
@@ -88,8 +98,9 @@ leaves a pull request with a row written since to the next pass (`_keep`). `rene
 changed, so their version always moves.
 
 **The total of a task's list** (`_TOTALS`) is counted for the tasks of the rows a transaction changed: the links of the
-task and the links of closed tasks it is the watching task of (`watcher_id`). A link a device made since counts after
-the next pass, which its registration wakes.
+task and the links of closed tasks it is the watching task of. The list selects the latter by the same stored
+`watcher_id` (`store._linked`), so a changed watching task moves a link between two lists together with their totals. A
+link a device made since counts after the next pass, which its registration wakes.
 
 **The first fill** (`fill`): a link without a row (one of before the migration) or with a row nobody worked out
 (`person_id` null) is unfilled; the rows are the lasting mark. Before the hub serves its first request, the job
@@ -161,6 +172,8 @@ WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
 LOCK_KEY = 1516_0101
 OPEN, ENDED, UNKNOWN = "open", "ended", "unknown"
+CLOSED = "closed"
+"""The reason of an end that is not final."""
 OBLIGATION = "obligation"
 HELD_REASONS = (None, "not_tied", "not_core", "not_read_yet", "workgroup_off", "no_merge_account")
 """Why an auto-merge waits for something the hub cannot act on (`_auto`)."""
@@ -220,19 +233,25 @@ class Fact:
         return self.outcome or (self.watch if self.watch in ("merged", "closed") else None)
 
     @property
-    def reported_at(self) -> datetime | None:
-        return self.outcome_seen_at if self.outcome is not None else self.watch_at
+    def closed_at(self) -> datetime | None:
+        """The hub's time of the newest evidence that the link is closed: its outcome and the kept state of its watch
+        each for itself, because the watch goes on checking some closed links (`watch._SETTLED`). None without any, and
+        where the time of one is not known, so nothing counts as later."""
+        told = ((self.outcome, self.outcome_seen_at), (self.watch, self.watch_at))
+        times = [at for state, at in told if state == CLOSED]
+        return None if None in times else max((at for at in times if at is not None), default=None)
 
     @property
     def held(self) -> tuple[str, datetime | None] | None:
         """What the hub holds of the pull request itself and since when it knows it; None where it holds nothing. While
-        the reader keeps the repository, its row; else the hub's own read, unless the row says an end seen later."""
+        the reader keeps the repository, its row; else the hub's own read, unless the row says an end not seen
+        earlier."""
         read = None if self.read is None or self.read_error is not None else (self.read, self.read_at)
         if self.core is None:
             return read
         if self.listed and self.readable:
             return self.core, self.core_at
-        if read is not None and (self.core == OPEN or not _after(self.core_at, self.read_at)):
+        if read is not None and (self.core == OPEN or _after(self.read_at, self.core_at)):
             return read
         return None if self.core == OPEN else (self.core, self.core_at)
 
@@ -336,9 +355,9 @@ def _fact(row: tuple[Any, ...]) -> Fact:
 
 
 def _held(links: Sequence[Fact]) -> tuple[str, datetime | None] | None:
-    """What the hub holds of the pull request of `links`: the newest it knows."""
+    """What the hub holds of the pull request of `links`: the newest it knows, of the same moment the end."""
     found = [link.held for link in links if link.held is not None]
-    return max(found, key=lambda item: (item[1] is not None, item[1]), default=None)
+    return max(found, key=lambda item: (item[1] is not None, item[1], item[0] != OPEN), default=None)
 
 
 def _state_of(links: Sequence[Fact]) -> tuple[str, str | None]:
@@ -346,16 +365,21 @@ def _state_of(links: Sequence[Fact]) -> tuple[str, str | None]:
     if any(link.merged for link in links):  # before the choice by source or time: a merge is final
         return ENDED, "merged"
     held = _held(links)
-    if held is not None:
-        state, at = held
-        later = [link for link in links if link.reported is not None and _after(link.reported_at, at)]
-        # a report of the end that is newer than the hub's row counts only while no other link goes on
-        if state == OPEN and (not later or any(link.reported is None for link in links)):
-            return OPEN, None
-        return ENDED, "closed"
-    if all(link.reported is not None for link in links):
-        return ENDED, "closed"
-    return UNKNOWN, _reason_of(links)
+    if held is not None and held[0] != OPEN:
+        return ENDED, CLOSED
+    ended = all(link.reported is not None for link in links)
+    # closed for each of its links: open again only by a read of the hub after every close
+    if ended and (held is None or not all(_after(held[1], link.closed_at) for link in links)):
+        return ENDED, CLOSED
+    return (UNKNOWN, _reason_of(links)) if held is None else (OPEN, None)
+
+
+def _own(link: Fact, links: Sequence[Fact], state: str, reason: str | None) -> tuple[str, str | None]:
+    """The state of `link` and its reason beside those of its pull request, of the links `links` (module docstring): a
+    link reported closed has ended for itself while another one goes on."""
+    if state != ENDED and link.reported is not None and any(other.reported is None for other in links):
+        return ENDED, CLOSED
+    return state, reason
 
 
 def _after(at: datetime | None, other: datetime | None) -> bool:
@@ -427,17 +451,18 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
     hours = age_class(opened, now)
     for link in links:
         seen = shown.get(link.key, {})
+        own, why = _own(link, links, state, reason)
         row = Row(
             link.epoch,
             link.tag,
-            state,
-            reason,
+            own,
+            why,
             link is counted,
             link.person,
             opened,
             hours,
             obligated=link.obligated,
-            stale=state == OPEN and hours > 0,
+            stale=own == OPEN and hours > 0,
             repo_id=link.repo_id,
             number=link.number,
             shown=json.dumps(seen),
@@ -445,7 +470,7 @@ def rows_of(links: Sequence[Fact], shown: Mapping[Key, dict[str, Any]], now: dat
             task_id=link.task_id,
             watcher_id=link.watcher_id,
         )
-        if state == OPEN and row.counted:
+        if own == OPEN and row.counted:
             kept = (seen.get("watch") or {}).get("state")
             kept = kept if kept in ("conflict", "checking", "clean") else "unknown"
             untold = seen.get("untold") is not None
@@ -486,17 +511,28 @@ _NEXT = (
     " OR (wg_id, epoch, tag) > (%(after)s::uuid, %(epoch)s::int, %(tag)s::text)"
     " ORDER BY wg_id, epoch, tag LIMIT %(most)s"
 )
+_GOES_ON = (
+    "SELECT 1 FROM hub.pr_link l CROSS JOIN LATERAL (SELECT m.epoch, m.tag FROM hub.pr_link m"
+    " WHERE " + same.members("m", "l") + " OFFSET 0) m"
+    " WHERE l.wg_id = {link}.wg_id AND l.epoch = {link}.epoch AND l.tag = {link}.tag"
+    " AND (SELECT o.state FROM hub.pr_link_state o"
+    " WHERE o.wg_id = l.wg_id AND o.epoch = m.epoch AND o.tag = m.tag) <> 'ended' OFFSET 0"
+)
+"""A link of the pull request of `{link}` that is stored as going on, by lookups of keys."""
 _REOPENED = (
-    "SELECT s.wg_id, s.epoch, s.tag FROM hub.pr_link_state s WHERE s.state = 'ended' AND s.reason = 'closed'"
+    "SELECT s.wg_id, s.epoch, s.tag FROM"
+    " (SELECT s.wg_id, s.epoch, s.tag FROM hub.pr_link_state s WHERE s.state = 'ended' AND s.reason = 'closed'"
     " AND ((s.repo_id, s.number) IN (SELECT c.repo_id, c.number FROM hub.core_pull c JOIN hub.core_repo r"
     " ON r.id = c.repo_id WHERE c.state = 'open' AND r.unlisted_at IS NULL AND r.read_error IS NULL"
     " AND r.reader <> 'not_configured')"
     " OR (s.wg_id, s.epoch, s.tag) IN (SELECT p.wg_id, p.epoch, p.tag FROM hub.pr_link_pull p"
-    " WHERE p.state = 'open' AND p.read_error IS NULL)) LIMIT %(most)s"
+    " WHERE p.state = 'open' AND p.read_error IS NULL)) OFFSET 0) s"
+    f" WHERE NOT EXISTS ({_GOES_ON.format(link='s')}) LIMIT %(most)s"
 )
 """The links stored as closed whose pull request a row of the hub holds as open. One whose device reported the end after
 that row was read stays closed until the row is read again, so it is looked at in the passes until then. The open row of
-a repository the reader does not keep now says nothing (`Fact.held`), so its links take no place of the `most`."""
+a repository the reader does not keep now says nothing (`Fact.held`), and a closed link beside one that goes on stays
+closed and is worked out with that one in every pass, so neither takes a place of the `most`."""
 _UNFILLED = (
     "SELECT l.wg_id, l.epoch, l.tag, s.person_id IS NULL FROM hub.pr_link l LEFT JOIN hub.pr_link_state s"
     " ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag WHERE %(after)s::uuid IS NULL"
@@ -541,12 +577,15 @@ _KEPT = (
 _TOTALS = (
     "INSERT INTO hub.pr_link_task_total AS f (task_id, links) SELECT t.id,"
     " (SELECT count(*) FILTER (WHERE l.wg_id = t.wg_id) FROM hub.pr_link l WHERE l.task_id = t.id)"
-    " + (SELECT count(*) FILTER (WHERE s.wg_id = t.wg_id) FROM hub.pr_link_state s WHERE s.watcher_id = t.id)"
+    " + (SELECT count(*) FILTER (WHERE s.wg_id = t.wg_id AND (SELECT l.task_id FROM hub.pr_link l"
+    " WHERE l.wg_id = s.wg_id AND l.epoch = s.epoch AND l.tag = s.tag) <> t.id)"
+    " FROM hub.pr_link_state s WHERE s.watcher_id = t.id)"
     " FROM unnest(%s::uuid[]) k(id) JOIN hub.task t ON t.id = k.id"
     " ON CONFLICT (task_id) DO UPDATE SET links = EXCLUDED.links WHERE f.links <> EXCLUDED.links"
 )
 """The number of links the list of each given task holds (`store._linked`): its own and those it is watching, of its
-workgroup alone as the list. The workgroup filters what the index of the task found, so no plan reads a workgroup."""
+workgroup alone as the list, and a link it was watching and owns now once. The workgroup filters what the index of the
+task found, so no plan reads a workgroup."""
 _FIGURES = (
     "WITH live AS MATERIALIZED (SELECT * FROM hub.pr_link_state WHERE wg_id = %(wg)s"
     " AND (state <> 'ended' OR obligated)),"
@@ -796,7 +835,8 @@ def renew_auto(connection: Connection, wg: UUID) -> None:
 @functools.cache
 def _ended_sql() -> str:
     """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge, reported or
-    kept by the watch of any of its links (`Fact.merged`), ends each of them, a close only where no link of it goes on.
+    kept by the watch of any of its links (`Fact.merged`), ends each of them, a close only where no link of it goes on
+    (`_BESIDE` finds the other closed ones, whose place in the list another link takes).
     The outcome is the link's as it stands now, so an end another report took back since is not stored. A row nobody
     worked out yet takes the link's person with it, for the figures per person. What else the rows show and hold follows
     in the pass the report wakes (`store_report`)."""
@@ -823,6 +863,13 @@ def _ended_sql() -> str:
 _REPORTED = (
     f"(SELECT l.outcome FROM hub.pr_link l WHERE l.wg_id = {_WG} AND l.epoch = k.epoch AND l.tag = k.tag) IS NOT NULL"
 )
+_BESIDE = (
+    "SELECT s.epoch, s.tag FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
+    f" JOIN hub.pr_link_state s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
+    f" WHERE num_nonnulls(nullif(s.state, 'ended')) = 1 AND {_REPORTED}"
+)
+"""Those of the reported ends that `_ended_sql` did not store: a link closed beside one that goes on. `num_nonnulls` as
+in `_LEFT`: the links are looked up by their keys, not among all of the workgroup that go on."""
 _LEFT = (
     "WITH gone AS MATERIALIZED (SELECT s.watcher_id"
     " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
@@ -835,7 +882,7 @@ _LEFT = (
     " UPDATE hub.pr_link_task_total f SET links = f.links - h.links"
     " FROM (SELECT watcher_id, count(*)::int AS links FROM gone GROUP BY watcher_id) h WHERE f.task_id = h.watcher_id"
 )
-"""A link of a closed task with a reported outcome is watched for no other task any more (`watch.watched_for`): it
+"""A link of a closed task with a reported outcome is watched for no other task any more (`watch.watching_sql`): it
 leaves the list and the total of the task that was watching it. `num_nonnulls` keeps the planner from the partial index
 of all watched links: the asked links are looked up by their keys."""
 
@@ -899,20 +946,24 @@ def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, onli
 
 def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now: datetime, online: int) -> None:
     """Store the outcomes a device's committed report changed (`agent_hub.tasks.completion.report`), by workgroup one
-    transaction: each link with whether it has an outcome now. The ends in one statement each with the figures and the
-    totals of the tasks that watched such a link; the links reported as open again like a member's change (`renew`), so
-    of more than one batch of them the pass it wakes stores the rest. An end stores the state and the figures alone, so
-    that pass also works out every ended link `renew` did not: what its row shows, its task and its totals. All
-    workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
+    transaction: each link with whether it has an outcome now. The ends of whole pull requests in one statement each
+    with the figures and the totals of the tasks that watched such a link; the links closed beside one that goes on
+    (`_BESIDE`), whose pull request has another counted link now, and those reported as open again like a member's
+    change (`renew`), so of more than one batch of them the pass it wakes stores the rest. An end stores the state and
+    the figures alone, so that pass also works out every ended link `renew` did not: what its row shows, its task and
+    its totals. All workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
 
     def work(connection: Connection, wg: UUID, ended: list[Key], again: list[Key]) -> set[Key]:
         """Store both kinds; the links worked out in full."""
+        whole = list(again)
         if ended:
             params = _params(wg, ended)
             connection.execute(_ended_sql(), params, prepare=False)
             connection.execute(_LEFT, params, prepare=False)
-        if again:
-            return renew(connection, wg, again, now=now, online=online)
+            beside = connection.execute(_BESIDE, params, prepare=False).fetchall()
+            whole = [(row[0], row[1]) for row in beside] + whole
+        if whole:
+            return renew(connection, wg, whole, now=now, online=online)
         figures(connection, wg)
         return set()
 

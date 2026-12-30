@@ -142,7 +142,7 @@ def ended(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
 
 def task_links(owner: psycopg.Connection[Any], checkpoints: Checkpoints, task: str) -> None:
     """`OWN` open and `OWN` ended links of the workgroup become the task's, and it worked last on them and on `ADOPTED`
-    open links of closed tasks (`agent_hub.contexts.watch.watched_for`), `INVOLVED` times on each."""
+    open links of closed tasks (`agent_hub.contexts.watch.watching_sql`), `INVOLVED` times on each."""
     wg = checkpoints.scene.wg
     owner.execute(
         "CREATE TEMP TABLE task_link AS (SELECT epoch, tag, true AS own FROM open_link ORDER BY n LIMIT %s)"

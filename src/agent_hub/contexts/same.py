@@ -21,13 +21,15 @@ only a merged link ends a pull request. A pull request is open while none of its
 them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once. Its age is
 that of its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those
 of its link the conflict watch watches now, else of its newest link that has not ended. Whether such a pull request is
-listed as open or as unknown, contracts/changes/PULLS-LINK-STATES.md says: open is only one the hub holds as open.
+listed as open or as unknown, contracts/changes/PULLS-LINK-STATES.md says: open is only one the hub holds as open, and
+one whose links are all closed is open again once the hub read it as open after them.
 
 So a closed link never hides an open one of the same pull request, in either direction, and a pull request whose
 links are all closed, or one of which is merged, is not counted. The job `contexts.link_states` applies this rule and
 stores it with each link (`agent_hub.contexts.linkstates`, `hub.pr_link_state.counted`): what the hub itself holds of
-the pull request decides its state for all its links, and GitHub's opening its age where the hub holds it. The lists and
-the figures of a workgroup read these rows, so the row, the figures and the persons agree. Nothing is deleted or moved:
+the pull request decides its state, a link reported closed beside one that goes on stays ended for its own task, and
+GitHub's opening is the age where the hub holds it. The lists and the figures of a workgroup read these rows, so the
+row, the figures and the persons agree. Nothing is deleted or moved:
 every link keeps its task, session, body, facts and involvement, a task's own list (`?task=`) and the single read still
 show each link with its own facts and time, and the task row's counts (`pr_links`, `pr_open`) stay the task's.
 

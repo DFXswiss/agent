@@ -9,14 +9,29 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 ## Words
 
 - `open`: the hub holds the pull request of the link as open, in a row of its reader (`hub.core_pull`) or in its own read of a named pull request (`hub.pr_link_pull`).
-- `ended`: the hub holds it as merged or closed, or a device reported its end.
+- `ended`: the hub holds it as merged or closed, or a device reported its end, by the link's outcome or by the kept state of its conflict watch.
   A merge is final whoever says it: also one the conflict watch kept for a link whose outcome a device reported as `closed`.
 - `unknown`: neither; the hub never read the pull request or cannot read it.
   An unknown link is in no open figure and in no open list.
+- Several links of one pull request (PR-LINK-SAME.md): it goes on while one of its links does, and a link reported closed beside that one has ended for itself.
+  The lists and figures of the workgroup hold the pull request once by the link that goes on, and the list of a task shows each of its links with its own state.
 - Age: the time since GitHub opened the pull request, for a link whose opening the hub does not hold the time since the link was made.
 - Age class: the largest bound the pull request is open for longer than, `24h`, `3d` or `7d`; null within the first 24 hours.
   The filter `age=24h` holds the classes `24h`, `3d` and `7d`.
 - Counted link: of several links of one pull request the one that stands for it (PR-LINK-SAME.md); the lists of a workgroup and every figure hold it alone.
+
+## What differs from the rules of before
+
+The lists of before held a link as open while it had no outcome and no kept watch state `merged` or `closed`, and of several links of one pull request the workgroup's list held one that had not ended, the watched one first, then the newest, and none once one of them was merged.
+These rules hold on, for the state of each link and for the counted link, with exactly these differences:
+
+1. A merge ends every link of its pull request, whoever says it: a link beside a merged one leaves the open list of its task as well, and so does one whose merge only the hub holds.
+2. A pull request the hub holds as closed ends every link of it.
+3. A pull request whose links are all closed, and none merged, is open again with all its links once the hub read it as open strictly after the newest of these closes.
+   Each link counts by the newest of its outcome and its kept watch state; a read of the same moment, or one whose time is not known, opens nothing.
+4. A link that has not ended is open only while the hub holds its pull request as open, else it is `unknown` with the reason.
+
+`tests/platform/hub/contexts/test_pr_link_states_table.py` compares every combination of these facts with the rules of before and these four differences.
 
 ## Queries of `GET /v1/workgroups/{wg}/pr-links`
 
@@ -90,6 +105,7 @@ A figure is stored for the workgroup and for each responsible person, each with 
 - `state=obligation`.
 
 The list of a task without `state` has a stored total of its own: the task's links and the links of closed tasks it is the watching task of.
+Both read the stored watching task, so a link another task watches now moves between the two lists together with their totals, with the next pass.
 A link a device made counts in it after the next pass, some seconds later, so until then a page may hold a link more than the total; a client never shows fewer than it loaded.
 It is absent for a task no pass has counted yet, as for one that never had a link.
 A task of another workgroup than the one of the path answers as a task that does not exist: no rows and no `total`, whatever is stored for it.
@@ -112,9 +128,9 @@ Every change of a field is additive, so a client of before reads every answer: h
 - A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total before they are answered.
   When a removed link stood for its pull request, one of the links left does from then on.
   One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
-- Every end a device reports ends the pull request in the lists and figures before the report is answered; the rest of an ended row (what it shows besides, its task and the task's total) follows in the pass the report wakes, which is asked for exactly these links.
-- Of the links a device reports as opened again, about 10 of a workgroup take their state before the report is answered.
-  The others of the same report, which may name 50 links, stay ended until the pass the report wakes, which works out exactly these, usually below a second later.
+- Every end a device reports ends the pull request in the lists and figures before the report is answered, unless another link of it goes on; the rest of an ended row (what it shows besides, its task and the task's total) follows in the pass the report wakes, which is asked for exactly these links.
+- Of the links a device reports as closed beside one that goes on, or as opened again, about 10 of a workgroup take their state before the report is answered.
+  The others of the same report, which may name 50 links, keep the state of before until the pass the report wakes, which works out exactly these, usually below a second later.
 - A named pull request, a link's auto-merge setting and a device's report store the states right after their own commit.
   When another writer of the workgroup's figures is busy for longer than 30 ms, or a report names more workgroups than that time reaches, they are answered without, and the pass they wake stores the states of every link they named.
 - Two links marked as one pull request while a pass runs count once: the pass leaves a pull request whose links changed since it planned its work, and the next one takes it.

@@ -12,6 +12,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -245,6 +246,115 @@ def test_a_reported_end_of_one_link_ends_the_pull_request_only_by_a_merge(
     assert len(agreed(checkpoints)) == left
 
 
+def two_tasks(checkpoints: Checkpoints) -> dict[str, tuple[str, str]]:
+    """The links `TAG` and `OTHER` of one pull request the hub holds as open, two days old and `OTHER` the newer one,
+    each of a task of its own; the task and the session of each."""
+    found = {link: checkpoints.outbox.session() for link in (TAG, OTHER)}
+    for link, (_task, session) in found.items():
+        assert device_link(checkpoints, session, tag=link)[0] == 200
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", TAG, OTHER)
+    for hours, link in ((49, TAG), (48, OTHER)):
+        aged = "UPDATE hub.pr_link SET created_at = created_at - %s * interval '1 hour' WHERE tag = %s"
+        desk.execute(aged, hours, link)
+    stored_states(checkpoints, one=True)
+    return found
+
+
+def stands(
+    checkpoints: Checkpoints, tasks: dict[str, tuple[str, str]], states: dict[str, tuple[str, str | None]]
+) -> None:
+    """Each link shows its state in its task's lists and in the read of the one link; the workgroup counts the pull
+    request once while a link of it is open."""
+    reader = checkpoints.scene.reader.browser
+    opened = [link for link, state in states.items() if state[0] == "open"]
+    for link, (state, reason) in states.items():
+        task = tasks[link][0]
+        assert tags(page(checkpoints, task=task, state="open")) == ([link] if state == "open" else [])
+        assert page(checkpoints, task=task, state="unknown")["items"] == []
+        status, single = error(reader.get(f"{path(checkpoints)}/1/{link}"))
+        assert status == 200
+        for row in (single, page(checkpoints, task=task)["items"][0]):
+            assert (row["state"], row["state_reason"], row["stale"]) == (state, reason, state == "open")
+    assert agreed(checkpoints) == opened[-1:]
+    counts = page(checkpoints, state="open")["counts"]
+    assert (counts["open"], counts["stale"], counts["unknown"]) == (len(opened[:1]), len(opened[:1]), 0)
+
+
+@pytest.mark.parametrize("read", ["before the close", "after the close"])
+@pytest.mark.parametrize("closed", [TAG, OTHER], ids=["the older link", "the counted link"])
+def test_a_link_closed_beside_one_that_goes_on_leaves_the_open_list_of_its_own_task(
+    checkpoints: Checkpoints, closed: str, read: str
+) -> None:
+    """At once and after each pass, also after the hub read the pull request as open again: it is open by the other
+    link, which stands for it, and the closed link has ended for its task. A merge ends both."""
+    tasks = two_tasks(checkpoints)
+    stands(checkpoints, tasks, {TAG: ("open", None), OTHER: ("open", None)})
+    states = {TAG: ("open", None), OTHER: ("open", None), closed: ("ended", "closed")}
+    goes_on = OTHER if closed == TAG else TAG
+    assert report(checkpoints, item(tasks[closed][1], "closed", tag=closed))[0] == 200
+    stands(checkpoints, tasks, states)
+    if read == "after the close":
+        later = checkpoints.outbox.hub.clock() + timedelta(minutes=1)
+        checkpoints.outbox.desk.execute("UPDATE hub.pr_link_pull SET read_at = %s", later)
+    for _pass in range(2):
+        link_pass(checkpoints)
+        stands(checkpoints, tasks, states)
+    assert link_pass(checkpoints) == 0
+    assert report(checkpoints, item(tasks[goes_on][1], "merged", tag=goes_on))[0] == 200
+    for _look in range(2):
+        stands(checkpoints, tasks, {TAG: ("ended", "merged"), OTHER: ("ended", "merged")})
+        link_pass(checkpoints)
+
+
+@pytest.mark.parametrize("outcome", ["merged", "closed"])
+@pytest.mark.parametrize(
+    ("other", "kept"),
+    [(None, None), ("closed", None), ("merged", None), (None, "closed"), (None, "merged"), (None, "clean")],
+)
+def test_a_report_stores_the_states_the_next_pass_works_out(
+    checkpoints: Checkpoints, outcome: str, other: str | None, kept: str | None
+) -> None:
+    """Whatever ended the other link of the pull request before: its outcome, or the state its watch kept."""
+    tasks, desk = two_tasks(checkpoints), checkpoints.outbox.desk
+    if other is not None:
+        assert report(checkpoints, item(tasks[OTHER][1], other, tag=OTHER))[0] == 200
+    if kept is not None:
+        watched(checkpoints, OTHER, kept)
+    link_pass(checkpoints)
+    assert report(checkpoints, item(tasks[TAG][1], outcome))[0] == 200
+
+    def stored() -> tuple[Any, list[str]]:
+        return desk.rows("SELECT tag, state, reason, stale FROM hub.pr_link_state ORDER BY 1"), agreed(checkpoints)
+
+    at_once = stored()
+    link_pass(checkpoints)
+    assert stored() == at_once
+
+
+def test_more_links_closed_beside_others_than_a_batch_holds_follow_in_the_pass(checkpoints: Checkpoints) -> None:
+    """A report closes one of two links of six pull requests: five of them, ten links, are stored before the answer; the
+    sixth stands in every list and figure as before until the pass the report wakes."""
+    pulls = linkstates.BATCH // 2 + 1
+    going, _session = checkpoints.outbox.session()
+    task, session = checkpoints.outbox.session()
+    pairs = [
+        (linked(checkpoints, going, number, age=9000), linked(checkpoints, task, 50 + number, session=session))
+        for number in range(1, pulls + 1)
+    ]
+    for first, second in pairs:
+        marked = "UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s"
+        checkpoints.outbox.desk.execute(marked, second, first)  # the older one of the two is the root
+    stored_states(checkpoints)
+    assert len(agreed(checkpoints)) == pulls
+    assert report(checkpoints, *(item(session, "closed", tag=second) for _first, second in pairs))[0] == 200
+    assert len(agreed(checkpoints)) == pulls
+    assert len(tags(page(checkpoints, task=task, state="open"))) == 1
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == sorted(first for first, _second in pairs)
+    assert tags(page(checkpoints, task=task, state="open")) == []
+
+
 def test_a_pass_never_writes_back_what_it_read_before_a_members_change(checkpoints: Checkpoints) -> None:
     """A pass read the facts of two links of one pull request and of another; then a member assigned one of them. The
     pass leaves the pull request of that link out as a whole and writes the other one."""
@@ -402,10 +512,43 @@ def test_the_total_of_a_tasks_list_is_stored_and_counts_exactly_its_rows(checkpo
     assert (total(checkpoints, task), total(checkpoints, old)) == ((11, 11), (1, 1))
 
 
+def test_a_changed_watching_task_moves_a_link_together_with_the_totals(checkpoints: Checkpoints) -> None:
+    """Between two passes another open task becomes the watching one, then a device makes the link its own: the lists
+    keep the stored watching task as their totals do, and both move with the pass."""
+    old, _session = checkpoints.outbox.session()
+    first, one = checkpoints.outbox.session()
+    second, two = checkpoints.outbox.session()
+    adopted, desk = linked(checkpoints, old, 20), checkpoints.outbox.desk
+    linked(checkpoints, second, 1)
+    adopt(checkpoints, adopted, first, one)
+    close(checkpoints, old)
+
+    def lists() -> list[tuple[int | None, list[str]]]:
+        found = [page(checkpoints, task=task, total="true") for task in (first, second)]
+        return [(listing.get("total"), sorted(tags(listing))) for listing in found]
+
+    assert lists() == [(None, []), (None, [tag(1)])]
+    link_pass(checkpoints)
+    before = [(1, [adopted]), (1, [tag(1)])]
+    after = [(0, []), (2, sorted([tag(1), adopted]))]
+    assert lists() == before
+    checkpoints.outbox.hub.clock.advance(1)
+    adopt(checkpoints, adopted, second, two)
+    assert lists() == before
+    link_pass(checkpoints)
+    assert lists() == after
+    # the watching task owns the link now: a change of another link counts it once before the next pass, as after it
+    desk.execute("UPDATE hub.pr_link SET task_id = %s WHERE tag = %s", second, adopted)
+    remove(checkpoints, tag(1))
+    for _look in range(2):
+        assert lists() == [(0, []), (1, [adopted])]
+        link_pass(checkpoints)
+
+
 def test_the_reported_end_of_an_adopted_link_leaves_the_total_of_the_task_that_watched_it(
     checkpoints: Checkpoints,
 ) -> None:
-    """A link of a closed task with an outcome is in the list of its own task alone (`watch.watched_for`)."""
+    """A link of a closed task with an outcome is in the list of its own task alone (`watch.watching_sql`)."""
     old, first = checkpoints.outbox.session()
     task, second = checkpoints.outbox.session()
     adopted = linked(checkpoints, old, 20, session=first)
