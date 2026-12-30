@@ -66,10 +66,10 @@ export const CALM: Readonly<
  *  (`{ reason, only: 'desktop' }`), and C2 still holds at the other. */
 export type C2Acceptance = string | { readonly reason: string; readonly only: CalmSize };
 /** The overview of the pull requests: 1 157 px on the desktop and 2 047 px on the phone, and with the card of the four
- *  reasons of an unknown state 1 406 and 2 332 px, so the phone keeps C2 (measured by this gate on 2026-12-30). */
+ *  reasons of an unknown state up to 1 430 and 2 332 px, so the phone keeps C2 (measured on 2026-12-30). */
 const PULLS_OVERVIEW: C2Acceptance = {
   reason:
-    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones, about 1 406 px on the desktop',
+    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones, up to 1 430 px on the desktop',
   only: 'desktop',
 };
 export const C2_ACCEPTED: Readonly<Record<string, C2Acceptance>> = {

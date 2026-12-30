@@ -486,7 +486,7 @@ The page `/o/:org/pulls` is an overview:
 - With a person chosen every figure counts within one workgroup, as the hub counts a person; the workgroup tabs then stand above all of them, else above the linked ones, which alone depend on the workgroup.
 - What acts on a list stands on that list: "Link a pull request" on the open linked ones, the entry of the production release on the release pull requests.
 - An address with a filter or a search of a former list on the page leads to that list page, and one with the fragment of a former section shows the part that took its place.
-- It may be higher than C2 allows on the desktop only: measured on 2026-12-30 it is 1 157 px high there and 2 047 px on the phone, and with the card of the four reasons of an unknown state 1 406 px and 2 332 px.
+- It may be higher than C2 allows on the desktop only: measured on 2026-12-30 it is 1 157 px high there and 2 047 px on the phone, and with the card of the four reasons of an unknown state up to 1 430 px and 2 332 px.
 
 The list pages:
 
