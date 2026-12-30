@@ -607,7 +607,8 @@ async def device_step(run: Any) -> None:
     data go (spec 16 section 18.1a step 4). Without a desired state (none read yet) the pass changes nothing.
 
     The first pass with work VMs makes the area and takes up the checks the runner before this one began, whether the
-    hub sends the list or not: one it no longer lists is stopped."""
+    hub sends the list or not: one it no longer lists is stopped. A pass without work VMs refuses the `placed` orders
+    and takes nothing up."""
     context, desired = run.context, run.desired
     if desired is None:
         return
@@ -616,7 +617,8 @@ async def device_step(run: Any) -> None:
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
     from agent_runner.workvm.service import kept_files, workvms_for  # noqa: PLC0415
 
-    kept = state_of(context)
+    kept, listed = state_of(context), desired.get("ci_placements")
+    orders = [dict(order) for order in listed] if isinstance(listed, list) else []
     if kept.area is None:
         workvms, service = workvms_for(context), service_for(context)
         if workvms is None or service is None:
@@ -632,12 +634,9 @@ async def device_step(run: Any) -> None:
         kept.keys = keys_of(service.env.db, service.env.storage_key)
         kept.resumed = {str(found.order): found for found in await area.take_up(placed=True)}
         kept.area = area
-    orders = desired.get("ci_placements")
-    if not isinstance(orders, list):
-        if not (kept.tasks or kept.outcomes or kept.resumed):
-            return
-        orders = []
-    await step(cache._sync(context).client, kept.keys, [dict(order) for order in orders], kept)
+    if not isinstance(listed, list) and not (kept.tasks or kept.outcomes or kept.resumed):
+        return
+    await step(cache._sync(context).client, kept.keys, orders, kept)
 
 
 async def _no_audit(item: Mapping[str, Any]) -> None:
