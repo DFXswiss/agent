@@ -26,6 +26,7 @@ from fastapi import Query
 
 from agent_hub.auth.keys import Principal
 from agent_hub.cicontrol import lead
+from agent_hub.device.access import DeviceView
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -148,13 +149,14 @@ async def get_device_ci_starts(context: Context, principal: ActiveDevice) -> dic
     from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import the features
 
     now = context.clock()
-    answer = await _device_work(
-        context,
-        principal,
-        lambda connection, view, _device: store.open_starts(connection, view, context.clock),
-        read=True,
-    )
-    await asyncio.to_thread(lead.heard, context.pool, now)  # the hub's own controller waits while a device's one asks
+
+    def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], UUID, set[str]]:
+        starts = store.open_starts(connection, view, context.clock)
+        return starts, device, {org for org, _wg in view.assigned()}
+
+    answer, device, orgs = await _device_work(context, principal, work, read=True)
+    # the hub's own controller waits while one of a platform device asks
+    await asyncio.to_thread(lead.heard, context.pool, device, orgs, now)
     return answer
 
 

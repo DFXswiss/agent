@@ -44,6 +44,12 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   executor never writes again before it read the pull request's merge state. The token is taken before the write: a
   token the provider does not give raises `WriterError`, nothing was written, and the executor puts the request back
   without an attempt.
+- **The exemption right before every send** (follow-up of #4526, point S4): a write that rests on a merge owner's
+  exemption carries the executor's check of it (`Pinned.check`); the writer calls it after the token it fetched and
+  right before each send of the merge write - the merge call, its send again after a `401`, the one write more with
+  `workflows` and the enqueue mutation -, never before a read or a dequeue. It reads the hub's own facts in a
+  transaction of its own that ends before the send (no lock and no transaction is held across the network call, and
+  GitHub is not read, E-93); `policy.ProofLost` sends nothing.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
   then enqueues the pull request with its pinned head (GraphQL `enqueuePullRequest`, `expectedHeadOid`), which is
   `enqueued` only without any error and with GitHub's queue entry (`enqueue_class`); an answer that is as a whole the
@@ -331,15 +337,23 @@ class AppWriter:
         request: Pinned,
         scope: Mapping[str, str],
         minted: tuple[str, str | None] | None = None,
+        *,
+        write: bool = False,
         **options: Any,
     ) -> httpx.Response:
         """One call with a token of the request's repository and `scope` - `minted` when the caller took it for exactly
-        this call (`_chosen`), else asked here; a 401 drops that token at the provider and asks once more."""
+        this call (`_chosen`), else asked here; a 401 drops that token at the provider and asks once more. A `write` of
+        the merge (the merge call, the enqueue) calls the request's check of the exemption (`Pinned.check`) after the
+        token and right before each send, the second after a `401` too: `policy.ProofLost` sends nothing."""
         token, identity = minted or self._token(request, scope)
+        if write and request.check is not None:
+            request.check()
         answer = self._sent(method, path, token, identity, options)
         if answer.status_code == 401:
             self._tokens.drop(request.repo, scope, token, org=request.org)
             token, identity = self._token(request, scope)  # perhaps of another installation: its own identity
+            if write and request.check is not None:
+                request.check()
             answer = self._sent(method, path, token, identity, options)
         return answer
 
@@ -405,10 +419,11 @@ class AppWriter:
         return sha
 
     def _graphql(
-        self, query: str, variables: dict[str, Any], request: Pinned, scope: Mapping[str, str]
+        self, query: str, variables: dict[str, Any], request: Pinned, scope: Mapping[str, str], *, write: bool = False
     ) -> dict[str, Any]:
         try:
-            answer = self._call("POST", "/graphql", request, scope, json={"query": query, "variables": variables})
+            body = {"query": query, "variables": variables}
+            answer = self._call("POST", "/graphql", request, scope, write=write, json=body)
         except httpx.TimeoutException:
             raise WriterError("timeout") from None
         except httpx.TransportError:
@@ -528,6 +543,7 @@ class AppWriter:
                 request,
                 scope,
                 minted,
+                write=True,
                 json={"sha": request.head_sha, "merge_method": method},
             )
         except (httpx.TimeoutException, httpx.TransportError):
@@ -619,7 +635,7 @@ class AppWriter:
         (`_settled`, at most two reads per merge: `_enqueue`'s and this one), and the executor reads the merge state
         before it records a refusal (`executor._record`), since GitHub may have merged an entry meanwhile."""
         try:
-            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, scope)
+            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, scope, write=True)
         except TokenRefused:
             raise  # not sent: no answer GitHub may hold
         except WriterError as error:  # sent: GitHub may hold it (module docstring); a refusal keeps what it said

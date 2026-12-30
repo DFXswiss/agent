@@ -113,7 +113,7 @@ def keep_release(connection: Connection, org: UUID, wg: UUID, number: int, now: 
     """Work out and store what a person may do with the release pull request `number` in `wg`; 1 when it changed."""
     shown = overview.shown_of(connection, org, number, now)
     found = exception.read(connection, org, number, now, wg)
-    offer = release.offer(connection, org, number, shown, found, wg=wg)
+    offer = release.offer(connection, org, number, shown, found, wg=wg, now=now)
     named = {"wg": wg, "number": number, "org": org, "offer": Jsonb(offer), "now": now}
     return connection.execute(KEEP_RELEASE, named).rowcount
 
