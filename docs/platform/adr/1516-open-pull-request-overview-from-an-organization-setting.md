@@ -481,10 +481,10 @@ This section says how the list pages answer it; it holds where `pulls_one_page` 
   Where the hub stores none the page shows no number, and it never counts its rows.
   The list of a task's links shows the stored total of that task too; one that is still behind the loaded rows is not shown.
   The list of the persons has the hub's order only, because an order by name would be made in the client.
-- With the one page off, the pages of sections 4 to 6 still filter, order and count in the client; they stand in [part D](../KONZEPT.md#d-offen) of the KONZEPT as an open deviation from E-101.
+- With the one page off, the pages of sections 4 to 6 still filter, order and count in the client; they stand in [part D of the KONZEPT](../KONZEPT.md#d-offen) as an open deviation from E-101.
 - `/o/:org/pulls/open` holds every kind; `?kind=feature` and `?kind=release` are its filter "Kind", and "Who acts next" (`?onext=`) is a filter beside the state.
 - With a person chosen the list holds the pull requests whose responsible task lies in one workgroup, as the hub counts them; the page names that workgroup and leads to the others.
-- A linked pull request whose state the hub does not know is not open: it stands on `…/pulls/all?held=unknown` with its reason and in no other list or figure.
+- A linked pull request whose state the hub does not know is not open: it stands on `…/pulls/all?held=unknown` with its reason and in no list and no figure of open pull requests.
   It is a filter of the existing list page rather than an address of its own, as `?kind=release` is.
 - This replaces, while the one page is on, what sections 5, 6 and 9 say about the page of one repository: a repository leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, and its former page `/o/:org/pulls/repos/:owner/:name` leads there too with its person, age, workgroup, order and search text: two lists of the same pull requests with different rows would be one view in two places (E-61).
 - The words are "Pull Requests" and "pull requests" in German and English, never "PRs".
