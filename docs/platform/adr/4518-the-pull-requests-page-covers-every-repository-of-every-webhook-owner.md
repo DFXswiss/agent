@@ -15,7 +15,7 @@ It extends what the page of [ADR-1516](1516-open-pull-request-overview-from-an-o
 
 The hub keeps the full state of a pull request for the core repositories alone.
 A pull request of any other repository was visible only where a task had registered it, and then without its checks, merge state and reviews.
-The owners whose webhook posts to the hub have about 150 repositories with about 1,000 open pull requests.
+The owners whose webhook posts to the hub have about 100 repositories (section 6).
 Their deliveries arrive and are stored whole already.
 
 ## Decision
@@ -35,7 +35,7 @@ A new repository and a further owner appear by themselves, without a change of c
 
 | State | Meaning | On the page |
 | --- | --- | --- |
-| `covered` | read and counted | its open pull requests |
+| `covered` | read, and counted once it was read completely | its open pull requests, or why it is not counted yet |
 | `archived` | archived at GitHub, not read | named with this reason |
 | `not_installed` | a delivery named it, no installation reaches it | named with this reason |
 | `forbidden` | GitHub refuses the read | named with this reason |
@@ -47,12 +47,30 @@ A new repository and a further owner appear by themselves, without a change of c
 - A webhook names no organization.
   An owner belongs to every organization whose installations reach one of its repositories, and one that nobody reaches belongs to the organization of the hub's own installation.
 
+A covered repository whose open pull requests were never read completely is not counted.
+It is named with one of these reasons instead of being missing (`pending` in `repos.py`):
+
+| Reason | Meaning |
+| --- | --- |
+| `not_read_yet` | its first complete reading is still to come or still runs |
+| `read_failing` | the newest read of it failed |
+| `budget_pause` | the rate limit of its installation holds the reader (section 6) |
+
+A stored delivery can name a repository by a name it no longer has.
+The hub therefore takes GitHub's ID of the repository from the delivery.
+A name is `retired` when its ID is reached, listed as a core repository, or delivered later under another name.
+Two cases stay `not_installed` although the repository is gone:
+
+- A delivery of a deleted repository that the job reads in a later batch than the deletion brings its name back.
+- A repository deleted before the stored deliveries begin has no delivery that says so.
+
 ### 3. The state is for display only
 
 - `hub.covered_pull` holds the columns of `hub.core_pull` the page shows, under the same names and worked out by the same rules (`src/agent_hub/pulls/derive.py`).
 - No merge, Ready, review, release or start of a check reads these rows.
 - Reviews come from the platform's own review records of the head where there are any, else from the review comments of the pull request.
-  The records are only read.
+  The records are only read, and only while the hub keeps records outside the core repositories (`pull_records` and `pull_records_all_repositories`).
+  Otherwise the review comments decide.
 - The responsible task is the one that registered the pull request, else that of its newest open link, else the one its title names.
   No link is written.
 - No text of a comment or a review and no code is stored (E-67).
@@ -82,6 +100,17 @@ The job `pulls.covered_read` (`src/agent_hub/pulls/covered/reader.py`) compares 
 A repository is counted as current only after a reconciliation in which every open pull request was stored.
 The count stays current for twice its lane, at least 600 seconds.
 
+A failure stays where it happened:
+
+- **A repository:** a failed read of its list is stored with its kind, and its count is not current until the list is read again.
+  An error nobody expected is stored there as `invalid_answer`, and the pass goes on with the next repository.
+- **One pull request:** its repository stays current.
+  The pull request keeps its stored state, its merge state counts as not current, and it is therefore never shown as ready.
+  It is read again after 300 seconds.
+- **A new pull request:** when its first full read fails, the hub stores what GitHub's list says of it, so the count lacks none.
+  Where the list has no values the hub can store either, the repository is not current.
+- **A refusal:** when GitHub refuses the repository during any read, the repository is named as not readable.
+
 ### 6. The rate limit
 
 GitHub counts GraphQL points per installation: at least 5,000 an hour, as ADR-1137 section 3 names them.
@@ -94,20 +123,30 @@ A page of up to 100 open pull requests costs about 3 points, a full read of one 
 | quiet lane, one page | 2 × 3 = 6 |
 | one pull request with deliveries in every minute | 60 × 1.5 = 90 |
 
-The figures below assume how the 150 repositories are spread; the hub shows the measured use per installation in its capacity view.
+The repositories were counted on 2026-12-30 through the task owner's GitHub connection.
+That approximates what the installations reach; the hub shows the measured use per installation in its capacity view.
+The worst case has every covered repository in the fastest lane its installation allows, with one page each:
 
-- **The installation with the core repositories:** 100 covered repositories, 40 of them with open pull requests, cost 40 × 36 + 60 × 6 = 1,800 points an hour.
-  Ten pull requests with constant deliveries add 900, together 2,700.
-  The core reader uses about 3,360 to 3,960 points at a busy hour, so both together can exceed 5,000.
+| Owner | Repositories | Core | Covered | Worst case, points an hour |
+| --- | --- | --- | --- | --- |
+| DFXswiss | 78 | 8 | 70 | 70 × 36 = 2,520 |
+| d-EURO | 11 | 0 | 11 | 11 × 180 = 1,980 |
+| DFXServer | 8 | 0 | 8 | 8 × 180 = 1,440 |
+| 21gifts | 2 | 2 | 0 | 0 |
+
+- **DFXswiss:** the core reader uses about 3,360 to 3,960 points at a busy hour on the same installation, so both together can exceed 5,000.
   The covered reader therefore stops while fewer than 2,000 points are left.
   The core reader slows down below 1,000 and stops below 200, so the covered reader never causes either.
-- **An installation without core repositories:** 50 repositories, 10 of them changed within the last hour and 10 more with open pull requests, cost 10 × 180 + 10 × 36 + 30 × 6 = 2,340 points an hour.
-  If all 50 changed within the hour the fast lane would cost 9,000.
-  Below 2,000 points left they go on in the steady lane, 50 × 36 = 1,800 an hour.
+- **d-EURO and DFXServer:** the reconciliation stays far below 5,000 points.
+  Below 2,000 points left, their repositories go on in the steady lane.
+- **21gifts:** both repositories are entries of the core list as soon as the App reaches them ([ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)), so the covered reader never reads them.
+- **Full reads** come on top: ten pull requests with constant deliveries add 900 points an hour.
+- **Without lanes**, a poll of all 89 covered repositories every 60 seconds would cost 89 × 180 = 16,020 points an hour.
 - **The first pass:** 1,000 pull requests cost about 1,500 points once, spread over the installations; a pass reads at most 30 new ones and 30 known ones.
 
 An installation that waits holds no other one.
 While the reader waits, deliveries go on to be stored, and a count that becomes too old shows as not current.
+A repository that waits for its first complete reading is named with `budget_pause`.
 
 ### 7. The time of each statement
 
@@ -125,9 +164,12 @@ The slowest single runs on a test VM, over three measurements:
 | read the facts of 1,000 pull requests | 8.8 ms |
 | every other one | 2.5 ms |
 
+This measurement is older than the statements for the pending repositories, the budget pause and the bodies of stored deliveries.
+One statement reads at most 8 bodies of at most 256 KiB each.
+
 ## Consequences
 
 - The page and the command show pull requests nobody registered, with their full state.
-- A repository the installations do not reach is named instead of being missing.
+- A repository the installations do not reach, or one not read completely yet, is named instead of being missing.
 - There is no feature switch.
 - Two kinds of rows hold a pull request's state, and a new column of the page has to be added to both.
