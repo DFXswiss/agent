@@ -59,11 +59,12 @@ rollup knows no App: a newer passed run hides a failed or unfinished one of its 
 but for a run that does not prove who posted it (ADR-2032, amendment of 2026-12-30). So whoever decides about a commit
 judges `runs`, which names every run of the commit whose delivery the mirror stored, the superseded ones too, and leaves
 out older displays alone. Every consumer does, each with a witness beside the rows. For a head,
-`agent_hub.automerge.mirrored`, `agent_hub.automerge.heldchecks` and `agent_hub.ghmirror.sessionchecks` compare the state and the counts with the
-reader's; for GitHub's merge commit `mirrored.Mirrored.merge_of` compares the rows with `hub.core_check` and relies on
-the delivery ledger. Neither the rows nor the state name a run whose delivery was lost, so each of them also asks the
-ledger's gaps for one. A stricter state would only make the two differ and send the consumer to GitHub's lists, where a
-run the rows count may be read as a display and be dropped: a failure the consumer sees today would be lost that way.
+`agent_hub.automerge.mirrored`, `agent_hub.automerge.heldchecks` and `agent_hub.ghmirror.sessionchecks` compare the
+state and the counts with the reader's; for GitHub's merge commit `mirrored.Mirrored.merge_of` compares the rows with
+`hub.core_check` and relies on the delivery ledger. Neither the rows nor the state name a run whose delivery was lost,
+so each of them also asks the ledger's gaps for one. A stricter state would only make the two differ and send the
+consumer to GitHub's lists, where a run the rows count may be read as a display and be dropped: a failure the consumer
+sees today would be lost that way.
 Where a run that proves no poster makes them differ, `mirrored.load` therefore keeps the rows beside GitHub's lists.
 
 Missing or outdated data never counts as green: a gate takes the rows only of a commit that is not `unknown`, and

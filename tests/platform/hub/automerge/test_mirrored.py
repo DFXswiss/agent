@@ -1156,7 +1156,10 @@ def test_a_loss_never_drops_a_row_that_holds_the_head(
     older = checks.run(21, action, 4, conclusion=conclusion, name="integration", suite=700)
     older["check_run"]["app"] = {"slug": app[1], **({} if app[0] is None else {"id": app[0]})}
     scene = Scene(stored, monkeypatch, ordinary(older, PASSED))
-    scene.reader(ci="success", ci_counts='{"success": 2, "skipped": 1}')
+    with stored.desk.hub.pool.connection() as connection:
+        found = ci.head_checks(connection, checks.REPO_ID, STORED.partition("/")[0], HEAD, scene.clock(), enabled=True)
+    # the hand-off keeps a run whose suite names another App beside the newer pass, so the reader counts it as well
+    scene.reader(ci=found.state, ci_counts=json.dumps(found.counts))
     held = scene.held()
     assert held.head is not None
     before = scene.built(held)[0].facts

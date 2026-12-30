@@ -672,7 +672,6 @@ def load(
     if comments is not None and comments.total < count:
         comments = None
     checks = ci.head_checks(connection, github_id, key[2], sha, now, enabled=True)
-    proven_at = _reached(listed)
     newest = _commit(connection, github_id, key[2], sha)
     changed = max(arrived, updated_at)
     proven, doubt = _doubts(connection, listed, repository, opened_at, changed=changed, newest=newest)
@@ -701,7 +700,7 @@ def load(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
         mergeable=row[10] if row[11] else None, head=None if lost or torn else head,
-        doubted=head if lost or torn else None, now=now, proven_at=proven_at,
+        doubted=head if lost or torn else None, now=now, proven_at=_reached(listed),
     )  # fmt: skip
     if proven:
         found = replace(found, comments=comments, reviews=reviews, timeline=True)
