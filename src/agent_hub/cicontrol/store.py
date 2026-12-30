@@ -568,7 +568,7 @@ def orders_read(device: UUID) -> kept.Read:
         " FROM hub.ci_placement p"
         " JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
         " JOIN hub.core_repo r ON r.id = h.repo_id"
-        " WHERE p.target_id = %s AND p.state IN ('placed', 'running') ORDER BY p.placed_at, p.id",
+        " WHERE p.target_id = %s AND p.state IN ('placed', 'running') ORDER BY p.placed_at, c.place, p.id",
         (device,),
     )
 
