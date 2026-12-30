@@ -48,8 +48,10 @@ The record of Review 1 names the models of its lanes, and the page of the pull r
 The hub refuses a Review 1 that names a model neither the giving session nor one of its direct children runs or started with (`review_model`).
 It judges by the models the devices reported, and judges nothing while one of them is unknown.
 
-Both reads of the implementer take one row from the end of a partial index, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
-Measured at the hub in a test VM of 4 cores (run tr-1c03319bcfed, 80 requests), with 70,000 operations of the task and 20,000 pushes to the named pull request: the slowest registration took 53.9 ms and the slowest read of the implementer 0.74 ms.
+The lookup of the implementer reads one row from the end of each of two partial indexes, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither read grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
+For a push without a report it also reads the links of the task (`pr_link_task`), at most 66: one more than the tags one pull request can have.
+Measured at the hub in a test VM of 4 cores, with 70,000 operations of the task, 20,000 pushes to the named pull request, 66 links and 65 tags (run tr-21c9773a52bb): the slowest of 240 registrations of a Review 1 took 58.3 ms, the slowest of 240 of another subagent beside them 78.8 ms, and the slowest lookup 1.2 ms.
+One registration of an earlier run of the same scene (tr-6aef9f13cca5, 80 requests) took 122.1 ms with a lookup of at most 0.94 ms; its cause is not known, and it did not come again.
 
 ### What a refusal says
 
@@ -81,7 +83,7 @@ A task without a combination takes every model the catalog offers for some acces
   A `github.rebase` does not count.
 - For at most two minutes after a push the hub does not know its pull request, and a push to another pull request of the task can decide meanwhile.
   Only the newest push of the task is looked at: a slightly older one the hub does not know the pull request of yet can be missed until its report arrives.
-- In a task with several pull requests, a push from a device that does not know the pull request counts for two minutes only; the last reported push decides afterwards.
+- In a task with several pull requests, or for a pull request not linked to the task, a push from a device that does not know the pull request counts for two minutes only; the last reported push decides afterwards.
   In a task with one pull request, a later push to a branch without a pull request counts for that one.
 - The record check knows the first and the present model of the giving session and its direct subagents: it also refuses a model that only a deeper subagent ran, or one a session changed to and left again.
 - A task whose program a person named, or one without a combination, runs every subagent on its own program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5), also the reviewer of a pull request another task pushed to.

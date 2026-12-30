@@ -19,6 +19,7 @@ It took the models of a review record as the reviewer named them.
 ## Hub
 
 - `agent_hub.agents.implementer` reads who pushed to the pull request last, else who pushed last in the task.
+  A push whose pull request no device reported counts for two minutes, and without a time limit while the named pull request is the only one linked to the task.
 - Migration `20261230123107_review1_implementer`: the partial indexes `pr_involvement_pushed` and `operation_task_pushed`, built concurrently.
 - `agent_hub.operations.review_records` compares the models of a Review 1 with those of the giving session and its direct children.
 - `limits.api` is 23.
