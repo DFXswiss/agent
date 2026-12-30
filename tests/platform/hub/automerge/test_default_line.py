@@ -111,6 +111,11 @@ class Hub:
             self.now(),
         )
 
+    def wanted_now(self, base: str) -> None:
+        """The base of a push the hub kept is wanted at once, as `heads.published` names it for the next read."""
+        with storing(self.desk.hub.pool) as connection:
+            connection.execute(heads._WANTED, {"repo": self.repo, "bases": [base], "now": self.now()})
+
     def pushed(self, head: str, base: str, boundaries: list[str] | None = None) -> None:
         """The owner's push of `head` as the pull request's present head (`written`)."""
         self.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = %s", head, NUMBER)
@@ -431,13 +436,15 @@ class Run:
             self.recovered += 1
 
     def owner(self, event: Event) -> None:
-        """The hub keeps the owner's push: its walk was measured against the default branch at the push."""
+        """The hub keeps the owner's push: its walk was measured against the default branch at the push, and its base is
+        wanted at once (`heads.published`), also by a read that already asked GitHub and finds it as the kept tip."""
         data = event.data
         if data["late"]:
             self.hub.written(data["head"], data["base"], [])  # the pull request's head has moved on meanwhile
         else:
             self.hub.pushed(data["head"], data["base"])
             self.base = data["base"]
+        self.hub.wanted_now(data["base"])
 
     def check(self, at: float) -> None:
         """(a) after every step."""
@@ -494,6 +501,7 @@ class Run:
         hub.at(max([*self.signs, elapsed]) + heads.STALE_S + 1)
         self.base = world.tip
         hub.pushed(world.commit(world.tip, "e"), world.tip)
+        hub.wanted_now(world.tip)
         for _ in range(3):
             ask = hub.wanted()
             assert self.base in ask.asked, "the base of the owner's push is not asked at the next read"
