@@ -26,8 +26,10 @@ pull request numbers of its own in one store.
 True for a write (`truth`): the pull request of the branch whose head is the written repository and which was open at
 the write, else the first one of that head opened (or reopened) after it, else none. A link names the repository and
 the number alone: a number the truth bears is the truth, another the pull request of the repository alive at the
-write, else the older one. Judged (`excuses`): the answer is the truth or no pull
-request; a wrong one only where the device cannot tell it from its knowledge, each such case named:
+write, else the older one; where that one is no case below, but every pull request of the number that the device's
+rows fit is one (the device judged the one whose old repository it did not see go), the answer has their cases.
+Judged (`excuses`): the answer is the truth or no pull request; a wrong one only where the device cannot tell it from
+its knowledge, each such case named:
 
 - `head_unknown`: nothing the device knows names the wrong pull request's head repository - no name of it, and no ID
   of it where the write names one - the write went to the repository itself, and no candidate of the device fits by an
@@ -523,7 +525,21 @@ def _other_repository(write: Write, answer: Pull, right: Pull | None) -> set[str
 
 
 def excuses(write: Write, answer: Pull, right: Pull | None) -> set[str]:
-    """The named cases (module docstring) that explain a wrong `answer` from the device's knowledge."""
+    """The named cases (module docstring) that explain a wrong `answer` from the device's knowledge; a link of a number
+    two pull requests bear may stand for the one the device's rows fit, whose old repository went unseen."""
+    found = _excused(write, answer, right)
+    pulls = write.pulls(write.number(answer))
+    if found or len(pulls) < 2:
+        return found
+    known = [pull for pull in pulls if _branched(write, pull)]
+    meant = [pull for pull in known if _positive(write, pull)] or [pull for pull in known if _unknown_head(write, pull)]
+    if not meant or answer in meant:
+        return found
+    each = [_excused(write, pull, right) for pull in meant]
+    return set().union(*each) if all(each) else found
+
+
+def _excused(write: Write, answer: Pull, right: Pull | None) -> set[str]:
     found: set[str] = set()
     if not _parted(write, write.number(answer)):
         found.add("number_reused")
