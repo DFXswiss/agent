@@ -37,7 +37,8 @@ OFFLINE = timedelta(minutes=15)
 SILENT = timedelta(hours=2)
 """A VM that has no end this long after its start is lost: a test VM lives at most 90 minutes (ADR-1849)."""
 NO_ROOM = timedelta(hours=12)
-"""A job no device had room for within this time ends `unfinished`, so that a run always ends."""
+"""A job that waited this long ends `unfinished` once no VM of its organization was placed within the same time, so that
+a run always ends. While others are placed it only waits for its turn within the bounds (`settings.Bounds`)."""
 
 
 def after_loss(losses: int, *, complete: bool) -> str:

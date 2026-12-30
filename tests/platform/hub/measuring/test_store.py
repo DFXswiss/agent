@@ -310,6 +310,20 @@ def test_a_job_without_room_ends_and_its_run_goes_on(writer: psycopg.Connection[
     assert state(writer, run_id) == ("entering", None)
 
 
+def test_a_job_waits_on_while_vms_of_its_organization_are_placed(writer: psycopg.Connection[Any], repo: UUID) -> None:
+    """The bounds let a long run place its VMs one after the other: waiting for its turn is no lack of room."""
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    placed_at = NOW + timedelta(hours=11)
+    assert store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, placed_at, SESSION) is not None
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 0
+    writer.execute("UPDATE hub.measuring_job SET org_id = %s WHERE state = 'placed'", (OTHER,))
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 2  # another organization's VM is no turn of its own
+    writer.execute("UPDATE hub.measuring_job SET state = 'waiting', ended_at = NULL WHERE state = 'unfinished'")
+    writer.execute("UPDATE hub.measuring_job SET org_id = %s", (ORG,))
+    assert store.give_up(writer, placed_at + rules.NO_ROOM) == 2
+
+
 def test_results_are_entered_before_the_tests_of_another_run(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id = entering(writer, repo)
     other = begin(writer, listed(writer, "invented-org/other")).run_id

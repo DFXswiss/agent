@@ -7,6 +7,8 @@
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
+  `[--device-vms N] [--device-cores N] [--total-vms N] [--total-cores N]`: the most VMs and cores that run at the same
+  time, on one device and in all; what is not named keeps its value.
 """
 
 from __future__ import annotations
@@ -21,6 +23,14 @@ from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.repos import ALIAS_RE, REPO_RE
 from agent_runner.crypto.ids import is_uuid7
+
+BOUNDS = {
+    "device_vms": (4, "VMs on one device"),
+    "device_cores": (6, "cores of the VMs on one device"),
+    "total_vms": (32, "VMs on all devices together"),
+    "total_cores": (64, "cores of the VMs on all devices together"),
+}
+"""The bounds of the measuring VMs that run at the same time: the largest value of each and what it counts."""
 
 
 def _run(argument: str, value: str) -> str:
@@ -63,15 +73,19 @@ def stop(account: Account, org: str, run: str) -> dict[str, Any]:
     return {"id": answer.get("id"), "stopped": answer.get("stopped")}
 
 
-def setting(account: Account, org: str, task: str, free: int) -> dict[str, Any]:
-    """`measure setting` (module docstring)."""
+def setting(account: Account, org: str, task: str, free: int, bounds: dict[str, int | None]) -> dict[str, Any]:
+    """`measure setting` (module docstring); `bounds` by the names of `BOUNDS`, None for one that is not named."""
     task = _run("task", task)
     if not 0 <= free <= 90:
         raise PlatformError("invalid_argument", argument="free", value=str(free))
+    named = {name: value for name, value in bounds.items() if value is not None}
+    for name, value in named.items():
+        if not 1 <= value <= BOUNDS[name][0]:
+            raise PlatformError("invalid_argument", argument=name.replace("_", "-"), value=str(value))
     org = member_org(account, org)
-    body = {"task_id": task, "free_percent": free}
+    body = {"task_id": task, "free_percent": free, **named}
     answer = account.call("PUT", f"/v1/orgs/{segment(org)}/measuring-setting", body)
-    return {"task_id": answer.get("task_id"), "free_percent": answer.get("free_percent")}
+    return {name: answer.get(name) for name in ("task_id", "free_percent", *BOUNDS)}
 
 
 def register(tree: Tree) -> None:
@@ -114,13 +128,21 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "setting",
-        lambda account, args, context: setting(account, args.org, args.task, args.free),
-        "the task the VMs of the measuring runs belong to, and the share of each device they leave free (org admins)",
+        lambda account, args, context: setting(
+            account, args.org, args.task, args.free, {name: getattr(args, name) for name in BOUNDS}
+        ),
+        "the task the VMs of the measuring runs belong to, and how much of the devices they may use (org admins)",
         writes=True,
         example="agent-platform measure setting --org <org_id> --task <task_id> [--free 30]",
-        words="messlauf einstellung aufgabe platz frei measuring run setting task free share",
+        words="messlauf einstellung aufgabe platz frei grenze kerne measuring run setting task free share bound cores",
         then="agent-platform measure start --org <org_id>",
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--task", required=True, help="a task of the organization that has a main session")
     sub.add_argument("--free", type=int, default=30, help="percent of each device's VM memory left free, 0 to 90")
+    for name, (most, what) in BOUNDS.items():
+        sub.add_argument(
+            f"--{name.replace('_', '-')}",
+            type=int,
+            help=f"the most {what} at the same time, 1 to {most}; kept as it is when not named",
+        )

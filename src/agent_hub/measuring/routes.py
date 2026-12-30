@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
@@ -63,8 +64,14 @@ class EmptyRequest(Closed):
 
 
 class SettingRequest(Closed):
+    """A bound that is not named keeps its value, or gets the default of a first setting (`settings.Bounds`)."""
+
     task_id: StrictStr
     free_percent: Annotated[StrictInt, Field(ge=0, le=90)]
+    device_vms: Annotated[StrictInt, Field(ge=1, le=4)] | None = None
+    device_cores: Annotated[StrictInt, Field(ge=1, le=6)] | None = None
+    total_vms: Annotated[StrictInt, Field(ge=1, le=32)] | None = None
+    total_cores: Annotated[StrictInt, Field(ge=1, le=64)] | None = None
 
 
 ListName = Literal["test-results", "response-times"]
@@ -205,11 +212,15 @@ async def stop_run(
 @router.put("/v1/orgs/{org}/measuring-setting", auth="browser", right="org:admin")
 async def put_setting(body: SettingRequest, context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     user, org_id, now = cast(UUID, principal.principal_id), path_id(org), context.clock()
-    setting = settings.Setting(path_id(body.task_id), body.free_percent)
+    task_id = path_id(body.task_id)
+    named = body.model_dump(exclude={"task_id", "free_percent"}, exclude_none=True)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        if settings.read(connection, org_id) == setting:
+        kept = settings.read(connection, org_id)
+        bounds = replace(settings.Bounds() if kept is None else kept.bounds, **named)
+        setting = settings.Setting(task_id, body.free_percent, bounds)
+        if kept == setting:
             recorder.unchanged()
             return setting.described
         if not settings.write(connection, org_id, setting, user, now):
@@ -224,7 +235,7 @@ async def put_setting(body: SettingRequest, context: Context, principal: Current
                 result="ok",
                 org_id=org_id,
                 task_id=setting.task_id,
-                detail={"free_percent": setting.free_percent},
+                detail=setting.shares,
             ),
         )
         return setting.described

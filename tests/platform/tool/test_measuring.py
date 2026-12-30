@@ -75,6 +75,22 @@ def test_setting_names_the_task_and_the_free_share(tool: Tool, hub: HubFake, org
     assert len(asked) == 2
 
 
+def test_setting_names_the_bounds_that_were_given(tool: Tool, hub: HubFake, org: str) -> None:
+    bounds = {"device_vms": 1, "device_cores": 2, "total_vms": 4, "total_cores": 8}
+    kept = {"task_id": RUN, "free_percent": 30, **bounds}
+    asked = answer(hub, "PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/measuring-setting", kept)
+    base = ("measure", "setting", "--org", org, "--task", RUN)
+    options = [(f"--{name.replace('_', '-')}", str(value)) for name, value in bounds.items()]
+    code, shown = tool.run(*base, *(part for option in options for part in option))
+    assert (code, {name: shown[name] for name in kept}) == (0, kept)
+    assert tool.run(*base, "--total-cores", "64")[0] == 0
+    assert [body for body, _query in asked] == [kept, {"task_id": RUN, "free_percent": 30, "total_cores": 64}]
+    for option, over in (("device-vms", 5), ("device-cores", 7), ("total-vms", 33), ("total-cores", 65)):
+        for value in (str(over), "0"):
+            assert tool.run(*base, f"--{option}", value)[1]["argument"] == option
+    assert len(asked) == 2
+
+
 @pytest.mark.parametrize(
     "body", [{"runs": "none", "repositories": []}, {"runs": [1], "repositories": []}, {"runs": []}]
 )

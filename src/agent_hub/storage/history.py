@@ -1125,6 +1125,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest version of a record a device could not open, counted for an hour by the election of the"
             " measuring device alone (migration 20261228114003_renewal_claim)",
         ),
+        "ci_wait": (
+            "3c",
+            "a lease of 60 s: when a CI controller last asked for room and found none, renewed by its next question; the"
+            " check itself is in the events of its task (ADR-2852, 20261230110000_measuring_capacity_bound)",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "access_pending": (
             "3c",

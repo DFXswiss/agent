@@ -641,6 +641,7 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
   state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
   unserved_by:uuid by_admin:flag waiting:code
+ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
@@ -887,7 +888,8 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
   beside_heads:codes
-measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time
+measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
+  device_cores:number total_vms:number total_cores:number
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
   fetched_at:time
 merge_freeze: corepulls | org_id:uuid frozen:flag set_by:uuid set_at:time revision:number

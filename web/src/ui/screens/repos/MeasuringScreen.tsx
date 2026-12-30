@@ -8,6 +8,9 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import {
+  type Bound,
+  BOUND_NAMES,
+  BOUNDS,
   FREE_PERCENT,
   FREE_PERCENT_MAX,
   type Measured,
@@ -72,13 +75,18 @@ function SettingLine({ org, setting }: { readonly org: string; readonly setting:
         {t('measuring.setting.none')}
       </p>
     );
+  const bounds = Object.fromEntries(BOUND_NAMES.map((name) => [name, formatNumber(setting.bounds[name], locale)]));
   return (
-    <p className="flex flex-wrap gap-x-4 text-sm text-gray-700" data-testid="measuring.setting">
+    <div className="flex flex-wrap items-center gap-x-4 text-sm text-gray-700" data-testid="measuring.setting">
       <Link className="text-blue-800 underline" to={taskPath(org, setting.taskId)}>
         {t('measuring.setting.task')}
       </Link>
       <span>{t('measuring.setting.free', { percent: formatNumber(setting.freePercent, locale) })}</span>
-    </p>
+      <span data-testid="measuring.setting.bounds">{t('measuring.setting.bounds', bounds)}</span>
+      <Info topic={t('measuring.setting.bounds.topic')} testId="measuring.setting.bounds.info">
+        {t('measuring.setting.bounds.info')}
+      </Info>
+    </div>
   );
 }
 
@@ -158,15 +166,34 @@ function Repositories({ org, page, admin, starts, onAsk }: RepositoriesProps) {
   );
 }
 
+/** The number a person wrote, null when it is none from `min` to `max`. */
+function within(text: string, min: number, max: number): number | null {
+  const value = /^\d{1,2}$/.test(text.trim()) ? Number(text) : null;
+  return value !== null && value >= min && value <= max ? value : null;
+}
+
 function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readonly setting: Setting | null }) {
   const { t, error } = useI18n();
   const { app } = useAppEnv();
   const [task, setTask] = useState(setting?.taskId ?? '');
   const [free, setFree] = useState(String(setting?.freePercent ?? FREE_PERCENT));
+  const [typed, setTyped] = useState(
+    () =>
+      Object.fromEntries(
+        BOUND_NAMES.map((name) => [name, String(setting?.bounds[name] ?? BOUNDS[name].first)]),
+      ) as Record<Bound, string>,
+  );
   const taskId = taskIn(task);
-  const freePercent = /^\d{1,2}$/.test(free.trim()) ? Number(free) : null;
+  const freePercent = within(free, 0, FREE_PERCENT_MAX);
+  const bounds = Object.fromEntries(
+    BOUND_NAMES.map((name) => [name, within(typed[name], 1, BOUNDS[name].max)] as const).filter(
+      ([, value]) => value !== null,
+    ),
+  ) as Partial<Record<Bound, number>>;
   const chosen =
-    taskId !== null && freePercent !== null && freePercent <= FREE_PERCENT_MAX ? { taskId, freePercent } : null;
+    taskId !== null && freePercent !== null && Object.keys(bounds).length === BOUND_NAMES.length
+      ? { taskId, freePercent, bounds: bounds as Record<Bound, number> }
+      : null;
   return (
     <ActionDialog
       title={t('measuring.setting.title')}
@@ -201,6 +228,18 @@ function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readon
           data-testid="measuring.setting.dialog.free"
         />
       </label>
+      {BOUND_NAMES.map((name) => (
+        <label key={name} className={LABEL}>
+          {t(`measuring.setting.field.${name}`, { max: BOUNDS[name].max })}
+          <input
+            className={FIELD}
+            inputMode="numeric"
+            value={typed[name]}
+            onChange={(event) => setTyped({ ...typed, [name]: event.target.value })}
+            data-testid={`measuring.setting.dialog.${name}`}
+          />
+        </label>
+      ))}
     </ActionDialog>
   );
 }

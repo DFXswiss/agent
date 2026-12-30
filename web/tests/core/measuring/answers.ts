@@ -31,6 +31,6 @@ export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
     { repo: 'dfxswiss/front-api', alias: null },
     { repo: null, alias: 'api' },
   ],
-  setting: { task_id: TASK, free_percent: 30 },
+  setting: { task_id: TASK, free_percent: 30, device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 },
   ...over,
 });

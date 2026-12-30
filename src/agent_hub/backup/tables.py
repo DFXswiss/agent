@@ -881,6 +881,10 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: a device's claim on a renewal at the provider, good for 15 min (ADR-092 section 2); a device"
         " claims anew before its next renewal"
     ),
+    "ci_wait": (
+        "runtime state: a CI check without room counts as waiting for 60 s (ADR-2852); its controller asks again and"
+        " writes the row again"
+    ),
     "quota_unopened": (
         "runtime state: a record a device could not open for its reading, counted for an hour (ADR-1027 section 2); the"
         " device reports it again"

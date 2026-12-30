@@ -184,7 +184,7 @@
       "maxItems": 100
     },
     "setting": {
-      "description": "the task the VMs of the runs belong to and the percentage of every device's VM memory they leave free; null until an administrator set it, and until then no run starts",
+      "description": "the task the VMs of the runs belong to, the percentage of every device's VM memory they leave free, and the most VMs and cores that run at the same time, on one device and in all; null until an administrator set it, and until then no run starts",
       "anyOf": [
         {
           "type": "object",
@@ -196,11 +196,35 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 90
+            },
+            "device_vms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "device_cores": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "total_vms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "total_cores": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
             }
           },
           "required": [
             "task_id",
-            "free_percent"
+            "free_percent",
+            "device_vms",
+            "device_cores",
+            "total_vms",
+            "total_cores"
           ],
           "additionalProperties": false
         },

@@ -23,7 +23,8 @@
   "indexes": [
     "(run_id)",
     "(seconds DESC, id) WHERE (state = 'waiting'::text)",
-    "(device_id) WHERE (state = 'placed'::text)"
+    "(device_id) WHERE (state = 'placed'::text)",
+    "(org_id, placed_at) WHERE (placed_at IS NOT NULL)"
   ],
   "closed": [
     ["kind", ["test", "time", "enter"]],

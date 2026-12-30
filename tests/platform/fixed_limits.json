@@ -6302,19 +6302,35 @@
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
    "/properties/runs/maxItems": "page",
-   "/properties/setting/anyOf/0/properties/free_percent/maximum": "setting"
+   "/properties/setting/anyOf/0/properties/device_cores/maximum": "setting",
+   "/properties/setting/anyOf/0/properties/device_vms/maximum": "setting",
+   "/properties/setting/anyOf/0/properties/free_percent/maximum": "setting",
+   "/properties/setting/anyOf/0/properties/total_cores/maximum": "setting",
+   "/properties/setting/anyOf/0/properties/total_vms/maximum": "setting"
   },
   "contracts/api/measuring-runs-start.response.json": {
    "/properties/runs/maxItems": "answer"
   },
   "contracts/api/measuring-setting-put.request.json": {
-   "/properties/free_percent/maximum": "setting"
+   "/properties/device_cores/maximum": "setting",
+   "/properties/device_vms/maximum": "setting",
+   "/properties/free_percent/maximum": "setting",
+   "/properties/total_cores/maximum": "setting",
+   "/properties/total_vms/maximum": "setting"
   },
   "contracts/api/measuring-setting-put.response.json": {
-   "/properties/free_percent/maximum": "setting"
+   "/properties/device_cores/maximum": "setting",
+   "/properties/device_vms/maximum": "setting",
+   "/properties/free_percent/maximum": "setting",
+   "/properties/total_cores/maximum": "setting",
+   "/properties/total_vms/maximum": "setting"
   },
   "contracts/audit/measuring_setting.set.json": {
-   "/properties/free_percent/maximum": "setting"
+   "/properties/device_cores/maximum": "setting",
+   "/properties/device_vms/maximum": "setting",
+   "/properties/free_percent/maximum": "setting",
+   "/properties/total_cores/maximum": "setting",
+   "/properties/total_vms/maximum": "setting"
   },
   "contracts/api/device-measuring-jobs-start-post.response.json": {
    "/$defs/order/properties/cpus/maximum": "resource",

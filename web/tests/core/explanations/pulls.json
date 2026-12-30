@@ -27,6 +27,7 @@
     "measuring.repositories.none": "empty",
     "measuring.run.rows": "state",
     "measuring.run.vms": "state",
+    "measuring.setting.bounds": "state",
     "measuring.setting.field.free": "label",
     "measuring.setting.free": "state",
     "measuring.setting.hint": "warning",

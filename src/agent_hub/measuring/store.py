@@ -311,13 +311,14 @@ def watched(connection: Connection) -> list[Placed]:
 
 
 def give_up(connection: Connection, now: datetime) -> int:
-    """End the jobs no device had room for within `rules.NO_ROOM`; their number. A job another transaction holds is
-    left to the next pass."""
+    """End the jobs that waited `rules.NO_ROOM` without a VM of their organization placed meanwhile; their number. A job
+    another transaction holds is left to the next pass."""
     done = connection.execute(
-        "UPDATE hub.measuring_job SET state = %s, reason = 'no_room', ended_at = %s"
-        " WHERE id IN (SELECT id FROM hub.measuring_job WHERE state = 'waiting' AND waits_since <= %s"
-        " FOR UPDATE SKIP LOCKED)",
-        (rules.UNFINISHED, now, now - rules.NO_ROOM),
+        "UPDATE hub.measuring_job SET state = %(state)s, reason = 'no_room', ended_at = %(now)s"
+        " WHERE id IN (SELECT j.id FROM hub.measuring_job j WHERE j.state = 'waiting' AND j.waits_since <= %(since)s"
+        " AND NOT EXISTS (SELECT FROM hub.measuring_job p WHERE p.org_id = j.org_id AND p.placed_at > %(since)s)"
+        " FOR UPDATE OF j SKIP LOCKED)",
+        {"state": rules.UNFINISHED, "now": now, "since": now - rules.NO_ROOM},
     )
     return done.rowcount
 
