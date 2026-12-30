@@ -426,10 +426,7 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
         ready !== null && (
           <>
             {ready.old !== null && failure('github-owner.entries.old', ready.old)}
-            <Intro
-              page={ready.page}
-              filtered={repo !== '' || branch !== '' || (page !== 'ignored' && state !== '')}
-            />
+            <Intro page={ready.page} filtered={repo !== '' || branch !== '' || (page !== 'ignored' && state !== '')} />
           </>
         )
       }

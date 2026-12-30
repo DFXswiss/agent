@@ -1,7 +1,7 @@
 // The single passkeys, connected agents and valid browser sessions of one member (06-web.md section 7.1, ADR-1811), for
 // an admin: the first ten of a list in the member's dialog (`EntryPreview`, with the hub's total and the way to all of
 // them) and the columns both the dialog and the list page (`MemberAccessScreen.tsx`) lay their rows out from.
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { parseTime } from '../../../core/encoding/time';
 import { formatNumber } from '../../../core/i18n';
 import { type AccessEntry, type EntryKind, readEntries } from '../../../core/org/access';
@@ -9,6 +9,7 @@ import { PREVIEW } from '../../../core/org/pages';
 import { Overview } from '../../calm/Overview';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { TimeCell } from '../../calm/TimeCell';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
@@ -77,17 +78,6 @@ export function When({
     );
   // relative, with the exact local time on request by mouse, keyboard and touch (C7)
   return <TimeLabel at={parseTime(at)} variant={until ? 'until' : 'relative'} now={now} testId={testId} />;
-}
-
-/** A time cell of the dialog's tables: on a phone the card table shows no head, so the cell names its column itself;
- *  from `md` the column's head names it. */
-function TimeCell({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <span className="inline-flex flex-wrap items-baseline gap-1">
-      <span className="font-sans md:hidden">{label}</span>
-      {children}
-    </span>
-  );
 }
 
 type Passkey = Extract<AccessEntry, { readonly kind: 'passkey' }>;

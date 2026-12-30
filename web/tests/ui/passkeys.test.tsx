@@ -219,6 +219,9 @@ describe('passkeys section', () => {
     expect(named[0]![1]).toMatch(/^Passkey, created .*\d{2}:30:00 GMT(\+0)?$/);
     expect(named[1]![1]).toMatch(/^Passkey, created .*\d{2}:29:30 GMT(\+0)?$/);
     expect(new Set(named.map(([, name]) => name)).size).toBe(12);
+    // on a phone, where the row names no column, each of the two times names itself
+    const row = within(screen.getAllByTestId('passkeys.item')[0]!);
+    for (const label of ['Last used', 'Created']) expect(row.getByText(label)).toHaveClass('md:hidden');
     // the hub turns the list round, and a row left out moves no name, in either order
     unreadable = 'credential-3';
     const left = named.filter(([credential]) => credential !== unreadable);
