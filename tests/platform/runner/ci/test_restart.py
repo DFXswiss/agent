@@ -714,6 +714,30 @@ def test_a_failure_after_the_end_of_a_taken_up_check_keeps_its_end(
     assert world.run(body)["state"] == "passed"
 
 
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_check_whose_vm_cannot_be_deleted_is_closed_all_the_same(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    """The store fails while the VM is deleted, after the end stood: the check gets its time, so it is reported."""
+
+    async def failing(*_args: Any, **_kwargs: Any) -> bool:
+        raise psycopg.OperationalError("away")
+
+    async def body(vms: WorkVms) -> None:
+        area = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, area)
+        if restarted:
+            area = await _next(world, area)
+        monkeypatch.setattr(area.workvms, "delete", failing)
+        _ends(world)
+        assert (await _ended(area, check_id))["state"] == "passed"
+        found = area.checks[check_id]
+        await _until(lambda: found.ended_at is not None)
+        assert found.finished is not None
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("how", ["gone", "hangs"])
 def test_a_cancelled_check_stays_cancelled_when_its_vm_did_not_outlive_the_restart(
     world: World, spool: Path, monkeypatch: pytest.MonkeyPatch, how: str
@@ -813,6 +837,8 @@ ENDED = {"state": "ended", "result_sealed": SEALED}
         # the hub had placed it: followed, never run a second time
         (RUNNING, ENDED, {}, ("passed", None), [], 0),
         (RUNNING, {"state": "gone", "reason": "refused"}, {}, ("passed", None), [], 1),
+        # it ran there and was ended there: that is its end
+        (RUNNING, {"state": "ended", "result_sealed": "credit"}, {}, ("cancelled", "credit_exhausted"), [], 0),
         # the row may be the one of this question, without a link to the head: withdrawn, then run here
         (REQUESTED, {"state": "ended"}, {}, ("passed", None), [("p1", "stopped")], 1),
         (REQUESTED, {"state": "ended"}, {"archive": None}, LOST, [("p1", "stopped")], 0),
@@ -839,7 +865,8 @@ def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
     """The runner stopped after the hub took the check and before its placement was kept: the next one asks with the
     same ticket, so no second attempt starts while the first may still run on the other device."""
     placer = Placer(places=(None,), polls=(poll,))
-    placer.results = {SEALED: RESULT, "unlinked": placed.ERROR_RESULT}
+    credit = {**RESULT, "state": "cancelled", "reason": "credit_exhausted", "exit_code": None}
+    placer.results = {SEALED: RESULT, "unlinked": placed.ERROR_RESULT, "credit": credit}
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         settings = _source(world, vms.deps.db, spool, placer)
@@ -894,7 +921,7 @@ def test_neither_a_refusal_nor_a_silent_store_proves_that_no_placement_exists(wo
     async def body(vms: WorkVms) -> dict[str, Any]:
         settings = _source(world, vms.deps.db, spool, placer)
         old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
-        placer.place = answered  # type: ignore[method-assign]
+        placer.place = answered  # type: ignore[method-assign,assignment]
         return await _ended(await _next(world, old, **settings), check_id)
 
     assert world.run(body)["state"] == "passed"

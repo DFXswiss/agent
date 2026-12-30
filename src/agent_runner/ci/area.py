@@ -1035,7 +1035,9 @@ class Area:
             self.log(f"runner.ci placement_found check_id={found.check_id} placement={ident}")
             found.placement = ident
             await self._remote(found, None, stop=STOPPED if answer.get("state") == placed.REQUESTED else None)
-            unrun = found.state == "cancelled" or found.reason == placed.ERROR_RESULT["reason"]
+            # withdrawn, or without its head; a run that ended `cancelled` for another reason (used-up credit) is an end
+            withdrawn = found.state == "cancelled" and found.reason == STOPPED
+            unrun = withdrawn or found.reason == placed.ERROR_RESULT["reason"]
             if found.placement is None or found.cancel is not None or not unrun:
                 return  # it came back and ran here, or this is its end
             found.placement, found.ended_at, found.finished, found.job_id = None, None, None, None
@@ -1343,7 +1345,8 @@ class Area:
                     else:
                         nowhere = found.workvm_id is None and found.placement is None
                         found.end("error", reason="workvm_unavailable" if nowhere else "vm_lost")
-                    self._closed(found)
+            if found.state in FINAL and found.ended_at is None:  # also one whose end stood when the failure came
+                self._closed(found)
             await self._save(found)
 
         found.task = asyncio.ensure_future(carried())
