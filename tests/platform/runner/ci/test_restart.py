@@ -965,19 +965,29 @@ def test_a_cancel_while_a_found_placement_is_followed_reaches_it(world: World, s
     assert world.started == []
 
 
-@pytest.mark.parametrize("begun", [False, True])
+@pytest.mark.parametrize(
+    ("begun", "cancel", "ending"),
+    [
+        (False, None, ("error", "workvm_unavailable")),
+        (True, None, ("error", "vm_lost")),
+        (False, "closed", ("cancelled", "closed")),
+    ],
+)
 def test_a_placed_check_whose_task_fails_in_a_runner_that_goes_on_is_reported(
-    world: World, monkeypatch: pytest.MonkeyPatch, begun: bool
+    world: World, monkeypatch: pytest.MonkeyPatch, begun: bool, cancel: str | None, ending: tuple[str, str]
 ) -> None:
     """The store does not answer: the check ends and its end reaches the hub, whose row would else stay `running`."""
     world.browser.codeload[URL] = head_archive()
     hub = Hub()
 
-    async def failing(*_args: Any, **_kwargs: Any) -> Any:
-        raise psycopg.OperationalError("away")
-
     async def body(vms: WorkVms) -> None:
         area = _runner(world, vms.deps.db, None)
+
+        async def failing(*_args: Any, **_kwargs: Any) -> Any:
+            (found,) = area.checks.values()
+            found.cancel = cancel
+            raise psycopg.OperationalError("away")
+
         if begun:
             monkeypatch.setattr(area, "_execute", failing)
         else:
@@ -990,7 +1000,7 @@ def test_a_placed_check_whose_task_fails_in_a_runner_that_goes_on_is_reported(
     world.run(body)
     assert _states(hub.reports) == ["running", "ended"]
     end = _opened(hub.reports[1])
-    assert (end["state"], end["reason"]) == ("error", "vm_lost" if begun else "workvm_unavailable")
+    assert (end["state"], end["reason"]) == ending
     assert any(line.startswith("runner.ci check_failed") for line in world.logs)
 
 
