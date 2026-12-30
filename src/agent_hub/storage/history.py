@@ -1671,8 +1671,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_default_head": (
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
-            " repository's default branch with the head it left and its line (ADR-695 addendum of 2026-12-29,"
-            " 20261229160000_core_default_head, automerge/heads.py)",
+            " repository's default branch or read that added a head or a doubt, with the head and its line (ADR-695"
+            " addendum of 2026-12-29, 20261229160000_core_default_head, 20261229214500_core_default_head_confirmed,"
+            " automerge/heads.py)",
         ),
         "audit_read_wait": (
             "kept",

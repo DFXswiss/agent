@@ -2030,14 +2030,26 @@ The backup exports none of them: a restored hub projects its audit again.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
 - Table: `core_default_head`
-  - Columns: PK `id` bigint (identity), `org_id` (the repository's organization), `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex; null for a deleted branch), `line` bigint (at most `id`), `at` timestamptz
-  - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `line`) INCLUDE (`branch`, `sha`)
-  - Notes: one row per delivered push to a listed core repository's default branch (ADR-695 addendum of 2026-12-29, hub migration `20261229160000_core_default_head`, `agent_hub.automerge.heads.default_pushed` from `agent_hub.pulls.handoff`).
-    `line` is the `id` of the row that began the run of pushes that were not forced and each started where the one before ended, as `core_branch.linear_since` keeps it by time.
-    A forced push, a deleted branch, a lost delivery or one out of order, and the first push after GitHub's default branch changed begin a new line with the row's own `id`; a second hook's copy of the newest push adds no row.
-    The order is the `id`, never a clock; within a line every head is an ancestor of the newest one.
-    The current line is the line of the repository's newest row while that row names the branch `core_repo` names as default.
-    The migration seeds the line from `core_branch.pushed_sha` where the default branch is a listed branch; any other repository begins one with its next push to the default branch.
+  - Columns: PK `id` bigint (identity), `org_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex), `line` bigint NULL (at most `id`), `at` timestamptz, `read` boolean (default false), `stamp` bigint NULL, `checked` bigint NULL (at most `id`), `clean` boolean (default false)
+  - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `sha`) INCLUDE (`line`, `id`)
+  - Notes: one row per delivered push to a listed core repository's default branch, and one per read of the hub that counted a head or found a doubt (ADR-695 addendum of 2026-12-29, hub migrations `20261229160000_core_default_head` and `20261229214500_core_default_head_confirmed`).
+    `org_id` is the repository's organization, `sha` is null for a deleted branch or a head no read may confirm, `line` is null in doubt, and `at` is the hub's clock, never older than the newest row's.
+    `agent_hub.automerge.heads.default_pushed` writes the deliveries from `agent_hub.pulls.handoff`, `heads.confirm_default` the reads from `agent_hub.pulls.reader`.
+    One rule: a head counts only when the hub's own read found it, or a later head of a chain of plain pushes from it, on the default branch, with the repository's newest row still the newest under the repository's advisory lock; a delivery alone never makes a head count.
+    The read decides at once when it found exactly the head of a waiting newest row of the line, otherwise only when it began at least a minute after the newest row; a read within that minute writes nothing.
+    A delivered push keeps the line (`line` of the line's newest row, `read` false: its head waits) only when it is not forced, leaves a head, starts exactly at the head of the line's newest row of the same branch, and GitHub's time of the push (`repository.pushed_at`) is newer than `stamp`, the newest GitHub push time the line knows (a tie is no newer).
+    The line's newest row is the newest row itself, or the newest row of a line before `clean` doubts.
+    After `clean` doubts such a row keeps no read row (`checked` null), so nothing counts until a read finds its head.
+    After a doubt that names a head, a plain push from exactly that head with a newer time, and then from the chain's newest head, writes a chain row: `line` the doubt's `id`, neither `read` nor `clean`, `checked` null, so nothing counts on it.
+    A read that found exactly a chain row's head decides once it began a minute after the doubt (not after the newest row) and goes on with the chain's line.
+    Every other push adds a row in doubt (`line` null): forced, a deleted branch, one that starts elsewhere, one without a time or with an older one (then `sha` null: known to be out of order), the first one after GitHub's default branch changed; a second hook's copy of the newest push adds no row.
+    A read row (`read`, `checked` its own `id`) goes on with the newest row's line when it found that row's head, or with the line of the line's newest row when the newest row is a `clean` doubt and it found that row's head, and begins a line (`line` = its own `id`) when the newest row is another doubt and it found its head.
+    A read that found another head adds a row in doubt with it, also while the line holds, and one that names another default branch than the newest row always does.
+    A read's `stamp` is GitHub's `repository.pushedAt` of the same answer; `checked` is the line's newest read row at or before the row; `clean` marks a row of a counted line, or a doubt from a plain push delivered out of order that named no head and follows a row of a counted line or a clean doubt.
+    The order is the `id`, never a clock; within a line every head is an ancestor of the head of the line's newest row.
+    The function `core_default_line(repo)` answers the current line: the line of the repository's newest row while that row names a head and the branch `core_repo` names as default, its `checked` row is a read of that line, and `gh_delivery_gap` names no push of the repository the hub missed since a minute before that read; else null, and no proof counts.
+    `core_head_chain` counts a `base_sha` only as a head of that line with an `id` up to the newest row's `checked`, and reads the newest such row of each head of a proof once, with its task.
+    Every row from before `20261229214500_core_default_head_confirmed` came from a delivery and has no read row, so its heads count no more; such rows look like a chain, so the first read that begins a minute after the row their line began with and finds the newest row's head continues that line, and its heads count from then on.
     A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them.
     The backup carries the rows of the organization with those of `core_head_write`; without them no proof counts
 - Table: `step_confirmation`

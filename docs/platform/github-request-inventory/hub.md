@@ -302,7 +302,7 @@ Notes:
 4. In the mode of the shared provider there are two `Scope` objects, the process scope and the merge executor's own (`merging/jobs.py` `wire`), each reading every 300 s.
    After an answer that may lack a further installation's repositories (ADR-2842), and after a failed one, a scope reads again after `INSTALLED_RETRY_SECONDS` 30 s.
    Until every named further installation had a definite answer since the start or a refusal, each of these reads asks for them as well (H-06a).
-5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
+5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `pushedAt` (page one: the newest push time of the line of the default branch, `agent_hub.automerge.heads`), `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
 6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.

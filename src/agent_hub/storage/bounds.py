@@ -784,8 +784,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
         "core_default_head": (
             "record",
-            "one per delivered push to a listed core repository's default branch, append-only (ADR-695); a second"
-            " copy of the newest push adds none",
+            "one per delivered push to a listed core repository's default branch, and one per read that added a head"
+            " or found the line in doubt, append-only (ADR-695); a second copy of the newest push adds none",
         ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),

@@ -2797,6 +2797,7 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
+   "PUSHED_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/read.py": {
