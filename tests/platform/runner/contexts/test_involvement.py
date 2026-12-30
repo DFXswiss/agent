@@ -1147,8 +1147,18 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
             ("github.push", {"branch": "b"}, {"sha": "f" * 40}, 7),
             (CREATE, {"head": "b"}, {"number": 2, "id": 2002}, 7),
         ]
-        closed = ("github.update_issue", {"number": 1, "state": "closed"}, {}, None)
-        reopened = ("github.update_issue", {"number": 1, "state": "open"}, {}, None)
+        closed: tuple[str, dict[str, Any], dict[str, Any], int | None] = (
+            "github.update_issue",
+            {"number": 1, "state": "closed"},
+            {},
+            None,
+        )
+        reopened: tuple[str, dict[str, Any], dict[str, Any], int | None] = (
+            "github.update_issue",
+            {"number": 1, "state": "open"},
+            {},
+            None,
+        )
         g = [*e[:4], reopened, e[4]]
         h = [
             (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),

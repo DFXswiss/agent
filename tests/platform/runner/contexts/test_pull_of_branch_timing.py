@@ -277,8 +277,8 @@ def _found(rig: Rig) -> dict[str, list[float]]:
             branch = spread_branch(tasks, reads)
             for others in (False, True):
                 found, timed = await measure(ck, now, others=others, branch=branch)
-                expected = None if others and tasks == 1 else SPREAD_NUMBER + index
-                assert found == {expected}, (branch, others, found)
+                wanted = None if others and tasks == 1 else SPREAD_NUMBER + index
+                assert found == {wanted}, (branch, others, found)
                 times[f"{branch} {'others' if others else 'own'}"] = timed.took
             _found_plans, explained = await measure(ck, now, others=False, explain=True, branch=branch)
             _by_index(explained.plans[:5])
