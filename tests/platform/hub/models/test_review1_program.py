@@ -320,11 +320,12 @@ def test_an_implementer_on_a_program_without_subagents_is_reviewed_by_no_other(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _task, session, _better = _started(keys, FIRST)
-    monkeypatch.setattr(implementer, "program_of", lambda *_args, **_named: "third-program")
+    (alone,) = set(combinations.PROGRAMS) - combinations.FULL_PROGRAMS
+    monkeypatch.setattr(implementer, "program_of", lambda *_args, **_named: alone)
     _features(keys, keys.device, *RUNS, CHILD_REFUSAL)
     refused = _refusal(keys, session, **REVIEW)
     assert refused["error_code"] == "combination_unavailable"
-    assert refused["child_refused"]["agent_program"] == "third-program"
+    assert refused["child_refused"]["agent_program"] == alone
 
 
 @both

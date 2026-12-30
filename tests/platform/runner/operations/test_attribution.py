@@ -17,6 +17,8 @@ from agent_runner.orgs.keys import store_scope_key
 
 from ..credentials.identity_kit import IdentityHub, identity_body, operation_of, session_of
 from ..credentials.kit import ck, pid
+from ..profiles.test_pipeline import _section
+from ..profiles.test_state import NARROW
 from ..reconcile.rig import Rig, scope_key, standard_world
 from ..sessions.kit import ORG, OWNER, WG
 from .kit import ok, run, setup
@@ -127,11 +129,13 @@ def test_a_review_1_names_its_pull_request_by_its_tags_only(rig: Rig) -> None:
             await store_scope_key(conn, env.sync.storage_key, slot, scope_key(*slot), source="wrap")
         kit_ = await setup(env, executors={"subagent.request": ok})
         sid = await kit_.session()
+        await _section(env, {sid: None}, {"review": {**NARROW, "name": "review"}})  # the device knows the profile
 
         async def sent(api: int, child: str, **params: Any) -> dict[str, Any]:
             kit_.pipeline.env.desired = {"limits": {"api": api}}
             kit_.hub.decisions.append({"state": "accepted", "child_session_id": pid(child)})
-            await kit_.run(sid, "subagent.request", {**SUBAGENT, "prompt": child, "profile": "review", **params})
+            op = await kit_.run(sid, "subagent.request", {**SUBAGENT, "prompt": child, "profile": "review", **params})
+            assert op.state == "succeeded", op.answer
             return dict(kit_.hub.requests[-1])
 
         named = await sent(review_pull.HUB_API, "named", pull_request={"repo": "Octo-Org/Hello", "number": 7})

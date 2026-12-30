@@ -440,11 +440,15 @@ On that day the figure "Open, linked to tasks" said 253: the hub held 43 of them
 It replaces what sections 9 and 11 say about how the workgroup's links, their figures and their age are read.
 
 - A link is open only while the hub holds its pull request as open; a link whose pull request it holds as merged or closed, or a device reported as ended, is ended.
-- The hub has two sources, the row of its reader and its own read of the named pull request, and the newest successful evidence of the two decides; an end is final against older or equally old evidence, and a failed read is no evidence.
+- The hub has two sources, the row of its reader and its own read of the named pull request, and the reader's row decides while the reader holds the pull request current, else the newest evidence of the two; an end is final against older or equally old evidence.
+  A failed read is no evidence and takes nothing from an end read before it, and an own read of a state GitHub changed since, as a late delivery brings it, is none either.
   So a close the own read saw while the reader fails ends the link although the reader's older row says open, and without newer evidence that row counts on.
 - The state is stored per link: of several links of one pull request one that goes on stands for it, and a link reported closed beside it has ended for its own task.
 - A close is not final: a pull request whose links are all closed is open again once the hub read it as open strictly after the newest close, of the outcome and of the conflict watch alike.
-- Everything else follows the rules of before; the contract lists the four differences, and a table test holds every combination of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
+- Which pull request several links marked as one are is decided over all of them first: the one the hub's own records tie any of them to, else the one their names say.
+  A name of another pull request says nothing of them, so a wrong name does not end links one of which the hub's records tie to their own pull request, and no name stores an end on a conflict watch against such a tie or another name.
+  A member's corrected name takes back what the wrong one stored on the other links while nothing tied them; the contract names the two ends this rule does not reach.
+- Everything else follows the rules of before; the contract lists the five differences, and a table test holds the combinations of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
 - Every other link is unknown, with one reason of a closed list: the hub does not read the repository, nobody named the pull request to the hub, it is not read yet, or its read failed.
   An unknown link is in no open figure and no open list; it has a figure and a list of its own.
 - "With a conflict", "not told or not read" and "auto-merge waiting" count open links alone, and the last one only those the hub can act on ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-29 on the figure).
