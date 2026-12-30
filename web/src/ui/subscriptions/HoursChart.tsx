@@ -95,7 +95,7 @@ export function HoursChart({
   compact = false,
 }: {
   /** The hours its page read already (`useHours`: "My subscriptions" reads them with the list and the figures, owner
-   *  rule 2026-12-12: within 100 ms); absent, the chart reads them itself. */
+   *  rule 2026-12-12, whose bound was 100 ms then); absent, the chart reads them itself. */
   readonly hours?: HoursState | undefined;
   readonly range: HistoryRange;
   readonly onRange?: ((id: string) => void) | undefined;

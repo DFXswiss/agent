@@ -322,8 +322,8 @@ export const hubOrder = (sort: TableSort | null): string | null =>
 // instead) or refused, the hub's day would not be the day of the browser's clock the table shows, so the day ranges
 // then stay the browser's, as with the switch off, and only the number goes (`HubRangeMode`). Over a sealed value - a
 // date or integer custom field - a range stays the browser's (D-906-11). While the switch is off every range filters
-// the loaded rows as before. The sorts stay as they are: the hub's order of a query part does not answer within 100 ms
-// on a workgroup of 100,000 tasks (hub-call-inventory `V16`), so the table sends none until the hub's repair.
+// the loaded rows as before. The sorts stay as they are: the table does not send the hub's order of a query part yet,
+// whose cost on a workgroup of 100,000 tasks the hub repaired with #4177 (hub-call-inventory `V16`).
 
 /** The column → the hub field a range over it compares (`checkRange` decides the form of its bounds). */
 export const HUB_RANGE_FIELDS: Readonly<Record<string, string>> = {

@@ -8,9 +8,9 @@
 //
 // Two writes of a topic's settings are not called here. The change of the workflow (`PUT …/workflow`) records the
 // move of the topic's tasks and moves none since #2190 (the job `workflows.moves` moves them; hub-call inventory
-// `V-PR2190-b` until a run of CI measures it within 100 ms); offering it, with the move's state, is the later work
+// `V-PR2190-b` until a run of CI measures it within its maximum); offering it, with the move's state, is the later work
 // package WM-19c. The start of the
-// numbers (`POST …/keys/start` numbers every task of the topic in one statement) is over 100 ms (`V-PR2182-b`) and waits
+// numbers (`POST …/keys/start` numbers every task of the topic in one statement) is over its maximum (`V-PR2182-b`) and waits
 // for the hub's repair. Only an admin of the organization writes (D-906-2, the hub decides); every member reads. Code
 // of the feature: called only while the hub has work management on and only by a reader of the organization's scope.
 import { HubError } from '../net/signedFetch';

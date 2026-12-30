@@ -323,7 +323,7 @@ async function fullWorld(): Promise<CredWorld> {
 }
 
 /** Waits until the list and its figures are there and the records of the list are opened: the page stands before
- *  (owner rule 2026-12-12: within 100 ms), the names follow (`subscriptions.opening`). */
+ *  (owner rule 2026-12-12, whose bound was 100 ms then), the names follow (`subscriptions.opening`). */
 async function opened(): Promise<void> {
   await waitFor(() => {
     expect(screen.queryByTestId('subscriptions.loading')).toBeNull();
@@ -863,7 +863,7 @@ describe('the page', () => {
     mount(t, ALL, '/subscriptions/all');
     expect(screen.getByTestId('subscriptions.loading')).toHaveTextContent('Loading the subscriptions…');
     expect(screen.queryByTestId('subscriptions.add')).toBeNull();
-    // the figures are read side by side with the list, not after it (owner rule 2026-12-12: within 100 ms)
+    // the figures are read side by side with the list, not after it (owner rule 2026-12-12, whose bound was 100 ms then)
     await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(1));
     expect(t.client.of(LIST)).toHaveLength(1);
     list.resolve({ subscriptions: [] });
