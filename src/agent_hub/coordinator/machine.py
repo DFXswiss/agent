@@ -66,8 +66,11 @@ once every light check passed (`ROWS_OPEN`): the job is then `fix_checks`, which
 (`Order.reason`), since the hub decides by the light workflow's own report, and GitHub shows no check of the rows at all
 while a run is open (`agent_hub.automerge.heavyrows`); its step 1c starts the runs, and their rows
 make a new head. While nobody has judged the rows yet, the head waits as for a check that runs.
-That job is given once per head: when the checks of the head are pending again meanwhile, because its heavy runs show
-there or a read failed, the job stays the head's and no round is counted (`_checking`).
+That job is one job per head and counts one round, however often it is offered: when nobody works on it, the same job
+comes again with a new ID (`_rested`). When the checks of the head are pending again after a session got it, because
+its heavy runs show there or a read failed, the job stays the head's (`_checking`). One no session got yet is withdrawn
+as soon as the head no longer waits for its rows alone (`_rows_over`), and it is not offered again then either: no
+heavy run starts before fully green light checks. It comes again, in the same round, once they are green.
 Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
 Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
 checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
@@ -1500,6 +1503,8 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         (facts.records and outdated(cast(Order, state.order))) or (state.step == ASKED and _cause_over(facts, state))
     ):
         state = _anew(_withdrawn(state), now)
+    elif state.waiting and _rows_over(facts, state):
+        state = _step(_withdrawn(state, whole=facts.ci != "failure"), CHECKS, now)
     elif state.waiting:
         state = replace(state, order=_renewed(facts, cast(Order, state.order)))
         state = _unconfirmed(facts, state, now)
@@ -1589,13 +1594,28 @@ def _overtakes(facts: Facts, state: State) -> bool:
     return not (facts.unchanged or facts.fix_open) and _urgent(facts, state)
 
 
-def _withdrawn(state: State) -> State:
+def _rows_over(facts: Facts, state: State) -> bool:
+    """The state's job is one for the rows of the heavy runs, and the head no longer waits for these alone: a light
+    check runs again or went red, the verdict on the rows did not read, or they are complete. That job starts heavy
+    runs, and no heavy run starts before fully green light checks (ADR-3478), so no session gets it then: one that waits
+    is withdrawn (`_decide`), and one a session got is not offered again (`_interrupted`, `_checking`)."""
+    order = state.order
+    return order is not None and rows_job(order) and facts.ci != ROWS_OPEN
+
+
+def rows_job(order: Order) -> bool:
+    """Whether `order` is the job for the rows of the heavy runs (`Order.reason` `ROWS_OPEN`)."""
+    return order.kind == FIX_CHECKS and order.reason == ROWS_OPEN
+
+
+def _withdrawn(state: State, *, whole: bool = False) -> State:
     """The state without its job no session got (`_overtakes`), and without what the head remembers of that job: when
     the conflict ends without a new head, the job comes again. A fix job offered again keeps its round: a session got it
-    before."""
+    before. With `whole` it gives that round back too: the same job for the rows comes again once the light checks are
+    green, and one job of a head counts one round however often it is offered (`_rows_over`)."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     back = order.kind == WRITE_BACK
-    unused = order.kind in (FIX_REVIEW, FIX_CHECKS) and order.rested == 0 and order.reoffered == 0
+    unused = order.kind in (FIX_REVIEW, FIX_CHECKS) and (whole or (order.rested, order.reoffered) == (0, 0))
     writes = tuple(replace(item, back=False) if back and item.kind == order.reason else item for item in state.writes)
     return replace(
         state,
@@ -1856,7 +1876,7 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state
     if state.step != STEP_OF[order.kind] or order.at != state.since or order.reoffered >= REOFFERS:
         return state  # not the step's own job any more, or offered often enough: the step's waits decide
-    if _answered(facts, order):
+    if _answered(facts, order) or _rows_over(facts, state):
         return state
     if facts.records and outdated(order):
         return _anew(state, now)
@@ -2526,11 +2546,14 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
 def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head whose light
     checks nobody started (module docstring, "A branch in a fork"). A delivered job `fix_checks` of the head stays its
-    job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`)."""
+    job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`). While
+    the hub leads, that wait would offer the job for the rows again at a head whose light checks are not green
+    (`_rows_over`), so the head waits for its checks instead."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
             return _waiting(state, facts.wait, _checked_until(facts, state, now))
-        return _unpushed(facts, state, now, make_id)
+        if not (facts.leads and _rows_over(facts, state)):
+            return _unpushed(facts, state, now, make_id)
     entered = state.step != CHECKS
     if entered:
         state = _step(state, CHECKS, now)
@@ -2596,17 +2619,17 @@ def _red(
     a fix job nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows
     of the head (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once,
     and so does a database change notice that fails only after it (`Facts.notice`). The rows of the heavy runs are
-    another cause than a failed light check, so the head gets their job once also after a job for such a check: at once
-    when that check passed without a new head and nobody works on the pull request any more (`_worked`), at the latest
-    `CHECKS_WAIT` after the job before."""
+    another cause than a failed light check, so each of the two gives its job also after one for the other: at once when
+    the other cause ended without a new head and nobody works on the pull request any more (`_worked`), at the latest
+    `CHECKS_WAIT` after the job before. "Once" is one job per cause and one round: the same job offered again is a new
+    delivery of it with a new ID and no further round (`_offered`)."""
     why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         before = cast(Order, state.order)
         told = set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice)
         works = _worked(facts) and now - _began(state) <= CHECKS_WAIT
-        if told and (works or why in (None, before.reason)):
+        if told and (works or why == before.reason):
             return _unpushed(facts, state, now, make_id)
-        review = review or before.run == 1  # the job before may not have ended Review 1 yet
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
         # the hub starts a light run that only its time limit ended once more, after a clean Review 1 of the head
         # (`agent_hub.prflow.plan`)

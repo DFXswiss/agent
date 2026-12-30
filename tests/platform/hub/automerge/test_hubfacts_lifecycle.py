@@ -620,6 +620,7 @@ def test_freshness_reads_every_condition() -> None:
         (*row[:9], "unavailable"),
         (*row[:2], None, *row[3:]),  # no facts
         (*row[:2], {"checks": "success"}, *row[3:]),  # an earlier build: it says nothing of the rows (ADR-3478)
+        (*row[:2], {"heavy_rows": "success"}, *row[3:]),  # it judged them without the proof of the latest attempt
     ]
     for found in stale:
         assert not hubfacts.fresh(found, now), found

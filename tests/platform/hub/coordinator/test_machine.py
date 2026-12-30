@@ -2820,6 +2820,7 @@ def test_the_step_for_missing_rows_reads_the_whole_report_and_separates_runs_fro
         "only a new run of the light workflow that judges the rows ends that. You cannot start one at this head",
         "bring it in with github.merge_base, commit with merge: true and push",
         "a person with write access has to start it on GitHub",
+        "name the full SHA of this head, which that form requires in the input head",
         "For each run that is still open, start that run once with test.run, unless it already runs",
         "For each run that failed and is not ignored, repair the cause first",
         "start no run: correct the entry",
@@ -2877,9 +2878,112 @@ def test_the_rows_get_their_job_once_after_one_for_a_failed_light_check(leads: b
         rows = cast(machine.Order, given.order)
         assert (rows.id != order.id, rows.kind, rows.reason, given.rounds) == (True, "fix_checks", machine.ROWS_OPEN, 2)
         assert texts.ROWS_READ in texts.text(rows, REPO, 7)
-        # once: neither the same verdict nor a light check that fails again gives another one
-        assert step(open_, given, 3 * minute).order == rows
-        assert step(red, given, 3 * minute).order == rows
+        assert step(open_, given, 3 * minute).order == rows  # once: the same verdict gives no other one
+
+
+@pytest.mark.parametrize("leads", [False, True])
+@pytest.mark.parametrize("ci", ["pending", "failure", "success"])
+def test_a_job_for_the_rows_no_session_got_ends_with_the_green_light_checks(ci: str, leads: bool) -> None:
+    """Review 2 of #4351: the job stayed queued while a light check ran again or went red, and told a session to start
+    the heavy runs. It is withdrawn without a round, and comes again once the light checks are green."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=leads)
+    queued = step(open_, State())
+    assert (cast(machine.Order, queued.order).reason, queued.rounds) == (machine.ROWS_OPEN, 1)
+    minute = timedelta(minutes=1)
+    moved = replace(open_, ci=ci, wait=(machine.CHECKS_PENDING, None, ()) if ci == "pending" else machine.NO_WHY)
+    after = step(moved, queued, minute)
+    if ci == "pending":
+        assert (after.step, after.order, after.wait_reason, after.rounds) == ("checks", None, machine.CHECKS_PENDING, 0)
+    else:
+        order = cast(machine.Order, after.order)
+        assert (order.kind, order.reason, after.rounds) == (
+            ("fix_checks", None, 1) if ci == "failure" else ("review_2", None, 0)
+        )
+    running = step(replace(moved, turn_ended=False), queued, minute)  # also while the session's turn goes on
+    assert running.order is None or running.order.reason is None
+    if ci == "pending":
+        again = step(open_, after, 2 * minute)
+        assert (cast(machine.Order, again.order).reason, again.rounds) == (machine.ROWS_OPEN, 1)
+
+
+@pytest.mark.parametrize("ci", ["pending", "failure"])
+def test_a_job_for_the_rows_is_not_offered_again_without_green_light_checks(ci: str) -> None:
+    """Review 2 of #4351: neither a session that ended nor one that rests brings it back then."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=True)
+    given = delivered(step(open_, State()))
+    first = cast(machine.Order, given.order)
+    moved = replace(open_, ci=ci, wait=(machine.CHECKS_PENDING, None, ()) if ci == "pending" else machine.NO_WHY)
+    late = machine.CHECKS_WAIT + timedelta(minutes=1)
+    for now, found in ((timedelta(minutes=1), replace(moved, gone=True)), (late, moved)):
+        after = step(found, given, now)
+        order = cast(machine.Order, after.order)
+        assert order.id == first.id or order.reason is None
+        assert order.delivered_at is not None or order.reason is None
+    if ci == "pending":
+        waits = step(moved, given, late)
+        assert (waits.step, waits.wait_reason) == ("checks", machine.CHECKS_PENDING)
+        again = step(replace(open_, gone=True), step(replace(moved, gone=True), given, timedelta(minutes=1)), late)
+        assert cast(machine.Order, again.order).reason == machine.ROWS_OPEN
+    # one offered again before is withdrawn as well, and the job that follows counts no second round
+    offered = step(replace(open_, gone=True), given, timedelta(minutes=1))
+    assert (cast(machine.Order, offered.order).reoffered, offered.rounds) == (1, 1)
+    gone = step(moved, offered, timedelta(minutes=2))
+    if ci == "pending":
+        assert (gone.order, gone.rounds) == (None, 0)
+        assert step(open_, gone, timedelta(minutes=3)).rounds == 1
+    else:
+        assert (cast(machine.Order, gone.order).reason, gone.rounds) == (None, 2)
+
+
+@pytest.mark.parametrize("leads", [False, True])
+def test_a_light_check_that_fails_after_the_job_for_the_rows_gets_its_own_job(leads: bool) -> None:
+    """Review 2 of #4351: the job for the rows swallowed the red light check, so the session went on to the runs."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=leads)
+    given = delivered(step(open_, State()))
+    red, minute = replace(open_, ci="failure"), timedelta(minutes=1)
+    assert step(replace(red, helping=True), given, minute).order == given.order  # its session still works
+    after = delivered(step(red, given, minute))
+    order = cast(machine.Order, after.order)
+    assert (order.kind, order.reason, after.rounds) == ("fix_checks", None, 2)
+    assert texts.ROWS_READ not in texts.text(order, REPO, 7)
+    assert step(red, after, 2 * minute).order == order
+
+
+def test_one_job_for_the_rows_and_its_deliveries_are_told_apart() -> None:
+    """Review 2 of #4351: ADR-3478 says once per head, and ADR-3364 offers a job nobody works on again without an end.
+    Both hold: every delivery has an ID of its own, and all of them are one job of one round."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=True)
+    given = delivered(step(open_, State()))
+    first, seen = cast(machine.Order, given.order), {cast(machine.Order, given.order).id}
+    now = timedelta()
+    for times in range(1, 5):
+        now += machine.CHECKS_WAIT + timedelta(minutes=1)
+        given = step(open_, given, now)
+        order = cast(machine.Order, given.order)
+        assert (order.kind, order.reason, order.head) == (first.kind, first.reason, first.head)
+        assert (order.rested, given.rounds) == (times, 1)
+        seen.add(order.id)
+        given = replace(given, order=replace(order, delivered_at=NOW + now))
+    assert len(seen) == 5
+    [record] = (ROOT / "docs" / "platform" / "adr").glob("3478-*.md")
+    text = record.read_text(encoding="utf-8")
+    assert "gives one job `fix_checks` for it per head" in text
+    assert "with a new ID and in the same round" in text
+
+
+def test_a_job_for_the_rows_after_the_result_of_review_1_ends_no_review() -> None:
+    """Review 1 of #4351: the light check failed while Review 1 ran, so its job ended that review. Review 1 got its
+    result all the same, and the job for the rows still told the session to end it and that a new one follows."""
+    red = facts(ci="failure", records=True, leads=True, light=("platform-pr-check.yml",))
+    given = delivered(step(red, State()))
+    order = cast(machine.Order, given.order)
+    assert (order.kind, order.run) == ("fix_checks", 1)
+    minute = timedelta(minutes=1)
+    for ci in (machine.ROWS_OPEN, "failure"):
+        after = step(replace(red, ci=ci, review1=clean(1), notice=ci == "failure"), given, minute)
+        found = cast(machine.Order, after.order)
+        assert (found.id != order.id, found.kind, found.run) == (True, "fix_checks", None), ci
+        assert texts.STOP_REVIEW not in texts.text(found, REPO, 7)
 
 
 def test_review_2_waits_for_the_light_checks() -> None:
@@ -2937,6 +3041,9 @@ def test_a_red_check_that_is_pending_for_a_while_gives_no_second_job(red: str, l
     green = step(replace(found, ci="success", rows_open=False), waits, timedelta(minutes=9))
     assert cast(machine.Order, green.order).kind == "review_2"
     ended = step(replace(pending, helping=False, operating=False), waits, machine.CHECKS_WAIT + timedelta(hours=1))
+    if leads and red == machine.ROWS_OPEN:  # the job for the rows never comes again without green light checks
+        assert (ended.step, ended.wait_reason, ended.rounds) == ("checks", machine.CHECKS_PENDING, 1)
+        return
     order = cast(machine.Order, ended.order)
     assert (order.kind, ended.rounds) == ("fix_checks" if leads else "ask", 1)
 

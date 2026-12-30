@@ -461,7 +461,8 @@ ROWS_STEP = (
     " this head, and a re-run of an earlier run does not help, because its copied jobs leave the order of the runs"
     " uncertain. When the base has moved, bring it in with github.merge_base, commit with merge: true and push: the hub"
     " starts that workflow at the new head, and a clean merge keeps Review 1. Else say in your report that a person"
-    " with write access has to start it on GitHub (Actions, Run workflow) at this branch. Then end this job."
+    " with write access has to start it on GitHub (Actions, Run workflow) at this branch, and name the full SHA of this"
+    " head, which that form requires in the input head. Then end this job."
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
 entry, not for a fix of the code. The hub's verdict starts it and the report says what is due; the commit status, which
