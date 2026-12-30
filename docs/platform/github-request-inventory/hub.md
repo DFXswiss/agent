@@ -342,6 +342,8 @@ Notes:
    A build within about 65 seconds of a change of the pull asks its comments, reviews, timeline, the workflow runs of the head and the checks of the merge commit, until the ledger compared that time.
    Within the same time after a check, a status or a workflow run of the head it asks the head's workflow runs (H-24, H-26, H-29), and each list of its checks the mirror holds empty.
    A commit the mirror holds only a workflow run of is always asked at GitHub.
+   Since #4451 a build whose head may lack a lost delivery of a check asks the check runs, statuses and workflow runs of the head: 5 counted requests more on an ordinary head whose workflow runs the ledger had proven, 2 more where it had not.
+   A loss since the opening of the pull also takes the proof of its comments, reviews, timeline and merge commit, as before #4451: 11 more than a build the ledger had proven whole.
    Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
    Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of a repository whose merge rule asks for it (`verified_rows`), which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
@@ -354,6 +356,7 @@ Notes:
    Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
    When GitHub made another merge commit at the Ready, those three are asked of both, so 7 requests; the hub's own rows prove them only once the ledger looked about 65 seconds beyond the Ready.
    Only a merge state `unstable` adds the checks of the head.
+   Since #4477 a Ready of a head that may lack a lost delivery of a check is built whole, with the requests of a build after such a loss; every other Ready costs what it did.
    While GitHub names no merge state for a pull that is no draft, every build and every such Ready reads it again after each of `MERGEABLE_WAITS`; before, only `pulls.ready` did.
    Still without one, the pull is built again up to 4 times (`told.AGAIN_S`), and since 2026-12-28 then every 30 s up to 10 times more (`told.STEADY_S`, `told.STEADY_TRIES`), as GitHub sends no event when it has computed the merge state: at most 10 builds more per pull and event, until the ordinary rebuild after 300 s takes over.
    A delivered GitHub review, and while the comments decide an edited or deleted comment, makes the pull due at once (`handoff.OUTDATED`): one build more when the reader's read then changes the row too.

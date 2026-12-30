@@ -49,6 +49,26 @@ those of the seed are older than the pull request, as they are for every later o
 LARGE = 5_000
 """Pushes too large to store that the reader made good, which every build passes over."""
 CHECKED = "d" * 40
+MANY = 2_500
+"""The rows of each kind of the head's checks: ten times what `ci.head_checks` reads of a commit, as `mirrored.OLDEST`
+reads them all."""
+HEAD_ROWS = f"""
+INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
+  fact_digest, seq, as_of, written_at, source, owner) SELECT 50000000 + n, %(github)s,
+  CASE WHEN n <= {MANY} THEN %(sha)s ELSE lpad(to_hex(n / 10), 40, '0') END, 'many-' || n, n, 777, 'invented-ci',
+  'completed', 'success', sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery', %(owner)s
+  FROM generate_series(1, 200000) n;
+INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at, source, owner)
+  SELECT 50000000 + n, %(github)s, CASE WHEN n <= {MANY} THEN %(sha)s ELSE lpad(to_hex(n / 3), 40, '0') END,
+  'many-' || n, 'success', 'hub[bot]', 1, %(now)s, %(now)s, 'delivery', %(owner)s FROM generate_series(1, 60000) n;
+INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,
+  conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner) SELECT 50000000 + n,
+  %(github)s, CASE WHEN n <= {MANY} THEN %(sha)s ELSE lpad(to_hex(n), 40, '0') END, 1, '.github/workflows/ci.yml',
+  50000000 + n, 'completed', 'success', '{{}}', %(now)s, sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery',
+  %(owner)s FROM generate_series(1, 20000) n
+"""
+"""The checks of the repository's commits, and of the head far more than any commit has; written only once the reads of
+an ordinary head are timed, for with them the head is `too_many`."""
 LEDGER = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
   closed_at, closed_by) SELECT '{HOOK}', 'stored-' || n, 'pull_request_review', 500, 'failed', now(), now(),
@@ -121,8 +141,9 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
     def read() -> None:
         with scene.stored.desk.hub.pool.connection() as connection:
             assert len(standing.tips(connection, scene.stored.repo, scene.clock())) == BRANCHES
-            # asked of every head whose rows the reader counted too (`mirrored._lost`)
-            losses.lost(connection, github, losses.CHECK_EVENTS, scene.clock())
+            # asks the ledger as every head whose rows the reader counted too does (`mirrored._lost`), and first how old
+            # the head's rows are, as before a Ready keeps the facts of its draft (`hubfacts._carry`)
+            mirrored.doubtful(connection, scene.stored.repo, NUMBER, scene.clock())
         held = scene.held()
         assert len(held.answer(f"{base}/issues/{NUMBER}/comments", ())) == OWN
         assert len(held.answer(f"{base}/pulls/{NUMBER}/reviews", ())) == OWN
@@ -159,3 +180,22 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
         assert timing.shape_of(statement).digest in timed, statement
     assert len(timed) >= len(mirrored.STATEMENTS) + 3
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []
+    _oldest_of_many(scene, migrated_db, monkeypatch, github)
+
+
+def _oldest_of_many(scene: Scene, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, github: int) -> None:
+    """`mirrored.OLDEST`, the one statement that reads every row of the head, on a head of `MANY` rows of each kind."""
+    with database.admin() as admin:
+        for statement in HEAD_ROWS.split(";\n"):
+            admin.execute(statement.encode(), {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER})
+    quiet(database, "hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run")
+    for index in range(WARM + CALLS):
+        if index in {0, WARM}:
+            figures_now = timing.Timings()
+            monkeypatch.setattr(timing, "TIMINGS", figures_now)
+        with scene.stored.desk.hub.pool.connection() as connection:
+            mirrored.doubtful(connection, scene.stored.repo, NUMBER, scene.clock())
+    shape = timing.shape_of(mirrored.OLDEST).digest
+    [oldest] = [item for item in figures_now.snapshot().statements if item.shape.digest == shape]
+    print("OLDEST of many ms largest", round(oldest.largest * 1000, 1), oldest.count)
+    assert oldest.largest < BOUND_SECONDS

@@ -42,7 +42,8 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    - the build asked for nobody's right to write, because it may come or go and no delivery says so: nobody approves the head, and while the comments decide no visual review of a comment counts;
    - the build is at most `REBUILD_S` old, no read of it failed, and it judged no ignored row, because the task such a row names may close;
    - nobody holds the draft, the rows of its heavy runs are judged, and the head is neither a fork's nor a release's;
-   - neither the old nor the new merge commit of GitHub, also when they are the same, has a check or a run of its own.
+   - neither the old nor the new merge commit of GitHub, also when they are the same, has a check or a run of its own;
+   - the delivery ledger knows no lost delivery of a check that the head's rows may lack, and no rebuild of the mirror runs (`mirrored.doubtful`), asked before GitHub is and again right before the facts are kept.
 
    Amended on 2026-12-28 after Review 2 of #3487: the default branch, the standing answers, the ignored and unjudged rows and the checks of an unchanged merge commit were missing in this list.
    A Ready could keep a green result that a whole build would have turned red.
@@ -51,6 +52,10 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    Amended a third time on that day after Review 2 of #3676: the answers a build used are compared by their content, no longer by the count of the changes said meanwhile.
    Amended a fourth time on that day after Review 2 of #3700: the second look takes the time right before the facts are kept, and an answer about the repository or its rules asked before a delivered change is asked again by every build.
    Amended a fifth time on that day after Review 2 of #3748: a build that runs while such a change is delivered keeps no facts (`outdated`) and is repeated, so nothing is decided on the old rules.
+   Amended on 2026-12-30 (#4477) after the reviews of #4451: the carry asks the ledger itself for a lost delivery of a check.
+   Before, only a mirror that could be loaded named the loss, so a Ready kept the green facts of the draft over a lost failure while a gap was open or the ledger was behind.
+   Refusing every carry without a loaded mirror was rejected: a comment another repository misses or a ledger that is behind says nothing of the head, and an ordinary Ready would then pay a whole build.
+   The question is one short read of the database (`mirrored.OLDEST`, `losses.LOST`) and no request.
 
    The facts keep the time of their build, so they age as before.
    A pull request that goes back to draft is always built.
@@ -84,6 +89,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
   The hub's own rows prove those three only about 65 seconds after the Ready.
   Another merge commit adds the same three, a merge state `unstable` the checks of the head, and a merge state GitHub still computes up to three reads.
 - A draft someone approved, or one built right after a push to its base or the default branch, is built whole after its Ready.
+  So is one of whose checks the ledger knows a lost delivery, also while GitHub may still send it again, and one whose Ready falls into a rebuild of the mirror.
 - The reader's builds may wait up to 3 seconds for the merge state of one pull request.
 - The memory of the drafts lives in the process: after a restart the next Ready is followed by a whole build, as before.
 - A review or a check whose delivery has not arrived is seen when it arrives, as for any fresh facts.
