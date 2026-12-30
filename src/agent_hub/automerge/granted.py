@@ -49,8 +49,8 @@ filters them only afterwards, so neither a long history of refusals decided befo
 ever make one statement read more; it locks the
 states it changes in the order of their keys, as a report does (`store._LOCKED_MANY`), and skips a state another
 transaction holds locked (`SKIP LOCKED`), so the statement never waits for a report - each statement stays at or below
-its maximum also while a report holds a matching row (ADR-1191, Review 2 of #4187 at 515e2272) -, and the next pass of
-the job takes the skipped state, which still matches: a run decides nothing twice and loses nothing. A link whose row
+100 ms also while a report holds a matching row (ADR-1191, Review 2 of #4187 at 515e2272) -, and the next pass of the
+job takes the skipped state, which still matches: a run decides nothing twice and loses nothing. A link whose row
 changed meanwhile is checked again under its lock and left alone. The next statement goes on after the last request
 the one before probed (`_REFUSED_AFTER`), so neither a link left alone or skipped nor a page of refusals without a link
 ends a run early, and none is probed twice. It runs in the job, never in a request path (ADR-1191).
