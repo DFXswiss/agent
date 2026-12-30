@@ -1529,9 +1529,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `{repo,number,head_sha}` / `{}` → `{todo,open_todos}`: an open to-do done by a pull request at its head, or dropped naming the caller (only a person drops a to-do);
     the pull request is one of a listed and coordinated core repository of the organization (another repository `404 not_found`, also one the hub reads only for the overview, ADR-1516 section 2);
     a to-do that is not open `409 conflict` `todo_state`, one of another task `404`; the row stays; audit `task.todo_done` / `task.todo_drop`;
-    done only by a pull request of the task (its `hub.core_pull` row names the task as responsible; otherwise `404 not_found` `pull`) at the head that row keeps (otherwise `409 conflict` `head`); both routes for members of the task's organization only (`404 not_found` otherwise);
+    done only by a pull request of the task (its `hub.core_pull` row names the task as responsible) or by a merged one of another task in the repository of the to-do's pull request of origin (any such repository for a to-do without one), otherwise `404 not_found` `pull`;
+    at the head that row keeps (otherwise `409 conflict` `head`); both routes for members of the task's organization only (`404 not_found` otherwise);
     while `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all does a to-do through its row of `hub.pull_record_pull` (one row by key);
-    the row's task is the to-do's task (otherwise `404 not_found` `pull`, also without a row) and the named head is the row's head (otherwise `409 conflict` `head`);
+    the row's task is the to-do's task, or the row is merged and of that repository (otherwise `404 not_found` `pull`, also without a row), and the named head is the row's head (otherwise `409 conflict` `head`);
     the to-do names the row (`done_pull_id`) and `done.repo` its `owner/name`; the session's `task.todo_done` decides alike
 - Endpoint: `POST /v1/tasks/{task}/todos/{todo}/reopen` **(new, #2411, pull-request-records.md; feature `task_todos`)**
   - Right: task:write, and a member of the task's organization (`404 not_found` otherwise), as done and drop

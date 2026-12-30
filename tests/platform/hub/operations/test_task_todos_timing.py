@@ -6,7 +6,8 @@ production's (where the list is new and holds nothing yet).
 The calls: `GET /v1/tasks/{task}/todos` (first page, a page of 10 and a later page), `GET
 /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` (first page and the page after it), a person's `POST
 /v1/tasks/{task}/todos`, `.../{todo}/done`, `.../{todo}/drop` and `.../{todo}/reopen` (#2411; of a done and of a
-dropped to-do) (with the member check and, for done, the pull request and head of the hub's facts, `todos.done_pull`),
+dropped to-do) (with the member check and, for done, the pull request and head of the hub's facts, `todos.done_pull`,
+of the task's own pull request and of a merged one of no task of its own),
 and `POST /v1/device/operations` with `task.todo_list`,
 `task.todo_add`, `task.todo_done`, the refusal of `task.complete` while the task has open to-dos, and the repetitions of
 a `task.todo_done` and a `task.todo_list` (`operations.replayed`). And the hub's booking the open to-dos hold
@@ -99,6 +100,8 @@ OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REOPEN, REGISTER, OUT
 """The owners of the statements held to the bound: the routes of the measured requests."""
 DONE_BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
 """The pull request and head a measured to-do is done by: the measured task's own, at the head the hub keeps."""
+SISTER_BODY = {**DONE_BODY, "number": NUMBER + 1}
+"""A merged pull request of no task of the measured to-do (`_SISTER`)."""
 
 _TASKS = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
@@ -155,6 +158,14 @@ _OPERATIONS = (
     " FROM generate_series(1, %(operations)s) i) o"
 )
 """Further operations of the measured session, before, among and after its verdicts."""
+_SISTER = (
+    "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+    " created_at, updated_at, merged_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
+    f" SELECT {V7}, org_id, repo_id, %(number)s + 1, title, author, draft, 'merged', base, head, head_sha, created_at,"
+    " updated_at, updated_at, updated_at, class, counted, merge_ready, release, read_at, written_by"
+    " FROM hub.core_pull WHERE repo_id = %(repo)s AND number = %(number)s"
+)
+"""A merged pull request the measured task is not responsible for (`todos.done_pull`)."""
 _REVIEW_TODOS = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
     " number, session_id, created_at, state, state_at, done_repo_id, done_number, done_head_sha, done_session_id)"
@@ -198,6 +209,7 @@ def _seed(ops: Ops, task: str, session: str, repo: str) -> None:
         connection.execute(_OPERATIONS, values)
         connection.execute(_REVIEW_TODOS, values)
         connection.execute(_OWN_REVIEW, values)
+        connection.execute(_SISTER, values)
     with ops.hub.pool.connection() as connection:
         connection.execute("ANALYZE hub.task, hub.task_todo_item, hub.pull_record, hub.operation")
         counted = connection.execute("SELECT count(*) FROM hub.task_todo_item").fetchone()
@@ -304,7 +316,8 @@ def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, bef
     other = f"{todos}/{dropped}"
     assert clock(DROP, lambda: writer.post(f"{other}/drop", json={}))["todo"]["state"] == "dropped"
     assert clock(f"{REOPEN} dropped", lambda: writer.post(f"{other}/reopen", json={}))["todo"]["state"] == "open"
-    assert clock(DONE, lambda: writer.post(f"{other}/done", json=DONE_BODY))["todo"]["state"] == "done"
+    sister = clock(f"{DONE} merged by another task", lambda: writer.post(f"{other}/done", json=SISTER_BODY))
+    assert (sister["todo"]["state"], sister["todo"]["done"]["number"]) == ("done", NUMBER + 1)
 
 
 def _session_calls(ops: Ops, clock: Clock, session: str) -> None:
@@ -319,6 +332,10 @@ def _session_calls(ops: Ops, clock: Clock, session: str) -> None:
     doing = _registration(ops, session, "task.todo_done", {"todo_id": todo, **DONE_BODY})
     answer = clock(f"{REGISTER} task.todo_done", lambda: ops.register(doing))
     assert answer["todo"]["todo"]["state"] == "done", answer
+    more = ops.register(_registration(ops, session, "task.todo_add", {})).json()["todo"]["todo"]["id"]
+    merged = _registration(ops, session, "task.todo_done", {"todo_id": more, **SISTER_BODY})
+    sister = clock(f"{REGISTER} task.todo_done merged by another task", lambda: ops.register(merged))
+    assert sister["todo"]["todo"]["state"] == "done", sister
     completing = _registration(ops, session, "task.complete", {})
     refused = clock(f"{REGISTER} task.complete refused", lambda: ops.register(completing))
     assert refused["todo"]["reason"] == "open_todos", refused

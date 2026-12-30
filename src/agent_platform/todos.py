@@ -23,11 +23,11 @@ done or dropped one again, which only a person may.
   names the to-dos a pull request left without their texts: they belong to tasks of several workgroups; `todo list
   --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
-  and coordinated core repository of the organization) and its head as the hub knows it; `drop` names the caller as
-  the one who dropped it; `reopen` opens a done or dropped to-do again (`POST /v1/tasks/{task}/todos/{todo}/reopen`),
+  and coordinated core repository of the organization, or a merged one of another task in the repository the to-do came
+  from) and its head as the hub knows it; `drop` names the caller as the one who dropped it; `reopen` opens a done or dropped to-do again (`POST /v1/tasks/{task}/todos/{todo}/reopen`),
   within the task's 200 open to-dos. The rows stay at the hub.
 - **Refusals of the hub.** `404 not_found` (no such task, to-do or repository; with `detail.reason` `pull` a pull
-  request that is not the task's), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open; for
+  request `done` does not take), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open; for
   `reopen`: not done or dropped),
   `todo_exists` (the ID is taken) or `head` (not the head the hub knows) is `hub_refused` with that `reason`, `413
   quota_exceeded` (200 open to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it

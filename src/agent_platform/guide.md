@@ -1753,8 +1753,9 @@ one is open.
 A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
 `task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do or opens
 a done or dropped one again.
-`done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
-`head`); the list is for members of the task's organization.
+`done` takes a pull request of the task, or a merged one of another task in the repository the to-do came from, at the
+head the hub knows (else `hub_refused` with `reason` `pull` or `head`); the list is for members of the task's
+organization.
 Every to-do comes with its `text`: `text_state` `available` its own words, `review_summary` the whole summary of the
 review it came from (`finding_position` counts its finding there), else a sentence that says why there are none.
 
