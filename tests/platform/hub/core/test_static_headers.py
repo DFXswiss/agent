@@ -645,7 +645,7 @@ answers with 404."""
 
 
 @pytest.mark.timing
-def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pages_of_the_deep_link_answer_within_the_maximum(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1191 sections 1 and 2: every request of these pages, measured at the hub from the hand-over of the request
     to the app to the hand-over of its last byte (`Timer` of the auto-fix timing test), stays below the maximum; `WARM`
     requests of each path first, then `CALLS` measured ones; the figures are printed for the inventory (M40)."""
@@ -682,7 +682,7 @@ list pages behind the ten entries of the start page, the pull requests, a reposi
 
 
 @pytest.mark.timing
-def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
+def test_the_pages_of_the_repositories_of_pull_requests_answer_within_the_maximum(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
@@ -727,7 +727,7 @@ LIST_PAGES = (
 
 
 @pytest.mark.timing
-def test_the_list_pages_behind_ten_entries_answer_within_100_ms(
+def test_the_list_pages_behind_ten_entries_answer_within_the_maximum(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6, as the pages of the deep link above: `WARM` requests of each path, then `CALLS`
@@ -759,7 +759,9 @@ DEPLOY_PAGES = (
 
 
 @pytest.mark.timing
-def test_the_pages_of_a_deploy_request_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pages_of_a_deploy_request_answer_within_the_maximum(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of these pages, measured at the hub from the hand-over of the request
     to the app to the hand-over of its last byte, stays below the maximum; `WARM` requests of each path first, then
     `CALLS` measured ones; the figures are printed for the inventory (M-PR2211)."""
@@ -786,7 +788,7 @@ DEPLOYS_PAGE = "/o/0193002d-0000-7000-8000-000000000001/deploys"
 
 
 @pytest.mark.timing
-def test_the_page_of_the_open_deploy_requests_answers_within_100_ms(
+def test_the_page_of_the_open_deploy_requests_answers_within_the_maximum(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
@@ -815,7 +817,7 @@ WORK_STARTS_PAGE = "/platform/fleet/work-starts"
 
 
 @pytest.mark.timing
-def test_the_page_of_the_central_work_starts_answers_within_100_ms(
+def test_the_page_of_the_central_work_starts_answers_within_the_maximum(
     web: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 sections 1, 2 and 6: every request of the page, measured at the hub from the hand-over of the request to
@@ -845,7 +847,9 @@ CHILDREN_PATH = "/o/01930000-0000-7000-8000-000000000001/t/01930000-0000-7000-80
 
 
 @pytest.mark.timing
-def test_the_page_of_a_tasks_children_answers_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_page_of_a_tasks_children_answers_within_the_maximum(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """ADR-1191 sections 1 and 2, as the pages of the deep link above: `WARM` requests, then `CALLS` measured ones at
     the hub, each below the maximum; the figures are printed for the inventory (M48)."""
     timer = Timer(web.app.middleware_stack)

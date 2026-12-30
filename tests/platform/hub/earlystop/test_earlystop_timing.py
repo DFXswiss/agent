@@ -120,7 +120,7 @@ def _plans(ops: Ops, session: str, now: Any) -> dict[str, list[float]]:
 
 
 @pytest.mark.timing
-def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  # noqa: PLR0915 - one measured scene
+def test_every_route_and_decision_of_the_early_stop_check_stays_below_the_maximum(  # noqa: PLR0915 - one measured scene
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

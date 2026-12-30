@@ -102,7 +102,7 @@ def test_only_the_coordinator_and_only_the_tasks_own_open_pull_requests_count(op
 
 
 @pytest.mark.timing
-def test_switching_off_stays_below_100_ms(
+def test_switching_off_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Both routes refused, and the session's switch-off of a task whose `CLOSED` pull requests are all merged, beside

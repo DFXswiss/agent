@@ -65,8 +65,9 @@ from tests.platform.hub.operations.test_remote_children import _remote_child, _t
 from tests.platform.hub.quiet import quiet
 
 CLIENTS = 8
-"""Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
-concurrent_clients`), each with its own connection, signature and nonces."""
+"""Devices' clients that ask for the device state at the same time
+(`test_the_device_state_answers_within_the_maximum_for_concurrent_clients`), each with its own connection,
+signature and nonces."""
 SERVED, LIFETIME = 25.0, 10.0
 """Seconds `CLIENTS` devices ask without a pause, and the age at which the pool replaces a connection meanwhile
 (`test_the_device_state_answers_within_the_maximum_while_connections_are_replaced`; the served hub's pool: an hour)."""
@@ -449,7 +450,7 @@ def test_remote_children_and_the_device_state_answer_within_the_maximum_beside_a
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
+def test_the_device_state_answers_within_the_maximum_for_concurrent_clients(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` clients of the device ask for its state at the same time, `TRIES` times each, from the hub's first
@@ -494,7 +495,7 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_clients(
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
+def test_the_device_state_answers_within_the_maximum_for_concurrent_devices(
     seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`CLIENTS` distinct devices of the workgroup - the measured one with its history and `CLIENTS - 1` enrolled

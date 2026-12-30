@@ -139,7 +139,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
 
 
 @pytest.mark.timing
-def test_every_route_of_the_merge_orders_stays_below_100_ms(
+def test_every_route_of_the_merge_orders_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bench = prepare(checkpoints, owner, monkeypatch)

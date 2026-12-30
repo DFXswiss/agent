@@ -87,7 +87,7 @@ def _attempts(keys: Keys, children: list[str]) -> list[tuple[str, str | None, st
     ]
 
 
-def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_within_100_ms(
+def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_within_the_maximum(
     keys: Keys, free: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The device's report that it refused a reviewer (`child_retry.planned` judges the 201 records again): its attempt

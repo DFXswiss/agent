@@ -328,7 +328,7 @@ def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 @pytest.mark.usefixtures("work_starts_left")
-def test_the_central_admission_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
+def test_the_central_admission_answers_within_the_maximum_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

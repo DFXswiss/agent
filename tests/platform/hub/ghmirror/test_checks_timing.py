@@ -311,7 +311,7 @@ def test_every_statement_of_s4_reads_by_its_index_and_answers_for_its_owner(
 
 
 @pytest.mark.timing
-def test_every_statement_of_s4_stays_within_100_ms(
+def test_every_statement_of_s4_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(owner)

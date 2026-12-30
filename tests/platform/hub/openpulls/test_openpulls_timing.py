@@ -154,7 +154,7 @@ BOUND_S = maximum.DEFAULT_SECONDS
 
 
 @pytest.mark.timing
-def test_the_notice_record_of_the_sweep_stays_below_100_ms(
+def test_the_notice_record_of_the_sweep_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The notice record the guard's sweep writes with an order or a count (`store._notice_record`,

@@ -293,7 +293,7 @@ def groups(
 
 
 @pytest.mark.timing
-def test_spread_within_100_ms(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> None:
+def test_spread_within_the_maximum(checkpoints: Checkpoints, seeded: str, migrated_db: HubDatabase) -> None:
     """`linked.spread` (Review 1 of cfcaa94e): a pass that names `SETTLE_MAX` links of groups marked same (the read of
     its candidates without a lock, then the insert under the names lock), and the steady state with nothing to name
     (the read alone), each in its own transaction, begin to the end of its commit."""
@@ -636,7 +636,7 @@ def test_the_involvement_route_naming_a_pull_request_within_the_maximum(seeded: 
 
 HELD_BY_MEMBERS = 100
 """The open links (numbers 1 to 100 of the seed) a member named in the fixture `members`: the first 50 the holder of
-`test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms` renames, the other 50 a waiting member's
+`test_every_names_lock_waiter_behind_its_longest_holder_within_the_maximum` renames, the other 50 a waiting member's
 request."""
 
 
@@ -736,8 +736,9 @@ class Contention:
 
 
 class Writers:
-    """Every writer of the naming rows of `test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms`, as
-    the hub runs it: the holders take a connection of their transaction (`Contention.once`), the waiters run whole."""
+    """Every writer of the naming rows of `test_every_names_lock_waiter_behind_its_longest_holder_within_the_maximum`,
+    as the hub runs it: the holders take a connection of their transaction (`Contention.once`), the waiters run
+    whole."""
 
     def __init__(self, checkpoints: Checkpoints, ops: Ops, database: HubDatabase) -> None:
         self.scene, self.hub, self.ops, self.database = checkpoints.scene, checkpoints.outbox.hub, ops, database
@@ -886,7 +887,7 @@ class Writers:
 
 
 @pytest.mark.timing
-def test_every_names_lock_waiter_behind_its_longest_holder_within_100_ms(
+def test_every_names_lock_waiter_behind_its_longest_holder_within_the_maximum(
     checkpoints: Checkpoints, members: str, ops: Ops, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
     """ADR-1191 section 2 (every wait inside the hub counts): every request and job transaction that takes the names

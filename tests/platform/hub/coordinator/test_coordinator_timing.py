@@ -130,7 +130,7 @@ def _others(ops: Ops) -> None:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("turn", ["idle", "working", "late report"])
-def test_the_coordinator_jobs_stay_below_100_ms(
+def test_the_coordinator_jobs_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, turn: str
 ) -> None:
     _seed(ops, owner, monkeypatch)
@@ -318,7 +318,7 @@ OPEN = 5
 
 
 @pytest.mark.timing
-def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
+def test_a_task_with_several_open_pull_requests_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The sweep's statements of the addendum "Every open pull request" (Review 1 of #1958): the open pull requests of
@@ -433,10 +433,10 @@ def _transitions(owner: psycopg.Connection[Any], migrated_db: HubDatabase, sessi
 def _kept_and_started(
     ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str, str], value: dict[str, Any], now: Any
 ) -> None:
-    """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_100_ms` beyond its open pull requests:
-    a kept one closed and a kept one whose link is gone (each from the decided state `value`) while their delivered
-    jobs hold (no `working` after the delivery: each runs `store._ENTERED`) and after the session's `working`, and a
-    pass whose wake starts a main session."""
+    """The decisions of `test_a_task_with_several_open_pull_requests_stays_below_the_maximum` beyond its open pull
+    requests: a kept one closed and a kept one whose link is gone (each from the decided state `value`) while their
+    delivered jobs hold (no `working` after the delivery: each runs `store._ENTERED`) and after the session's `working`,
+    and a pass whose wake starts a main session."""
     task, repo, session = ids
     pool, task_id = ops.hub.pool, UUID(task)
     online = ops.hub.app.state.hub.config.device_online_seconds
@@ -506,7 +506,7 @@ and after of the call behind it (`POST /v1/device/pr-outcomes`, V9 of `docs/plat
 
 
 @pytest.mark.timing
-def test_the_carried_runs_of_a_kept_pull_request_stay_below_100_ms(
+def test_the_carried_runs_of_a_kept_pull_request_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`carry.carried_runs` (`carry._CARRIED`, behind `POST /v1/device/pr-outcomes` through `carry.covered` and
@@ -571,7 +571,7 @@ record's timing test)."""
 
 
 @pytest.mark.timing
-def test_the_closing_record_of_a_pass_stays_below_100_ms(
+def test_the_closing_record_of_a_pass_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The closing record of a pass (`store._closing_records`, docs/platform/pull-request-records.md, "Closing and
@@ -716,7 +716,7 @@ def _read_links(pool: HubPool, task_id: UUID) -> None:
 
 
 @pytest.mark.timing
-def test_what_a_hub_that_leads_reads_stays_below_100_ms(
+def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The statements of a hub that leads the pull requests of the workgroup (`hub.wg_hub_leads`) the machine runs for

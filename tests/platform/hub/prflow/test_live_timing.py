@@ -480,7 +480,7 @@ def test_every_statement_of_the_live_job_answers_rightly_and_both_pending_reads_
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
+def test_every_statement_of_the_live_job_and_its_assessor_stays_within_the_maximum(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
 ) -> None:
     _statements(writer, owner, clock, migrated_db)

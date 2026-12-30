@@ -147,7 +147,7 @@ def pending(checkpoints: Checkpoints, migrated_db: HubDatabase, marked: str) -> 
 
 
 @pytest.mark.timing
-def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Checkpoints, marked: str) -> None:
+def test_the_open_list_of_counted_links_answers_within_the_maximum(checkpoints: Checkpoints, marked: str) -> None:
     scene = checkpoints.scene
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
@@ -188,7 +188,7 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Check
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("unread")
-def test_the_open_list_before_the_first_statistics_answers_within_100_ms(
+def test_the_open_list_before_the_first_statistics_answers_within_the_maximum(
     checkpoints: Checkpoints, migrated_db: HubDatabase
 ) -> None:
     """Without statistics the planner expects one open link in the workgroup. It must read the links of a pull request

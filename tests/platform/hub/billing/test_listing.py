@@ -328,7 +328,7 @@ def _slowest(bill: Bill, **params: str) -> tuple[float, dict[str, Any]]:
 
 
 @pytest.mark.timing
-def test_every_kind_of_answer_at_volume_stays_within_100_ms(many: Bill) -> None:
+def test_every_kind_of_answer_at_volume_stays_within_the_maximum(many: Bill) -> None:
     """The short answer, and of each list the first page of 10 rows, the page after it and the first page of 200 rows;
     of the credits also the last rows, which lie behind all others. Each single request is held to the bound, and with
     it each of its statements."""

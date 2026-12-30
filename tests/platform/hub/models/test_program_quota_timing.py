@@ -21,8 +21,8 @@ Before and after (CONTRIBUTING.md, the rule of the maximum response times: "meas
   its base - the write and the read were new, and that base's own step read no reading - so it has no base figure
   (`AFTER_ONLY`); the base's figure of `access.own_step` and of the decision of a pinned session is the one
   `test_program_limits_timing.py` measures there with `AGENT_HUB_E87_BEFORE=1`.
-- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms` (#1979) runs the forms of a
-  user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
+- `test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_the_maximum` (#1979) runs the forms of
+  a user's reading on today's base as well, with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`); the forms of an organization that
   holds the family's record exist only on the head and run only after.
 
 CI never sets the variable."""
@@ -216,7 +216,7 @@ def readers(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("readers")
-def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_100_ms(
+def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_within_the_maximum(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`POST /v1/device/outbox` with a `quota` item that names the family (an open call, ADR-1191 section 5, V2), every

@@ -335,7 +335,7 @@ def test_the_ordered_and_filtered_open_lists_answer_within_the_maximum(
 
 
 @pytest.mark.timing
-def test_the_preview_of_the_open_obligations_answers_within_100_ms(
+def test_the_preview_of_the_open_obligations_answers_within_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

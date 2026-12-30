@@ -196,7 +196,7 @@ def _untold_seed(
 
 @pytest.mark.timing
 @pytest.mark.parametrize("route", UNTOLD_ROUTES)
-def test_the_untold_of_links_whose_reader_fails_stays_below_100_ms(
+def test_the_untold_of_links_whose_reader_fails_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

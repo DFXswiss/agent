@@ -639,7 +639,7 @@ def ended_tasks(keys: Keys, private_estate: str) -> list[str]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_100_ms(
+def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_the_maximum(
     keys: Keys, ended_tasks: list[str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """The two other calls whose new session of the private organization gets its access decided, each within the
@@ -1011,7 +1011,7 @@ def _key_holder(keys: Keys, orgs: list[str]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms(
+def test_the_second_programs_decision_of_the_private_organization_answers_within_the_maximum(
     keys: Keys,
     estate: tuple[str, list[str], str, str],
     caplog: pytest.LogCaptureFixture,

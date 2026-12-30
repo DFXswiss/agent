@@ -74,7 +74,7 @@ def told(ops: Ops) -> str:
 
 
 @pytest.mark.timing
-def test_the_notes_answer_within_100_ms_at_volume(
+def test_the_notes_answer_within_the_maximum_at_volume(
     ops: Ops, told: str, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _task, asking = ops.session()

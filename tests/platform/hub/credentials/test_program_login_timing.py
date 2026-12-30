@@ -75,7 +75,7 @@ def further_estate(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubD
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @pytest.mark.usefixtures("own_estate")
-def test_the_second_programs_login_and_record_answer_within_100_ms_at_production_volume(desk: Desk) -> None:
+def test_the_second_programs_login_and_record_answer_within_the_maximum_at_production_volume(desk: Desk) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     client = desk.client(device)
     path = f"/v1/device/credentials/{writer.id}/{KIND}"

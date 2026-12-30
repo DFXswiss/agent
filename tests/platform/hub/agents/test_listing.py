@@ -188,7 +188,7 @@ def many(hub: HubHarness, migrated_db: HubDatabase, owner: psycopg.Connection[An
 
 
 @pytest.mark.timing
-def test_the_pages_of_many_agents_answer_within_100_ms(hub: HubHarness, many: uuid.UUID) -> None:
+def test_the_pages_of_many_agents_answer_within_the_maximum(hub: HubHarness, many: uuid.UUID) -> None:
     """The first page and the page after it of every agent, of the live and of the ended ones, each single request held
     to the bound, and with it each of its statements. No live agent holds the identity, so the read for `live_held`
     passes every row of the index."""

@@ -272,7 +272,7 @@ def test_every_route_and_the_executor_check_stay_below_the_maximum(
 @pytest.mark.timing
 @WALKS
 @pytest.mark.parametrize("private", [False, True], ids=["organization", "private-organization"])
-def test_the_canarys_model_access_stays_below_100_ms(
+def test_the_canarys_model_access_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

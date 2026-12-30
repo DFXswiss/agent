@@ -397,7 +397,7 @@ WHERE k.scope = 'cred' AND k.scope_id = %(org)s AND k.recipient_id = %(device)s 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_device_choice_of_an_admins_login_answers_within_100_ms(
+def test_the_device_choice_of_an_admins_login_answers_within_the_maximum(
     desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`GET /v1/me/devices?purpose=subscription_login&org=` of an admin admitted without consent and without own

@@ -569,7 +569,7 @@ def _transfers(studio: Studio, routes: Routes, first: list[str]) -> None:
         )
 
 
-def test_the_routes_answer_within_100_ms_while_both_programs_are_full(
+def test_the_routes_answer_within_the_maximum_while_both_programs_are_full(
     desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert (FURTHER, COMPANY) == (MAX_SUBSCRIPTIONS, MAX_GITHUB_RECORDS)

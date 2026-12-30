@@ -348,7 +348,7 @@ def tag(number: int) -> str:
 
 
 @pytest.mark.timing
-def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms(
+def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     scene = checkpoints.scene
@@ -669,7 +669,7 @@ def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:
 
 
 @pytest.mark.timing
-def test_a_page_whose_tasks_complete_answers_within_100_ms(
+def test_a_page_whose_tasks_complete_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every task the system books as completed (HOT-53): the reviews clean
@@ -774,7 +774,7 @@ SELECT %(wg)s::uuid, 1, t, 1, now(), NULL, NULL FROM unnest(%(tags)s::text[]) t
 
 
 @pytest.mark.timing
-def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms(
+def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every merge the hub booked from the watch before (`WATCHED`): each item
@@ -863,7 +863,7 @@ ANALYZE hub.pr_link, hub.pr_link_outcome_booking
 
 
 @pytest.mark.timing
-def test_a_page_of_links_the_hub_booked_answers_within_100_ms(
+def test_a_page_of_links_the_hub_booked_answers_within_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """ADR-1316 P8, second slice: a page of `MAX_ITEMS` merged items whose every link the hub booked (`BOOKED`), half of

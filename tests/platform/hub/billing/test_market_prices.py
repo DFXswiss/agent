@@ -184,7 +184,7 @@ def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -
 
 
 @pytest.mark.timing
-def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
+def test_every_page_of_many_prices_stays_within_the_maximum(many: Bill) -> None:
     """The first page, the page after it and the last rows, each single request held to the bound, and with it each of
     its statements. The client's contract checks run after the time."""
     first = _get(many, limit="10")

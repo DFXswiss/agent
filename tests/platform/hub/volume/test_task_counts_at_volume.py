@@ -517,7 +517,7 @@ def _many_agents(database: HubDatabase, desk: Desk) -> None:
     assert found[0] >= AGENTS, found
 
 
-def test_the_counters_answer_counting_within_100_ms_while_the_kept_counts_cannot_answer(
+def test_the_counters_answer_counting_within_the_maximum_while_the_kept_counts_cannot_answer(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2239 at b4948d6, finding 1: the requests the kept counts serve, through the served hub, while the
@@ -659,7 +659,7 @@ def _catching(desk: Desk, database: HubDatabase, steps: list[float], monkeypatch
     print(_steps_line(f"counting again, {CATCH_WRITES} tasks written before every step", steps), flush=True)
 
 
-def test_the_status_route_answers_within_100_ms_over_many_workgroups(
+def test_the_status_route_answers_within_the_maximum_over_many_workgroups(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2239 at 7204770, finding 3: the status route as part 2 answers it - each workgroup's

@@ -545,7 +545,7 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
 
 @pytest.mark.timing
 @pytest.mark.timeout(300)
-def test_a_write_that_waited_for_an_owners_lock_ends_within_100_ms_after_it(desk: Any) -> None:
+def test_a_write_that_waited_for_an_owners_lock_ends_within_the_maximum_after_it(desk: Any) -> None:
     """ADR-1191 for the contended writes of a transfer (`orgowned._lock_owners`): each write below waits on an owner's
     row while another one's transaction holds it (`test_org_program_subscription._concurrent` shows the wait in
     `pg_locks` before the first one commits), and ends within the maximum after that commit - a second start of the

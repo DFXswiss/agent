@@ -409,7 +409,7 @@ def _page(repo: UUID, numbers: list[int], after: datetime = parity.EVER) -> tupl
 
 
 @pytest.mark.timing
-def test_every_statement_of_the_comparison_stays_within_100_ms(
+def test_every_statement_of_the_comparison_stays_within_the_maximum(
     migrated_db: HubDatabase, writer: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     repo = _seed(migrated_db, clock)
