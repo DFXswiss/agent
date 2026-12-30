@@ -374,6 +374,23 @@ The comparison of two commits needs the right to the `contents`, which the list 
 
 Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 
+Amended on 2026-12-30 (#4451), after a security review of #4412: three rules of `head_checks` (S4) are stricter.
+
+- The checks of a commit and the displays of the hub's App ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md)) are read by a statement each, with a bound of 300 each.
+  A display decides nothing, so no number of them makes a commit unknown or pushes a check out.
+  The database takes a row for a display only where the rule of the displays agrees whatever stands around its name; every other row is bounded with the checks.
+- A check run replaces an older one only when both are of the same App, by its ID, else by its slug; the rule of the workflows holds within the App as before.
+  Two Apps may use one name, so before a newer pass of one hid the failure of the other.
+  A run whose App is unknown replaces none and is replaced by none.
+- A status in a context of the hub's own (`agent/hub`, `agent/light-checks`) is left out only when the hub's App posted it, `dfx-agent[bot]`.
+  One of another or of an unknown account counts, also below a newer one of the hub, until a newer one of such an account passes or the head moves.
+  Whoever posted it, it proves no check: a head with nothing else is unknown.
+  No other account ever posted these contexts for the platform: both come from the hub's operation `status.hub` alone, which has written as this App since ADR-1759, so no head is held by the hub's own words.
+
+The pull reader's rollup (`agent_hub.pulls.derive`) keeps its own rule for now: `hub.core_check` stores neither the App of a run nor the account of a status, so it cannot tell them apart without a migration and a new read of every open head.
+The two differ only on a head on which two Apps use one name or another account uses a name of the hub.
+There the callers that compare the two (`agent_hub.ghmirror.sessionchecks`, `agent_hub.automerge.mirrored`) find a difference, and GitHub's own lists are read instead.
+
 ## 10. Open decisions of the owner
 
 Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.

@@ -39,6 +39,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.dfx_app import display
 from agent_hub.ghmirror import checkstore, ci, projector, rebuild, runs, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
@@ -126,6 +127,14 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
             " 'delivery', %s FROM generate_series(1, %s) n",
             (worst, NOW, NOW, login, volume.worst_rows),
         )
+        # as many displays of the hub's App, all newer than the checks, so `ci.RUNS` passes over each of them
+        owner.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+            " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 15000000 + n, 1, %s,"
+            " 'shown-' || n, n, %s, %s, 'completed', 'success', sha256(n::text::bytea), 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(1, %s) n",
+            (worst, *display.app(), NOW, NOW, login, volume.worst_rows),
+        )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
             " source, owner) SELECT 10000000 + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s,"
@@ -194,9 +203,10 @@ MIDDLE = HEADS // 2
 MIDDLE_SHA = f"{MIDDLE:040x}"
 MIDDLE_REPO = (MIDDLE - 1) % REPOS + 1
 WORST = HEADS + 1
-"""The commit of the worst case of repository 1: `WORST_ROWS` runs and statuses and `WORST_FLOWS` workflow runs of
-`WORST_ATTEMPTS` attempts each, as a cron workflow on a default branch's head gathers them (about 96 workflow runs a
-day), and `WORST_CLOSED` closed reasons of other kinds than `delivery` naming it, which `ci.UNHELD` must not read."""
+"""The commit of the worst case of repository 1: `WORST_ROWS` runs, displays and statuses and `WORST_FLOWS` workflow
+runs of `WORST_ATTEMPTS` attempts each, as a cron workflow on a default branch's head gathers them (about 96 workflow
+runs a day), and `WORST_CLOSED` closed reasons of other kinds than `delivery` naming it, which `ci.UNHELD` must not
+read."""
 WORST_ROWS = 10 * ci.MAX_ROWS
 WORST_FLOWS = 5_000
 WORST_ATTEMPTS = 2
@@ -221,7 +231,7 @@ RECORDS_FIRST = 1_000
 ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
 runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
-all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+all of one App and name, the worst case of the pull reader's rule (`ci.counted_runs`). No reason names them."""
 FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS)
 """The volume the timed test measures at (module docstring)."""
 SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000)
@@ -411,9 +421,11 @@ def _consumer_plans(writer: psycopg.Connection[Any], repository_id: int, sha: st
     reasons of S4's kinds by the partial index of the open reasons; each read for `OWNER`, where `OTHER` holds rows of
     the same IDs and commit."""
     head = (repository_id, sha, OWNER, ci.MAX_ROWS + 1)
+    runs_of = ci.run_params(repository_id, OWNER, sha)
     reads: Reads = {
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
-        ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
+        ci.RUNS: (runs_of, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
+        ci.DISPLAYS: (runs_of, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_suite")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
         ci.UNHELD: ((repository_id, sha, OWNER), ("gh_sync_reason_head",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
