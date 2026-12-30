@@ -409,7 +409,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
     - every read of a person's pull requests names that workgroup (`wg`) and the form of the answer (`form=2`), and `?ostate=review` of a kept link holds both states of a review with the hub's one figure
     - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
-  - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`) or a filter of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`
+  - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`), a filter or an order other than the first (`sort`) of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`
+    - with choices of both lists the section of the address (`#list`, `#open`) decides; without one a filter of the linked list goes first, then the list of every open pull request, then the order of the linked list
     - `#people` and `#obligations` show the figures of the linked ones
   - Both, the overview and the list pages:
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike

@@ -426,6 +426,56 @@ describe('the addresses of the former page', () => {
     if (hash !== '') expect(await screen.findByTestId('calm.filter.search')).toHaveValue('lib');
   });
 
+  it.each(['need', 'oldest'])('leads the order "%s" alone to the list the hub orders by it', async (sort) => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&sort=${sort}`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/all`));
+    expect(router.state.location.search).toBe(`?sort=${sort}&person=all`);
+    expect(await screen.findByTestId('pulls.all.sort')).toHaveValue(sort);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    expect(linkReads(t).map((call) => queryIn(call.target).get('sort'))).toEqual([sort]);
+  });
+
+  it.each([
+    // the first order is the one of the page without any, and one the list does not know counts as it
+    'sort=newest',
+    'sort=gone',
+    // the search of a section without one, and keys the former page did not read
+    'age=all#people&q=lib',
+    'held=unknown&kind=release&people=1',
+  ])('shows the overview for %s, which names no list', async (from) => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&${from}`);
+    await waitFor(() => expect(screen.getByTestId('pulls.summary.link.open')).toHaveTextContent('22'));
+    expect(screen.getByTestId('pulls.one.figures')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`);
+  });
+
+  it.each([
+    // the section of the address decides between the choices of both lists
+    ['state=untold&ostate=red#open', 'open', { person: 'all', ostate: 'red' }],
+    ['state=untold&ostate=red#list', 'all', { person: 'all', state: 'untold' }],
+    ['sort=need&ostate=red#list', 'all', { person: 'all', sort: 'need' }],
+    // without one a filter goes before an order, and the linked list before the other
+    ['sort=need&ostate=red', 'open', { person: 'all', ostate: 'red' }],
+    ['state=untold&ostate=red', 'all', { person: 'all', state: 'untold' }],
+    // the former page searched nothing in the fragment of another section
+    ['state=untold#open&q=lib', 'all', { person: 'all', state: 'untold' }],
+  ])('leads %s to one of the two lists', async (from, list, query) => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&${from}`);
+    const path = list === 'open' ? `/o/${t.org}/pulls/open` : `/o/${t.org}/w/${t.wg}/pulls/all`;
+    await waitFor(() => expect(router.state.location.pathname).toBe(path));
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual(query);
+    expect(router.state.location.hash).toBe('');
+  });
+
   it('leads a filter or the order of every open pull request to that list, with the person, age and workgroup', async () => {
     const t = await taskWorld();
     await scene(t);

@@ -22,14 +22,15 @@
 // Every figure is one stored value of the hub (`open-counts`, `core/repos/openCounts.ts`, and `counts` of the workgroup's
 // links), equal to the total of the list it leads to with the same person, workgroup and age. The page adds, compares
 // and derives none (CONTRIBUTING "The frontend shows what the database holds"); a figure the hub does not hold yet is
-// "–". An address of the former page that names a list's filter or search leads to that list (`FormerList`), and one with
-// a section in its fragment shows the part that took its place.
+// "–". An address of the former page that names a list's filter, order or search leads to that list (`useFormerList`),
+// and one with a section in its fragment shows the part that took its place.
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link, Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { type AddressChanges, addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { AGE_CHOICES, AGE_KEY, type AgeChoice } from '../../../core/pulls/age';
 import { ALL, PERSON_KEY } from '../../../core/pulls/filters';
+import { LINK_SORTS, linkSort } from '../../../core/pulls/queries';
 import { NEXT, NO_TASK, STATES } from '../../../core/repos/openAll';
 import { loadOpenCounts, type OpenCounts } from '../../../core/repos/openCounts';
 import { UNKNOWN_REASONS } from '../../../core/store/slices/pulls';
@@ -110,17 +111,31 @@ export function OnePullsPage() {
   );
 }
 
+/** The search an address of the former page means, '' for none: in the fragment of another section than the linked list
+ *  or the merged ones the former page searched nothing. */
+function useFormerSearch(): string {
+  const [text] = useQueryParam(SEARCH_KEY);
+  const section = sectionOf(useLocation().hash);
+  return section === null || section === 'list' || section === 'obligations' ? text : '';
+}
+
 /** The list an address of the former page means, null for the overview: a search belongs to the linked list, or to the
- *  merged ones where the address leads to them; a filter to the list that has it. */
+ *  merged ones where the address leads to them; a filter or an order other than the first to the list that has it. The
+ *  former page showed both lists: where the address names choices of both, its section decides, else a filter of the
+ *  linked list goes before the other list, and that one before the linked list's order alone. */
 function useFormerList(): 'all' | 'obligations' | 'open' | null {
-  const [searched] = useQueryParam(SEARCH_KEY);
+  const searched = useFormerSearch() !== '';
   const section = sectionOf(useLocation().hash);
   const { values: linked } = useUrlFilters(LINK_FILTER_KEYS);
   const { values: every } = useUrlFilters(FORMER_EVERY);
-  if (searched !== '' && section === 'obligations') return 'obligations';
-  if (searched !== '' && (section === null || section === 'list')) return 'all';
-  if (LINK_FILTER_KEYS.some((key) => linked[key] !== '')) return 'all';
-  return FORMER_EVERY.some((key) => every[key] !== '') ? 'open' : null;
+  const [sort] = useQueryParam(SORT_KEY);
+  if (searched) return section === 'obligations' ? section : 'all';
+  const filtered = LINK_FILTER_KEYS.some((key) => linked[key] !== '');
+  const ordered = linkSort(sort) !== LINK_SORTS[0];
+  const open = FORMER_EVERY.some((key) => every[key] !== '');
+  if (open && section === 'open') return 'open';
+  if (filtered || (ordered && (!open || section === 'list'))) return 'all';
+  return open ? 'open' : null;
 }
 
 function Complete() {
@@ -214,12 +229,12 @@ function FormerOpen({ org, wg }: { readonly org: string; readonly wg: string }) 
   return <Navigate to={addressWith(everyOpenPath(org), kept)} replace />;
 }
 
-/** The way on of an address with a search or a filter of the former lists of the workgroup's links: the list page with the
- *  person and the age, the open one with its filters and order as well. */
+/** The way on of an address with a search, a filter or an order of the former lists of the workgroup's links: the list
+ *  page with the person and the age, the open one with its filters and order as well. */
 function FormerLinked({ scope, page }: { readonly scope: PullsScope; readonly page: 'all' | 'obligations' }) {
   const { values } = useUrlFilters(LINK_FILTER_KEYS);
   const [sort] = useQueryParam(SORT_KEY);
-  const [text] = useQueryParam(SEARCH_KEY);
+  const text = useFormerSearch();
   const named = useNamedChoices();
   const kept = {
     ...(page === 'all' && { ...values, [SORT_KEY]: sort }),
