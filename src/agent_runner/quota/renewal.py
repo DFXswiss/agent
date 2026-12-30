@@ -506,7 +506,6 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
-            ahead.stored(context, current.login)
             await _end(context, item, WRITTEN, stands=current.version)
             return None
         reset = await ended(context, item.base_record)

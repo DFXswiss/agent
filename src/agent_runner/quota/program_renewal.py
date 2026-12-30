@@ -987,7 +987,6 @@ class ProgramRenewer(OwnLogins):
         try:
             version = int(current["header"]["version"])
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
-                ahead.stored(self.context, _login(current))
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
             reset = await renewal.ended(self.context, item.base_record)

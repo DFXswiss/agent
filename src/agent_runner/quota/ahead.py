@@ -7,9 +7,10 @@ due (one after a `401` does). Their times stay as they are, so the next regular 
 (`quota.tasks.TICK_S`). A new login therefore waits for at most the one read or renewal that is under way.
 
 Notices that follow each other without a pause cannot hold the other logins up for good: after `MOST_ROUNDS` rounds in a
-row that passed something over, the next one (`begin_round`, `end_round`) makes one read or renewal that is due
-(`takes`) and passes over the others. The round after it makes none of them, so a login noticed during that one read is
-the next to be read; one whose own round makes up waits for that one read as well.
+row that passed something over, counted from the last one that also made something, the next one (`begin_round`,
+`end_round`) makes one read or renewal that is due (`takes`) and passes over the others. The round after it
+makes none of them, so a login noticed during that one read is the next to be read; one whose own round makes up waits
+for that one read as well.
 
 What is due stands in a queue (`Pass.queue`), filled by the round before the one that makes up and by that one, and the
 one that waits longest goes first: neither a renewal that fails again and again nor logins that become due anew hold
@@ -48,12 +49,12 @@ class Pass:
     """What is due and was passed over, the longest waiting first."""
     asked: set[str] = field(default_factory=set)
     """What the round under way found due."""
-    renewed: dict[str, Login] = field(default_factory=dict)
-    """Record ID -> the login of this device's last renewal, one per record."""
+    renewed: dict[str, frozenset[Login]] = field(default_factory=dict)
+    """Record ID -> the logins this device sent with its last renewal, one per try of its write."""
     passed: bool = False
     """The round under way passed something over."""
     rounds: int = 0
-    """The rounds in a row that did."""
+    """The rounds in a row that did, counted from the last one that also made something."""
 
 
 def of(context: Any) -> Pass:
@@ -99,14 +100,16 @@ def takes(context: Any, name: str) -> bool:
 
 
 def stored(context: Any, login: Login) -> None:
-    """This device writes `login` with a renewal. Said before the write, since its answer may be lost, and again of the
-    record that proves to hold the renewal."""
-    of(context).renewed[login[0]] = login
+    """This device writes `login` with a renewal. Said before each try, since its answer may be lost: every one seals
+    the login anew, and the hub may hold that of any try."""
+    known = of(context).renewed
+    tries = {tried for tried in known.get(login[0], ()) if tried[1] == login[1]}
+    known[login[0]] = frozenset({*tries, login})
 
 
 def renewed(context: Any, login: Login) -> bool:
     """`login` is one this device renewed, not a new one."""
-    return of(context).renewed.get(login[0]) == login
+    return login in of(context).renewed.get(login[0], ())
 
 
 def begin_round(context: Any) -> None:
@@ -118,13 +121,14 @@ def begin_round(context: Any) -> None:
 
 
 def end_round(context: Any, *, done: bool) -> None:
-    """The round ended; one that failed (not `done`) and passed nothing over makes up for nothing, but its one read or
-    renewal counts, so a login noticed meanwhile goes first in the next round."""
+    """The round ended. After one that made a read or renewal and passed something over, whichever round it was, a login
+    noticed meanwhile goes first in the next one. One that failed (not `done`) and passed nothing over makes up for
+    nothing, but its one read or renewal counts."""
     found = of(context)
-    if found.whole and found.made and (found.passed or not done):
+    if found.made and (found.passed or (found.whole and not done)):
         found.rounds = 1
     elif found.passed:
-        if found.lists and done and not found.made:  # it asked for everything that is due
+        if found.lists and done:  # it asked for everything that is due
             found.queue = [name for name in found.queue if name in found.asked]
         found.rounds += 1
     elif done:
