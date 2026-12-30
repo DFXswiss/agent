@@ -2,8 +2,8 @@
 // section 4.0, ADR-1189) share, so that both show the hub's figures from the same reads and nothing is computed a second
 // time:
 // - `useSubscriptionsRead`: the user's subscriptions and the hub's figures in one variant (`useSubscriptions`,
-//   `useSummary`), the figures first (owner rule 2026-12-12, whose bound was 100 ms then), the load state with
-//   "Reload", and where a locked session signs in again;
+//   `useSummary`), the figures first (owner rule 2026-12-12: within 100 ms), the load state with "Reload", and where a
+//   locked session signs in again;
 // - `NetFreeChart`: the course of net free over time (`FreeChart`, ADR-091 section 3c) and below it, at every width, the
 //   token use per hour on its time axis (`TokenUseChart`, ADR-896), under the one row with the range and the preview
 //   (`ChartControls`, section 3d, its state kept by the page); the start page sets its compact form (`compact`: no
@@ -29,7 +29,7 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const { app } = useAppEnv();
   const location = useLocation();
   const unlocked = useStore((state) => state.session.phase === 'unlocked', app.store);
-  // the figures first (the rule named at the top): the records are opened once they are there or failed
+  // the figures first (owner rule 2026-12-12: within 100 ms): the records are opened once they are there or failed
   const [figured, setFigured] = useState(false);
   const { rows, late, error, reload } = useSubscriptions(!figured);
   const now = useNow(true, TICK_MS);

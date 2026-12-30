@@ -95,8 +95,8 @@ function useWorkspaceOrg(): string | null {
   return on && org !== null ? org : null;
 }
 
-/** The token use per hour a page reads with its list and figures (owner rule 2026-12-12, whose bound was 100 ms
- *  then) for `TokenUseChart`: the workspace's hours while it counts the workspace, else the hours of the listed subscriptions -
+/** The token use per hour a page reads with its list and figures (owner rule 2026-12-12: within 100 ms) for
+ *  `TokenUseChart`: the workspace's hours while it counts the workspace, else the hours of the listed subscriptions -
  *  never both. */
 export function useTokenUse(range: HistoryRange) {
   const org = useWorkspaceOrg();

@@ -3,7 +3,7 @@
 //
 // - `GET /v1/me/subscriptions`: every subscription of the user of both providers (`ownList`) with its newest reading
 //   (windows, reading device, `unreadable`). The page shows what the list names at once (`listedRows`: the hub's
-//   reading and need, no name yet, owner rule 2026-12-12, whose bound was 100 ms then) and the opened rows of the same
+//   reading and need, no name yet, owner rule 2026-12-12: everything within 100 ms) and the opened rows of the same
 //   load once they are there. Each record is fetched at every load (`GET /v1/subscriptions/{id}`, side by side with the
 //   logs and the own keys, `openSubscriptions`; nothing of an earlier load is kept, owner rule 2026-12-10) and opened
 //   here like every own record (owner, ID and kind of the header, author the user, any active agent of the user or a

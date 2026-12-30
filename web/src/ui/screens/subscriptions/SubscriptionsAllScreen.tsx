@@ -19,8 +19,8 @@
 //   address, is logged in by its ID the same way (`UnlistedLogin.tsx`).
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
-// figures come first, the records are opened behind them (within the maximum of their endpoint). An older hub may take up to a
-// minute for them: there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`), also one
+// figures come first, the records are opened behind them (within 100 ms). An older hub may take up to a minute for them:
+// there the records are opened at once and stand without figures until those are there (`UnfiguredList.tsx`), also one
 // that is new since the figures shown: it stands in the one list, in every order as a row without a figure.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';

@@ -1,8 +1,8 @@
 // Loads "My subscriptions" (`loadSubscriptions`) when shown and every `REFRESH_MS` (the devices read the quotas every
 // 15 minutes; a faster refresh shows nothing new), and at once when a `subscription.attention` notification arrives (a
 // subscription needs its owner: it shows in "Needs your decision" right away), with the state of the load and a reload.
-// The first load shows what the list names as soon as it is there (`listedRows`, owner rule 2026-12-12: every
-// page loads fast, whose bound was 100 ms then), then the opened rows of the same load (a page
+// The first load shows what the list names as soon as it is there (`listedRows`, owner rule 2026-12-12: "Ich möchte
+// alles auf Agent immer innerhalb von 100 Millisekunden geladen haben."), then the opened rows of the same load (a page
 // may hold the opening until its figures are there, `hold`); a later load keeps the rows shown until its own are
 // opened. Their figures are the hub's (`useSummary`, `core/subscriptions/summary.ts`): read side by side with the list,
 // every `REFRESH_MS` too, at once with a `subscription.attention` notification, when the range of the chart changes, and

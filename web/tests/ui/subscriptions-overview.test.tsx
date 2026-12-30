@@ -199,7 +199,7 @@ const listReads = (t: CredWorld) => [
   ...t.client.calls.filter((call) => call.target.startsWith('/v1/subscriptions/')),
 ];
 
-/** Waits until the list stands with its records opened: the page stands before,
+/** Waits until the list stands with its records opened: the page stands before (within 100 ms),
  *  the names follow (`subscriptions.opening`). */
 async function listed(): Promise<void> {
   await screen.findByTestId('subscriptions.all.rows');
