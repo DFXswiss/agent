@@ -35,7 +35,12 @@ Beyond that each fact has its own condition:
   draft events alone, the only ones a rule reads (`rules.draft_hold`), with the time of the pull request in their
   delivery and the delivery's number as the event's ID; two of them in one second are GitHub's to order.
 - **Check runs and statuses of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the
-  reader stored.
+  reader stored, and GitHub lists no delivery of checks that was lost (`_lost`). After a loss GitHub is asked for the
+  head's lists, and the build judges the rows beside them (`Mirrored.beside`, `hubfacts.check_lists`), so neither a
+  lost failure nor a row that holds the head is left out. A loss the ledger has not looked for yet does not count: it
+  proves a commit only `PROVEN_S` after its newest delivery, so every build of a head whose checks just ended would
+  ask GitHub. Until then a failed run that was lost and that a newer pass of its name hides is not seen on a head that
+  carries the hub's own entry; without one GitHub is asked for the runs (`Mirrored._entered`).
 - **What the head does not have** (`heldchecks.Head.flows`): its workflow runs, which the reader's state and counts
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
@@ -91,7 +96,7 @@ from agent_hub.automerge import buildhours, heldchecks
 from agent_hub.deliveryledger import ledger
 from agent_hub.deliveryledger import store as ledger_store
 from agent_hub.dfx_app import display
-from agent_hub.ghmirror import ci, sessionread
+from agent_hub.ghmirror import ci, losses, sessionread
 from agent_hub.pulls import derive
 
 RECONCILED_S = heldchecks.RECONCILED_S
@@ -274,6 +279,9 @@ class Mirrored:
     timeline: bool = False
     """The ledger proves everything from the opening up to the newest change, so also the draft events."""
     head: heldchecks.Head | None = None
+    doubted: heldchecks.Head | None = None
+    """The rows of the head in place of `head` where a delivery of checks was lost (`_lost`): no answer in place of
+    GitHub's, but judged beside it (`beside`)."""
     now: datetime = datetime.min
     proven_at: datetime = NEVER
     """Until when the ledger proves these rows: a delivery lost before shows as a gap (module docstring)."""
@@ -306,32 +314,36 @@ class Mirrored:
         named = _COMMIT_RE.match(rest)
         sha = named.group(1) if named is not None else dict(query).get("head_sha")
         if sha == self.sha:
-            return self._of_head(path, query)
+            return self._of_head(self.head, path, query)
         if sha is None or sha != merge:
             return None
         found = self.merge_of(sha)
         return None if found is None else found.answer(path, query)
 
-    def _of_head(self, path: str, query: heldchecks.Query) -> Any:
+    def beside(self, path: str, query: heldchecks.Query) -> Any:
+        """What the rows of the head would answer without the loss (`doubted`); None without one, and for a read they
+        would leave to GitHub all the same."""
+        return self._of_head(self.doubted, path, query)
+
+    def _of_head(self, head: heldchecks.Head | None, path: str, query: heldchecks.Query) -> Any:
         """The answer of the head's checks; what it lacks is one only where the ledger proves it (`Head.flows`)."""
-        found = None if self.head is None else self.head.answer(path, query)
-        if found is None or self.head is None or self.head.flows:
+        found = None if head is None else head.answer(path, query)
+        if found is None or head is None or head.flows:
             return found
         if path.endswith(("/status", "/statuses")):
             # a list without a status that counts says that none was lost, which only the ledger proves
-            counted = any(derive.counts_as_check("status", item.context) for item in self.head.checks.statuses)
-            return found if counted and self._entered() else None
+            counted = any(derive.counts_as_check("status", item.context) for item in head.checks.statuses)
+            return found if counted and self._entered(head.checks) else None
         # the check runs: without `flows` the head answers no workflow runs (`heldchecks.Head.answer`). The hub's own
         # displays alone prove no check, and a missing one shows in no count (ADR-3794)
-        proven = any(not display.is_display(run) for run in found) and (bool(query) or self._entered())
+        proven = any(not display.is_display(run) for run in found) and (bool(query) or self._entered(head.checks))
         return found if proven else None
 
-    def _entered(self) -> bool:
+    @staticmethod
+    def _entered(checks: ci.HeadChecks) -> bool:
         """Whether the mirror holds the entry of the light checks on the head or another display of the hub: a commit
         status on a head from before ADR-3794, else a check run. A rule asks whether the head carries one
         (`rules.checks.only_hub_statuses_open`), and no count shows that its delivery was lost."""
-        assert self.head is not None
-        checks = self.head.checks
         return any(item.context == derive.LIGHT_STATUS for item in checks.statuses) or any(
             display.shown(run.app_id, run.app_slug, run.name) for run in checks.runs
         )
@@ -515,6 +527,16 @@ def _doubts(
     return True, broken or (buildhours.BEHIND if reached < newest else None)
 
 
+def _lost(connection: Any, repository: int, checks: ci.HeadChecks, opened_at: datetime | None) -> bool:
+    """Whether a delivery of checks was lost (`losses.lost`, as `heldchecks.head_of` and `ghmirror.sessionchecks` ask):
+    a failed run whose delivery is lost shows in no row, and a newer pass of its name hides it in the reader's state
+    too. Looked for from `BEFORE_S` before the oldest row, or before the opening where that is older, since the lost
+    run may be older than every row."""
+    assert checks.since is not None  # a state other than `unknown` has a run or a status
+    since = min(checks.since, opened_at or checks.since) - timedelta(seconds=BEFORE_S)
+    return losses.lost(connection, repository, losses.CHECK_EVENTS, since)
+
+
 def _unseen(row: Sequence[Any] | None) -> str:
     """The reason of a pull request `SCENE` has no row of, from its row of `UNSEEN`."""
     if row is None or not row[0]:
@@ -608,10 +630,12 @@ def load(
     changed = max(arrived, updated_at)
     proven, doubt = _doubts(connection, listed, repository, opened_at, changed=changed, newest=newest)
     flows = doubt is None
-    head = None
+    head, lost = None, False
     none_yet = flows and _bare(checks, newest) and checks_state == derive.rollup([])[0]
-    if none_yet or (checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)):
+    same = checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)
+    if none_yet or same:
         head = heldchecks.Head(repo, number, sha, checks, whole=bool(opened), flows=flows)
+        lost = same and _lost(connection, github_id, checks, opened_at)
     rows = (
         bytes(digests[0]),
         bytes(digests[1]),
@@ -627,11 +651,13 @@ def load(
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
-        mergeable=row[10] if row[11] else None, head=head, now=now, proven_at=proven_at,
+        mergeable=row[10] if row[11] else None, head=None if lost else head, doubted=head if lost else None, now=now,
+        proven_at=proven_at,
     )  # fmt: skip
     if proven:
         found = replace(found, comments=comments, reviews=reviews, timeline=True)
     given = (found.comments, found.reviews, found.timeline or None, found.head, flows or None)
     missing = [name for name, value in zip(buildhours.PARTS, given, strict=True) if value is None]
-    proof.gave(missing, doubt or buildhours.ROWS)
+    # what lasts before what passes
+    proof.gave(missing, buildhours.LOST if lost and doubt in {None, buildhours.BEHIND} else doubt or buildhours.ROWS)
     return found
