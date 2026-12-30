@@ -110,7 +110,9 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      When a light check runs again or goes red, or the verdict does not read, the hub withdraws a job no session got yet, hands none to a device and offers none again.
      Stale facts prove none of this, and a push to the base branch alone makes them stale: until the next build the hub only hides such a job from the device and starts no session for it.
      It stays the same job, so the hour of [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) and the growing waits between two starts and two hints go on.
-     Only a resting session that was not shown the job for more than 15 minutes gets 15 minutes again to take it before it is replaced.
+     A resting session gets 15 minutes again to take the job before it is replaced when the job was hidden for more than 15 minutes; about 10 minutes can already suffice, since the contact the job keeps may be five minutes old.
+     While the job is hidden, the state names the read reason of the facts, as in the step `checks`.
+     Facts that stay stale for `CHECKS_WAIT` (6 hours) end the wait as in that step: the hub withdraws the job and gives the job `ask`.
      Once the light checks are green again and the rows still open, it comes again in the same round.
      The hub looks for no earlier heavy work when it offers the job again: the report names only the runs whose row is not in the branch yet, and the text of the job tells the session to start none of them that already runs.
      That job names the hub's own verdict as its reason and sends the session to the whole report of the script, whatever GitHub shows: nobody waits for a commit status, since there is none while a run is open.

@@ -31,14 +31,17 @@ Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the
    It holds only this repeat; a review or the first job of another pull request does not wait for it.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
    One job is an exception since [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: `fix_checks` for the rows of the heavy runs is not ordered again while a light check of the head runs or is red, or the verdict on the rows does not read.
-   It comes 15 minutes after its delivery, then after 30, 60 and from there on every 120 minutes.
+   Every job that is ordered again comes 15 minutes after its delivery, then after 30, 60 and from there on every 120 minutes.
    This growing time starts again with the last turn of a session or subagent the hub ties to this pull request, and with the end of its last check run.
    An operation and the other work of decision 1 do not start it again: they hold the job only until 15 minutes after their end.
    It counts no round, and it does not count as an interrupted job, whose session is gone and which still comes again at once.
    A conflict or fix job never becomes the job `ask` for a missing head while the hub leads.
    Only the job of the current step comes again, not one from before auto-fix took the conflict.
 3. Such a job is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
-   At that time a head whose job for the rows may not come again (decision 2) goes to the step `checks` instead and waits for its checks there; the job returns with the open rows, in the same round.
+   A head whose job for the rows may not come again at that time (decision 2) takes one of two ways:
+   - while a light check runs or the verdict on the rows does not read, it goes to the step `checks` and waits there; the job returns with the open rows, in the same round;
+   - when a light check is red, it gets a job `fix_checks` for that check, with a round of its own; that job comes at once when nobody works on the pull request any more.
+
    Two things hold it longer:
    - an open turn of the session on this pull request: the job is ordered when that turn ends;
    - a wait for a person the hub keeps (ADR-1517): such a pull request gets no job until that wait ends.

@@ -3000,12 +3000,15 @@ def test_the_job_for_the_rows_keeps_its_round_whenever_it_returns() -> None:
     assert not step(replace(open_, head="d" * 40), back, now).rows_got  # a new head starts anew
 
 
+FAILED_READ: machine.Why = ("read_failed", "http_502", (("read_status", 502),))
+
+
 @pytest.mark.parametrize("leads", [False, True])
 def test_stale_facts_keep_the_waiting_job_for_the_rows_with_its_times(leads: bool) -> None:
     """Review 1 of #4539: each push to the base branch makes the facts stale, and each time the job came back as a new
     one: the hour of ADR-3370 and the growing waits between two starts and two hints began again."""
     open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=leads)
-    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, mergeable="unknown")
+    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, mergeable="unknown", wait=FAILED_READ)
     first = step(open_, State())
     woken = replace(
         cast(machine.Order, first.order),
@@ -3019,16 +3022,54 @@ def test_stale_facts_keep_the_waiting_job_for_the_rows_with_its_times(leads: boo
     for later in (minute, 20 * minute, 50 * minute, 110 * minute):
         hidden = step(stale, State.of(json.loads(json.dumps(queued.json(NOW)))), later)
         assert machine.hidden(stale, hidden)
+        named = (hidden.wait_reason, hidden.wait_code, hidden.wait_read, hidden.wait_until)
+        assert named == (*FAILED_READ, NOW + later + machine.CHECKS_WAIT)
         assert (hidden.step, hidden.rounds) == (first.step, 1)
         queued = step(open_, hidden, later + minute)
         order = cast(machine.Order, queued.order)
         assert not machine.hidden(open_, queued)
+        assert (queued.hidden_since, queued.wait_reason, queued.wait_until) == (None, None, None)
         assert replace(order, overdue=False, told=0) == woken  # its ID, its time and what `store.wake` keeps on it
         assert order == machine.retold(order, NOW + later + minute)
         assert machine.start_wait(order) == machine.growing(3)
     assert (order.overdue, order.told) == (True, 2)  # the hints went on: after 15, 45 and 105 minutes
     fresh = step(replace(stale, checks_stale=False), queued, 120 * minute)
     assert (fresh.order, fresh.step, fresh.rounds) == (None, "checks", 0)  # a light check that runs again does end it
+
+
+@pytest.mark.parametrize("leads", [False, True])
+def test_a_job_facts_nobody_can_read_hide_ends_as_a_wait_for_the_checks(leads: bool) -> None:
+    """Review 1 of #4577: a hidden job had no end and no reason. The head waits as long as in the step `checks`, counted
+    from the first pass that saw the job hidden, and then gets the same job `ask`."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=leads)
+    stale = replace(open_, ci="pending", rows_open=False, checks_stale=True, wait=FAILED_READ)
+    minute, second = timedelta(minutes=1), timedelta(seconds=1)
+    first = step(open_, State())
+    queued = step(stale, first, minute)
+    end = minute + machine.CHECKS_WAIT
+    kept = step(stale, queued, end)
+    assert (cast(machine.Order, kept.order).id, kept.hidden_since) == (
+        cast(machine.Order, first.order).id,
+        NOW + minute,
+    )
+    assert (kept.wait_reason, kept.wait_until) == ("read_failed", NOW + end)
+    busy = step(replace(stale, turn_ended=False), kept, end)
+    assert busy.wait_reason == "read_failed"  # an open turn does not take the place of the reason
+    over = step(stale, kept, end + second)
+    asked = cast(machine.Order, over.order)
+    assert (over.step, asked.kind, asked.reason) == ("asked", "ask", machine.CHECKS_REASON)
+    assert (over.hidden_since, over.wait_reason, over.wait_until, over.rounds) == (None, None, None, 0)
+    if leads:  # its cause is over with the first readable facts
+        again = step(open_, over, end + minute)
+        assert (cast(machine.Order, again.order).reason, again.rounds) == (machine.ROWS_OPEN, 1)
+    fresh = step(open_, queued, 5 * minute)  # a fresh pass between two stale ones starts the wait again
+    anew = step(stale, fresh, 10 * minute)
+    assert anew.hidden_since == NOW + 10 * minute
+    # and what ends the job otherwise ends the wait with it
+    got = delivered(anew)
+    assert step(stale, got, 11 * minute).hidden_since is None
+    assert step(replace(stale, open=False), anew, 11 * minute).hidden_since is None
+    assert step(replace(stale, head="d" * 40), anew, 11 * minute).hidden_since is None
 
 
 def test_stale_facts_offer_no_delivered_job_for_the_rows_again() -> None:

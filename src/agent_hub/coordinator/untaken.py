@@ -17,11 +17,13 @@ No session is replaced that
   minimum version for less than `outdated.GRACE`, which is listed no job (ADR-1299 section 3), an outage of
   `DELIVERY_BOUND` or longer, work of the task. It also starts again when the newest contact of the device a pass saw
   (`Order.able_seen`) is older than `DELIVERY_BOUND`: no pass ran, none saw the outage, or stale facts hid the job that
-  long (`machine.hidden`), so the hub cannot tell whether the session could take the job. Only a device back less than
-  `DELIVERY_BOUND` after that contact, and at most `DELIVERY_BOUND` ago, keeps the time, also when it was lost again
-  since: its outage was shorter, whenever the pass runs (`_watched`). So a session always gets this time to take the job
-  in place, also when the order is hours old. A resume alone keeps the time (`resuming`), however long it takes and
-  however often it fails; everything that starts the time again in rest does so during it as well;
+  long (`machine.hidden`), so the hub cannot tell whether the session could take the job. A hold that began and ended
+  between two passes that judge the session, or while the job was hidden, is not seen: a short one starts nothing again.
+  Only a device back less than `DELIVERY_BOUND` after that contact, and at most `DELIVERY_BOUND` ago, keeps the time,
+  also when it was lost again since: its outage was shorter, whenever the pass runs (`_watched`). So a session always
+  gets this time to take the job in place, also when the order is hours old. A resume alone keeps the time (`resuming`),
+  however long it takes and however often it fails; everything that starts the time again in rest does so during it as
+  well;
 - rests on a device that is offline or connected less than `DELIVERY_BOUND` ago: a runner that restarts fetches the job
   by itself soon after its connection. A connection that keeps breaking while the passes watch it holds the session no
   longer than `outdated.GRACE` and `DELIVERY_BOUND` after `able_since` (`_steady`), so no job rests without an end;

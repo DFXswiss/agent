@@ -33,9 +33,9 @@
   job for `machine.TAKE_WAIT` (`untaken.replaced`) - starts a main session with ADR-1517's start
   (`agent_hub.openpulls.store.start_main`), audited `session_ended`; the next one for the same job waits longer
   (`machine.start_wait`). This closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
-- A step that waits without a job names why (`machine.State.wait_reason`; in `checks` from `wait_of`, auto-merge's read
-  reasons of facts the hub may not decide on), audited once per new reason or code as the reason of `start` is (item
-  6b of the second live test, 2026-12-21).
+- A step that waits without a job, or whose job stale facts hide, names why (`machine.State.wait_reason`; in `checks`
+  from `wait_of`, auto-merge's read reasons of facts the hub may not decide on), audited once per new reason or code as
+  the reason of `start` is (item 6b of the second live test, 2026-12-21).
 - Every other open pull request of the task (`others`) is decided in the same pass with its own state, kept in the
   driver state's `others` by `key_of`; its audit rows name its `number`. When a newer pull request becomes the task's,
   the state of the one before moves there, a closed one too, so it never starts over (the addendum "Every open pull
@@ -2157,8 +2157,8 @@ def _one_wake(
     `machine.start_wait` of the jobs no session took, whichever job it is for; a job ordered after that end waits only
     its own (`wake`), so a new conflict never waits for the failed starts of another job. A job stale facts hide
     (`Decision.hidden`) wakes nothing: no session could take it now. Its time goes on, and so does the time a resting
-    session has to take it (`Order.able_since`), unless the job was hidden for longer than `DELIVERY_BOUND`
-    (`untaken._watched`). `wakes` holds `step`'s
+    session has to take it (`Order.able_since`), unless the job was hidden for longer than `DELIVERY_BOUND` after the
+    newest contact it keeps (`untaken._watched`). `wakes` holds `step`'s
     `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
     found: list[Decision] = []
     session: UUID | None = None
