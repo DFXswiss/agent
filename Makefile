@@ -54,7 +54,7 @@ platform-types:
 	$(PYTHON) -m mypy $(if $(MYPY_WORKERS),--num-workers $(MYPY_WORKERS))
 
 # Linux-only tests (marker linux) run in platform-ci-linux, live tests never run here.
-# Linux coverage data (.coverage.linux.*, fetched from the Linux job or the guest-ci VM) is kept and combined;
+# Linux coverage data (.coverage.linux.*, fetched from the guest-ci VM) is kept and combined;
 # files older than two hours are stale and removed (the work-package gates fetch fresh data before every run).
 # Workers of pytest-xdist (0 = one process, auto = one per core); `patch = subprocess` of .coveragerc-platform measures
 # every worker, `combine` merges their data with the main process and the Linux part (INF-01). LINUX_WAIT_SECONDS

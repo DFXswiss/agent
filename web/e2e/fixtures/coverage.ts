@@ -81,7 +81,7 @@ export function gateBranches(merged: readonly FileCounts[], uiUnit: readonly Fil
  * Merges the raw Vitest and Playwright data and enforces 100 % lines and branches over src/ outside the core (the core
  * is gated by Vitest's own thresholds); the branches of `src/ui/**` count from Vitest alone (decision WEB-03 18d);
  * every source of src/ must have coverage data from one of the two. `options.inputDir` names the raw data: Vitest's and
- * the browser data of this run, or of every shard (`e2e/shards/merge.ts`); each must exist.
+ * the browser data of this run, or of every shard of one; each must exist.
  */
 export async function mergedGate(
   options: CoverageReportOptions = mergedCoverage,
