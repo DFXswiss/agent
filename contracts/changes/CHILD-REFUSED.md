@@ -24,7 +24,7 @@ The closed list of error codes stays as it is, and so does what is allowed.
 ## Runner
 
 - `register.Decision.child_refused` from the answer; the field only with a rejection and the code of its reason.
-- `pipeline._refusal` answers the sentence of `operations.child_refusal.message` and the pointer `/model_id`.
+- `pipeline._refusal` answers the sentence of `operations.child_refusal.message` and the pointer `/params/model_id`.
 - Without the field a `params_invalid` of a `subagent.request` names the parameter and the reason, but no list (`child_refusal.NEUTRAL`).
 
 ## Fixtures

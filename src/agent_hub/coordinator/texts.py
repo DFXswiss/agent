@@ -938,9 +938,10 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     # request's task cannot start the preferred one
     # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
+    chosen = _chosen(order, model)
     steps.extend(
         (
-            f'1. Request subagent.request with {_chosen(order, model)}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
+            f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
             f' at {_short(order.head)}" and, as its prompt, the text between the two lines below, unchanged.',
             "---",
             prompt,

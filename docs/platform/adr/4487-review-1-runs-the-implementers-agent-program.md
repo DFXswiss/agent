@@ -34,7 +34,8 @@ The check H4b (`agent_hub.operations.register`) finds the model outside the task
    Without one it is the requesting session.
 2. Where that session runs the task's own program, the reviewer does too, without a choice.
 3. Where it runs another one, the reviewer gets a combination of its own with that program and waits for a device of it.
-4. Where no device of the workgroup opens an access of that program, the request is refused with `combination_unavailable`.
+4. Where that other program has no access any device of the workgroup opens, the request is refused with `combination_unavailable`.
+   On the task's own program a missing access is handled as for every session of the task: the reviewer is created and its access decision says what is missing.
 5. The next attempt of such a reviewer keeps the program, or the attempts end.
 
 The model the platform shows for Review 1 is the one of the reviewer's own session, so it follows the program.
@@ -42,8 +43,8 @@ The coordinator's job `review_1` names no `model_id` for the same reason.
 
 ### What a refusal says
 
-1. The answer of the registration carries `child_refused` with the reason, the program, the access kind and the allowed models ([CHILD-REFUSED](../../../contracts/changes/CHILD-REFUSED.md)).
-2. The session reads the parameter `/model_id`, why it is refused and which models are allowed.
+1. The answer of the registration carries `child_refused` with the reason, the program, the access kind and the allowed models (`contracts/changes/CHILD-REFUSED.md`).
+2. The session reads the parameter `/params/model_id`, why it is refused and which models are allowed.
 
 ### What is allowed
 
@@ -51,7 +52,7 @@ Which models are allowed does not change; this is how check H4b judges a request
 
 | Request | Answer |
 | --- | --- |
-| no `model_id`, profile `review` (Review 1) | runs; `combination_unavailable` without an access of the implementer's program |
+| no `model_id`, profile `review` (Review 1) | runs; `combination_unavailable` where the implementer's is not the task's program and has no access |
 | no `model_id`, any other profile | runs, on the program ADR-1027 section 5 chooses |
 | a model the task's program and access kind run | runs |
 | a model of the other program | `params_invalid`, with every profile, except the next row |
@@ -69,7 +70,7 @@ A task without a combination takes every model the catalog offers for some acces
   In a task whose implementers run both programs the newest push decides, so a Review 1 of an earlier pull request can start on the other program.
   A named model is no way around it, because a model of the other program is refused; a Review 1 ordered before another program pushes runs right.
 - The hub does not refuse a Review 1 that names a Review 2 model of the other program: it reads such a request as a Review 2.
-- A repeated registration answers the code alone; the runner then names the parameter and the reason without the list.
+- A repeated registration answers the code alone; for `params_invalid` the runner then names the parameter and the reason without the list, for the two other codes it says their general sentence.
 
 ## Alternatives
 

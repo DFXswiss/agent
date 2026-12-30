@@ -38,7 +38,7 @@ def test_the_runner_announces_that_it_reads_the_reason() -> None:
 
 def test_a_model_of_the_other_program_names_the_parameter_the_reason_and_what_is_allowed() -> None:
     found = error(register.parse_decision(answer(OUTSIDE)))
-    assert (found["code"], found["pointers"]) == ("params_invalid", ["/model_id"])
+    assert (found["code"], found["pointers"]) == ("params_invalid", ["/params/model_id"])
     for part in ("parameter model_id", "agent program codex-app-server", "access subscription", "review2_model"):
         assert part in found["message"]
     assert found["message"].endswith("Leave model_id out or name one of: gpt-6.2-sol, gpt-6.3-astra")
@@ -46,7 +46,7 @@ def test_a_model_of_the_other_program_names_the_parameter_the_reason_and_what_is
 
 def test_a_model_the_catalog_does_not_offer_names_those_it_offers() -> None:
     found = error(register.parse_decision(answer(NOT_OFFERED, "model_not_allowed")))
-    assert (found["code"], found["pointers"]) == ("model_not_allowed", ["/model_id"])
+    assert (found["code"], found["pointers"]) == ("model_not_allowed", ["/params/model_id"])
     assert "the platform's catalog does not offer that model" in found["message"]
     assert found["message"].endswith("name one of: claude-opus-5-6")
 
@@ -62,7 +62,7 @@ def test_a_refusal_without_the_field_still_names_the_parameter() -> None:
     plain = register.parse_decision({"state": "rejected", "error_code": "params_invalid"})
     assert plain.child_refused is None
     found = error(plain)
-    assert found == {"code": "params_invalid", "message": child_refusal.NEUTRAL, "pointers": ["/model_id"]}
+    assert found == {"code": "params_invalid", "message": child_refusal.NEUTRAL, "pointers": ["/params/model_id"]}
     assert "parameter model_id" in found["message"]
     other = register.parse_decision({"state": "rejected", "error_code": "combination_unavailable"})
     assert "pointers" not in error(other)

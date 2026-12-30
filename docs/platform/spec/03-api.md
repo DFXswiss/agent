@@ -2928,6 +2928,7 @@ names its own in `combination_detail` (below).
   (`subagent.request` naming another program, family or kind is refused `params_invalid`) - runs the task's
   combination.
   A subagent that names no model, of a task whose program the hub chose (`by_hub`), takes part in the hub's choice across both programs and may run the other one with its own combination (ADR-1027 §5, `hub.session_combination`).
+  One with the profile `review` is a Review 1 and takes no part in that choice: it runs the implementer's program (ADR-4487).
   The other exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
   (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
@@ -8613,7 +8614,7 @@ it as an executor or role model (ADR-1012 §4), else the owner's default with
 `required: false`; `model_id` `null` when none of them names one.
 The runner starts the
 child on that model, as a required one where the hub says so.
-A child that names no model, of a task whose program the hub chose (`task_combination.by_hub`), takes part in the hub's choice across both programs (ADR-1027 §5) and may run another program than its task.
+A child that names no model, of a task whose program the hub chose (`task_combination.by_hub`), takes part in the hub's choice across both programs (ADR-1027 §5) and may run another program than its task; one with the profile `review` runs the implementer's program instead (ADR-4487).
 `child_program {agent_program, program}` names the program of a child of another program than the first one that stays on its parent's device, in the form of `sessions[].agent_program` and `sessions[].program` (§6.1), only to a device that announced `child.program`; from any other device such a child goes elsewhere.
 Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
@@ -8983,7 +8984,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` of the model-ID form only (else `params_invalid`), under every `profile`;
     whether the model may run the hub decides alone at the registration (check H4b): it admits the reviewer of ADR-1882 decision 4 and a model of the task's pin, without a pin a model of the catalog of some access kind, else `params_invalid` for a pinned task and `model_not_allowed` for one without a pin (ADR-1882 amendments of 2026-12-21 and 2026-12-22, rule E-76);
     a refusal of H4b names the refused parameter, the reason and the allowed models (`child_refused`, ADR-4487);
-    a request with `profile` `review` and without `model_id` is a Review 1 and runs the implementer's agent program, or is refused with `combination_unavailable` when no device opens an access of it (ADR-4487);
+    a request with `profile` `review` and without `model_id` is a Review 1 and runs the implementer's agent program, or is refused with `combination_unavailable` when that is not the task's program and no device opens an access of it (ADR-4487);
     without it, a subagent of an `orchestrator` task at any depth prefers the organization's `executor_model` - a preference, not required (`session.requested_by_role`, ADR-1012 §4) - and a subagent below one whose request named its own model follows that one, unless a person chose the task's model, which it then runs on; a `model_id` of the request is required -
     the child runs it unless the hub decides another in its place (the base's `review2_model` of ADR-1882 amendment of 2026-12-23, named as `child_model` of the registration answer, which the child runs, required)
   - Dedupe fields: parent session, sha256(purpose‖prompt)

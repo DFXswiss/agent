@@ -4806,7 +4806,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Rule:**
   1. The implementation and Review 1 of a pull request always run on the same agent program: Codex reviews what Codex implemented, Claude Code what Claude Code implemented.
   2. A Review 1 requested without a model runs on the implementer's program by itself.
-     Where that program has no access, the request is refused and no other program takes its place.
+     Where that program has no access, Review 1 does not run, and no other program takes its place.
   3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
 - **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).

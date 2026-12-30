@@ -20,7 +20,7 @@ FIELD = "child_refused"
 OUTSIDE, NOT_OFFERED, IMPLEMENTER = "outside_combination", "not_offered", "implementer_program"
 CODES = {OUTSIDE: "params_invalid", NOT_OFFERED: "model_not_allowed", IMPLEMENTER: "combination_unavailable"}
 """The error code each reason comes with."""
-POINTER = "/model_id"
+POINTER = "/params/model_id"
 """The parameter of `subagent.request` the hub refuses."""
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model ID (`contracts/common.json#/$defs/model_id`)."""
