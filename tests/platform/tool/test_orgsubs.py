@@ -28,7 +28,7 @@ from agent_runner.crypto.log.state import ORG
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.subaddress import open_address, open_owner_address
 from agent_runner.quota.program_account import AUTH_CLAIM
-from tests.platform.kind_cases import body_of, each_kind, own_mailboxes
+from tests.platform.kind_cases import KINDS, body_of, each_kind, own_mailboxes
 
 from .fakes import onelist
 
@@ -492,10 +492,19 @@ def _opened(account: Account, rid: str, key: bytes) -> Json:
     return dict(json.loads(open_credential(key, record, account.signer.sig_public())))
 
 
-def _needs_further(account: Account, kind: str) -> None:
-    """Skips the kinds a hub before the one list cannot hold a further record of: it knows those of `KIND` alone."""
-    if account.hub.older and kind != KIND:
-        pytest.skip(f"a hub before the one list holds no further record of {kind}")
+each_further_kind = pytest.mark.parametrize(
+    ("account", "subscription_kind"),
+    [
+        pytest.param(form, kind, id=f"{form}-{kind}")
+        for form in onelist.FORMS
+        for kind in KINDS
+        if form != "older-hub" or kind == KIND
+    ],
+    indirect=["account"],
+)
+"""`each_kind` for a test of a further record, at each hub that can hold one of the kind: a hub before the one list knows
+those of `KIND` alone. A case that skipped itself instead would leave its whole run without a result in the list of test
+runs (`scripts/last_test_results.py`)."""
 
 
 def _own_ids(account: Account) -> set[str]:
@@ -873,7 +882,7 @@ def test_a_move_back_names_every_incomplete_record_with_its_cause_and_the_failed
     assert _own_ids(account) == {forbidden, stale, *([] if ending == "stopped" else [last])}
 
 
-@each_kind()
+@each_further_kind
 @pytest.mark.parametrize("failing", ["organizations", "addresses", "job"])
 def test_a_failure_after_a_stored_move_never_hides_that_it_is_stored(
     account: Account, monkeypatch: pytest.MonkeyPatch, *, subscription_kind: str, failing: str
@@ -881,7 +890,6 @@ def test_a_failure_after_a_stored_move_never_hides_that_it_is_stored(
     """Review 2 of #4258: the organizations are read before the item is stored and not asked for again. A request that
     fails afterwards names the record that moved, and one whose address misses two organizations for two causes names
     each organization with its own."""
-    _needs_further(account, subscription_kind)
     other = _beyond(account, monkeypatch)
     keyless = "0193002d-0000-7000-8000-0000000000d3"
     hub, held = account.hub, account.member_key
@@ -1044,12 +1052,11 @@ def test_a_hub_that_does_not_compare_the_signature_moves_nothing(account: Accoun
     assert orgsubs.transfer(account, args, None)["moved"][0]["state"] == "done"  # type: ignore[arg-type]
 
 
-@each_kind()
+@each_further_kind
 def test_the_use_for_the_own_sessions_ends_with_the_move(account: Account, subscription_kind: str) -> None:
     """ADR-1882, "Built: the clients name the own sessions in a use": no session of an organization is the person's own,
     so the moved record names the person no more. One of the own sessions alone serves the organization; other places
     stay."""
-    _needs_further(account, subscription_kind)
     _with_key(account)
     account.hub.own_program = _own_program(account, _login())
     served, other = {"pool": False, "orgs": [account.org]}, uuid7()
@@ -1061,14 +1068,13 @@ def test_the_use_for_the_own_sessions_ends_with_the_move(account: Account, subsc
         assert _open_org(account, held)["use"] == moved
 
 
-@each_kind()
+@each_further_kind
 def test_a_record_an_older_tool_moved_keeps_only_the_own_sessions(
     account: Account, subscription_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tool from before left the person in the use at the organization. Back at the person the organization's own use
     ends beside it as it does alone, and the own sessions stay sealed; the item then names the empty use, as for every
     record with that permission alone. A use of further places is the person's choice."""
-    _needs_further(account, subscription_kind)
     _with_key(account)
     account.hub.own_program = _own_program(account, _login())
     me, org, other = account.user_id, account.org, uuid7()
@@ -1269,7 +1275,7 @@ def test_the_rotation_seals_every_record_under_the_next_epoch(account: Account) 
     assert json.loads(open_credential(account.ok[2], sealed, account.signer.sig_public())) == {"login": "acme"}
 
 
-@each_kind()
+@each_further_kind
 @pytest.mark.parametrize("before", ["2999-01-01T00:00:00.000Z", TS], ids=["ahead", "past"])
 def test_a_move_and_a_rotation_sign_no_subscription_before_the_version_they_replace(
     account: Account, subscription_kind: str, before: str
@@ -1277,7 +1283,6 @@ def test_a_move_and_a_rotation_sign_no_subscription_before_the_version_they_repl
     """Review 1 of #4265: a subscription of a clock that ran ahead keeps its time on the way to the organization, back
     and with a new key; one of the past, and a record of another kind, has the own time."""
     hub = account.hub
-    _needs_further(account, subscription_kind)
     _with_key(account)
     rid = account.own("seat@example.com", subscription_kind, ts=before)
     company = uuid7()
@@ -2352,14 +2357,13 @@ def test_a_failure_of_an_item_that_moved_meanwhile_reports_it_done(account: Acco
     assert (item["state"], item["reason"]) == ("done", None)
 
 
-@each_kind()
+@each_further_kind
 def test_a_late_failure_never_hides_that_another_transfer_moved_the_record(
     account: Account, subscription_kind: str
 ) -> None:
     """Review 2 of #4274: nobody names the account of the record here, and another transfer moved it before this one
     reports that. The hub answers its item `done`, and so does the command, also when only the job's final read says
     it."""
-    _needs_further(account, subscription_kind)
     _with_key(account)
     account.hub.own_program = _own_program(account, _login())
     rid, job = account.own(None, subscription_kind), uuid7()
