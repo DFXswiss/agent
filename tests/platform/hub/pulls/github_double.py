@@ -297,7 +297,8 @@ class GitHub:
 
     @staticmethod
     def _default(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
-        """`defaultBranchRef`: the name, the tip and GitHub's `compare` with each asked `base<i>` (`FakeRepo.contained`)."""
+        """`defaultBranchRef`: the name, the tip and GitHub's `compare` with each asked `base<i>`
+        (`FakeRepo.contained`)."""
         found: dict[str, Any] = {"name": repo.default_branch}
         if repo.default_tip is None:
             return found

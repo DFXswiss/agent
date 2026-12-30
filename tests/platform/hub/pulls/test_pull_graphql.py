@@ -440,7 +440,9 @@ def test_the_first_page_names_what_github_says_the_default_branch_contains() -> 
     with each wanted head (`base<i>`), and names the tip and exactly the heads GitHub answered contained at that tip.
     Every answer of another form names nothing contained and never makes the read invalid; no `pushedAt` is asked."""
     query = graphql.reconcile_query(1, 0, 2)
-    assert "$base0: String!" in query and "$base1: String!" in query and "pushedAt" not in query
+    assert "$base0: String!" in query
+    assert "$base1: String!" in query
+    assert "pushedAt" not in query
     assert "base1: compare(headRef: $base1) { status aheadBy baseTarget { oid } headTarget { oid } }" in query
     assert "compare" not in graphql.reconcile_query(1)
     other, again = "c" * 40, "d" * 40

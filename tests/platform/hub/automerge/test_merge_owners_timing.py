@@ -252,7 +252,8 @@ def heads_of(
     # the heads the reader asks GitHub about, over the repository's 1,000 open pull requests and the ways back of its
     # owners' heads (ADR-695 addendum of 2026-12-30)
     found = heads.wanted(connection, one[0])
-    assert 0 < len(found) <= heads.BASES_MAX and "b" * 40 in found
+    assert 0 < len(found) <= heads.BASES_MAX
+    assert "b" * 40 in found
     measured["heads.wanted (reader.reconcile)"] = every_call(lambda: heads.wanted(connection, one[0]))
 
 
@@ -580,8 +581,8 @@ def test_the_statements_of_the_default_line_are_measured(
     """GitHub's answer of the default branch's ancestry by itself (`default_line_of`, ADR-695 addendum of 2026-12-30),
     over the seed's repositories (the first statement of `test_pulls_read_timing.SEED`), each with its answer of
     `heads.BASES_MAX` heads and `GAPS` gaps (`HEADS`): its statements read and write `hub.core_repo` and read
-    `hub.gh_delivery_gap` only, so the pull requests of the seed of `test_the_statements_of_the_merge_owners_are_measured`
-    are left out and each test stays well within pytest's limit (Review 1 of #4440 at 362b5d17); `heads.wanted`, which
+    `hub.gh_delivery_gap` only, so the pull requests of the seed of
+    `test_the_statements_of_the_merge_owners_are_measured` are left out and each test stays well within pytest's limit (Review 1 of #4440 at 362b5d17); `heads.wanted`, which
     reads the open pull requests, is measured there (`heads_of`)."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org = str(scene_.org)

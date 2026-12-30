@@ -145,7 +145,8 @@ def on_line(checkpoints: Checkpoints, *, number: int = NUMBER, sha: str = BASE, 
     )
     desk.execute(
         "UPDATE hub.core_repo SET ancestry_read_at = %s, ancestry_github_id = github_id,"
-        " ancestry_branch = default_branch, ancestry_tip = %s, ancestry_bases = ARRAY(SELECT DISTINCT b FROM unnest(CASE WHEN %s THEN '{}'::text[]"
+        " ancestry_branch = default_branch, ancestry_tip = %s,"
+        " ancestry_bases = ARRAY(SELECT DISTINCT b FROM unnest(CASE WHEN %s THEN '{}'::text[]"
         "   ELSE COALESCE(ancestry_bases, '{}') END || ARRAY[%s::text]) AS u (b) ORDER BY b)"
         " WHERE id = (SELECT repo_id FROM hub.core_pull WHERE number = %s)",
         desk.hub.clock(),

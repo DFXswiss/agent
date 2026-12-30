@@ -550,8 +550,8 @@ def test_finding_3_a_repository_created_again_voids_the_answer(checkpoints: Chec
 
 
 def test_a_read_of_another_default_branch_is_a_doubt_itself(checkpoints: Checkpoints) -> None:
-    """Finding 4 of Review 2 of #4440 and the race it opens: a forced push of the new default branch delivered before the
-    read that names the new branch was compared with the old name and taken as no doubt. So that read is a doubt
+    """Finding 4 of Review 2 of #4440 and the race it opens: a forced push of the new default branch delivered before
+    the read that names the new branch was compared with the old name and taken as no doubt. So that read is a doubt
     itself, at the hub's time it keeps the answer; the next read alone gives the proof back."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, A)
@@ -559,7 +559,8 @@ def test_a_read_of_another_default_branch_is_a_doubt_itself(checkpoints: Checkpo
     assert hub.kept()[2] is None
     hub.at(heads.STALE_S + 1)
     assert hub.answered(hub.now() - timedelta(seconds=30), GITHUB_ID, "trunk", B, [A])  # a replica from before
-    assert hub.kept()[0] == "trunk" and hub.kept()[2] == hub.now()
+    assert hub.kept()[0] == "trunk"
+    assert hub.kept()[2] == hub.now()
     assert not hub.proves(), "the read that found another default branch counted"
     hub.at(2 * heads.STALE_S + 2)
     hub.answered(hub.now(), GITHUB_ID, "trunk", C, [])  # A left with the forced push

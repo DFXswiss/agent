@@ -1,8 +1,8 @@
 """U-HUB-automerge through the hub's real entry points: GitHub's answer of a core repository's default branch, against
 which a merge owner's head proof counts (ADR-695 addendum of 2026-12-30, Review 2 of #4440). The reader's
 reconciliation asks it in the first page it reads anyway (`reader.Reader.run` against the GitHub double:
-`defaultBranchRef { name target compare }`, `heads.answered`), and the hand-off of GitHub's push deliveries keeps what may
-void it (`handoff.hand_off_safely`, `heads.doubted`).
+`defaultBranchRef { name target compare }`, `heads.answered`), and the hand-off of GitHub's push deliveries keeps what
+may void it (`handoff.hand_off_safely`, `heads.doubted`).
 
 - finding 1 of #4414 and of Review 1 of #4440 in their exact orders: A->B, forced back to A, the late A->B or C->B and
   a replica's stale answer; a proof measured against B never counts while GitHub's branch does not contain B;
@@ -128,15 +128,16 @@ def test_the_first_read_asks_github_and_a_plain_push_voids_nothing(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
     """The first page of the reconciliation names the tip and the asked heads GitHub answers contained, in the request
-    the reader makes anyway (one `reconcile` query per page, no other); a proof measured against a contained head counts,
-    one against another head does not; a plain push of the default branch voids nothing."""
+    the reader makes anyway (one `reconcile` query per page, no other); a proof measured against a contained head
+    counts, one against another head does not; a plain push of the default branch voids nothing."""
     scene = Scene(writer, pool, key, github(B, A))
     known(scene)
     began, github_id, branch, tip, bases = answer(scene)
     assert (github_id, branch, tip, sorted(bases)) == (4242, "develop", B, sorted([A, B]))
     assert began is not None
     first = [variables for name, variables in scene.github.queries if name == "reconcile" and variables["first"]]
-    assert first and all(variables.get("base0") == A for variables in first)
+    assert first
+    assert all(variables.get("base0") == A for variables in first)
     assert {name for name, _ in scene.github.queries} <= {"reconcile", "pull", "lists"}
     assert proof(scene, A) is not None
     assert proof(scene, C, "e6" * 20) is None
@@ -199,9 +200,9 @@ def test_finding_3_a_repository_created_again_under_its_name(
 def test_finding_4_the_default_branch_renamed_to_a_branch_the_hub_does_not_list(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
-    """Review 2 of #4440, finding 4 (MEDIUM): GitHub's default branch is renamed to `trunk`, which the hub does not list.
-    On #4440 the reader asked the tips of the listed branches only, so the tip of the default branch was never asked and
-    no proof counted again. Now the answer names the default branch's own tip (`defaultBranchRef.target`) whatever the
+    """Review 2 of #4440, finding 4 (MEDIUM): GitHub's default branch is renamed to `trunk`, which the hub does not
+    list. On #4440 the reader asked the tips of the listed branches only, so the tip of the default branch was never
+    asked and no proof counted again. Now the answer names the default branch's own tip (`defaultBranchRef.target`) whatever the
     hub lists, and the proofs measured against what it contains count from the second read on."""
     scene = Scene(writer, pool, key, github(A))
     known(scene)
