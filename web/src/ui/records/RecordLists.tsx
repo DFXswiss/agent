@@ -2,8 +2,8 @@
 // page"; calm pages C4), on the sub-page of its page (`/github/:owner/:repo/pull/:number/all`), whose section shows the
 // first ten of each (`PullRecords.tsx`):
 //
-// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first (the order of the hub) or
-//   oldest first, read from the hub in pages while scrolling, with a search over the kind and the head.
+// - `RecordsAll` (`?list=records&org=`): every record of its earlier heads, newest first (the one order of
+//   the hub), read from the hub in pages while scrolling, with a search over the kind and the head.
 // - `FindingsAll` (`?list=findings&org=&record=`): every finding of one review (at most 50), merge blockers first or in
 //   the order of the review, both made by the hub (`order`), with a search over the class, the harm and the position.
 // - `BlockersAll` (`?list=blockers&org=`): everything the stored decision of the head names as missing, in the hub's
@@ -24,7 +24,6 @@ import { asGiven, byText } from '../calm/orders';
 import { useQueryParam } from '../calm/useQuery';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
-import { useListSorts } from '../screens/task/work/sorts';
 import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { useAppEnv } from '../shell/context';
@@ -61,7 +60,6 @@ export function RecordsAll({ pull }: { readonly pull: PullRef }) {
       : null,
   );
   const items = useMemo(() => read.pages.flatMap((page) => page.rows.map((row) => ({ org, row }))), [read.pages, org]);
-  const sorts = useListSorts(items, recordKey, { given: 'newest', back: true }, read);
   const name = pullLabel(pull);
   return (
     <FullListPage<RecordItem>
@@ -73,7 +71,6 @@ export function RecordsAll({ pull }: { readonly pull: PullRef }) {
       Row={RecordLine}
       rowAttributes={recordAttributes}
       text={({ row }) => `${kind(row)} ${row.record.head_sha}`}
-      sorts={sorts}
       searchLabel={t('records.earlier.all.search')}
       searchPlaceholder={t('records.earlier.all.search')}
       ready={read.status === 'ready'}

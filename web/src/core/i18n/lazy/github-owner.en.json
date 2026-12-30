@@ -137,8 +137,6 @@
   "entries.times": "{owner} · endpoints",
   "entries.ignored": "{owner} · ignored entries",
   "entries.back": "Overview of {owner}",
-  "entries.search": "Search entries",
-  "entries.sort.worst": "Worst first",
   "entries.loading": "Reading the list…",
   "entries.failed": "The list could not be read: {error}",
   "entries.old": "The list could not be read again, it shows the last state: {error}",

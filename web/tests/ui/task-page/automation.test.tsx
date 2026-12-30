@@ -906,6 +906,20 @@ describe('the full list of the runs on a task', () => {
     expect(asked).toEqual(['limit=200', `limit=200&before=${runId(199)}`, `limit=200&before=${runId(199)}`]);
   });
 
+  it('gives the whole list oldest first, whose further page it reads for that', async () => {
+    const { t } = await world();
+    t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, (_body, target) =>
+      target.includes('before=')
+        ? { runs: [run(2)], next_before: null }
+        : { runs: [run(0), run(1)], next_before: runId(1) },
+    );
+    mountPage(t);
+    const shown = () => screen.getAllByTestId('task.rule-runs.item').map((row) => row.dataset.run);
+    await waitFor(() => expect(shown().slice(0, 2)).toEqual([runId(0), runId(1)]));
+    fireEvent.change(screen.getByTestId('task.rule-runs.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual([runId(2), runId(1), runId(0)]));
+  });
+
   it('says above the list that the names of the rules could not be read, the runs then without them', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => {

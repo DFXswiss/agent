@@ -89,7 +89,6 @@
   "sort.default": "Default first",
   "sort.reverse": "{order}, reversed",
   "vms.title": "Outdated VMs",
-  "vms.sort.since": "Longest held first",
   "vms.loading": "Loading the VMs…",
   "vms.failed": "The VMs could not be loaded: {reason}",
   "vms.empty": "Every VM of this workgroup has the newest version.",

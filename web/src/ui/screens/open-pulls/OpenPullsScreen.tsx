@@ -65,7 +65,6 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
-import { useListSorts } from '../task/work/sorts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { OpenPullHistory } from './OpenPullHistory';
 import { usePeople } from '../tasks/tickets';
@@ -694,8 +693,6 @@ function All({ org }: { readonly org: string }) {
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   const items = read.answer?.repos ?? NO_COUNTS;
-  // the hub answers the whole list at once
-  const sorts = useListSorts(items, countKey, { given: { label: t('calm.list.sort.given') }, name: countKey });
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
@@ -717,7 +714,6 @@ function All({ org }: { readonly org: string }) {
       uncounted
       listId="open-pulls.all"
       items={items}
-      sorts={sorts}
       // the age filter stands outside the shell
       narrowedBy={age ?? ''}
       getKey={countKey}

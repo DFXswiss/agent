@@ -9,7 +9,7 @@
 // - `HubObligations` (`…/pulls/obligations`): the merged ones with reviews or fixes pending, of the chosen person and age,
 //   newest first or the oldest first.
 // - `HubPeople` (`…/pulls/people`): every person with open pull requests and the hub's two numbers of each, in the hub's
-//   order (the most first), the only one it has.
+//   one order, the most first.
 //
 // The hub filters, orders and counts (`core/pulls/queries.ts`). The one number of a list is the total the hub stored for
 // exactly its filters, in the introduction; where it stores none the page shows no number, and it never counts its
@@ -48,7 +48,6 @@ import { useAgeChoice, useNamedChoices, usePersonChoice } from '../open-pulls/fi
 import { useLinkFilters } from '../open-pulls/LinkedPulls';
 import { onePageAddress, type Section } from '../open-pulls/onePage';
 import { usePersonFilter, withPerson } from '../open-pulls/OpenPullsScreen';
-import { useListSorts } from '../task/work/sorts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { LinkControl } from './LinkControl';
 import { Levels, type PullsPage, type PullsScope, useLocked } from './parts';
@@ -388,12 +387,6 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       };
     });
   }, [list.openPeople, list.stalePeople, t, directory, all, named.age, aged]);
-  // the whole list came with the answer, the most first
-  const sorts = useListSorts(entries, personOf, {
-    given: { label: t('pulls.people.sort.count') },
-    name: personText,
-    nameLabel: t('pulls.people.sort.name'),
-  });
   return (
     <FullListPage<PersonEntry>
       title={t('pulls.one.people.label', { wg: scope.wgName(wg) })}
@@ -408,7 +401,6 @@ export function HubPeople({ scope }: { readonly scope: PullsScope }) {
       searchPlaceholder={t('pulls.people.search')}
       // the hub names no number of the persons
       uncounted
-      sorts={sorts}
       listId="pulls.people"
       items={entries}
       // the age filter stands outside the shell

@@ -347,19 +347,6 @@ export function places(
   );
 }
 
-/** The list pages that have a search or a filter and no order (06-web.md section 12.3c C4), by file. An order is the
- *  control of the shell (`sorts`, also spread as `controls` of `useHubView`) or the heads of the columns (`useHubSort`).
- *  A page without a list to narrow - it says that there is none, or it is signed as a whole - has neither. */
-export function orderless(sources: Sources): string[] {
-  return [...sources].flatMap(([file, text]) =>
-    tags(text, 'FullListPage')
-      .map((tag) => [...parts(tag).names, ...parts(tag).spreads].join(' '))
-      .filter((said) => /\b(?:text|search|filters|custom|byHub|sortStays)\b/.test(said))
-      .filter((said) => !/\b(?:sorts|controls)\b/.test(said) && !/\buseHubSort\(/.test(text))
-      .map(() => file),
-  );
-}
-
 /** The tags of a list that reads further pages (`onLoadMore`) and does not say whether the last read failed (`failed`):
  *  the list never guesses it, so such a list would ask again and again and never say why nothing comes. */
 export function silentReads(sources: Sources): string[] {

@@ -23,7 +23,6 @@ import {
   LIST_PAGES,
   markupBounds,
   mayLimit,
-  orderless,
   parts,
   type Place,
   places,
@@ -78,10 +77,6 @@ describe('the rule of ten entries', () => {
 
   it('is told by every list that reads further pages whether the last read failed', () => {
     expect(silentReads(sources)).toEqual([]);
-  });
-
-  it('has an order on every list page a reader can search or filter', () => {
-    expect(orderless(sources)).toEqual([]);
   });
 
   it('names list pages that exist and show a windowed list', () => {
@@ -226,16 +221,6 @@ describe('the scan', () => {
       ['src/ui/c.tsx', '<FullListPage {...(p && { onLoadMore: f, failed: g })} />'],
     ]);
     expect(silentReads(sources)).toEqual(['src/ui/b.tsx | FullListPage', 'src/ui/b.tsx | WindowedList']);
-  });
-
-  it('finds a list page that can be searched or filtered and has no order', () => {
-    const sources = new Map([
-      ['src/ui/a.tsx', '<FullListPage text={t} sorts={s} /><FullListPage {...asked.controls} byHub={b} />'],
-      ['src/ui/b.tsx', '<FullListPage text={t} /><FullListPage items={i} /><FullListPage<Row> filters={f} text={t} />'],
-      ['src/ui/c.tsx', '<FullListPage {...(on && { sorts })} sortStays />'],
-      ['src/ui/d.tsx', 'const sort = useHubSort(ORDERS);\n<FullListPage text={t} tableHead={h} />'],
-    ]);
-    expect(orderless(sources)).toEqual(['src/ui/b.tsx', 'src/ui/b.tsx']);
   });
 
   it('reads the expression of an attribute', () => {

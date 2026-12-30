@@ -1,10 +1,10 @@
 // The rows behind the figures of a GitHub owner's overview page (ADR-2895): `/github/:owner/tests`, `.../endpoints` and
 // `.../ignored` (the ignored ones of both lists), each the shared sub-page shell (`FullListPage`) with filters by
-// repository, state and branch in the address, a search over the repository and the name of an entry, and the order by
-// name beside the hub's, the worst first. The hub filters, orders and pages (`GET /v1/orgs/{org}/github/{owner}/
-// entries`), and says how many rows match; the page counts nothing. It names the repositories whose list is
-// absent or not up to date, so a missing row is never read as "none". The state `skipped` of the test runs answers every
-// ignored test of `develop`: the ignored runs and the tests the code skips, each with its file and line (ADR-3234).
+// repository, state and branch in the address, without a search and an order to choose (ADR-2895 point 13). The hub
+// filters, orders the worst first and pages (`GET /v1/orgs/{org}/github/{owner}/entries`), and says how many rows match;
+// the page counts nothing. It names the repositories whose list is absent or not up to date, so a missing row is never
+// read as "none". The state `skipped` of the test runs answers every ignored test of `develop`: the ignored runs and the
+// tests the code skips, each with its file and line (ADR-3234).
 import '../../../core/i18n/lazy/github-owner';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -33,7 +33,6 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON } from '../members/ActionDialog';
-import { useListSorts } from '../task/work/sorts';
 import { NoOwner, useAnyChange, useOrgs } from './OwnerScreen';
 import { bareName, Expiry, ownerPath, TargetLabel, useCount, useResult, wordOf } from './parts';
 
@@ -66,7 +65,6 @@ interface Held {
 
 /** The name of a row: a test the code skips by its file and line. */
 const nameOf = ({ entry, marker }: Entry) => (marker === null ? entry : `${entry}:${marker.line}`);
-const rowText = (entry: Entry) => `${entry.repo} ${nameOf(entry)}`;
 const rowKey = (entry: Entry) => `${entry.repo} ${entry.list} ${nameOf(entry)}`;
 
 /** The rows of a further page after the ones shown; a row that moved between two pages stands once. */
@@ -391,14 +389,6 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
         : ready.entries.map((entry) => ({ ...entry, org: ready.org, now: Date.parse(ready.page.now) })),
     [ready],
   );
-  const sorts = useListSorts(
-    items,
-    rowKey,
-    { given: { label: t('github-owner.entries.sort.worst') }, name: nameOf },
-    ready === null
-      ? undefined
-      : { hasMore: ready.page.next !== null, loading: ready.more, failed: ready.failed, loadMore: () => loadMore(ready) },
-  );
   // the hub names every repository of the owner beside the rows of the one in the address: that one's lists count there
   const asked = (all: EntryPage['repos']) =>
     repo === '' ? all : all.filter((item) => bareName(item.repo).toLowerCase() === repo.toLowerCase());
@@ -426,9 +416,6 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
       items={items}
       getKey={rowKey}
       Row={EntryLine}
-      text={rowText}
-      searchLabel={t('github-owner.entries.search')}
-      sorts={sorts}
       filters={filters}
       // the address is the query of the read. Without a list the hub read there is no number
       ready={ready !== null && ready.page.total !== null}

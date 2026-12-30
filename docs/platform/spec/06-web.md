@@ -228,7 +228,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/t/:task/pulls/linked`
-  - Screen: the full list of the pull requests linked to the task, newest first, the hub's one order (§5.6, ADR-796)
+  - Screen: the full list of the pull requests linked to the task, newest first as the hub answers them, or oldest first (§5.2b, §5.6, ADR-796)
   - Right: task:read
 - Route: `/o/:org/t/:task/ci`
   - Screen: the full list of the runs of the platform's own checks for the task (§5.6a, ADR-796)
@@ -3264,6 +3264,8 @@ The task list links here
 **Search and order of the list pages of a task** (C4 of §12.3c; `useListSorts` of `ui/screens/task/work/sorts.ts`): each has a search over what its rows show and offers the hub's order first.
 
 - Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
+- Linked pull requests: newest first or oldest first.
+- Watchers, work logs and the runs of the rules: newest first, oldest first or by name, of the person or of the rule, which only the client knows.
 - The files of a run: newest first, oldest first or by path.
 - The queue: the next one first or last.
 - Custom fields, labels and people: the order of the task or by name.
@@ -4743,6 +4745,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
   The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the list page `/o/:org/devices/:device/vms` (`?vm=` for one VM), which lists every one.
   The list page reads the hub's pages of the device's VMs (`part=device`) or, with `?vm=`, of the sessions of that VM (`part=vm`) with its cursor, so it also reaches sessions the bounded overview of the organization leaves out.
+  The hub orders the VMs by their creation and the sessions by their last activity, newest or oldest first.
   With `?session=` it lists every work VM of that session (`part=session`), by ID; the link below the work VMs of a session leads there, on the page of the sessions of a VM only below a session with more than the 100 its page holds.
   A read that failed for one opened VM stays named until that VM is read or closed; the answer for another VM does not take it away.
   The retired devices are the organization's own ones (`?retired=only&kind=org`), so their number is the number of the list; the page of one device asks for that device alone (`?device=&limit=1`).
@@ -5036,7 +5039,7 @@ all still shown, in these places:
   A value of a sample past its `stale_at`, or of a device that is offline, is greyed with the words "(last report)"; a missing free capacity reads "Not known".
   The charts follow in a disclosure "Free capacity and resources over time", closed by default: `GET /v1/platform/fleet/{device}/series?range=` as one chart of what is free of the device and of its CPU, memory and disk in percent per step (`free_pct`, `free_cpu_pct`, `free_memory_pct`, `free_disk_pct`, every line in the same direction), with the same range switch as the landing page.
   Its values (a disclosure closed while the device is calm, open by itself while it needs attention) show kind, the age of its values, version, uptime, the last contact as a relative time with the exact time on demand, network and the organizations.
-  It names the first ten organizations, and "Show all {n}" with the hub's number (`orgs_total`) leads to `/platform/fleet/:device/orgs` (list `platform.fleet.orgs`), which reads `GET /v1/platform/fleet?part=orgs&device=` page by page.
+  It names the first ten organizations, and "Show all {n}" with the hub's number (`orgs_total`) leads to `/platform/fleet/:device/orgs` (list `platform.fleet.orgs`), which reads `GET /v1/platform/fleet?part=orgs&device=` page by page, the first or the last created first.
   The values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the whole label where the title shows it shortened, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
   The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
@@ -5062,6 +5065,7 @@ all still shown, in these places:
   A group shows its first three VMs, and "Show all {n}" leads to their list page `/platform/fleet/:device/vms` (list `platform.fleet.vms`, §12.3c C3) with the group and the state taken along.
   `n` is the hub's number of the group's VMs, under a state of those in it.
   The list page reads the VMs page by page (`GET /v1/platform/fleet?part=vms&device=`), the answer names the core limit of a VM (`assignment_cap`) as the page of the device does, the hub filters them by group and state, and the search matches the names the admin's client reads, over the rows read so far while it reads on.
+  The hub orders them by kind or by the share of the memory in use, the fullest VM first.
   A VM is one line – what it is in words ("Agent
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
@@ -6056,6 +6060,7 @@ the client shows nothing of this section and sends no `handling`.
   It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
   (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
   When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
+  Its orders are the hub's (C4 of §12.3c): newest or oldest first, the VMs before the sessions in both.
   It states no number of its rows: a VM stands with the rows of its sessions.
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
@@ -7925,8 +7930,17 @@ A **list page** is a sub-page whose single purpose is one list.
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
-    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`): the log queries of a workgroup, the confirmations and the platform invitations.
+    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`, `contracts/changes/LISTS-VIEWS-DEVICES.md`): the log queries of a workgroup, the confirmations and the platform invitations.
     By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
+    So it does for the unassigned entries, the VMs of a device, the sessions of a VM, the VMs and organizations of a device of the platform and the audit of an organization.
+    The lists of the costs are ordered by the hub as well, by the head of a column instead of the control.
+    A name the hub holds only sealed is ordered by the browser over the whole list (KONZEPT E-58): mailboxes, vault items, organizations with a KAS login or with held tasks, workgroups to be released again, and the addresses of the counted subscriptions.
+    These lists have the hub's one order and no choice, because the hub offers no other and an order made in the browser would be computed while the page asks (KONZEPT E-101):
+    the lists of the billing, the runs of the platform's own checks, the earlier records of a pull request, the refusals and limits of a subscription, the open pull requests per repository, the persons of a workgroup's pull requests, and its merged ones while `pulls_one_page` is off.
+    The rights profiles stand by name, which is how a person looks for one.
+    The outdated VMs have one order because a VM can have several holds or none, so there is no one stored time to order it by.
+    The work VMs of a session stand by ID, because the hub stores the time of their newest sample and none of their creation.
+    A list without a search has no text to search: the security activity, the audit, the passkeys, the push devices and the access of a member show times, words of the client and IDs, and the audit has filters.
     There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
     A `total` the hub counts up to its bound reads "more than 10,000" above it; the passkeys and the access of a member are counted to their end, so their number is shown as it is.
     Under a search or a filter no full list states a number of its entries, neither of the hits nor "x of y", whoever searches it: not on the page, not in a notice, and not to a screen reader (`aria-setsize` is -1 and the spoken range names no total).

@@ -323,7 +323,7 @@ export function VaultAllPage() {
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows } = useVault(current);
   // every item is read, the newest first; the names are sealed, so only the browser orders by them
-  const sorts = useListSorts(rows, rowKey, { given: 'newest', back: true, name: rowName });
+  const sorts = useListSorts(rows, rowKey, { given: 'newest', name: rowName });
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   // ready once the items are known: a re-read after an action keeps the rows, their count and the acted-on card (as the
   // landing page does); only the first read and a failure show the load state

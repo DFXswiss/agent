@@ -1126,6 +1126,8 @@ describe('the counted subscriptions and their tiers', () => {
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
     const titles = () => screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent);
     expect(titles()).toEqual(['team@example.com', second]);
+    fireEvent.change(screen.getByTestId('value.subscriptions.page.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(titles()).toEqual([second, 'team@example.com']));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
     await waitFor(() => expect(titles()).toEqual(['team@example.com']));
   });

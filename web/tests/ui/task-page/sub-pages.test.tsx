@@ -89,6 +89,21 @@ describe('the full list of the watchers', () => {
     expect(asked).toEqual(['limit=200', 'limit=200&before=c1', 'limit=200&before=c1']);
   });
 
+  it('gives the whole list oldest first, whose further page it reads for that', async () => {
+    const { t } = await world();
+    const watcher = (n: number) => ({ user_id: id(n), since: '2026-12-11T10:00:00.000Z', source: 'manual' });
+    t.client.on(`GET /v1/tasks/${TASK}/watchers`, (_body, target) =>
+      target.includes('before=')
+        ? { watchers: [watcher(2), watcher(1)], next_before: null, total: 4 }
+        : { watchers: [watcher(4), watcher(3)], next_before: 'c1', total: 4 },
+    );
+    mountPage(t, 'watchers');
+    const people = () => screen.getAllByTestId('task.watchers.item').map((row) => row.dataset.user);
+    await waitFor(() => expect(people().slice(0, 2)).toEqual([id(4), id(3)]));
+    fireEvent.change(screen.getByTestId('task.watchers.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(people()).toEqual([id(1), id(2), id(3), id(4)]));
+  });
+
   it('says a failed first read instead of the list, and reads again on request', async () => {
     const { t } = await world();
     let fail = true;
@@ -189,7 +204,10 @@ describe('the full list of the work logs', () => {
     putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
     t.client.on(`GET /v1/tasks/${TASK}/worklogs`, () => ({ worklogs: logs(t, 0, 3), next_before: null, time }));
     mountPage(t, 'worklogs');
-    await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(3));
+    const shown = () => screen.getAllByTestId('task.worklogs.item').map((row) => row.dataset.worklogRow);
+    await waitFor(() => expect(shown()).toEqual([id(0), id(1), id(2)]));
+    fireEvent.change(screen.getByTestId('task.worklogs.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual([id(2), id(1), id(0)]));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
     await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(1));
     expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(1));

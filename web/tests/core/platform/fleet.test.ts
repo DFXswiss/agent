@@ -683,6 +683,34 @@ describe('parseFleet', () => {
     }
   });
 
+  it('names the order of the VMs and the organizations; an older hub gives both lists without one', async () => {
+    const filter = { device: 'd-1', group: '', state: '' };
+    const oldest = { sort: 'oldest', text: '', filters: {} } as const;
+    const calls: string[] = [];
+    const hub = (knows: boolean) => ({
+      request: async (_method: string, target: string) => {
+        calls.push(target);
+        if (!knows && target.includes('sort=')) throw new HubError('request_invalid', 400);
+        return target.includes('part=vms') ? pageVms : pageOrgs;
+      },
+    });
+    const client = hub(true) as never;
+    expect(await readFleetVms(client, filter, null, 'kind')).toMatchObject({ viewed: true, total: 30 });
+    expect(await readFleetVms(client, filter, 'x', 'memory')).toMatchObject({ viewed: true });
+    expect(await readFleetOrgs(client, 'd-1', null, oldest)).toMatchObject({ viewed: true, total: 120 });
+    // the VMs' own order has one direction, the memory the most used first
+    expect(calls).toEqual([
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100&sort=kind',
+      '/v1/platform/fleet?part=vms&device=d-1&limit=100&before=x&sort=memory&dir=desc',
+      '/v1/platform/fleet?part=orgs&device=d-1&limit=100&sort=oldest',
+    ]);
+    calls.length = 0;
+    const old = hub(false) as never;
+    expect(await readFleetVms(old, filter, null, 'memory')).toMatchObject({ viewed: false, total: 30 });
+    expect(await readFleetOrgs(old, 'd-1', null, oldest)).toMatchObject({ viewed: false, total: 120 });
+    expect(calls.map((target) => target.includes('sort='))).toEqual([true, false, true, false]);
+  });
+
   it('reads the organizations a device serves page by page, and refuses a malformed page', async () => {
     let answer: unknown = pageOrgs;
     const calls: string[] = [];

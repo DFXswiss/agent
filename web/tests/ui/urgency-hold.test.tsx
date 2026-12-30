@@ -3,7 +3,7 @@
 // subscriptions" (the hub's count per organization, each a link to its paused tasks, and the thresholds), the state of
 // a held task on its card with the next step "urgency" - and nothing of it while the feature `urgency_quota_pause` is
 // off. Every number is the hub's.
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
@@ -375,7 +375,8 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
   it('has a list page that reads the organizations page by page while the feature is on', async () => {
     const t = await taskWorld();
     switched(t, true);
-    putEvents(t.store, ORG, [named(ORG, 'Acme')]);
+    putEvents(t.store, ORG, [named(ORG, 'Zebra')]);
+    putEvents(t.store, OTHER, [named(OTHER, 'Acme')]);
     const targets: string[] = [];
     t.client.on('GET /v1/me/subscriptions/summary', (_body, target) => {
       targets.push(target);
@@ -396,10 +397,14 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
     mount(t, [{ path: '/subscriptions/paused', element: <UrgencyHoldsScreen /> }], '/subscriptions/paused');
     const links = await screen.findAllByTestId('subscriptions.urgency.org');
     expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['7', '2']);
-    expect(links[0]).toHaveTextContent('Acme: 7');
+    expect(links[0]).toHaveTextContent('Zebra: 7');
     expect(links[0]).toHaveAttribute('href', `/o/${ORG}?show=paused`);
     expect(targets[0]).toBe('/v1/me/subscriptions/summary?part=urgency_holds&limit=100');
     expect(screen.getByTestId('subscriptions.paused.back')).toHaveAttribute('href', '/subscriptions');
+    // the names are sealed: the browser orders by them
+    fireEvent.change(screen.getByTestId('subscriptions.paused.sort'), { target: { value: 'name' } });
+    const held = () => screen.getAllByTestId('subscriptions.urgency.org').map((link) => link.dataset.held);
+    await waitFor(() => expect(held()).toEqual(['2', '7']));
   });
 
   it('keeps the organizations and says so when they could not be read again', async () => {

@@ -2,14 +2,14 @@
 // section 7.2, ADR-093): a row per hold of each VM (one row for a VM nothing holds), per paused session that moves along
 // and per session that continues without the state of the old VM. `?vm=` and `?kind=` choose one VM and one of these
 // kinds, as the row of the workgroup and the confirmation of "Switch now" link them. The hub serves the switch status
-// with the devices of the workgroup, whole; the VMs stand in its order or the longest held first, each with its rows
-// together. The first row of each VM that the filters and the search leave offers "Switch
+// with the devices of the workgroup, whole; the VMs stand in its one order, each with its rows
+// together: a VM has several holds, so an order by their times would be computed here (KONZEPT E-101). The first row of each VM that the filters and the search leave offers "Switch
 // now" (`VmSwitchDialog.tsx`) unless the VM switches already, as the row of the workgroup does for the first ten VMs; the
 // hub refuses members without administration rights.
 import '../../../core/i18n/lazy/workgroups';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
-import { SEARCH_KEY, searchMatches, SORT_KEY } from '../../../core/calm/query';
+import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { requestErrorCode } from '../../../core/requests/client';
 import { loadWorkgroupDevices } from '../../../core/tasks/placement';
 import {
@@ -21,8 +21,7 @@ import {
   type WithoutState,
 } from '../../../core/tasks/vmswitch';
 import type { FilterDef } from '../../calm/FilterBar';
-import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { asGiven } from '../../calm/orders';
+import { FullListPage } from '../../calm/FullListPage';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { RowMenu } from '../../calm/RowMenu';
 import { useQueryParam } from '../../calm/useQuery';
@@ -85,12 +84,6 @@ function entriesOf(
     return listed.map((row, index): Entry => ({ ...row, onSwitch: index === first ? choose : null }));
   });
 }
-
-/** The order by the time the hub names a VM as held since. */
-const SINCE = 'since';
-/** The hub's time since when a VM is held, the longest of its holds; one nothing holds comes after every other. */
-const heldSince = ({ upgrade }: OutdatedVm): number =>
-  Math.min(...upgrade.holds.map((hold) => Date.parse(hold.since)), Number.MAX_SAFE_INTEGER);
 
 const READ = { failed: 'workgroups.vms.failed', loading: 'workgroups.vms.loading', testId: 'workgroups.vms' } as const;
 const entryKey = (entry: Entry) => entry.key;
@@ -177,21 +170,10 @@ export function OutdatedVmsScreen() {
   const vms = found?.vms ?? null;
   const [kind] = useQueryParam(KIND_KEY);
   const [query] = useQueryParam(SEARCH_KEY);
-  const [sort] = useQueryParam(SORT_KEY);
   const items = useMemo(() => {
     const shows = (row: Listed) => (kind === '' || row.kind === kind) && searchMatches(textOf(row), query, locale);
-    const all = vms ?? [];
-    const ordered = sort === SINCE ? [...all].sort((a, b) => heldSince(a) - heldSince(b)) : all;
-    return entriesOf(ordered, shows, (vm) => setChosen({ vm, address }));
-  }, [vms, kind, query, locale, address, sort]);
-  // the VMs are ordered, not the rows: the rows of a VM stay together, and the first one shown offers its switch
-  const sorts = useMemo(
-    (): readonly SortDef<Entry>[] => [
-      { id: 'given', label: t('calm.list.sort.given'), compare: asGiven },
-      { id: SINCE, label: t('workgroups.vms.sort.since'), compare: asGiven },
-    ],
-    [t],
-  );
+    return entriesOf(vms ?? [], shows, (vm) => setChosen({ vm, address }));
+  }, [vms, kind, query, locale, address]);
   const view = { answer: vms, error: found?.code ?? null, reload: () => setVersion((n) => n + 1) };
   const filters = useMemo(
     (): readonly FilterDef[] => [
@@ -221,7 +203,6 @@ export function OutdatedVmsScreen() {
         Row={EntryRow}
         rowAttributes={attributesOf}
         text={textOf}
-        sorts={sorts}
         ready={vms !== null}
         intro={<StaleFailure read={view} {...READ} />}
         empty={

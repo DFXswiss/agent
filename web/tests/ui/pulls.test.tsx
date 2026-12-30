@@ -2508,6 +2508,10 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     // without a stored total of the hub there is no number, and never that of the rows it holds
     expect(screen.queryByTestId('task.pulls.page.total')).toBeNull();
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
+    // the hub's order the other way round
+    const newest = shown();
+    fireEvent.change(screen.getByTestId('task.pulls.page.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual([...newest].reverse()));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '#7' } });
     await waitFor(() => expect(shown()).toEqual(['Org/App#7']));
     expect(screen.queryByTestId('task.pulls.page.count')).toBeNull();
