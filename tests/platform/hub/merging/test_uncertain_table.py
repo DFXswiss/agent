@@ -22,8 +22,8 @@ Review 2 of #4452 added the dimensions the table had left out, each with one inv
 - the order "proof before settlement": the facts of the merge reach the hub and the person approves again - an order or
   the rollout of that merge - before any settlement ran (Part B, no settlement right after `proof`; the rollout orders
   of `ROLLOUT_ORDERS`). Invariant: exactly one record per proven merge, for exactly the pinned head;
-- the approval's own state next to the request (`hub.release_request`: `ordered`, `void` once an approval after the
-  merge found the pull request no longer open), compared after every event of Part B;
+- the approval's own state next to the request (`hub.release_request`: `ordered`, also after a refused order after the
+  proof), compared after every event of Part B;
 - a worker that crashed between GitHub's merge and its record (Part C): the lease taken back without a writer, a cancel,
   the facts and the end of the wait. Invariant: the uncertainty ends only by the proof, the deadline or the person's next
   order, never at once by a cancel.
@@ -406,8 +406,6 @@ class Person:
     proof: bool = False
     proven_live: bool = False
     """The facts proved the merge while a request of the person was still live."""
-    void: bool = False
-    """An approval after the merge found the pull request no longer open: the release request is `void`."""
     recorded: bool = False
     """The rollout of the merge recorded it on a request of its own: none before it was live at the proof."""
 
@@ -476,12 +474,11 @@ class Person:
 
     def again(self) -> None:
         """The person's next own order. After the facts proved the merge and before any settlement, it finds the pull
-        request no longer open: the release request turns `void` and the waiting request ends `merged` by the facts.
-        Else the page reads what the jobs worked out first, at the same time: a request that gives way ends and the
-        new one takes its place with the mark on, any other refuses the order."""
+        request no longer open: refused, nothing changes, and the waiting request ends `merged` by the facts. Else the
+        page reads what the jobs worked out first, at the same time: a request that gives way ends and the new one
+        takes its place with the mark on, any other refuses the order."""
         if self.proof:
             self.refused()
-            self.void = True
             return
         self.settle()
         act = self.acts[-1][2]
@@ -498,13 +495,13 @@ class Person:
         """The person's approval of the rollout of the merge the facts prove, with a new gesture, before any settlement
         after the proof. By the table: the request that only waits for the facts (it gives way) ends `merged` and is
         the rollout's record; one that ended without a merge leaves the record to a new request; a live one that may
-        still be written, a merged one and a void release request refuse it, writing nothing."""
+        still be written and a merged one refuse it, writing nothing."""
         release = self.release
         mine, _device, act = self.acts[-1]
         before = _rows(release)
         status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
         after = _rows(release)
-        if self.void or (act.end is None and not act.gives_way()) or (act.end is not None and act.end[0] == "merged"):
+        if (act.end is None and not act.gives_way()) or (act.end is not None and act.end[0] == "merged"):
             assert status != 200, body
             assert after == before
             return
@@ -534,7 +531,7 @@ class Person:
         marks = self.release.desk.rows(marked, placed)
         assert {row[0] for row in marks} == {began}, after  # every request in its place carries the first mark on
         [(approval,)] = self.release.desk.rows("SELECT state FROM hub.release_request")
-        assert approval == ("void" if self.void else "ordered"), after  # the approval's own state next to the request
+        assert approval == "ordered", after  # the approval's own state next to the request: no refusal changes it
 
 
 def drive(checkpoints: Checkpoints, order: tuple[str, ...]) -> None:

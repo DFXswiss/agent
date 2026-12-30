@@ -197,7 +197,7 @@ What existed before this decision:
   The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
   Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)): the reader's row of the pull request merged at that head and the mirror's merge commit for that same head; a merge commit the mirror names for another head is no proof (note 7).
   GitHub's own answer is read only for a request the executor takes again after an attempt (`executor._retried`), never for one that waits; nothing else ever ends a request `merged`.
-  Next to each request stands the approval that ordered it (`hub.release_request`): `ordered` while the request decides, `void` once an approval finds the pull request no longer open.
+  Next to each request stands the approval that ordered it (`hub.release_request`): `ordered` while the request decides; no row of this table changes it, also not a refused approval after the proof.
 
   | State | Event | The one outcome |
   | --- | --- | --- |
@@ -225,9 +225,9 @@ What existed before this decision:
   | `L` | a writer is available | the next claim reads GitHub's answer first and ends it `merged` where GitHub merged it, never a second write |
   | `L` | no writer is available, no cancel | waits like every ordinary request |
   | any | the reader shows the merge at the pinned head, the mirror a merge commit of another head | no proof: nothing ends `merged` from it (note 7) |
-  | `S`, `P+c`, `Pw` refused | proof, then the person's own order before any settlement | refused `not_open`, the approval turns `void`; the facts end the waiting request `merged` |
+  | `S`, `P+c`, `Pw` refused | proof, then the person's own order before any settlement | refused, nothing written and the approval stays `ordered`; the facts end the waiting request `merged` |
   | `S`, `P+c`, `Pw` refused | proof, then the rollout of that merge before any settlement | the waiting request ends `merged` with that commit now and is the rollout's record; no second request (note 8) |
-  | `P` unwritten and not marked, `Pw` unanswered, a merged request, a `void` approval | proof, then the rollout | refused; the facts end a waiting request `merged` |
+  | `P` unwritten and not marked, `Pw` unanswered, a merged request | proof, then the rollout | refused; the facts end a waiting request `merged` |
   | the last request ended without a merge | proof, then the rollout | one new request, `merged` from the start: the one record |
   | any | the same approval gesture again, in any encoding | refused `key_used`, nothing written (note 10) |
 

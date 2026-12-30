@@ -20,7 +20,9 @@ import base64
 import re
 import struct
 from pathlib import Path
+from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.keys import P256_ORDER
@@ -31,6 +33,7 @@ from tests.platform.hub.personacts.support import mirrored, reason
 from tests.platform.hub.personacts.test_release_own import AGENT, MERGED, OTHER, Release
 from tests.platform.hub.release.support import HEAD, NUMBER, release_pull
 
+Connection = psycopg.Connection[Any]
 MIGRATION = Path(__file__).parents[4] / "src/agent_hub/db/migrations/20261230080000_release_gesture.sql"
 
 
@@ -112,9 +115,10 @@ def test_an_approval_in_another_encoding_orders_nothing_again(checkpoints: Check
     assert (status, body["merge_request"]["state"]) == (200, "queued"), body
 
 
-def test_the_migration_reads_the_gesture_the_hub_reads(checkpoints: Checkpoints) -> None:
+def test_the_migration_reads_the_gesture_the_hub_reads(checkpoints: Checkpoints, owner: Connection) -> None:
     """Finding 1, the stored approvals: the migration's parse of a stored signature (`release_gesture_r`, the gestures of
-    the approvals before it) gives the `r` the hub keeps for it, in every encoding."""
+    the approvals before it) gives the `r` the hub keeps for it, in every encoding. The owner runs the migrations, so
+    the owner's connection holds the migration's temporary function."""
     release = Release(checkpoints)
     _stopped(release)
     used = _signature(release)
@@ -122,14 +126,13 @@ def test_the_migration_reads_the_gesture_the_hub_reads(checkpoints: Checkpoints)
     function = re.search(r"CREATE FUNCTION pg_temp\.release_gesture_r.*?\$\$;", MIGRATION.read_text(), re.DOTALL)
     assert function is not None
     [(kept,)] = release.desk.rows("SELECT gesture FROM hub.release_gesture")
-    with release.hub.pool.connection() as connection:
-        connection.execute(function.group(0))
+    with owner.transaction(force_rollback=True):
+        owner.execute(function.group(0).replace("{{", "{").replace("}}", "}"))
         for how in ("same", "wrap", "pad", "flip"):
             text = used if how == "same" else encoded(used, how)
-            row = connection.execute("SELECT pg_temp.release_gesture_r(%s)", (text,)).fetchone()
+            row = owner.execute("SELECT pg_temp.release_gesture_r(%s)", (text,)).fetchone()
             assert row is not None
             assert bytes(row[0]) == bytes(kept), how
-        connection.rollback()
 
 
 def test_a_rollout_after_the_proof_and_before_the_settlement_records_the_merge_once(checkpoints: Checkpoints) -> None:
@@ -155,6 +158,9 @@ def test_a_merge_the_mirror_names_for_another_head_is_never_recorded(checkpoints
     mine, _device = _refused_order(release, release.key.approve(release.text))
     release_pull(checkpoints, state="merged", head=HEAD)
     mirrored(checkpoints, NUMBER, name=AGENT, head=OTHER, base="main", merge_sha=MERGED)
+    # `mirrored` keeps the head of a row it updates: the mirror read the pull request before, at the pinned head
+    release.desk.execute("UPDATE hub.gh_pull SET head_sha = %s WHERE number = %s AND merged", OTHER, NUMBER)
+    assert release.desk.rows("SELECT head_sha FROM hub.gh_pull WHERE number = %s AND merged", NUMBER) == [(OTHER,)]
     release.settle()
     assert _rows(release)[mine] == ("refused", "act_refused", True, None)
 

@@ -7,6 +7,7 @@
     ["wg_id", "uuid"],
     ["at", "timestamp with time zone"]
   ],
+  "primary_key": ["fingerprint", "gesture"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {
@@ -21,6 +22,9 @@
     "append_only": [
       "a gesture of a release approval stays as it was given, so it counts once in every encoding (ADR-1821 section 7,",
       "migration 20261230080000_release_gesture)"
+    ],
+    "primary_key": [
+      "one gesture of a key counts once (ADR-1821 section 7, migration 20261230080000_release_gesture)"
     ],
     "append_only_sample": [
       "one gesture of a release approval (ADR-1821 section 7, migration 20261230080000_release_gesture)"
