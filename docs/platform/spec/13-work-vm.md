@@ -1962,6 +1962,8 @@ Example, two parts and their combination:
 - Its session need not run on this device: the VM's runtime is billed to that session, its samples name it with the role `session`, and the device sends no `workvm.state` event for it.
 - Its samples say `executing` while a call of its session is in progress or a job runs in it: known from the call that started the job and from the job list the health pass reads anyway, so at most one such answer old.
 - The placement ends when the hub lists it no more, when a report finds it ended, or when its VM went: the calls end, the VM is deleted (`placement_ended`), its scratch directory goes, and `ended` is reported with the reason.
+  What stays are the contents of its workspace, sealed with the task's key, for the next VM of the task on this device (`agent_runner/workvm/pieces.py`): at most 1 GiB per task and 8 GiB per device, dropped at the next placement after 24 hours without a use, at a restart of the daemon and with the task's wipe.
+  A push into a placed VM sends only the contents the device lacks, compressed; a device that keeps none gets the push whole.
   A desired state without the section names no placement and ends none; an empty list ends all.
 - **One rule for every kept disk**: once the hub may have counted the VM as running, the target deletes its disk only after the hub confirmed the end of the placement, or when the last time the hub named for this disk (`kept_until`) is over.
   - The end is confirmed by a report that finds the placement ended or unknown (`404 not_found`), by a list that names it no more, and by the answer `ended` to `ending`.
