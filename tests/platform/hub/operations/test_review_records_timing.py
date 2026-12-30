@@ -415,13 +415,8 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
         f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
         f" ({longest.shape.text[:150]!r})"
     )
-    lanes = [
-        kept for kept in statements if "parent_session_id" in kept.shape.text and "first_working_at" in kept.shape.text
-    ]
-    print(
-        f"the lanes of a Review 1: {sum(kept.count for kept in lanes)} reads,"
-        f" slowest {max(kept.largest for kept in lanes) * 1000:.2f} ms"
-    )
+    lanes = next(kept for kept in statements if kept.shape == timing.shape_of(review_records.RAN))
+    print(f"the lanes of a Review 1: {lanes.count} reads, slowest {lanes.largest * 1000:.2f} ms")
     for case, found in took.items():
         median = sorted(found)[len(found) // 2]
         print(f"{case}: {len(found)} requests, slowest {max(found):.1f} ms, median {median:.1f}")
