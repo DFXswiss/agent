@@ -362,7 +362,8 @@ def read_found(
     github_id: int | None = None,
 ) -> bool:
     """The hub's background read of the scene's repository, which begins more than `heads.WINDOW_S` seconds after the
-    hub's clock stood (the clock advances; GitHub's stale minute and the clocks' allowed difference): GitHub answered the default branch (`branch`, the kept one unless named) at
+    hub's clock stood (the clock advances; GitHub's stale minute and the clocks' allowed difference): GitHub answered
+    the default branch (`branch`, the kept one unless named) at
     `tip`, `contained` and the tip contained in it, for the repository `github_id` (the kept one unless named), as
     `pulls.reader._write_first` keeps it (`heads.answered`, then the repository's row, then `decide_again`); whether
     the answer named a base."""
