@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["org_id", "uuid"],
+    ["first_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["operation_id"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "operation_id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "first_at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "when a verdict that waits for an observation of the hub first came (ADR-4405, migration",
+      "20261229224200_pull_record_wait): the operation's ID, its organization and the hub's time, nothing of the verdict"
+    ]
+  }
+}

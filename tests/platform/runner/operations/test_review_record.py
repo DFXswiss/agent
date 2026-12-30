@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.github import review_once
-from agent_runner.operations import failures, pipeline, register
+from agent_runner.operations import failures, pipeline, record_fields, register
 from agent_runner.operations import review_record as record
 
 TYPE = "review.verdict"
@@ -69,6 +69,74 @@ def test_every_reason_has_its_sentence() -> None:
     # leaves the next step to the session rules (section "Review records" / "Where records decide")
     assert record.message("not_kept").endswith("so it stored no review record; the session rules say what follows.")
     assert "stays a comment" not in record.message("not_kept")
+
+
+def test_a_reason_names_what_the_hub_named_beside_it() -> None:
+    """ADR-4405: `other_task` names the task the pull request belongs to and `stale_head` the head the hub keeps, each
+    with the next step; an older hub names neither, and a field out of form is no decision."""
+    task, head = "01a2825c-3cb1-7ad8-a871-9c5cbf0cf70c", "b" * 40
+    told = record.message("other_task", record.names({"refused": "other_task", "task_id": task}))
+    assert f"belongs to the task {task}" in told
+    assert "have a session of that task give the verdict" in told
+    assert "belongs to another task" in record.message("other_task")
+    assert f"keeps the head {head}" in record.message("stale_head", {"head_sha": head})
+    assert "github.get_pull_request" in record.message("stale_head")
+    assert "keeps another head" in record.message("stale_head")
+    # the kept head may be one a registration named after the read that decided
+    assert "read from GitHub after" not in record.message("stale_head")
+    assert "keeps no row" not in told
+    assert record.parse_refused({"refused": "other_task", "task_id": task}) == "other_task"
+    assert record.names({"accepted": True}) == record.names(None) == {}
+    with pytest.raises(ValueError, match="decision"):
+        record.parse_refused({"refused": "other_task", "task_id": "nope"})
+    stale = {"refused": "stale_head", "head_sha": head}
+    decided = register.parse_decision({"state": "rejected", "error_code": "params_invalid", "review_record": stale})
+    op = SimpleNamespace(type=TYPE, params={"repo": "invented-org/invented-core", "number": 7}, checked=None)
+    error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decided)
+    assert error["message"] == record.message("stale_head", {"head_sha": head})
+
+
+def test_a_head_the_hub_has_not_seen_names_the_kept_head_and_the_step_that_works() -> None:
+    """ADR-4405: `head_not_seen` never says that the head is outdated, names the kept one, that nothing was stored and
+    the read after which the same verdict is decided anew; the pipeline's error carries exactly that sentence."""
+    head = "b" * 40
+    answer = {"refused": "head_not_seen", "head_sha": head}
+    decided = register.parse_decision({"state": "rejected", "error_code": "params_invalid", "review_record": answer})
+    assert (decided.record_refused, decided.record_named) == ("head_not_seen", {"head_sha": head})
+    op = SimpleNamespace(type=TYPE, params={"repo": "invented-org/invented-core", "number": 7}, checked=None)
+    said = str(pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decided)["message"])
+    assert said == record.message("head_not_seen", {"head_sha": head})
+    for part in (
+        f"keeps the head {head}",
+        "not known to be outdated",
+        "nothing is stored",
+        "github.get_pull_request, at least five minutes after its last push through the platform",
+        "give the same verdict again",
+    ):
+        assert part in said, part
+    assert "keeps another head" in record.message("head_not_seen")
+    assert "newer head" not in said
+
+
+def test_a_visual_record_asks_for_the_details_only_of_a_hub_that_takes_them() -> None:
+    changed = {"status": "modified", "path": "web/a.png", "sha": "c" * 40}
+    params = {"repo": "invented-org/invented-core", "number": 7, "head_sha": "a" * 40, "outcome": "passed"}
+    params["visual"] = {"base_sha": "b" * 40, "defects": 0, "files": [changed]}
+    for api, details in ((record.HUB_READ - 1, None), (record.HUB_READ, True)):
+        taken = record_fields.taken({"limits": {"api": api}})
+        found = record_fields.fields(TYPE, params, taken)
+        assert set(found) == {"visual_record"}
+        assert found["visual_record"].get("details") is details
+
+
+def test_a_hub_of_the_read_gets_it_with_the_facts() -> None:
+    facts = {"repo": "invented-org/invented-core", "number": 7}
+    assert record.read_field(facts, None) == {**facts, "details": True}
+    read = {"operation_id": "01a2825c-3cb1-7ad8-a871-9c5cbf0cf70c", "head_sha": "a" * 40}
+    given = record.read_field(facts, (read["operation_id"], read["head_sha"]))
+    assert given == {**facts, "details": True, "read": read}
+    assert record.hub_takes_read({"limits": {"api": record.HUB_READ}})
+    assert not record.hub_takes_read({"limits": {"api": record.HUB_READ - 1}})
 
 
 def test_a_refusal_of_h3f_fails_the_verdict_with_its_sentence() -> None:

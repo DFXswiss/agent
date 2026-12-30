@@ -766,6 +766,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
             " record per session and run at a head and one release record per type, head and task, append-only",
         ),
+        "pull_record_wait": (
+            "record",
+            "at most one per verdict that waited for an observation of the hub, append-only (ADR-4405)",
+        ),
         "pull_record_comparison": (
             "record",
             "at most one per run of a review and head of a pull request that moved on after it, append-only (ADR-2930)",

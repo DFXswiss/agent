@@ -2004,7 +2004,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
-            "review_record": [{"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept"]}],
+            "review_record": [
+                {"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept", "other_task"]}
+            ],
+            "review_record_task": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "review_record_admin": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "review_record_moved": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
             "local_ci_record": [
                 {
                     "type": "string",
@@ -2538,6 +2547,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "finding",
                         "visual_facts",
                         "stale_head",
+                        "head_not_seen",
                         "not_reviewer",
                         "no_change_yet",
                         "review_recorded",
@@ -2547,6 +2557,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "review_record_head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
             "local_ci_record": [
                 {"type": "string", "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"]}
             ],

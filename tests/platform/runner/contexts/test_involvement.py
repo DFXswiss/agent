@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from agent_runner.contexts import involvement, store
 from agent_runner.crypto import context as crypto
+from agent_runner.operations import records
 from agent_runner.sync.http import HubRefusal
 
 from ..prompts.kit import run
@@ -823,6 +824,43 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
         assert "pull" not in ck.store.involved[headless]
         assert "pull" not in ck.store.involved[commented]
         assert ck.store.involved[core]["pull"] == {"repo": "Owner/Core", "number": 3}
+
+    run(rig, body)
+
+
+def test_every_read_outside_the_core_repositories_that_showed_a_head_is_registered(rig: Rig) -> None:
+    """ADR-4405: while the hub keeps the pull requests outside the core repositories, every read of one that showed a
+    head is registered, as opaque as every read, also one of the same head again: the hub proves by the row which pull
+    request the read of a review record was of, and only a later read may be late enough to count. The runner names the
+    newest read the hub heard of. A read that showed no head, one of a core repository, and every read toward a hub that
+    does not ask, counts once per session and pull request."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos = ORG, ["owner/core"]
+
+        async def read(sha: str, **params: Any) -> str:
+            shown = {"head": {"ref": BRANCH, "sha": sha}}
+            return await op(ck, "github.get_pull_request", {**pull(), **params}, shown)
+
+        async def rounds(*operations: str) -> list[str]:
+            assert await involvement.round(ck.contexts) == len(operations)
+            found = await states(ck)
+            return [found[operation] for operation in operations]
+
+        first, second = "a" * 40, "b" * 40
+        assert await rounds(await read(first), await read(second)) == ["done", "skipped"]
+        ck.store.all_repositories = True
+        moved, same, listed = await read("c" * 40), await read("c" * 40), await op(ck, "github.list_commits", pull())
+        headless = await op(ck, "github.get_pull_request", pull(), {"state": "open"})
+        assert await rounds(moved, same, listed, headless) == ["done", "done", "skipped", "skipped"]
+        for registered in (moved, same):
+            row = ck.store.involved[registered]
+            assert (row["role"], "pull" in row, "c" * 40 in str(row)) == ("read", False, False)
+        async with ck.contexts.sessions.transaction() as conn:
+            assert await records.pull_read(conn, TASK, REPO, 544) == (same, "c" * 40)
+        core = {"repo": "Owner/Core", "number": 3}
+        assert await rounds(await read(first, **core), await read(second, **core)) == ["done", "skipped"]
 
     run(rig, body)
 

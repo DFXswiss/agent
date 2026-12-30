@@ -75,13 +75,14 @@ A CSV file is no change, so the hub carries both records as well over to a head 
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
-A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head`, `not_reviewer` or `no_change_yet`.
+A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head`, `head_not_seen`, `not_reviewer` or `no_change_yet`.
 A head that changes no file against its base is refused with `no_change_yet`: push the change first, then review it.
 Members of the organization read the records on the page of the pull request; a visitor without an account reads none.
 
 The review stays a comment, with the shape of [docs/a38.md](docs/a38.md#review-completion), in two cases.
 A repository that is no listed, coordinated core repository keeps its review comments until the switch `pull_records_all_repositories` (`src/agent_hub/features.json`) is on, and a repository whose own workflows still read review comments keeps them after that as well.
-A verdict whose result names `review_record` `not_core` (no listed, coordinated core repository) stored no record, and the review of that pull request is posted as a comment.
+A verdict whose result names `review_record` `not_core` (the hub keeps no row of the pull request) stored no record, and the review of that pull request is posted as a comment.
+A verdict whose result names `other_task` stored none either, but the hub keeps that pull request for the task it names: only the record of a session of that task, or of a task of an organization admin, counts there, and no comment.
 In both cases the classes below hold for the comment as well: `defects` counts the merge blockers, and a Review 2 block names that count as `merge_blockers` in the place of `blocks_merge`.
 A verdict whose result names `not_kept` (a pull request the hub has not read yet) stored no record either, but while `records_decide` is on no review comment counts there: once the hub has read the pull request, a new review subagent gives the verdict again with its record ([pull request records](docs/platform/pull-request-records.md)).
 
