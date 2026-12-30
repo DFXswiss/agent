@@ -253,12 +253,12 @@ class Deliverer:
         self,
         env: SessionEnv,
         *,
-        idle_seconds: float,
+        idle_seconds: float | Callable[[], float],
         stop: Callable[[str], object] | None = None,
         attachments: AttachmentFetcher | None = None,
     ) -> None:
         self.env = env
-        self.idle_seconds = idle_seconds
+        self._idle_seconds = idle_seconds
         self.stop = stop
         """Schedules the stop of a session (the session area's `schedule_stop`) for the control hint `stop`."""
         self.attachments = attachments
@@ -976,6 +976,12 @@ class Deliverer:
             [session for session in found if session.id not in waited and not self.lock(session.id).locked()]
         )
 
+    @property
+    def idle_seconds(self) -> float:
+        """An idle main session is suspended after this. The daemon reads the hub's `idle.session_s` at each use: the
+        hub names a shorter time while other sessions wait for room (ADR-820)."""
+        return self._idle_seconds() if callable(self._idle_seconds) else self._idle_seconds
+
     async def suspend_idle(self) -> None:
         env = self.env
         now = env.clock()
@@ -1227,7 +1233,7 @@ def deliverer_for(context: Any) -> Deliverer | None:
         return None
     built = Deliverer(
         service.env,
-        idle_seconds=context.config.session_idle_seconds,
+        idle_seconds=lambda: float(context.config.session_idle_seconds),
         stop=service.schedule_stop,
         attachments=AttachmentFetcher(attachments.hub_of(context)),
     )

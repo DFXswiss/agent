@@ -415,6 +415,25 @@ def test_a_vm_is_awaited_only_until_the_runner_stops_waiting_for_it(desk: Desk) 
     assert named(desk, session) is None
 
 
+def test_a_session_that_joins_a_vm_on_its_way_does_not_keep_it_awaited(desk: Desk) -> None:
+    """2026-12-30: each new session renewed the wait for a VM that never came, so sessions gathered on a full device
+    while another one was free. The wait counts from the oldest one; then the free device gets the next session."""
+    device, other = desk.scene.device, desk.scene.other_device
+    one = {**ROOMY, "memory_free_mib": 8192, "memory_measured_free_mib": 8192}
+    desk.offline(other)
+    report(desk, device, one)
+    desk.started()
+    desk.hub.clock.advance(sessionvms.AWAIT.total_seconds() - 1)
+    report(desk, device, one)
+    _task, second = desk.started()
+    assert desk.session(second)["device_id"] == device.id
+    desk.hub.clock.advance(1)
+    report(desk, device, one)
+    assert isinstance(decide(desk), NoPlacement)  # the second one waits for a second only, and for the same VM
+    report(desk, other, ROOMY)
+    assert decide(desk) == Placement(other.id, 8000)
+
+
 def test_the_program_of_a_session_is_its_own_then_its_tasks(desk: Desk) -> None:
     desk.online(desk.scene.device)
     task, session = desk.started()

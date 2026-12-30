@@ -27,6 +27,14 @@ every hub process) ends a session that stays longer:
   While no other device has room the start goes on, at most `MAX_SECONDS`; then it is placed again as well. A main
   session ends `failed`/`stalled` and its attempt starts at once (`recovery.planned` with `placing`: never the end of
   the task, however often).
+- **A start that only waits for room** (2026-12-30: starts sat on full devices and ended `stalled` although nothing had
+  failed, which counted against the device and against the row of start failures): the device of such a session has no
+  room for its VM now, by the placement's own judgment (`_full`, read before any lock). The hub then ends the start as
+  the device's own refusal would, `failed`/`capacity_exhausted`, and the attempt of a refusal follows
+  (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`): it goes to a device with room or waits in the queue
+  of the scheduler, bound to no device. One still `requested` goes back after `PLACE_SECONDS` also while no other device
+  has room: its device did not take it up. One in `vm_assigning` keeps the times above, since the room its device lacks
+  may be what its own VM is taking.
 - **A subagent whose start does not end** - in any state of the start chain, before it ever worked - ends
   `failed`/`stalled` too, and `agent_hub.sessions.child_retry` creates its next attempt with the request it was
   created for, as after a refusal. Every attempt leaves the device out while another one is eligible
@@ -81,7 +89,7 @@ function answers the number of sessions ended; each is logged (`session_stalled`
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -94,8 +102,8 @@ from agent_hub.capacity import room
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import START_CONFIRMED, announced
 from agent_hub.monitor import store as monitors
-from agent_hub.scheduler import load, reschedule
-from agent_hub.sessions import child_retry, prompts, recovery
+from agent_hub.scheduler import load, reschedule, sessionvms
+from agent_hub.sessions import child_retry, prompts, recovery, retry
 from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
@@ -121,6 +129,7 @@ PLACE_SECONDS = {"requested": 120, "vm_assigning": 300}
 """How long a placed session may wait for its VM while another device has room for it (module docstring, "A start that
 gets no VM"): `requested` - its device did not take the start up; `vm_assigning` - no VM yet, more than a clone and a
 boot take. A runner that refuses by itself (`agent_runner.vm.lifecycle.LOCK_WAIT_S`) is faster."""
+REQUESTED = "requested"
 PROMPT_DELIVERING = "prompt_delivering"
 RESUMING = "resuming"
 WAITING = ("idle", "suspended")
@@ -313,6 +322,29 @@ def _elsewhere(connection: Connection, task_id: UUID, session_id: UUID, now: dat
     return device if found else None
 
 
+WAITS_SQL = f"SELECT s.device_id, s.state, {SINCE_SQL}, s.wg_id, s.join_vm_id FROM hub.session s WHERE s.id = %s"
+"""The session as `_full` reads it, without a lock, by its primary key and the one of its transitions."""
+
+
+def _full(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> UUID | None:
+    """The device of a session that got no VM there within `PLACE_SECONDS` because the device has no room for it now
+    (module docstring, "A start that only waits for room"); None otherwise, also for a session that joins a running VM,
+    which needs no room, and for an older runner, which may still start what the hub ended. The session itself reserves
+    nothing there any more (`agent_hub.scheduler.diskroom.PENDING`). Read before the locks, as `_elsewhere`."""
+    row = connection.execute(WAITS_SQL, (session_id,)).fetchone()
+    if row is None or row[0] is None or not unplaced(row[1], row[2], now) or row[4] is not None:
+        return None
+    device = cast(UUID, row[0])
+    if not announced(connection, device, START_CONFIRMED):
+        return None
+    found = load.candidates(connection, row[3], now, binding.online_window())
+    own = next((item for item in found if item.device_id == str(device)), None)
+    if own is None:
+        return None
+    program = sessionvms.program_of(connection, task_id, session_id)
+    return device if replace(own, program=program).fit().level == 0 else None
+
+
 def _again(
     connection: Connection,
     task: TaskRow,
@@ -321,30 +353,43 @@ def _again(
     effects: Effects,
     *,
     room_beside: UUID | None,
+    full: UUID | None,
     move: room.Plan | None,
 ) -> bool:
-    """Start a session that did not come up on its device again (module docstring, "A start that gets no VM" and "A
-    subagent whose start does not end"); False when it is not that long, or when no attempt would follow: then `handle`
-    ends it as any other. `room_beside`: the device another one has room beside (`_elsewhere`)."""
-    early = room_beside == found.device_id and unplaced(found.state, found.since, now)
+    """Start a session that did not come up on its device again (module docstring, "A start that gets no VM", "A start
+    that only waits for room" and "A subagent whose start does not end"); False when it is not that long, or when no
+    attempt would follow: then `handle` ends it as any other. `room_beside`: the device another one has room beside
+    (`_elsewhere`); `full`: the device that has no room for it (`_full`)."""
+    waits = full == found.device_id and found.state in PLACE_SECONDS
+    leaves = room_beside == found.device_id or (waits and found.state == REQUESTED)
+    early = leaves and unplaced(found.state, found.since, now)
     late = overdue(found.state, found.since, now)
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.depth > 0 and (early or late) and found.state != STOPPING:
-        attempt = child_retry.planned(connection, task, found.id, now, reason=STALLED)
+        reason = child_retry.REASON if waits else STALLED
+        attempt = child_retry.planned(connection, task, found.id, now, reason=reason)
         if attempt is None:
             return False
         record(
-            connection, task, row, FAILED, STALLED, at=now, received_at=now, actor=HUB, effects=effects, derive=False
+            connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False
         )
         child_retry.start(connection, task, attempt, now, effects)
     elif found.depth == 0 and (early or late) and found.state in PLACE_SECONDS:
-        plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
-        if plan is None:
-            return False
+        # a session without a prompt to carry over (started for a terminal) gets no attempt of a refusal
+        refused = retry.planned(connection, task, found.id, now) if waits else None
+        plan = None
+        if refused is None:
+            plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
+            if plan is None:
+                return False
+        reason = STALLED if refused is None else retry.REASON
         record(
-            connection, task, row, FAILED, STALLED, at=now, received_at=now, actor=HUB, effects=effects, derive=False
+            connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False
         )
-        recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=plan.held)
+        if refused is not None:
+            retry.start(connection, task, refused, effects)
+        elif plan is not None:
+            recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=plan.held)
         prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=False, plan=move)
     else:
         return False
@@ -364,13 +409,14 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     # what may be read before the locks: the room of a session without a VM on another device, and of the next session
     # of one a move released (ADR-631, `prompts.move_plan`)
     beside = _elsewhere(connection, task_id, session_id, now)
+    full = _full(connection, task_id, session_id, now)
     planned = prompts.move_plan(connection, session_id, now)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     locked = _locked(connection, task_id, session_id)
     if locked is None:
         return False
     task, found = locked
-    if _again(connection, task, found, now, effects, room_beside=beside, move=planned):
+    if _again(connection, task, found, now, effects, room_beside=beside, full=full, move=planned):
         return True
     if not _due(connection, task, found, now):
         return False
