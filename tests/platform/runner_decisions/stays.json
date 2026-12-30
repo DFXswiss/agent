@@ -258,6 +258,7 @@
       "RETAIN_S": "CT-28"
     },
     "agent_runner.sync.push": {
+      "BATCH_HEADROOM": "CT-25",
       "HEDGE_FACTOR": "CT-25",
       "HEDGE_MIN_S": "CT-25",
       "HEDGE_SPACING_S": "CT-25",

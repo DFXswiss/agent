@@ -4228,7 +4228,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, measure-decide, threshold
   - Where: `src/agent_runner/sync/push.py` `Pusher._rate_limit` (328), `hedge_after` (460), `_may_hedge` (468), `_post` (473), `run` (614)
-  - Decides: batch size, one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
+  - Decides: batch size (after a push the hub stored in part, four times what it stored), one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
   - Package: -
 - ID: CT-28
   - Risk: low
