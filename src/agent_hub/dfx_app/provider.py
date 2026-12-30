@@ -1804,6 +1804,11 @@ class ScopedClient:
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
+    def kept(self, commit: str, number: int) -> None:
+        """Name what the hub kept of an earlier client of `measuring.results` (`results.Seen.kept`); no other operation
+        asks for it."""
+        self._results.kept(commit, number)
+
     def _rest_path(self, path: str) -> str:
         if (
             not path.startswith("/")

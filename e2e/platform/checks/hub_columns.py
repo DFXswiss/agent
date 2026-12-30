@@ -97,7 +97,7 @@ CATEGORIES: dict[str, str] = {
     "corelists": "The lists of test results and response times of a core repository (ADR-2784) and the tests it skips "
     "(ADR-3234): paths, names of test runs and endpoints, results, times",
     "measuring": "Measuring runs of a core repository (ADR-2852): commits, test runs, endpoints, the lines the "
-    "repository's own script printed, the download links of a run",
+    "repository's own script printed, the text of its pull request, the download links of a run",
     "conflictfix": "Orders to fix a merge conflict of a core pull request (ADR-1088): commits, base branch, the text "
     "the hub built, state, session, times",
     "overview": "Repository overview (ADR-1035, no longer written): entry IDs, opaque tags, states, counts, times; "
@@ -903,7 +903,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
   enter_job_id:uuid was:clear becomes:clear milliseconds:number
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
-  beside_heads:codes follows_sha:code text_base:code
+  beside_heads:codes follows_sha:code text_base:code text_sha:code pull_text:clear
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear
