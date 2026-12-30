@@ -14,7 +14,15 @@ import pytest
 from agent_runner.crypto.event import open_event
 from agent_runner.sync import outbox
 from agent_runner.sync.http import HubRefusal, HubTransportError, encode_body
-from agent_runner.sync.push import IDLE_POLL_S, MAX_BATCH_BYTES, MIN_INTERVAL_S, Pusher, PushOutcome, SyncFatal
+from agent_runner.sync.push import (
+    BATCH_LEAST,
+    IDLE_POLL_S,
+    MAX_BATCH_BYTES,
+    MIN_INTERVAL_S,
+    Pusher,
+    PushOutcome,
+    SyncFatal,
+)
 
 from .conftest import Env, Harness, run, uuid
 from .fakehub import CONTRACTS, canonical
@@ -72,6 +80,75 @@ def test_batches_of_500_items_at_most_once_per_interval(harness: Harness) -> Non
                 cur = await conn.execute("SELECT count(*) FROM runner.outbox WHERE pushed_at IS NULL")
                 assert (await cur.fetchone()) == (0,)
             assert "runner.sync position_adopted last_origin_seq=0\n" in env.log()
+
+    run(body)
+
+
+def test_a_batch_fits_what_the_hub_stored_of_the_last_one(harness: Harness) -> None:
+    """2026-12-30: the hub stored a few parts of each push, and a device with a backlog sent its next 500 items with
+    every push again. After a push stored in part the next one holds four times the stored items, and each full one
+    that is stored completely doubles the size."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [METRICS] * 600)
+            pusher = env.sync.pusher
+            env.hub.stores = 10
+            for acked in (10, 20, 30):
+                outcome = await pusher.push_once()
+                assert (outcome.acked_through, outcome.more) == (acked, True)
+            assert [len(p["items"]) for p in posts(env)] == [500, 40, 40]
+            env.hub.stores = None
+            await pusher.drain()
+            assert [len(p["items"]) for p in posts(env)][3:] == [40, 80, 160, 290]
+            assert sorted(env.hub.stored) == list(range(1, 601))
+            # nothing was skipped and nothing went twice but what the hub had left over
+            firsts = [p["items"][0]["origin_seq"] for p in posts(env)]
+            assert firsts == [1, 11, 21, 31, 71, 151, 311]
+
+    run(body)
+
+
+def test_a_batch_has_a_least_size_and_grows_only_when_it_was_full(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [METRICS] * 100)
+            pusher = env.sync.pusher
+            env.hub.stores = 0  # another push holds the work VM of the first item
+            assert (await pusher.push_once()).acked_through == 0
+            assert pusher.batch_items == BATCH_LEAST
+            env.hub.stores = None
+            await pusher.drain()
+            assert [len(p["items"]) for p in posts(env)] == [100, 32, 64, 4]
+            assert pusher.batch_items == 4 * BATCH_LEAST  # the last batch was short: it says nothing about the size
+            env.hub.stores = 300
+            await enqueue_many(env, "metrics", [METRICS] * 1000)
+            await pusher.push_once()
+            await pusher.push_once()
+            await pusher.push_once()
+            # full at 128 and 256, then cut at 300 of 500: four times that is over the limit of a push
+            assert [len(p["items"]) for p in posts(env)][4:] == [128, 256, 500]
+            assert pusher.batch_items == 500
+
+    run(body)
+
+
+def test_a_reseal_does_not_shrink_the_next_batch(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            scope = Scope()
+            await scope.install(env)
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            await env.enqueue("event", scope.draft())
+            await enqueue_many(env, "metrics", [METRICS] * 60)
+            env.hub.epochs[scope.wg] = 2  # rotated while the items were queued
+            assert (await env.sync.pusher.push_once()).acked_through == 1
+            await scope.install(env, epoch=2, head=None)
+            await env.sync.pusher.drain()
+            assert [len(p["items"]) for p in posts(env)] == [62, 61]
 
     run(body)
 

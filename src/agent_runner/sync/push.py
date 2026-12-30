@@ -10,6 +10,13 @@ that wait, never before it, so items committed meanwhile go with it (PERF-03) an
 the rest. Before anything is sent the events of the batch are sealed (first attempt) and the sealed bytes are committed,
 so every retry sends the same bytes.
 
+Size of a batch (ADR-048, amendment of 2026-12-30). The hub stores at most a few parts of a push and acknowledges
+those (`agent_hub.outbox.process`, rule 2), but it reads, checks and hashes every item sent. After an answer that left
+items of the batch over, the next batch therefore holds `BATCH_HEADROOM` times what the hub stored, at least
+`BATCH_LEAST` items, and each full batch the hub stores completely doubles that, up to 500 (`_fit`). Before, the whole
+rest went with every push again, so a push of a device with a backlog cost the most and moved the queue the least. A
+reseal says nothing about the size and changes nothing.
+
 One commit per push (HOT-25: each one waits for the disk of the device). The loop (`run`) keeps the position the hub
 acknowledged (`_acked`) and stores it in the transaction that seals the next batch, at the end of the interval at the
 latest; before, a push of a busy device wrote three times: the batch before the wait, the batch after it and the
@@ -106,6 +113,11 @@ from agent_runner.sync.seal import Sealer
 
 MAX_ITEMS = 500
 MAX_BATCH_BYTES = 4 * 1024 * 1024
+BATCH_HEADROOM = 4
+"""After a push the hub stored only in part, the next batch holds this many times the stored items: the parts of two
+pushes differ in length, so the hub finds enough to store, and what it leaves over stays a small multiple."""
+BATCH_LEAST = 32
+"""The fewest items such a batch holds, also when the hub stored none (another push held a work VM of the first one)."""
 MIN_INTERVAL_S = 0.1
 """Start-to-start push interval (03-api.md section 6.1; the hub's pacer admits this rate with a reserve)."""
 HEDGE_MIN_S = 0.15
@@ -200,6 +212,8 @@ class Pusher:
         self.backoff = backoff or Backoff()
         self.max_items = max_items
         self.max_bytes = max_bytes
+        # the items of the next batch, at most `max_items`: what the hub's last answers say it stores (`_fit`)
+        self.batch_items = max_items
         self.min_interval = min_interval
         # the hedge runs on real time even where tests drive `clock`/`sleep`: it races a request on the wire
         self.hedge_min = hedge_min
@@ -308,7 +322,7 @@ class Pusher:
     async def _walk(self, conn: Any, pushed: int) -> _Batch:
         """Seal and size one batch after `pushed`; stops at the first event that cannot be sealed."""
         batch = _Batch()
-        items = await outbox.load_batch(conn, self.storage_key, pushed, 1 if self.probe else self.max_items)
+        items = await outbox.load_batch(conn, self.storage_key, pushed, 1 if self.probe else self.batch_items)
         size = _ENVELOPE_BYTES
         for item in items:
             body = await self._wire_body(conn, item, batch)
@@ -645,11 +659,21 @@ class Pusher:
         if not replayed:
             # the hub stored something of this process: a later conflict is real; single items end
             self.conflict_repairable = self.probe = False
+        if not resealed:
+            self._fit(len(batch.wire), acked - pushed)
         self._acked = acked if acked > pushed else None
         self._follow_ups, self._again = follow_ups, again
         reported = await self._store_acked() if follow_ups or again else False
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
+
+    def _fit(self, sent: int, stored: int) -> None:
+        """Size the next batch by what the hub stored of this one (module docstring). A batch smaller than the size
+        that was stored completely says nothing: the queue was short, or its bytes were at their limit."""
+        if stored < sent:
+            self.batch_items = min(self.max_items, max(BATCH_LEAST, BATCH_HEADROOM * stored))
+        elif sent >= self.batch_items:
+            self.batch_items = min(self.max_items, 2 * self.batch_items)
 
     def _confirm(self, entry: dict[str, Any], result: dict[str, Any]) -> None:
         """Tell a waiting start how the hub answered its `vm_ready` (`agent_runner.sync.confirm`)."""
