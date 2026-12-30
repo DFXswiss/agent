@@ -15,6 +15,7 @@ Amended by [ADR-3826](3826-the-hub-judges-the-database-change-notice.md) (amendm
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge past a missing review or check through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-merge)).
+Amended on 2026-12-30 (decision of the owner): an admin may release one pull request, or one task with every pull request of it, to merge after Review 1 ([amendment](#amendment-2026-12-30-an-admin-releases-one-pull-request-or-one-task)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -295,3 +296,49 @@ Decision of the owner of 2026-12-27.
 - The rule itself stays: such a merge waives neither Review 2 nor a fix.
   It counts as a merge outside the platform's own conditions, so the obligation of decision 4 opens for it as for a merge on GitHub's page.
 - Every merge of the hub, of auto-merge and of a session keeps every condition above, "holds every merge" of 2026-12-27 included.
+
+## Amendment (2026-12-30): an admin releases one pull request or one task
+
+Decision of the owner of 2026-12-30.
+The setting of 2026-12-26 speaks for a repository and base as a whole; an admin can now also say it for one pull request or for one task, without opening the repository for everything else.
+
+- **What a release says.**
+  For its pull request it is exactly the value `review1` of the setting: the hub merges after a clean Review 1 of the head, Review 2 is still ordered for the same head and follows the merge, and its findings are repaired in one follow-up pull request.
+  It lifts only the condition of a Review 2 that is not there yet, as the setting does ("It loosens nothing else" above).
+  A merge blocker any review recorded at the head, conflicts, red or missing checks, protected paths, `not_admin`, holds, the freeze and an auto-merge set to `off` keep their conditions.
+- **The levels.**
+  First the release of the pull request, then the one of its tasks, then the organization's setting.
+  Each of the first two is `review1` (released) or `inherit`, the default, which leaves the word to the next level.
+  No level can ask for both reviews against a rule of `review1`: a pull request is held back with auto-merge `off`, a hold or a draft.
+  So the order changes no decision; it only says which release is named as the reason.
+- **One pull request**: `hub.core_pull_merge_release`, one row per repository and number (migration `20261230180001_merge_release`).
+  It holds for every later head of that pull request too.
+- **One task**: `hub.task_merge_release`, one row per task.
+  It holds for every pull request the task wrote to, those of today and those of later, while the release stands.
+  Such a link counts only from an operation of the task that the hub carried out (`hub.core_pull_task`, `source` `operation`, a role that wrote); a link guessed from a title, or a task that read, commented or reviewed, releases nothing.
+  With several tasks one released task is enough; the oldest release is named.
+- **Which pull requests.**
+  Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
+  The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.
+  A task takes its release whatever its pull requests are, since the limit is judged for each of them.
+- **Who.**
+  An admin of the organization by the hub's verified membership, as for the setting.
+  A session of a task never sets or takes one back, also not for its own task or pull request and also not when its task is an admin's (`403 mode_needs_instruction`); there is no operation for it.
+  An admin's local agent and hosted orchestrator act as that admin (ADR-1528).
+- **Where.**
+  On the page of the pull request and in the tab "Details" of the task, with `agent-platform pr merge-after --pr <pull> review1|inherit` and `agent-platform task merge-after --task <id> review1|inherit`, or with `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` and `PUT /v1/tasks/{task}/merge-release`.
+  Without a value both commands show what holds.
+- **One reader decides.**
+  `mergerules.FACT` answers for the three levels together, and every gate reads it live: the stored decision, auto-merge, the merge executor's last check, the hub's own Ready, the Ready a session asks for, the coordinator and the approval gate.
+  So a release counts with the next decision, and one taken back before the merge restores the wait at once.
+  A merge that happened stays; its Review 2 and the obligation of decision 4 stay too.
+  As for the setting, it acts only while the hub merges by itself (`hub_self_merge`), and a head the approval gate judged before is judged again on the pull request's next event or on its hourly pass.
+- **Visible.**
+  The two pages, `pr show` and the tree of the merge conditions name the level, the person and the time.
+  The stored decision names no level, since it would go stale with the next change.
+  A reader who may not read the workgroup of the released task sees the release without the task's ID.
+- **Kept.**
+  Each change is the audit row `pr.merge_release` or `task.merge_release` with the person and the values before and after, the replaced row stays in `hub.row_history` (E-66), and the same value again changes nothing.
+- **No feature switch.**
+  Without a release nothing changes.
+- Contract: `contracts/changes/MERGE-RELEASES.md`.

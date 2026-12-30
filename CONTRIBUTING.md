@@ -437,6 +437,7 @@ The review does not change files.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   Only **A person's own act** above passes over what this rule and the rules below ask for.
   The exception is a pull request whose Review 2 follows the merge by the organization's setting per repository and target branch ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)): it does not wait for Review 2, but a merge blocker any review recorded at the head holds it.
+  The same holds for a pull request that an admin released to merge after Review 1, itself or through its task ([amendment of 2026-12-30](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-30-an-admin-releases-one-pull-request-or-one-task)).
   For `develop` of this repository the setting names every pull request; [the amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
   A heavy suite that did not run is no missing check: it runs only by hand.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
@@ -475,7 +476,7 @@ The review does not change files.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  Where the organization's setting says so, Review 2 and its fixes may follow the merge (the exception of **Merge** above), as for `develop` of this repository; the conditions on Review 2 below hold for every other merge.
+  Where the organization's setting or an admin's release says so, Review 2 and its fixes may follow the merge (the exception of **Merge** above), as for `develop` of this repository; the conditions on Review 2 below hold for every other merge.
   A person may merge without it (**A person's own act** above), which waives neither the review nor a fix: both follow the merge as the obligation at the end of this rule says.
   Before every other merge, Review 1 and Review 2 name exactly the head that is merged, and Review 2 reports zero defects.
   The two exceptions are the reviews the hub carried over to a head that only takes the base branch in or changes only CSV files (ADR-2930 and ADR-3588, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
@@ -523,7 +524,7 @@ The review does not change files.
   The reviews the setting asks for, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
-  Where the organization's setting names Review 1, as for `develop` of this repository, the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
+  Where the organization's setting names Review 1, as for `develop` of this repository, or an admin released the pull request or its task, the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
   The hub does so also while a session of the task still works, and for a later head of the pull request as well.
   A merge blocker any review has recorded at the head holds every merge of the hub (ADR-1153, amendment of 2026-12-27).
   The session runs Review 2 of the same head all the same and repairs what it finds after the merge in one follow-up pull request.
@@ -1155,7 +1156,7 @@ Ready for review requires all of:
    A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run.
    No workflow of this repository moves a pull request between Draft and Ready any more (ADR-871 phase 3): a pull request marked Ready without a green run of its light checks on its head must not be merged.
    The hub's Ready step of auto-merge is the one exception ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md)): it marks a draft ready whose reviews are clean on its head and on which no check is red, and it merges only once the light checks passed.
-   These are Review 1 and Review 2, or Review 1 alone where the organization's setting lets Review 2 follow the merge, as for `develop` of this repository (point 7).
+   These are Review 1 and Review 2, or Review 1 alone where the organization's setting or an admin's release lets Review 2 follow the merge, as for `develop` of this repository (point 7).
    In this repository that Ready follows the light checks: it also needs their result on the rows of the heavy runs, `heavy test rows`, to be green ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9).
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests of `auto-release-pr.yaml` take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.

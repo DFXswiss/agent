@@ -4324,6 +4324,12 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A field `operation_id` of the review record in the contract of the records would let the page take exactly that verdict.
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
+- "Merge after Review 1" (ADR-1153, amendment of 2026-12-30, `ui/merges/MergeAfter.tsx`): one card per organization of the user that keeps the pull request, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`.
+  It says by whose word Review 2 follows the merge now - the pull request's release, its task's or the organization's setting - or that the hub waits for both reviews, and for a release who gave it and when.
+  An admin of the organization releases or takes back with one button; everybody else only reads.
+  A pull request that takes no release and one the hub does not keep have no card; only an organization that links or names the pull request says that its read failed.
+  The tab "Details" of the task page shows the same card for the task (`GET /v1/tasks/{task}/merge-release`).
+  Test IDs: `merge.after`, `.org`, `.info`, `.line`, `.by`, `.person`, `.at`, `.release`, `.take_back`, `.failed`, `.unread`, `.retry`.
 - The notes of tasks ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md), `ui/records/PullNotes.tsx`): below the records, one card per organization of the user, read from `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes`; without a note, or for a pull request the hub keeps no row of, there is no card.
   Only an organization that links or names the pull request says that its read failed.
   Each note shows its class, its head, a link to its author's task, its time and its text; a text longer than its first line, or than 280 characters, shows its beginning and folds the whole.

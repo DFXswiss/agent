@@ -414,6 +414,10 @@ While it is off, the rules above hold as written.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
   The values of 2026-12-26 are Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
+- **An admin may release one pull request, or one task with every pull request of it**, to merge after Review 1 whatever the rule of its repository says ([ADR-1153, amendment of 2026-12-30](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-30-an-admin-releases-one-pull-request-or-one-task)).
+  The button stands on the page of the pull request and in the tab "Details" of the task; the commands are `agent-platform pr merge-after` and `agent-platform task merge-after`.
+  A release says what `review1` says and nothing more: `not_admin` and every other wait stay, and it never holds for `staging`, `main` or a release pull request.
+  Taken back before the merge, the pull request waits for both reviews again at once.
 - **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge (ADR-1153, amendment of 2026-12-27).
   The hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.

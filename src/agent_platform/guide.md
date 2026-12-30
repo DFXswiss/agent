@@ -1399,7 +1399,7 @@ It reads the pull request as the hub keeps it, asks for exactly that head and ba
 It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
-The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects (Review 1 alone where Review 2 follows the merge), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1533,6 +1533,17 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
 agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off, --database-notice on|off
+```
+
+**Release one pull request or one task to merge after Review 1** (ADR-1153, amendment of 2026-12-30): what `review1` says for a repository, an admin says for one pull request or for every pull request of one task, now and later.
+First the pull request's release counts, then its task's, then the organization's setting; `inherit`, the default, takes a release back.
+Review 2 of the same head still runs and what it finds is repaired in a follow-up pull request; every other condition above stays, and `staging`, `main` and release pull requests take no release.
+Without a value the commands show what holds, on which level, who set it and when; `pr show` names it as `merge_release_line`.
+Release only on your user's order; an agent acting as a session is refused (`mode_needs_instruction`).
+
+```sh
+agent-platform pr merge-after --pr <owner>/<name>#<n> review1        # org admins: release this pull request; inherit takes it back, no value shows it; --org <org_id>
+agent-platform task merge-after --task <task_id> review1             # org admins: release every pull request of this task; inherit takes it back
 ```
 
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.

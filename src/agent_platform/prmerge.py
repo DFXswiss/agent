@@ -18,8 +18,8 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   ready <pull>` sends that task's session one Ready order (`READY_TEXT`) for exactly the head the hub keeps (ADR-1905):
   the session first checks that the pull request is still a draft at that head, then requests
   `github.update_pull_request` with `draft` false, and reports Ready or the refusal; the platform's Ready rule takes it
-  out of draft only with Review 1 and a clean Review 2 of exactly that head and no person's draft hold (ADR-1298). The
-  order asks for no merge: a merge needs its own authorized order (`pr merge`, or the session's `github.merge` on an
+  out of draft only with Review 1 and a clean Review 2 of exactly that head, or Review 1 alone where Review 2 follows
+  the merge (ADR-1153), and no person's draft hold (ADR-1298). The order asks for no merge: a merge needs its own authorized order (`pr merge`, or the session's `github.merge` on an
   instruction that asks for it), and the task's own instructions stay binding. `pr ready` decides nothing and never
   calls GitHub; it refuses a pull request that is not open, is a release, is no draft or has no task, and `--all` never
   takes a draft out of draft.
