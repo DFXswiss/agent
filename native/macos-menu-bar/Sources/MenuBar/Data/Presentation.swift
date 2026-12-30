@@ -65,23 +65,23 @@ struct OverviewModel {
     @MainActor init(store: MenuBarStore, now: Date = Date()) {
         let summary = store.summary.value
         let counts = store.counts.value
-        let list = store.lists[.questions] ?? TaskList()
         unpaired = store.unpaired
         offline = store.offline
         readAt = store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline, now: now)
         free = store.status.free == nil ? Format.none : store.status.text
         freeLabel = HeadModel.label(free)
 
-        let paused = summary?.paused ?? []
-        if store.summary.failed || summary?.urgencyKnown != true || summary?.compared == nil {
+        if let urgency = summary?.overview?.urgency, !store.summary.failed {
+            urgencies = urgency.paused.isEmpty ? .running : .paused
+            status = urgency.paused.isEmpty ? t(.urgencyNonePaused)
+                : "\(t(.urgencyTitle)): \(urgency.paused.map(urgencyName).joined(separator: ", "))"
+            runsAgain = urgency.lowRunsAgain.flatMap { $0 > now ? $0 : nil }.map {
+                t(.urgencyRunsAgain, ["urgency": urgencyName("low"), "time": Format.dayClock($0, now: now)])
+            }
+        } else {
             urgencies = .unknown
             status = "\(t(.urgencyTitle)): \(t(.urgencyUnknown))"
             runsAgain = nil
-        } else {
-            urgencies = paused.isEmpty ? .running : .paused
-            status = paused.isEmpty ? t(.urgencyNonePaused)
-                                    : "\(t(.urgencyTitle)): \(paused.map(urgencyName).joined(separator: ", "))"
-            runsAgain = summary?.runsAgain(now: now)
         }
         // Calm pages show at most ten entries of a list.
         providers = (summary?.groups ?? []).prefix(10).map {
@@ -89,29 +89,20 @@ struct OverviewModel {
                      text: $0.free.asPercent.map { t(.free, ["p": Format.percent($0)]) } ?? Format.none)
         }
         count = counts?.questions.map(TaskCounts.capped) ?? Format.none
-        let waiting = counts?.questions == 0 ? [] : list.rows
-        questions = TaskOrder.urgency.sorted(waiting).prefix(3).map {
+        questions = (store.questions.value?.first ?? []).map {
             Question(id: $0.taskId, title: $0.displayTitle, age: Format.age($0.activity, now: now), url: $0.url)
         }
-        showAll = counts?.questions.flatMap { $0 > 3 ? t(.showAll, ["count": Format.count($0)]) : nil }
+        showAll = counts?.questions.flatMap { $0 > Questions.named ? t(.showAll, ["count": Format.count($0)]) : nil }
         rows = [TaskSituation.stuck, .person, .working].map {
             Row(situation: $0, count: Format.count(counts?.count(.mine, $0)))
         }
-        retry = list.failed || (store.counts.failed && counts == nil)
+        retry = store.questions.failed || (store.counts.failed && counts == nil)
         if retry {
             listStatus = t(.tasksFailed)
-        } else if list.loading || list.fetchedAt == nil {
+        } else if store.questions.value == nil {
             listStatus = t(.loading)
         } else {
-            listStatus = waiting.isEmpty ? t(.emptyAnswer) : nil
-        }
-    }
-}
-
-extension Summary {
-    func runsAgain(now: Date) -> String? {
-        lowRunsAgain.map {
-            t(.urgencyRunsAgain, ["urgency": urgencyName("low"), "time": Format.dayClock($0, now: now)])
+            listStatus = questions.isEmpty ? t(.emptyAnswer) : nil
         }
     }
 }

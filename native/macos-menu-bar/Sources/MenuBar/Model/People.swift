@@ -88,7 +88,10 @@ struct PeopleNames: Sendable {
 
 /// The answer of `agent-platform org list`.
 struct OrganizationList: Decodable, Sendable {
-    struct Organization: Decodable, Sendable { let orgId: String }
+    struct Organization: Decodable, Sendable {
+        let orgId: String
+        var name: String?
+    }
     let orgs: [Organization]
 }
 

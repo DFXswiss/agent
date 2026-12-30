@@ -1,13 +1,13 @@
 # ADR-4509: A native macOS menu bar app
 
 Status: Proposed (2026-12-30).
-The open points below are decisions of the repository owner; nothing here allows them.
+It builds on [ADR-4570](https://github.com/DFXswiss/agent/pull/4570), whose figures it shows.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-100](../KONZEPT.md#e-100), [E-101](../KONZEPT.md#e-101)
 - Deviates from DESIGN.md: no
 - Summary: `DFX Agent.app` shows in the menu bar of a Mac how much of the subscriptions is free, what becomes free next, who used how much, which urgencies are paused and which tasks wait for the person.
   It lies in `native/macos-menu-bar`, reads through the paired agent tool and is built on the Mac that uses it.
-  It derives the next releases and other figures itself, which contradicts E-101 and is open for the repository owner.
+  The hub delivers every figure, order and total; the app shows them and computes none.
 
 ## Context
 
@@ -40,54 +40,42 @@ Three things already stand between the platform and a person's computer:
 4. **Data.**
    The app runs reading commands of `agent-platform` and nothing else.
    It holds no credential, logs nothing, and keeps answers and decrypted titles in memory only.
+   No read is answered from an earlier one: opening the overview or the window and every refresh read again.
+   After a failed read the last values stay visible and marked with their time, as the web client does it ([06-web.md](../spec/06-web.md)); before a first answer there are none.
    Every refresh first reads the ID of the paired agent.
    When that is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
    macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
-   Who used how much, the names of these people and the tokens per hour it reads only while their page is shown; a failure of these reads stays in its card.
+   Who used how much, the names of these people, the tokens per hour and the lists of tasks it reads only while their page is shown, and drops them when the page is left; a failure of these reads stays in its place.
    The names come from the member lists of the person's organizations and the person's own agents; anybody else is shown as "Name not known yet", never as an ID.
-5. **Texts and kinds.**
+5. **Figures.**
+   The person who ordered the app decided that the hub delivers the values and the app only shows them, as E-101 and the rule "The frontend shows what the database holds" demand.
+   No exception is asked for.
+   - The next five releases, the paused urgencies with the lowest share and the time "low" runs again, the tokens of today and the average, and the counts of the distribution are the field `overview` of the summary, which the hub stores ([ADR-4570](https://github.com/DFXswiss/agent/pull/4570)).
+     A hub that does not send the field yet leaves these parts out: the app says so in one sentence each and computes nothing in their place.
+     A release whose time has come leaves the card by the clock; the others stay as the hub sent them.
+   - The days are those of the hub's time zone; when the Mac stands in another one, the card names the zone.
+     For a provider the hub names no sum for, the app says so and adds no hours up.
+   - The tasks are a list per organization, each filtered, ordered and counted by `GET /v1/orgs/{org}/tasks`, with the hub's next page behind "Show 20 more".
+     One order over several organizations, other orders and "n of m loaded" would be figures of the app, so they are left out.
+   - Titles are sealed for the hub, so only the Mac can open and search them.
+     The agent tool does both, as the web client does it in the browser ([ADR-455](455-jira-like-tickets.md)); a search shows at most 200 matches per organization and names no total.
+   - A notification compares the urgencies and questions the hub names now with those it named before, and says what is new.
+     It names the lowest share of the hub, and for several new questions no number.
+6. **Texts and kinds.**
    Both languages come from one catalog, `texts.json`; a text the web client has as well names its entry there, and a test compares the two.
    Kinds and their names come from `contracts/subscriptions/kinds.json` and the hub's answers ([ADR-3383](3383-one-registry-names-the-subscription-kinds.md)).
-6. **Look.**
+7. **Look.**
    Colours, number and time forms and the logo are those of the web client ([06-web.md](../spec/06-web.md) section 12).
    The glass material of macOS for the overview, the window and the switches is kept on purpose.
    The page My subscriptions follows a design of its own, which the person who ordered the app approved.
    Its head card shows the share that is free now as a ring, the next releases on a rail and a tile per provider; the light arc of the ring reaches to the share after the last release shown, or after the one under the pointer or the keyboard.
    Below stand the tokens per hour until now, who used how much and the distribution of the subscriptions.
-7. **Motion.**
+8. **Motion.**
    The head card moves once when the page opens and once when a read brings another figure, and the light arc follows the pointer.
    A read that changes nothing starts nothing, and with "Reduce motion" every state is there at once.
    Only the clock of the system redraws the card once a minute while it is on the screen, because the times left count in minutes; nothing moves with it, and it stops with the page.
 
 ## Open for the repository owner
-
-### Figures the app computes
-
-E-101 and CONTRIBUTING.md ("The frontend shows what the database holds") forbid a client to compute a shown figure, total, count, order or state.
-The person who ordered the app wishes that it computes its figures itself and that nothing of it moves to the hub.
-That is no exception from the rule: only the repository owner can grant one, and nobody has.
-The app deviates in these eight places, and each is open until the repository owner decides:
-
-1. The next five releases: their times, what each adds and what is free afterwards, which only the light arc of the ring shows.
-   The app reads them as the steps upwards of the hub's preview, whose lines it weights to one of all providers (`Release.swift`, `Summary.swift`).
-   The hub names only the next release and no list.
-   A step that rounds to zero counts with the next one, and the preview leaves out held subscriptions after now, so the first step can contain that change too.
-2. Which urgency is paused, for the overview and the notifications: the free share compared with the hub's thresholds (`Summary.swift`).
-   While the hub holds a task and no share is below a threshold, the app says that the state is unknown.
-3. When the urgency "low" runs again, read from the same preview (`Summary.swift`).
-4. The lowest free share over the organizations and all of their quotas, which the thresholds are compared with (`Summary.swift`).
-5. The tokens of today and the average per day over seven days, summed from the hub's hours (`TokenUse.swift`).
-   The days are those of this Mac's time zone, and the average covers the seven days before today.
-6. How many subscriptions fall into each tenth of the distribution (`Histogram.swift`).
-   A subscription without a figure is not in it.
-7. The tasks of several workgroups as one list, its orders, its filters and "20 more" (`Tasks.swift`, `AgentClient.swift`, `WindowState.swift`).
-8. Kept answers, in memory only.
-   While the hub does not answer, the last good values stay visible: marked as offline (`MenuBarStore.swift`), the tokens with their time (`TokenModel.swift`), and the rows of the people above the reason of the failed read.
-   While it answers, the app keeps the workgroups it read and each opened title until the title's event changes (`TitleDirectory.swift`), the tokens per hour for 30 minutes of the same day, the use of the people for one minute, their names until the next refresh of the page, and a list of tasks for two minutes unless its count changes; every refresh reads the questions again.
-
-Free shares, usable and total subscriptions, the tokens of an hour, the share and the order of the people, thresholds and the task counts are the hub's values.
-The hub orders the people by their estimated part of the quota, so their tokens need not fall from row to row.
-Stored values of the hub for 1 to 7 would remove these places; this change touches no route.
 
 ### Settings on the Mac
 
@@ -103,16 +91,17 @@ A signed and notarised download, an updater and a release workflow are not part 
 - Every employee with a Mac and a checkout installs the app with one command, and updates it with the same one.
 - CI neither builds nor tests the Swift code, since there is no macOS runner: a change of it is built and tested on a Mac by hand.
   The part without views also builds and runs its tests on Linux.
-- Every running app reads the hub through the agent tool, every ten minutes unless its person chooses 5 or 30, and after a click when the values are older than a minute.
-  While the page My subscriptions is shown it adds the use of the people, the member list of each organization and the tokens per hour, these at most every half hour.
-- A first look after a start is slower, because titles are decrypted again.
+- Every running app reads the hub through the agent tool, every ten minutes unless its person chooses 5 or 30, and with every opening of the overview or the window.
+  While the page My subscriptions is shown each of these reads adds the use of the people, the member list of each organization and the tokens per hour; while the page Tasks is shown it adds one list per organization.
+- Titles are decrypted again with every read, so a list of tasks takes longer to appear than with kept titles.
+  Up to nine are opened one by one; for more, one command opens the titles of the whole list.
 - The sources use no SwiftUI macro whose plugin comes only with Xcode, such as `@State` in the SDK of macOS 27; `tests/platform/test_menu_bar_app.py` guards this.
 
 ### Measured on a Mac
 
-The head `c6c4578d539a7001735ca88fe083bbc8cc0504f0` was checked on macOS 27.3.1: all 154 tests passed, install and uninstall worked with only the Command Line Tools and Python 3.9.6, the signature is valid, the app read real figures after 3 seconds, and every demo state was rendered in both languages without a failure.
+The head `c6c4578d539a7001735ca88fe083bbc8cc0504f0`, which still computed figures itself, was checked on macOS 27.3.1: all 154 tests passed, install and uninstall worked with only the Command Line Tools and Python 3.9.6, the signature is valid, the app read real figures after 3 seconds, and every demo state was rendered in both languages without a failure.
 
-Not checked: clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
+Not checked: the app as this change leaves it, clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
 
 ## Alternatives considered
 

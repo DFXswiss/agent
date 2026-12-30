@@ -2,143 +2,142 @@ import XCTest
 @testable import MenuBar
 
 final class SummaryTests: XCTestCase {
-    func testFiguresAndTheOrderOfTheProvidersAreThoseOfTheHub() throws {
-        let summary = try SummaryResponse.decode(summaryAnswer).summary()
-        XCTAssertEqual(summary.free, 48.1)
-        XCTAssertEqual(summary.total, 5)
-        XCTAssertEqual(summary.usable, 4)
-        XCTAssertEqual(summary.subscriptions, [48, 40, 12.5, nil, 92])
-        XCTAssertEqual(summary.groups.map(\.provider), ["two", "one"])
-        let one = try XCTUnwrap(summary.group("one"))
-        XCTAssertEqual(one.free, 33.5)
-        XCTAssertEqual(one.accounts, 3)
-        XCTAssertEqual(one.usable, 3)
-        XCTAssertEqual(one.subscriptions, [48, 40, 12.5, nil])
-        XCTAssertNil(summary.group(nil))
-        XCTAssertNil(summary.group("three"))
+    private let now = HubTime.parse("2026-12-28T11:42:00Z")!
+
+    override func setUp() { read(as: .en) }
+
+    private func summary(replacing old: String = "", with new: String = "") throws -> Summary {
+        let text = String(decoding: summaryAnswer, as: UTF8.self)
+        XCTAssertTrue(old.isEmpty || text.contains(old), old)
+        return try SummaryResponse.decode(Data(text.replacingOccurrences(of: old, with: new).utf8)).summary()
     }
 
-    func testPreviewOfAllProvidersIsWeightedByTheirSubscriptions() throws {
-        let summary = try SummaryResponse.decode(summaryAnswer).summary()
-        let combined = try XCTUnwrap(summary.combined)
-        XCTAssertEqual(combined.values.count, 4)
-        for (actual, expected) in zip(combined.values, [48.125, 60.65, 80.75, 100]) {
-            XCTAssertEqual(actual, expected, accuracy: 0.0001)
+    func testFiguresAndTheOrderOfTheProvidersAreThoseOfTheHub() throws {
+        let summary = try summary()
+        XCTAssertEqual(summary.free, 48.1)
+        XCTAssertEqual([summary.total, summary.usable], [5, 4])
+        XCTAssertEqual(summary.groups.map(\.provider), ["two", "one"])
+        XCTAssertEqual(summary.groups.map(\.free), [92, 33.5])
+        XCTAssertEqual(summary.groups.map(\.usable), [1, 3])
+    }
+
+    func testTheFiguresOfASmallViewAreTakenAsTheyAre() throws {
+        let overview = try XCTUnwrap(summary().overview)
+        XCTAssertEqual(overview.releases, [
+            .init(date: HubTime.parse("2026-12-28T12:30:00Z")!, gain: 0.4, free: 61),
+            .init(date: HubTime.parse("2026-12-29T07:00:00Z")!, gain: 9.9, free: 62.5)
+        ])
+        XCTAssertEqual(overview.tenths, [7, 0, 0, 1, 0, 0, 0, 0, 0, 2])
+        XCTAssertEqual(overview.urgency, .init(paused: ["normal"], lowest: 77.7,
+                                               lowRunsAgain: HubTime.parse("2026-12-30T08:00:00Z")))
+        XCTAssertEqual(overview.tokens.zone.identifier, "Europe/Zurich")
+        XCTAssertEqual(overview.tokens.today, HubTime.parse("2026-12-27T23:00:00Z"))
+        XCTAssertEqual(overview.tokens.first, HubTime.parse("2026-12-21T23:00:00Z"))
+        XCTAssertEqual(overview.tokens.sum(nil)?.average, 2000)
+        XCTAssertEqual(overview.tokens.sum("one")?.today, 3000)
+        XCTAssertNil(overview.tokens.sum("two"))
+    }
+
+    /// The guard of the rule "the hub delivers the values, the app only shows them". The answer holds everything the app
+    /// once computed from - a preview, thresholds, the share of each organization and of each subscription - and it
+    /// contradicts the figures of the hub, so a computed one would show.
+    @MainActor
+    func testTheAppShowsTheFiguresOfTheHubAlsoWhereItsOtherFieldsSayOtherwise() async throws {
+        struct Hub: AgentReading {
+            func fetchSummary() throws -> Summary { try SummaryResponse.decode(summaryAnswer).summary() }
+            func fetchCounts() -> TaskCounts { TaskCounts(mine: ["answer": 9], all: [:]) }
+            func fetchQuestions() -> Questions { Questions(rows: [TaskRow(taskId: "a", orgId: nil)]) }
         }
-        XCTAssertEqual(combined.reach(75), combined.dates[2])
-        XCTAssertNil(Summary(free: 5, groups: [ProviderGroup("one", free: 5)]).combined)
-        let dates = [0.0, 1].map(Date.init(timeIntervalSince1970:))
-        let first = ProviderGroup("one", free: 5, curve: FreeCurve(dates: dates, values: [1, 2]))
-        let other = ProviderGroup("two", free: 5, curve: FreeCurve(dates: [dates[0]], values: [1]))
-        XCTAssertNil(Summary(free: 5, groups: [first, other]).combined)
+        let now = now
+        let store = MenuBarStore(defaults: isolatedDefaults(), client: Hub(), locate: { true }, now: { now })
+        defer { store.stop() }
+        await store.refreshAll()
+
+        let head = HeadModel(store.summary, now: now)
+        XCTAssertEqual(head.releases.map(\.gain), ["+0.4%", "+9.9%"])
+        XCTAssertEqual(head.releases.map(\.share), [61, 62.5])
+        let small = OverviewModel(store: store, now: now)
+        XCTAssertEqual(small.status, "Paused by urgency: Normal")
+        XCTAssertEqual(small.runsAgain, "Low runs again Wed 09:00, without further use.")
+        XCTAssertEqual(small.count, "9")
+        XCTAssertEqual(HistogramModel(store.summary).columns, [7, 0, 0, 1, 0, 0, 0, 0, 0, 2])
+        let hours = TokenUse(hours: [now], tokens: ["one": [5], "two": [6]])
+        for (provider, line) in [(nil, "1K so far today, 2K per day on average"), ("one", "3K so far today, 4K per day on average"),
+                                 ("two", "The use of today and the average are not known right now.")] as [(String?, String)] {
+            let model = TokenModel(Reading(value: hours, fetchedAt: now), summary: store.summary, provider: provider, at: now)
+            XCTAssertEqual(model.line, line)
+        }
+        let (_, notice) = Notice.decide(known: NoticeState(paused: []), questions: nil,
+                                        urgency: store.summary.value?.overview?.urgency)
+        XCTAssertEqual(notice?.title, "Urgency Normal is paused")
+        XCTAssertEqual(notice?.body, "77.7% is free.")
+    }
+
+    /// Every part an older hub does not serve is left out with a sentence.
+    @MainActor
+    func testAnOlderHubLeavesThePartsOutWithASentence() async throws {
+        struct Older: AgentReading {
+            func fetchSummary() throws -> Summary {
+                let text = String(decoding: summaryAnswer, as: UTF8.self).replacingOccurrences(of: #""overview""#, with: #""other""#)
+                return try SummaryResponse.decode(Data(text.utf8)).summary()
+            }
+            func fetchCounts() -> TaskCounts { TaskCounts(mine: [:], all: [:]) }
+        }
+        let now = now
+        let store = MenuBarStore(defaults: isolatedDefaults(), client: Older(), locate: { true }, now: { now })
+        defer { store.stop() }
+        let state = WindowState(store: store)
+        state.load()
+        await store.refreshAll()
+        XCTAssertNil(store.summary.value?.overview)
+        XCTAssertNil(store.tokenJob, "without the days of the hub no hours are asked for")
+        let head = HeadModel(store.summary, now: now)
+        XCTAssertEqual(head.figure, Figure("48.1"))
+        XCTAssertTrue(head.releases.isEmpty)
+        XCTAssertEqual(head.message, "The next releases are not known right now.")
+        let small = OverviewModel(store: store, now: now)
+        XCTAssertEqual(small.urgencies, .unknown)
+        XCTAssertEqual(small.status, "Paused by urgency: Unknown")
+        XCTAssertNil(small.runsAgain)
+        let page = SubscriptionsModel(state)
+        XCTAssertNil(page.histogram.columns)
+        XCTAssertEqual(page.histogram.message, "The distribution is not known right now.")
+        XCTAssertEqual(page.tokens.line, "The use of today and the average are not known right now.")
+        XCTAssertTrue(page.tokens.hours.isEmpty && page.tokens.dateLabels(width: 759).isEmpty)
+        XCTAssertNil(page.tokens.note)
+    }
+
+    func testAMalformedOverviewCountsAsMissingAndLeavesTheOtherFigures() throws {
+        for (old, new) in [("[7,0,0,1,0,0,0,0,0,2]", "[7,0,0]"), ("[7,0,0,1,", "[-7,0,0,1,"), ("Europe/Zurich", "Nowhere/None"),
+                           (#""day":"2026-12-28""#, #""day":"2026-13-28""#), (#""day":"2026-12-28""#, #""day":"today""#),
+                           (#""at":"2026-12-28T12:30:00.000Z""#, #""at":"soon""#), (#""today":3000"#, #""today":-1"#),
+                           (#""paused":["normal"],"#, "")] {
+            let summary = try summary(replacing: old, with: new)
+            XCTAssertNil(summary.overview, new)
+            XCTAssertEqual(summary.free, 48.1)
+        }
     }
 
     func testMissingAndNullFieldsNeverInventAReading() throws {
         let data = Data(#"""
-        {"ok":true,"answer":{"urgency_holds":null,"general":{"preview":null,
-        "sections":[{"category":"workspace","headline":null,"groups":[
-        {"provider":"one","usable":1,"subscriptions":[{},{"free_percent":null}]},
-        {"provider":"two","total":1,"usable":1,"headline":{"accounts":1}}]}]}}}
+        {"ok":true,"answer":{"overview":null,"general":{"sections":[{"category":"workspace","headline":null,"groups":[
+        {"provider":"one","usable":1},{"provider":"two","total":1,"usable":1,"headline":{}}]}]}}}
         """#.utf8)
-        let summary = try SummaryResponse.decode(data).summary()
-        XCTAssertNil(summary.free)
-        XCTAssertNil(summary.combined)
-        XCTAssertNil(summary.thresholds)
-        XCTAssertNil(summary.compared)
-        XCTAssertEqual(summary.paused, [])
-        XCTAssertFalse(summary.urgencyKnown)
-        XCTAssertNil(summary.lowRunsAgain)
-        XCTAssertEqual(summary.groups.map(\.free), [nil, nil])
+        let found = try SummaryResponse.decode(data).summary()
+        XCTAssertNil(found.free)
+        XCTAssertNil(found.overview)
+        XCTAssertEqual(found.groups.map(\.free), [nil, nil])
         XCTAssertThrowsError(try SummaryResponse.decode(Data(#"{"ok":false,"answer":{}}"#.utf8)))
         XCTAssertThrowsError(try SummaryResponse.decode(Data(#"{"ok":true,"answer":{}}"#.utf8)).summary())
+
+        let unknown = try XCTUnwrap(summary(replacing: #""lowest_free_percent":77.7,"low_runs_again_at":"2026-12-30T08:00:00.000Z""#,
+                                            with: #""lowest_free_percent":null,"low_runs_again_at":null"#).overview)
+        XCTAssertEqual(unknown.urgency, .init(paused: ["normal"]))
     }
 
-    func testAPointWithoutAFigureLeavesTheOtherFiguresAlone() throws {
-        let text = String(decoding: summaryAnswer, as: UTF8.self).replacingOccurrences(of: "50.2,", with: "null,")
-        let summary = try SummaryResponse.decode(Data(text.utf8)).summary()
-        XCTAssertEqual(summary.free, 48.1)
-        XCTAssertNil(summary.group("one")?.curve)
-        XCTAssertEqual(summary.group("two")?.curve?.values.count, 4)
-        XCTAssertNil(summary.combined)
-    }
-
-    func testReachIncludesTolerance() {
-        let dates = [0.0, 1, 2, 3].map(Date.init(timeIntervalSince1970:))
-        let curve = FreeCurve(dates: dates, values: [49.94, 49.95, 50.1, 76])
-        XCTAssertEqual(curve.reach(50), dates[1])
-        XCTAssertNil(curve.reach(100))
-    }
-
-    func testUrgencyIsPausedStrictlyBelowItsThresholdAndTheScarcestOrganizationCounts() throws {
-        func paused(_ free: Double) -> [String] {
-            Summary(free: free, thresholds: ["low": 10, "normal": 6, "high": 3, "urgent": 99]).paused
-        }
-        XCTAssertEqual(paused(10), [])
-        XCTAssertEqual(paused(9.99), ["low"])
-        XCTAssertEqual(paused(5.99), ["low", "normal"])
-        XCTAssertEqual(paused(2.99), ["low", "normal", "high"])
-        let data = Data(#"""
-        {"ok":true,"answer":{"urgency_holds":{"thresholds":{"low":10,"normal":6,"high":3},
-        "orgs":[{"held":1,"general":null},{"held":2,"general":8},{"held":3,"general":5.5}]},
-        "general":{"sections":[{"category":"workspace","headline":{"free_percent":48.1}}]}}}
-        """#.utf8)
-        let summary = try SummaryResponse.decode(data).summary()
-        XCTAssertEqual(summary.compared, 5.5)
-        XCTAssertEqual(summary.paused, ["low", "normal"])
-        XCTAssertNil(summary.lowRunsAgain)
-    }
-
-    func testEveryQuotaOfAnOrganizationCountsAndAHeldTaskIsNeverCalledRunning() throws {
-        func summary(_ figures: String) throws -> Summary {
-            try SummaryResponse.decode(Data(#"""
-            {"ok":true,"answer":{"urgency_holds":{"thresholds":{"low":10,"normal":6,"high":3},
-            "orgs":[{"org_id":"a","held":2,\#(figures)}]},
-            "general":{"sections":[{"category":"workspace","headline":{"free_percent":50}}]}}}
-            """#.utf8)).summary()
-        }
-        for figures in [#""general":5,"second":60,"third":70"#, #""general":50,"second":5,"third":70"#,
-                        #""general":50,"second":null,"third":5"#] {
-            let found = try summary(figures)
-            XCTAssertEqual(found.paused, ["low", "normal"], figures)
-            XCTAssertEqual(found.generalDecides, figures.hasPrefix(#""general":5,"#), figures)
-        }
-        for figures in [#""general":50,"second":60"#, #""general":null,"second":null"#] {
-            let found = try summary(figures)
-            XCTAssertEqual(found.held, 2)
-            XCTAssertEqual(found.paused, [], figures)
-            XCTAssertFalse(found.urgencyKnown, figures)
-        }
-        let date = Date()
-        var other = Summary(free: 8, groups: [ProviderGroup("one", free: 8, curve: FreeCurve(dates: [date], values: [20]))],
-                            thresholds: ["low": 10], organizationFree: 8)
-        XCTAssertEqual(other.lowRunsAgain, date)
-        other.generalDecides = false
-        XCTAssertNil(other.lowRunsAgain, "the preview is about the general quota")
-    }
-
-    func testUrgencyIsKnownWithEveryThresholdOrAPause() {
-        func known(_ marks: [String: Double]) -> Bool { Summary(free: 50, thresholds: marks).urgencyKnown }
-        XCTAssertFalse(known(["low": 10, "normal": 6]))
-        XCTAssertFalse(known(["low": 101, "normal": 6, "high": 3]))
-        XCTAssertTrue(known(["low": 60]))
-        XCTAssertTrue(known(["low": 10, "normal": 6, "high": 0]))
-    }
-
-    func testLowRunsAgainOnlyWhenTheOrganizationHasTheFigureOfTheWorkspace() {
-        let date = Date()
-        let group = ProviderGroup("one", free: 8, curve: FreeCurve(dates: [date], values: [20]))
-        func again(_ organization: Double) -> Date? {
-            Summary(free: 8, groups: [group], thresholds: ["low": 10], organizationFree: organization).lowRunsAgain
-        }
-        XCTAssertEqual(again(8.49), date)
-        XCTAssertNil(again(8.5))
-        XCTAssertNil(again(7.5))
-    }
-
-    func testHistogramBordersAndInvalidMeasurements() {
-        let histogram = Histogram([0, 9.99, 10, 19.99, 20, 89.99, 90, 99.9, 100, nil, -1, 101, .nan, .infinity])
-        XCTAssertEqual(histogram.columns, [2, 2, 1, 0, 0, 0, 0, 0, 1, 3])
-        XCTAssertEqual(Histogram([]).columns, Array(repeating: 0, count: 10))
-        XCTAssertEqual(Histogram((0..<600).map { Double($0 % 100) }).columns, Array(repeating: 60, count: 10))
+    func testTheDistributionIsLoadingUntilTheFirstAnswer() {
+        XCTAssertEqual(HistogramModel(Reading()).message, "Loading the subscriptions…")
+        XCTAssertEqual(HistogramModel(Reading(failed: true)).message, "The distribution is not known right now.")
+        XCTAssertNil(HistogramModel(Reading(value: Summary(free: 1, overview: .sample()), failed: true)).message)
     }
 }

@@ -35,8 +35,7 @@ final class PresentationTests: XCTestCase {
             }
             XCTAssertEqual(model.providers.map(\.name), Kinds.shared.kinds.map(\.name))
             XCTAssertEqual(model.questions.count, 3)
-            XCTAssertEqual(model.questions.map(\.id),
-                           TaskOrder.urgency.sorted(store.lists[.questions]?.rows ?? []).prefix(3).map(\.taskId))
+            XCTAssertEqual(model.questions.map(\.id), store.questions.value?.rows.prefix(3).map(\.taskId))
             XCTAssertEqual(model.count, state == .big ? "99+" : "4")
             XCTAssertEqual(model.showAll, state == .big ? "Show all 120" : "Show all 4")
             XCTAssertEqual(model.rows.map(\.situation), [.stuck, .person, .working])
@@ -58,9 +57,6 @@ final class PresentationTests: XCTestCase {
                 Summary(free: 5, groups: (0..<12).map { ProviderGroup("provider-\($0)", free: nil) })
             }
             func fetchCounts() throws -> TaskCounts { throw ReadError.timeout }
-            func fetchList(scope: TaskScope, situation: TaskSituation, search: String) throws -> TaskList {
-                throw ReadError.timeout
-            }
         }
         let store = MenuBarStore(defaults: isolatedDefaults(), client: Many(), locate: { true })
         defer { store.stop() }
@@ -88,7 +84,7 @@ final class PresentationTests: XCTestCase {
         func models(_ state: DemoState) -> (HeadModel, PeopleModel) {
             let store = sample(state)
             return (HeadModel(store.summary, now: store.summary.fetchedAt ?? Date()),
-                    PeopleModel(store.people[.fiveHour], period: .fiveHour))
+                    PeopleModel(store.people, period: .fiveHour))
         }
         let (live, several) = models(.live)
         XCTAssertEqual(live.figure, Figure("35.9"))
@@ -120,7 +116,7 @@ final class PresentationTests: XCTestCase {
             let summary = try XCTUnwrap(state.store.summary.value)
             let all = SubscriptionsModel(state)
             XCTAssertEqual(all.tokens.shown, summary.groups.map(\.provider))
-            XCTAssertEqual(all.histogram.columns.reduce(0, +), summary.subscriptions.compactMap { $0 }.count)
+            XCTAssertEqual(all.histogram.columns, summary.overview?.tenths)
             XCTAssertTrue(all.tokens.line.hasSuffix(" per day on average"))
             XCTAssertNil(all.tokens.note)
             for provider in all.tokens.providers {
@@ -133,99 +129,56 @@ final class PresentationTests: XCTestCase {
         }
     }
 
-    func testPagesFollowTheFilteredOrder() async throws {
-        let store = sample()
-        let state = WindowState(store: store, page: .tasks, scope: .all, situation: .working)
-        let rows = try XCTUnwrap(store.lists[state.filters.key]?.rows)
-        XCTAssertEqual(state.tasks.rows.count, 20)
-        XCTAssertEqual(state.tasks.loaded, "200 of 900 tasks loaded")
-        XCTAssertEqual(state.tasks.shown, "20 of 200")
-        state.taskPage.more()
-        XCTAssertEqual(state.tasks.rows.count, 40)
-        for order in TaskOrder.allCases {
-            state.filters.order = order
-            for urgency in ["high", "urgent", "normal", "low", ""] {
-                state.filters.urgency = urgency
-                let expected = order.sorted(rows.filter { urgency.isEmpty || $0.urgency == urgency })
-                XCTAssertEqual(state.tasks.rows.map(\.id), expected.prefix(20).map(\.taskId))
-                for _ in 0..<12 { state.taskPage.more() }
-                XCTAssertEqual(state.tasks.rows.map(\.id), expected.map(\.taskId))
-                XCTAssertFalse(state.tasks.more)
+    /// An older hub sends no overview: every part that needs it is left out and says so, and nothing stands in for it.
+    func testEveryPartOfAnOlderHubIsLeftOutWithASentence() async throws {
+        struct Older: AgentReading {
+            func fetchSummary() throws -> Summary {
+                let text = String(decoding: summaryAnswer, as: UTF8.self).replacingOccurrences(of: "\"overview\":", with: "\"x\":")
+                return try SummaryResponse.decode(Data(text.utf8)).summary()
             }
+            func fetchCounts() -> TaskCounts { TaskCounts(mine: ["answer": 0], all: [:]) }
         }
-        state.filters.urgency = "low"
-        XCTAssertEqual(state.tasks.message, "No task matches the filters.")
-        state.filters.urgency = ""
-        state.filters.scope = .mine
-        XCTAssertEqual(state.tasks.rows.count, 20)
-        XCTAssertNil(state.tasks.loaded)
-        state.filters.situation = .answer
-        XCTAssertEqual(state.tasks.segments.first, "Waiting for an answer 120")
+        let store = MenuBarStore(defaults: isolatedDefaults(), client: Older(), locate: { true })
+        defer { store.stop() }
+        await store.refreshAll()
+        XCTAssertFalse(store.offline)
+        XCTAssertEqual(store.status.text, "48.1% free")
+        let overview = OverviewModel(store: store)
+        XCTAssertEqual(overview.urgencies, .unknown)
+        XCTAssertEqual(overview.status, "Paused by urgency: Unknown")
+        XCTAssertNil(overview.runsAgain)
+        let head = HeadModel(store.summary, now: Date())
+        XCTAssertTrue(head.releases.isEmpty)
+        XCTAssertEqual(head.message, "The next releases are not known right now.")
+        let page = SubscriptionsModel(WindowState(store: store))
+        XCTAssertNil(page.histogram.columns)
+        XCTAssertEqual(page.histogram.message, "The distribution is not known right now.")
+        XCTAssertTrue(page.tokens.hours.isEmpty)
+        XCTAssertEqual(page.tokens.line, "The use of today and the average are not known right now.")
+        XCTAssertNil(page.tokens.note)
     }
 
-    func testRowNamesItsUrgencyAndFailure() async {
-        let row = TaskRow(taskId: "a", orgId: nil, title: "", urgency: "high", state: "failed")
-        let model = TasksModel.Row(row, now: Date())
-        XCTAssertEqual(model.details, "High, Failed")
-        XCTAssertEqual(model.title, "Task without a readable title")
-        XCTAssertEqual(model.age, "—")
-        XCTAssertNil(model.url)
-        XCTAssertEqual(TasksModel.Row(TaskRow(taskId: "a", orgId: nil, urgency: "normal"), now: Date()).details, "")
-    }
-
-    func testEmptyListNamesItsSituation() async {
-        let list = TaskList(rows: [], total: 0, fetchedAt: Date())
-        let messages = TaskSituation.allCases.map {
-            TasksModel(filters: TaskFilters(situation: $0), page: TaskPage(), base: list, result: nil, counts: nil).message
-        }
-        XCTAssertEqual(messages, ["No question or approval waits.", "No task waits for a person.",
-                                  "No agent is running.", "Nothing is stuck."])
-        let failed = TasksModel(filters: TaskFilters(), page: TaskPage(), base: TaskList(failed: true), result: nil,
-                                counts: nil)
-        XCTAssertTrue(failed.retry)
-        XCTAssertEqual(failed.message, "The tasks could not be loaded.")
-    }
-
-    func testOnlyIncompleteListsUseTheSearchOfTheHubAndLateResultsStayHidden() async throws {
-        let questions = try XCTUnwrap(sample().lists[.questions])
-        var filters = TaskFilters(text: "Example task 12")
-        func model(_ list: TaskList, result: TaskList? = nil) -> TasksModel {
-            TasksModel(filters: filters, page: TaskPage(), base: list, result: result, counts: nil)
-        }
-        XCTAssertEqual(model(questions).rows.count, 2)
-        XCTAssertFalse(model(questions).remote)
-        XCTAssertNil(model(questions).loaded)
-        var partial = questions
-        partial.total = 900
-        let late = TaskList(rows: questions.rows, total: 120, query: "Example task 12")
-        XCTAssertEqual(model(partial, result: late).rows.count, 20)
-        filters.text = "new text"
-        XCTAssertTrue(model(partial, result: late).remote)
-        XCTAssertTrue(model(partial, result: late).rows.isEmpty)
-        XCTAssertEqual(model(partial, result: late).message, "Loading…")
-        filters.text = "  E  "
-        XCTAssertFalse(model(partial).remote)
-        XCTAssertEqual(model(partial).rows.count, 20)
-        partial.total = nil
-        XCTAssertNil(model(partial).loaded)
-    }
-
-    func testDelayedDemoSearchReachesBeyondTheFirstTwoHundredForTheCurrentTextOnly() async throws {
+    func testTheDemoListsFilterPageAndSearch() async {
         let store = sample()
         let state = WindowState(store: store, page: .tasks, scope: .all, situation: .working)
         state.load()
-        state.filters.text = "task 812"
-        XCTAssertTrue(state.tasks.remote)
-        XCTAssertTrue(state.tasks.rows.isEmpty)
+        XCTAssertEqual(state.tasks.segments.last, "Stuck 400")
+        XCTAssertEqual(state.tasks.sections.map(\.rows.count), [20])
+        XCTAssertEqual(state.tasks.sections[0].total, "Tasks: 900")
+        XCTAssertNil(state.tasks.sections[0].heading)
+        store.moreTasks("example")
+        XCTAssertEqual(state.tasks.sections[0].rows.count, 40)
+        state.filters.urgency = "low"
+        XCTAssertEqual(state.tasks.message, "No task matches the filters.")
+        state.filters.urgency = "urgent"
+        XCTAssertEqual(state.tasks.sections[0].total, "Tasks: 40")
+        state.filters.urgency = ""
         state.filters.text = "task 822"
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertTrue(state.tasks.rows.isEmpty)
-        for _ in 0..<300 where state.tasks.rows.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(state.tasks.rows.map(\.title), ["Example task 822"])
-        XCTAssertNil(state.tasks.loaded)
-        state.filters.text = ""
-        XCTAssertTrue(store.searches.isEmpty)
+        XCTAssertEqual(state.tasks.sections.map { $0.rows.map(\.title) }, [["Example task 822"]])
+        XCTAssertNil(state.tasks.sections[0].total)
+        XCTAssertFalse(state.tasks.sections[0].more)
         state.navigate(.subscriptions)
         XCTAssertEqual(state.page, .subscriptions)
+        XCTAssertNil(store.tasks.value)
     }
 }

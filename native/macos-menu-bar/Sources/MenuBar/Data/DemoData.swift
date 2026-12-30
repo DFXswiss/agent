@@ -10,72 +10,85 @@ enum DemoState: String, CaseIterable {
     }
 }
 
-/// Invented figures, tasks and people. They come from no hub and name no person, task or repository.
+/// Invented figures, tasks and people, written down as a hub would send them. They come from no hub and name no
+/// person, task or repository.
 struct DemoData {
+    private static let zone = TimeZone(identifier: "Europe/Zurich") ?? .gmt
+
     let date: Date
     let offline: Bool
     let summary: Summary
     let tokenUse: TokenUse
     let counts: TaskCounts
-    let people: [UsagePeriod: PeopleReading]
-    let rows: [TaskListKey: [TaskRow]]
+    private let state: DemoState
 
     init(_ state: DemoState, now: Date) {
+        self.state = state
         offline = state == .offline
         date = offline ? now.addingTimeInterval(-600) : now
-        summary = Self.summary(state, now: now)
-        tokenUse = Self.tokenUse(summary, at: date)
-        let big = state == .big
-        counts = TaskCounts(
-            mine: big ? ["answer": 120, "person": 300, "working": 40, "stuck": 60]
-                      : ["answer": 4, "person": 6, "working": 1, "stuck": 9],
-            all: big ? ["answer": 900, "person": 2800, "working": 900, "stuck": 400]
-                     : ["answer": 32, "person": 100, "working": 18, "stuck": 45])
-        people = Self.people(state, at: date)
-        rows = Self.rows(counts, big: big, at: date)
+        let overview = Self.overview(state, now: now)
+        summary = Self.summary(state, overview: overview)
+        tokenUse = Self.tokenUse(summary, days: overview.tokens, at: date)
+        counts = state == .big
+            ? TaskCounts(mine: ["answer": 120, "person": 300, "working": 40, "stuck": 60],
+                         all: ["answer": 900, "person": 2800, "working": 900, "stuck": 400])
+            : TaskCounts(mine: ["answer": 4, "person": 6, "working": 1, "stuck": 9],
+                         all: ["answer": 32, "person": 100, "working": 18, "stuck": 45])
     }
 
     /// The first provider in the state asked for; the others are nearly free.
-    private static func summary(_ state: DemoState, now: Date) -> Summary {
-        let dates = [0, 0.6, 1.1, 1.7, 2.2, 3.1, 26, 75, 141].map { now.addingTimeInterval($0 * 3600) }
-        let quiet = Array(repeating: 100.0, count: dates.count)
-        let first: [Double]
-        switch state {
-        case .quiet: first = quiet
-        case .low: first = [3, 3.3, 3.32, 3.9, 4.4, 4.6, 5, 76, 100]
-        default: first = [33, 33.9, 33.91,35.1, 36.9, 37.6, 50, 76, 100]
+    private static func summary(_ state: DemoState, overview: Overview) -> Summary {
+        let big = state == .big
+        let free: [DemoState: (all: Double, first: Double, others: Double)] = [
+            .big: (33.4, 33, 92), .low: (7.3, 3, 92), .quiet: (100, 100, 100)]
+        let share = free[state] ?? (35.9, 33, 92)
+        let groups = Kinds.shared.kinds.enumerated().map { index, kind in
+            index == 0 ? ProviderGroup(provider: kind.family, total: big ? 596 : 80, usable: big ? 594 : 78, free: share.first)
+                       : ProviderGroup(provider: kind.family, total: 4, usable: 4, free: share.others)
         }
-        let others = state == .quiet ? quiet : [92, 92, 92, 92, 92, 92, 92, 95, 100]
-        let groups = Kinds.shared.kinds.enumerated().map { index, kind -> ProviderGroup in
-            guard index == 0 else {
-                return ProviderGroup(provider: kind.family, total: 4, usable: 4, accounts: 4, free: others[0],
-                                     subscriptions: state == .quiet ? [100, 100, 100, 100] : [99, 95, 90, 84],
-                                     curve: FreeCurve(dates: dates, values: others))
-            }
-            let free = first[0]
-            let measured = state == .big ? 594 : 78
-            let spread = state == .quiet ? 0 : (state == .low ? 0.5 : 5)
-            let samples = (0..<measured).map { Optional(free + Double($0 % 13 - 6) * spread) }
-            return ProviderGroup(provider: kind.family, total: measured + 2, usable: measured, accounts: measured,
-                                 free: free, subscriptions: samples + [nil, nil],
-                                 curve: FreeCurve(dates: dates, values: first))
-        }
-        let accounts = groups.reduce(0.0) { $0 + Double($1.accounts) }
-        let sum = groups.reduce(0.0) { $0 + Double($1.accounts) * ($1.free ?? 0) }
-        return Summary(free: (sum / accounts * 10).rounded() / 10, total: groups.reduce(0) { $0 + $1.total },
-                       usable: groups.reduce(0) { $0 + $1.usable }, subscriptions: groups.flatMap(\.subscriptions),
-                       groups: groups, thresholds: ["low": 10, "normal": 6, "high": 3], organizationFree: nil,
-                       counts: TotalCounts(asking: state == .big ? 2 : 0))
+        return Summary(free: share.all, total: big ? 600 : 84, usable: big ? 598 : 82, groups: groups,
+                       counts: TotalCounts(asking: big ? 2 : 0), overview: overview)
     }
 
-    private static func tokenUse(_ summary: Summary, at date: Date) -> TokenUse {
-        let calendar = Reader.calendar
-        let start = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: date)) ?? date
-        let hours = Array(stride(from: start, through: date, by: 3600))
+    private static func overview(_ state: DemoState, now: Date) -> Overview {
+        let steps: [(hours: Double, gain: Double, free: Double)]
+        let tenths: [Int]
+        switch state {
+        case .big:
+            steps = [(0.6, 0.9, 34.3), (1.7, 1.2, 35.5), (2.2, 1.8, 37.3), (3.1, 0.7, 38), (26, 12.3, 50.3)]
+            tenths = [92, 92, 92, 92, 91, 90, 45, 0, 1, 3]
+        case .low:
+            steps = [(0.6, 0.3, 7.6), (1.7, 0.6, 8.2), (2.2, 0.5, 8.7), (3.1, 0.2, 8.9), (26, 0.3, 9.2)]
+            tenths = [78, 0, 0, 0, 0, 0, 0, 0, 1, 3]
+        case .quiet:
+            steps = []
+            tenths = [0, 0, 0, 0, 0, 0, 0, 0, 0, 82]
+        default:
+            steps = [(0.6, 0.8, 36.7), (1.7, 1.2, 37.9), (2.2, 1.7, 39.6), (3.1, 0.7, 40.3), (26, 11.7, 52)]
+            tenths = [12, 12, 12, 12, 12, 12, 6, 0, 1, 3]
+        }
+        let low = state == .low
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let sums = [Overview.Tokens.Sum(provider: nil, today: 18_400_000_000, average: 31_000_000_000)]
+            + Kinds.shared.kinds.enumerated().map { index, kind in
+                Overview.Tokens.Sum(provider: kind.family, today: index == 0 ? 17_100_000_000 : 1_300_000_000,
+                                    average: index == 0 ? 28_800_000_000 : 2_200_000_000)
+            }
+        return Overview(releases: steps.map {
+                            Overview.Release(date: now.addingTimeInterval($0.hours * 3600), gain: $0.gain, free: $0.free)
+                        }, tenths: tenths,
+                        urgency: Overview.Urgency(paused: low ? ["low"] : [], lowest: low ? 7.3 : nil,
+                                                  lowRunsAgain: low ? now.addingTimeInterval(75 * 3600) : nil),
+                        tokens: Overview.Tokens(zone: zone, today: calendar.startOfDay(for: now), prepared: true, sums: sums))
+    }
+
+    private static func tokenUse(_ summary: Summary, days: Overview.Tokens, at date: Date) -> TokenUse {
+        let hours = Array(stride(from: days.first, through: date, by: 3600))
         var tokens: [String: [Int?]] = [:]
         for (index, group) in summary.groups.enumerated() {
             tokens[group.provider] = hours.enumerated().map { number, hour -> Int? in
-                let time = Double(calendar.component(.hour, from: hour))
+                let time = Double(days.calendar.component(.hour, from: hour))
                 let day = 1 + 0.7 * sin((time - 9) / 24 * 2 * .pi) + 0.2 * sin(Double(number) * 1.3)
                 return Int(day * (index == 0 ? 1_200_000_000 : 90_000_000))
             }
@@ -84,10 +97,8 @@ struct DemoData {
     }
 
     /// Several people, one, nobody, or a read that failed. Among many stand the reader, an agent and one without a name.
-    private static func people(_ state: DemoState, at date: Date) -> [UsagePeriod: PeopleReading] {
-        guard state != .offline else {
-            return Dictionary(uniqueKeysWithValues: UsagePeriod.allCases.map { ($0, PeopleReading(error: .timeout)) })
-        }
+    func people(_ period: UsagePeriod) -> PeopleReading {
+        guard state != .offline else { return PeopleReading(error: .timeout) }
         let counts: [DemoState: Int] = [.live: 6, .big: 37, .low: 1]
         let ids = (0..<(counts[state] ?? 0)).map { String(format: "00000000-0000-0000-0001-%012d", $0) }
         var names = PeopleNames()
@@ -102,28 +113,45 @@ struct DemoData {
         }
         let weights = ids.indices.map { pow(0.8, Double($0)) }
         let sum = weights.reduce(0, +)
-        return Dictionary(uniqueKeysWithValues: [(UsagePeriod.fiveHour, 6.3e9), (.week, 2.1e11)].map { period, tokens in
-            let people = zip(ids, weights).enumerated().map { index, person in
-                PeopleUsage.Person(id: person.0, tokens: Int(tokens * person.1 / sum), share: person.1 / sum,
-                                   sessions: max(1, 40 - index * 7))
-            }
-            let usage = PeopleUsage(people: people, total: people.count)
-            return (period, PeopleReading(value: People(usage: usage, names: names), fetchedAt: date))
-        })
+        let tokens = period == .fiveHour ? 6.3e9 : 2.1e11
+        let people = zip(ids, weights).enumerated().map { index, person in
+            PeopleUsage.Person(id: person.0, tokens: Int(tokens * person.1 / sum), share: person.1 / sum,
+                               sessions: max(1, 40 - index * 7))
+        }
+        let usage = PeopleUsage(people: people, total: people.count)
+        return PeopleReading(value: People(usage: usage, names: names), fetchedAt: date)
     }
 
-    private static func rows(_ counts: TaskCounts, big: Bool, at date: Date) -> [TaskListKey: [TaskRow]] {
-        var rows: [TaskListKey: [TaskRow]] = [:]
-        for (index, key) in TaskListKey.all.enumerated() {
-            rows[key] = (0..<(counts.count(key.scope, key.situation) ?? 0)).map { number in
-                let age = big ? Double(number * 3700) : Double(number + 1) * 86400
-                return TaskRow(taskId: String(format: "00000000-0000-0000-0000-%012d", index * 10000 + number), orgId: nil,
-                               title: t(.demoTask, ["n": String(number + 1)]),
-                               urgency: number % 23 == 0 ? "urgent" : (number % 7 == 0 ? "high" : "normal"),
-                               state: number % 13 == 2 ? "failed" : "open",
-                               lastActivityAt: date.addingTimeInterval(-age).ISO8601Format())
-            }
+    // MARK: The tasks
+
+    var questions: Questions {
+        let rows = rows(TaskQuery())
+        return Questions(rows: rows, first: Array(rows.prefix(Questions.named)))
+    }
+
+    /// The answer of a hub to this question: filtered, the latest activity first, with its total and a next page.
+    func tasks(_ query: TaskQuery, limit: Int) -> [TaskSection] {
+        let rows = rows(query)
+        let search = !query.search.isEmpty
+        return [TaskSection(organization: "example",  // no ID, so nothing here opens the website
+                            rows: Array(rows.prefix(search ? TaskQuery.largest : limit)),
+                            total: search ? nil : min(rows.count, TaskSection.counted + 1),
+                            next: search || rows.count <= limit ? nil : String(limit))]
+    }
+
+    private func rows(_ query: TaskQuery) -> [TaskRow] {
+        let place = TaskSituation.allCases.firstIndex(of: query.situation) ?? 0
+        let first = (query.scope == .mine ? 0 : 50_000) + place * 10_000
+        return (0..<(counts.count(query.scope, query.situation) ?? 0)).map { number in
+            let age = state == .big ? Double(number * 3700) : Double(number + 1) * 86400
+            return TaskRow(taskId: String(format: "00000000-0000-0000-0000-%012d", first + number), orgId: nil,
+                           title: t(.demoTask, ["n": String(number + 1)]),
+                           urgency: number % 23 == 0 ? "urgent" : (number % 7 == 0 ? "high" : "normal"),
+                           state: number % 13 == 2 ? "failed" : "open",
+                           lastActivityAt: date.addingTimeInterval(-age).ISO8601Format())
+        }.filter { row in
+            (query.urgency.isEmpty || row.urgency == query.urgency)
+                && (query.search.isEmpty || row.displayTitle.localizedCaseInsensitiveContains(query.search))
         }
-        return rows
     }
 }

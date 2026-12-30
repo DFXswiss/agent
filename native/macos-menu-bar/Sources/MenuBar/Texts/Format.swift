@@ -53,34 +53,36 @@ enum Format {
         value.formatted(.number.locale(Reader.locale).notation(.compactName).precision(.fractionLength(0...1)))
     }
 
-    private static func pattern(_ pattern: String, _ date: Date) -> String {
+    private static func pattern(_ pattern: String, _ date: Date, in zone: TimeZone = Reader.zone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Reader.locale
-        formatter.timeZone = Reader.zone
+        formatter.timeZone = zone
         formatter.dateFormat = pattern
         return formatter.string(from: date)
     }
 
     static func time(_ date: Date) -> String { pattern("HH:mm", date) }
-    static func weekday(_ date: Date) -> String { pattern("EEE", date) }
 
     /// The weekday and the date without its year.
-    static func day(_ date: Date) -> String { pattern(Reader.language == .de ? "EEE dd.MM." : "EEE MM/dd", date) }
+    static func day(_ date: Date, in zone: TimeZone = Reader.zone) -> String {
+        pattern(Reader.language == .de ? "EEE dd.MM." : "EEE MM/dd", date, in: zone)
+    }
 
-    private static func days(from: Date, to: Date) -> Int {
-        let calendar = Reader.calendar
+    private static func days(from: Date, to: Date, in zone: TimeZone = Reader.zone) -> Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
         return calendar.dateComponents([.day], from: calendar.startOfDay(for: from),
                                        to: calendar.startOfDay(for: to)).day ?? 0
     }
 
     /// `14:05` today, "Tomorrow 14:05", "Mon 14:05" within a week, else the date in front.
-    static func dayClock(_ date: Date, now: Date) -> String {
-        let days = days(from: now, to: date)
-        switch days {
-        case 0: return time(date)
-        case 1: return "\(t(.tomorrow)) \(time(date))"
-        case -6...6: return "\(weekday(date)) \(time(date))"
-        default: return pattern(Reader.language == .de ? "dd.MM.yyyy HH:mm" : "MM/dd/yyyy HH:mm", date)
+    static func dayClock(_ date: Date, now: Date, in zone: TimeZone = Reader.zone) -> String {
+        let clock = pattern("HH:mm", date, in: zone)
+        switch days(from: now, to: date, in: zone) {
+        case 0: return clock
+        case 1: return "\(t(.tomorrow)) \(clock)"
+        case -6...6: return "\(pattern("EEE", date, in: zone)) \(clock)"
+        default: return "\(pattern(Reader.language == .de ? "dd.MM.yyyy" : "MM/dd/yyyy", date, in: zone)) \(clock)"
         }
     }
 

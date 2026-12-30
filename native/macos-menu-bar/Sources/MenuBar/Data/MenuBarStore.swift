@@ -24,22 +24,25 @@ struct Reading<Value> {
     }
 }
 
-/// The state of the app: what the hub answered last, in memory only, and when it is read again.
+/// The state of the app: what the hub answered to the last read, in memory only, and when it is read again.
+///
+/// No read is answered from an earlier one. After a failed read the last values stay, marked as such, as in the web
+/// client; what a page showed goes with the page.
 @MainActor
 final class MenuBarStore: ObservableObject {
     static let pollingKey = "pollingMinutes"
     static let noticeKey = "notices"
     static let pollingChoices = [5, 10, 30]
-    private static let noLists = Dictionary(uniqueKeysWithValues: TaskListKey.all.map { ($0, TaskList()) })
 
     @Published private(set) var summary = Reading<Summary>()
     @Published private(set) var counts = Reading<TaskCounts>()
+    @Published private(set) var questions = Reading<Questions>()
     /// The tokens per hour, read only while their page is shown.
     @Published private(set) var tokenUse = Reading<TokenUse>()
-    /// Who used how much, read only while its page is shown.
-    @Published private(set) var people: [UsagePeriod: PeopleReading] = [:]
-    @Published private(set) var lists = MenuBarStore.noLists
-    @Published private(set) var searches: [TaskListKey: TaskList] = [:]
+    /// Who used how much in the period on the screen, read only while its page is shown.
+    @Published private(set) var people = PeopleReading()
+    /// The tasks on the screen, read only while their page is shown.
+    @Published private(set) var tasks = Reading<[TaskSection]>()
     @Published private(set) var notices: NoticeSettings
     @Published private(set) var pollingMinutes: Int
     @Published private(set) var unpaired: Bool
@@ -50,26 +53,20 @@ final class MenuBarStore: ObservableObject {
     var readAt: Date? { [summary.fetchedAt, counts.fetchedAt].compactMap { $0 }.min() }
     private(set) var tokenJob: Task<Void, Never>?
     private(set) var peopleJob: Task<Void, Never>?
+    private(set) var tasksJob: Task<Void, Never>?
     private(set) var failures = 0
 
     private let defaults: UserDefaults
     private let client: any AgentReading
     private let locate: () -> Bool
-    private let demo: Bool
+    private let demo: DemoData?
     private let now: () -> Date
-    private var demoRows: [TaskListKey: [TaskRow]] = [:]
     private var notifier: Notifier?
     private var running = false
     private var refresh: Task<Void, Never>?
     private var timer: Timer?
-    private var jobs: [TaskListKey: Task<Void, Never>] = [:]
-    private var pending: [TaskListKey: String] = [:]
-    private var reloadAfterJob: Set<TaskListKey> = []
-    private var requestedCounts: [TaskListKey: Int] = [:]
-    private var visibleList: TaskListKey?
     private var visiblePeople: UsagePeriod?
-    private var requestedPeople: UsagePeriod?
-    private var names: PeopleNames?
+    private var visibleTasks: TaskQuery?
     /// Counts the pairings that ended, so an answer to an earlier one is known as such.
     private var pairing = 0
     /// The agent everything here was read with.
@@ -81,8 +78,9 @@ final class MenuBarStore: ObservableObject {
         self.defaults = defaults
         self.client = client
         self.locate = locate
-        self.demo = demo != nil
         self.now = now
+        let data = demo.map { DemoData($0, now: now()) }
+        self.demo = data
         let switches = defaults.dictionary(forKey: Self.noticeKey) as? [String: Bool] ?? [:]
         notices = NoticeSettings(questions: switches["questions"] ?? true, paused: switches["paused"] ?? true,
                                  resumed: switches["resumed"] ?? true)
@@ -91,24 +89,18 @@ final class MenuBarStore: ObservableObject {
         let available = demo != nil || locate()
         self.available = available
         unpaired = !available || demo == .unpaired
-        if let demo, demo != .unpaired { show(DemoData(demo, now: now())) }
+        if let data, demo != .unpaired {
+            summary = Reading(value: data.summary, fetchedAt: data.date, failed: data.offline)
+            counts = Reading(value: data.counts, fetchedAt: data.date, failed: data.offline)
+            questions = Reading(value: data.questions, fetchedAt: data.date)
+            tokenUse = Reading(value: data.tokenUse, fetchedAt: data.date)
+            people = data.people(.fiveHour)
+        }
         if let center { connectNotifications(center) }
     }
 
-    private func show(_ data: DemoData) {
-        summary = Reading(value: data.summary, fetchedAt: data.date, failed: data.offline)
-        counts = Reading(value: data.counts, fetchedAt: data.date, failed: data.offline)
-        tokenUse = Reading(value: data.tokenUse, fetchedAt: data.date)
-        people = data.people
-        demoRows = data.rows
-        for (key, rows) in data.rows {
-            lists[key] = TaskList(rows: Array(rows.prefix(200)), total: rows.count, fetchedAt: data.date,
-                                  counter: rows.count)
-        }
-    }
-
     func connectNotifications(_ center: any NoticeCenter) {
-        guard !demo, notifier == nil else { return }
+        guard demo == nil, notifier == nil else { return }
         notifier = Notifier(defaults: defaults, center: center)
         if unpaired { notifier?.forget() }
         center.requestPermission()
@@ -132,7 +124,7 @@ final class MenuBarStore: ObservableObject {
     // MARK: Reading
 
     private func checkAvailability() {
-        guard !demo, locate() != available else { return }
+        guard demo == nil, locate() != available else { return }
         available.toggle()
         if available {
             start()
@@ -143,7 +135,7 @@ final class MenuBarStore: ObservableObject {
     }
 
     func start() {
-        guard available, !demo, !running else { return }
+        guard available, demo == nil, !running else { return }
         running = true
         Task {
             if let previous = refresh, previous.isCancelled { await previous.value }
@@ -153,19 +145,25 @@ final class MenuBarStore: ObservableObject {
 
     func stop() {
         running = false
-        cancelReads()
+        dropPages()
         timer?.invalidate()
         timer = nil
         refresh?.cancel()
     }
 
-    private func cancelReads() {
-        cancelTokenUse()
-        forgetPeople()
-        pending.removeAll()
-        reloadAfterJob.removeAll()
-        searches.removeAll()
-        jobs.values.forEach { $0.cancel() }
+    /// Drops what only an open page shows, with its reads.
+    private func dropPages() {
+        cancel(&tokenJob)
+        cancel(&peopleJob)
+        cancel(&tasksJob)
+        tokenUse = Reading()
+        people = PeopleReading()
+        tasks = Reading()
+    }
+
+    private func cancel(_ job: inout Task<Void, Never>?) {
+        job?.cancel()
+        job = nil
     }
 
     private func endPairing() {
@@ -177,30 +175,20 @@ final class MenuBarStore: ObservableObject {
     private func forgetPairing() {
         pairing += 1
         agent = nil
-        cancelReads()
-        lists = Self.noLists
+        dropPages()
         summary = Reading()
         counts = Reading()
-        tokenUse = Reading()
+        questions = Reading()
         notifier?.forget()
     }
 
     /// The overview or the window opened.
-    func opened() {
-        checkAvailability()
-        if counts.value != nil { request(.questions) }
-        guard readAt.map({ now().timeIntervalSince($0) > 60 }) ?? true else { return }
-        Task { await refreshAll() }
-    }
+    func opened() { Task { await refreshAll() } }
 
     /// The Mac woke up.
     func woke() {
         guard running, needsRefresh(at: now()) else { return }
         Task { await refreshAll() }
-    }
-
-    func retryQuestions() {
-        if counts.value == nil { Task { await refreshAll() } } else { request(.questions, force: true) }
     }
 
     func needsRefresh(at now: Date) -> Bool {
@@ -216,20 +204,20 @@ final class MenuBarStore: ObservableObject {
 
     func refreshAll() async {
         checkAvailability()
-        guard available, !demo, refresh == nil else { return }
+        guard available, demo == nil, refresh == nil else { return }
         timer?.invalidate()
         let job = Task {
             defer { refresh = nil }
             guard await checkPairing() else { return }
-            if let visiblePeople, !unpaired {
-                requestPeople(visiblePeople, force: true)
-                requestTokenUse()
+            if !unpaired {
+                if visiblePeople != nil, peopleJob == nil { requestPeople() }
+                if visibleTasks != nil, tasksJob == nil { requestTasks() }
             }
             async let summary: Void = updateSummary()
             async let counts: Void = updateCounts()
             _ = await (summary, counts)
             if !Task.isCancelled, !offline, readAt != nil, unpaired { unpaired = false }
-            await notify()
+            notify()
         }
         refresh = job
         await job.value
@@ -256,15 +244,10 @@ final class MenuBarStore: ObservableObject {
         }
     }
 
-    private func notify() async {
-        guard let notifier else { return }
-        // Wait for the list the counter asked for, so one refresh gives one notification.
-        while lists[.questions]?.loading == true, let list = jobs[.questions], !Task.isCancelled { await list.value }
-        guard !Task.isCancelled, !unpaired else { return }
-        let questions = lists[.questions]
-        let valid = !counts.failed && questions?.failed == false && questions?.fetchedAt != nil
-        notifier.refresh(pairing: agent, summary: summary.failed ? nil : summary.value,
-                         questions: valid ? questions?.rows : nil, settings: notices)
+    private func notify() {
+        guard let notifier, !Task.isCancelled, !unpaired else { return }
+        notifier.refresh(pairing: agent, urgency: summary.failed ? nil : summary.value?.overview?.urgency,
+                         questions: counts.failed || questions.failed ? nil : questions.value?.rows, settings: notices)
     }
 
     private func schedule() {
@@ -298,6 +281,8 @@ final class MenuBarStore: ObservableObject {
         guard !Task.isCancelled else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
+        // The hub names the days of the chart in this answer.
+        if visiblePeople != nil, !unpaired { requestTokenUse() }
     }
 
     private func updateCounts() async {
@@ -306,204 +291,125 @@ final class MenuBarStore: ObservableObject {
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }
-        // Another question may have taken the place of an answered one, with the same count.
-        request(.questions, force: true)
-        if let visibleList, visibleList != .questions { request(visibleList) }
+        let questions = await self.result(client.fetchQuestions)
+        guard !Task.isCancelled else { return }
+        if case .failure(let error) = questions { note(error) }
+        self.questions.update(questions, now: now())
     }
 
     // MARK: The page of the subscriptions
 
-    private func cancelTokenUse() {
-        tokenJob?.cancel()
-        tokenJob = nil
-    }
-
-    /// Reads the tokens per hour unless their last answer is of today and younger than half an hour.
-    func requestTokenUse() {
-        guard available, !demo, tokenJob == nil else { return }
-        if let fetchedAt = tokenUse.fetchedAt, now().timeIntervalSince(fetchedAt) < 1800,
-           Reader.calendar.isDate(fetchedAt, inSameDayAs: now()) { return }
-        tokenJob = Task { [weak self, client] in
-            let result: Result<TokenUse, Error>
-            do { result = .success(try await client.fetchTokenUse()) } catch { result = .failure(error) }
-            guard !Task.isCancelled, let self else { return }
-            if case .failure(let error) = result { self.note(error) }
-            self.tokenUse.update(result, now: self.now())
-            self.tokenJob = nil
+    /// Their page is shown: reads who used how much in this period, and the tokens per hour.
+    func showPeople(_ period: UsagePeriod) {
+        if let demo {
+            people = demo.people(period)
+            return
         }
-    }
-
-    /// Their page is shown: reads the period unless its answer is younger than a minute.
-    func showPeople(_ period: UsagePeriod, force: Bool = false) {
+        // The use of another period is no answer to this one.
+        if period != visiblePeople { people = PeopleReading() }
         visiblePeople = period
-        requestPeople(period, force: force)
+        requestPeople()
     }
 
     /// Their page is gone: nothing reads them or the tokens until it is shown again.
     func hidePeople() {
         visiblePeople = nil
-        cancelPeople()
-        cancelTokenUse()
+        guard demo == nil else { return }
+        cancel(&peopleJob)
+        cancel(&tokenJob)
+        people = PeopleReading()
+        tokenUse = Reading()
     }
 
-    private func cancelPeople() {
-        peopleJob?.cancel()
-        peopleJob = nil
-        requestedPeople = nil
-    }
-
-    private func forgetPeople() {
-        cancelPeople()
-        people = [:]
-        names = nil
-    }
-
-    private func requestPeople(_ period: UsagePeriod, force: Bool) {
-        guard available, !demo, requestedPeople != period else { return }
-        cancelPeople()
-        let last = people[period] ?? PeopleReading()
-        if !force, last.error == nil, let fetchedAt = last.fetchedAt, now().timeIntervalSince(fetchedAt) < 60 { return }
-        people[period] = PeopleReading(value: last.value, fetchedAt: last.fetchedAt)
-        requestedPeople = period
-        peopleJob = Task { [weak self, client, known = force ? nil : names] in
-            let result: Result<People, Error>
-            do { result = .success(try await client.fetchPeople(period, known: known)) } catch { result = .failure(error) }
+    /// Reads the tokens per hour, unless a read is on its way or the hub named no days.
+    func requestTokenUse() {
+        guard available, demo == nil, tokenJob == nil, let days = summary.value?.overview?.tokens else { return }
+        tokenJob = Task { [weak self, client] in
+            let result: Result<TokenUse, Error>
+            do { result = .success(try await client.fetchTokenUse(days)) } catch { result = .failure(error) }
             guard !Task.isCancelled, let self else { return }
+            self.tokenJob = nil
+            if case .failure(let error) = result { self.note(error) }
+            self.tokenUse.update(result, now: self.now())
+        }
+    }
+
+    private func requestPeople() {
+        guard available, let period = visiblePeople else { return }
+        cancel(&peopleJob)
+        people.error = nil
+        peopleJob = Task { [weak self, client] in
+            let result: Result<People, Error>
+            do { result = .success(try await client.fetchPeople(period)) } catch { result = .failure(error) }
+            guard !Task.isCancelled, let self else { return }
+            self.peopleJob = nil
             switch result {
             case .success(let value):
-                self.names = value.names
-                self.people[period] = PeopleReading(value: value, fetchedAt: self.now())
+                self.people = PeopleReading(value: value, fetchedAt: self.now())
             case .failure(let error):
                 self.note(error)
                 // The rest of the page has its own reads and stays as it is.
-                self.people[period]?.error = error as? ReadError ?? .processFailed
+                self.people.error = error as? ReadError ?? .processFailed
             }
-            self.peopleJob = nil
-            self.requestedPeople = nil
         }
     }
 
-    // MARK: Lists
+    // MARK: The page of the tasks
 
-    func load(_ key: TaskListKey, force: Bool = false) {
-        if visibleList != key { hideList() }
-        visibleList = key
-        request(key, force: force)
-    }
-
-    func hideList() {
-        if let key = visibleList { search(key, text: "") }
-        visibleList = nil
-    }
-
-    func search(_ key: TaskListKey, text: String) {
-        guard available else { return }
-        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = lists[key] ?? TaskList()
-        guard base.needsSearch(query) else {
-            if searches.removeValue(forKey: key) != nil {
-                pending.removeValue(forKey: key)
-                if !base.loading { jobs[key]?.cancel() }
-            }
+    /// Their page is shown: reads the first page of each organization. `delay` waits until the person typed on.
+    func showTasks(_ query: TaskQuery, delay: Bool = false) {
+        if let demo {
+            visibleTasks = query
+            tasks = Reading(value: demo.tasks(query, limit: TaskQuery.page), fetchedAt: demo.date)
             return
         }
-        guard searches[key]?.query != query || searches[key]?.failed == true else { return }
-        searches[key] = TaskList(loading: true, query: query)
-        if let job = jobs[key] {
-            pending[key] = query
-            if !base.loading { job.cancel() }
-        } else {
-            begin(key, query: query)
+        if query != visibleTasks { tasks = Reading() }
+        visibleTasks = query
+        requestTasks(delay: delay)
+    }
+
+    func hideTasks() {
+        visibleTasks = nil
+        cancel(&tasksJob)
+        tasks = Reading()
+    }
+
+    /// Reads the list again, as far as it is shown now.
+    private func requestTasks(delay: Bool = false) {
+        guard available, let query = visibleTasks else { return }
+        let shown = tasks.value?.map(\.rows.count).max() ?? 0
+        let limit = min(TaskQuery.largest, max(TaskQuery.page, shown))
+        readTasks { client in
+            if delay { try await Task.sleep(for: .milliseconds(600)) }
+            return try await client.fetchTasks(query, limit: limit)
         }
     }
 
-    private func request(_ key: TaskListKey, force: Bool = false) {
-        guard available, !demo else { return }
-        let count = counts.value?.count(key.scope, key.situation)
-        if let count, let list = lists[key], list.counter == nil, list.total == count, !list.loading, !list.failed {
-            lists[key]?.counter = count
-        }
-        let part = lists[key] ?? TaskList()
-        if jobs[key] != nil {
-            if part.loading {
-                if requestedCounts[key] != count { reloadAfterJob.insert(key) } else { reloadAfterJob.remove(key) }
-            } else if force || part.needsLoad(count: count, at: now()) {
-                reloadAfterJob.insert(key)
-            }
+    /// The next page of one organization.
+    func moreTasks(_ organization: String) {
+        guard let query = visibleTasks, let sections = tasks.value, tasksJob == nil,
+              let place = sections.firstIndex(where: { $0.organization == organization }),
+              sections[place].next != nil else { return }
+        if let demo {
+            tasks.value = demo.tasks(query, limit: sections[place].rows.count + TaskQuery.page)
             return
         }
-        guard force || part.needsLoad(count: count, at: now()) else { return }
-        begin(key, query: "")
-    }
-
-    private func begin(_ key: TaskListKey, query: String) {
-        let count = counts.value?.count(key.scope, key.situation)
-        if query.isEmpty {
-            lists[key]?.loading = true
-            lists[key]?.failed = false
-            requestedCounts[key] = count
-        }
-        jobs[key] = Task {
-            defer { finished(key) }
-            do {
-                if !query.isEmpty { try await Task.sleep(for: .milliseconds(600)) }
-                var part = try await fetch(key, query: query)
-                try Task.checkCancellation()
-                part.fetchedAt = now()
-                part.counter = count
-                part.query = query
-                if query.isEmpty {
-                    replace(key, with: part)
-                } else if searches[key]?.query == query, !reloadAfterJob.contains(key) {
-                    searches[key] = part
-                }
-            } catch {
-                if query.isEmpty { lists[key]?.loading = false }
-                guard !Task.isCancelled else { return }
-                note(error)
-                if query.isEmpty {
-                    lists[key]?.failed = true
-                } else if searches[key]?.query == query {
-                    searches[key]?.loading = false
-                    searches[key]?.failed = true
-                }
-            }
+        readTasks { client in
+            var sections = sections
+            sections[place] = try await client.fetchMore(query, of: sections[place])
+            return sections
         }
     }
 
-    private func fetch(_ key: TaskListKey, query: String) async throws -> TaskList {
-        guard demo else {
-            return try await client.fetchList(scope: key.scope, situation: key.situation, search: query)
-        }
-        let rows = demoRows[key, default: []].filter { $0.displayTitle.localizedCaseInsensitiveContains(query) }
-        return TaskList(rows: Array(rows.prefix(200)), total: rows.count)
-    }
-
-    private func replace(_ key: TaskListKey, with list: TaskList) {
-        var part = list
-        if part.counter == nil, let current = counts.value?.count(key.scope, key.situation), part.total == current {
-            part.counter = current
-            reloadAfterJob.remove(key)
-        }
-        lists[key] = part
-        guard let text = searches[key]?.query else { return }
-        if part.needsSearch(text) {
-            searches[key]?.loading = true
-            searches[key]?.failed = false
-            pending[key] = text
-        } else {
-            searches[key] = nil
-            pending[key] = nil
-        }
-    }
-
-    private func finished(_ key: TaskListKey) {
-        jobs[key] = nil
-        requestedCounts[key] = nil
-        if reloadAfterJob.remove(key) != nil, available {
-            begin(key, query: "")
-        } else if let next = pending.removeValue(forKey: key), available {
-            begin(key, query: next)
+    private func readTasks(_ read: @escaping @Sendable (any AgentReading) async throws -> [TaskSection]) {
+        cancel(&tasksJob)
+        tasksJob = Task { [weak self, client] in
+            let result: Result<[TaskSection], Error>
+            do { result = .success(try await read(client)) } catch { result = .failure(error) }
+            guard !Task.isCancelled, let self else { return }
+            self.tasksJob = nil
+            if case .failure(let error) = result { self.note(error) }
+            self.tasks.update(result, now: self.now())
         }
     }
 }

@@ -1,170 +1,230 @@
 import XCTest
 @testable import MenuBar
 
-private actor DelayedLists: AgentReading {
-    var calls: [String] = []
-    var questions = 4
-    let listTotal: Int
-    init(total: Int = 900) { listTotal = total }
-    var first: CheckedContinuation<Void, Never>?
-    var late: CheckedContinuation<Void, Never>?
-
-    func change() { questions += 1 }
-    func release() { first?.resume(); first = nil }
-    func finishSearch() { late?.resume(); late = nil }
-
-    func fetchSummary() throws -> Summary { try SummaryResponse.decode(summaryAnswer).summary() }
-
-    func fetchCounts() -> TaskCounts {
-        TaskCounts(mine: ["answer": questions, "person": 2, "working": 40], all: ["working": 900])
+/// Answers every list with one row that names how often it was asked, and holds the answers a test holds back.
+private actor Lists: AgentReading {
+    struct Call: Equatable {
+        let query: TaskQuery
+        let limit: Int
     }
 
-    func fetchList(scope: TaskScope, situation: TaskSituation, search: String) async -> TaskList {
-        calls.append(search)
-        if calls.count == 1 { await withCheckedContinuation { first = $0 } }
-        if search == "old" { await withCheckedContinuation { late = $0 } }
-        let row = TaskRow(taskId: String(calls.count), orgId: nil, title: search)
-        return TaskList(rows: [row], total: listTotal)
+    private(set) var calls: [Call] = []
+    private(set) var pages = 0
+    private var gate: Gate?
+    private var error: ReadError?
+    private var length = 1
+
+    func hold(_ gate: Gate?) { self.gate = gate }
+    func fail(_ error: ReadError?) { self.error = error }
+    func lengthen(_ length: Int) { self.length = length }
+
+    func fetchSummary() -> Summary { Summary(free: 40) }
+    func fetchCounts() -> TaskCounts { TaskCounts(mine: ["answer": 1], all: [:]) }
+
+    func fetchTasks(_ query: TaskQuery, limit: Int) async throws -> [TaskSection] {
+        calls.append(Call(query: query, limit: limit))
+        let number = calls.count
+        await gate?.wait()
+        if let error { throw error }
+        let rows = (0..<length).map { TaskRow(taskId: "\(number)-\($0)", orgId: nil) }
+        return [TaskSection(organization: "a", name: "First", rows: rows, total: 50, next: "next"),
+                TaskSection(organization: "b", name: "Second")]
+    }
+
+    func fetchMore(_ query: TaskQuery, of section: TaskSection) async throws -> TaskSection {
+        pages += 1
+        if let error { throw error }
+        var section = section
+        section.rows.append(TaskRow(taskId: "more", orgId: nil))
+        section.next = nil
+        return section
     }
 }
 
 @MainActor
 final class TaskListTests: XCTestCase {
-    private func waitUntil(_ ready: () async -> Bool) async throws {
-        for _ in 0..<150 {
-            if await ready() { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTFail("List job did not reach the expected state")
+    private var date = HubTime.parse("2026-12-30T12:00:00Z")!
+
+    override func setUp() async throws { read(as: .en) }
+
+    private func make(_ lists: Lists) -> (MenuBarStore, WindowState) {
+        let store = MenuBarStore(defaults: isolatedDefaults(), client: lists, locate: { true },
+                                 now: { [unowned self] in date })
+        return (store, WindowState(store: store, page: .tasks))
     }
 
-    func testBaseReloadRepeatsRemoteQueryAndKeepsPreviousRowUntilReplacement() async throws {
-        let client = DelayedLists()
-        let store = MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true })
+    private func ids(_ store: MenuBarStore) -> [String?]? { store.tasks.value?.first?.rows.map(\.taskId) }
+
+    func testEveryShowingReadsTheListAndTheOneBeforeIsGone() async {
+        let lists = Lists()
+        let (store, state) = make(lists)
         defer { store.stop() }
-        store.load(.questions)
-        try await waitUntil { await client.first != nil }
-        await client.release()
-        try await waitUntil { store.lists[.questions]?.loading == false }
-        store.search(.questions, text: "abc")
-        try await waitUntil { store.searches[.questions]?.loading == false }
-        store.load(.questions, force: true)
-        try await waitUntil { store.lists[.questions]?.loading == false }
-        XCTAssertEqual(store.searches[.questions]?.rows.first?.taskId, "2")
-        try await waitUntil { store.searches[.questions]?.loading == false }
-        XCTAssertEqual(store.searches[.questions]?.rows.first?.taskId, "4")
-        let calls = await client.calls
-        XCTAssertEqual(calls, ["", "abc", "", "abc"])
+        state.load()
+        await store.tasksJob?.value
+        XCTAssertEqual(ids(store), ["1-0"])
+        state.navigate(.settings)
+        XCTAssertNil(store.tasks.value, "a page that is gone leaves nothing behind")
+        await store.refreshAll()
+        var calls = await lists.calls.count
+        XCTAssertEqual(calls, 1, "no page, no read")
+        state.navigate(.tasks)
+        XCTAssertEqual(state.tasks.message, "Loading…")
+        await store.tasksJob?.value
+        XCTAssertEqual(ids(store), ["2-0"])
+        state.load()
+        XCTAssertEqual(ids(store), ["2-0"], "the same list stays until its new answer")
+        await store.tasksJob?.value
+        XCTAssertEqual(ids(store), ["3-0"])
+        await store.refreshAll()
+        await store.tasksJob?.value
+        calls = await lists.calls.count
+        XCTAssertEqual(calls, 4)
     }
 
-    func testInitialListAdoptsMatchingCounterAndReloadsOnMismatch() async throws {
-        for total in [4, 5] {
-            let client = DelayedLists(total: total)
-            let store = MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true })
-            defer { store.stop() }
-            store.load(.questions)
-            await store.refreshAll()
-            try await waitUntil { await client.first != nil }
-            await client.release()
-            try await waitUntil { store.lists[.questions]?.loading == false }
-            let calls = await client.calls
-            XCTAssertEqual(calls.count, total == 4 ? 1 : 2)
-            XCTAssertEqual(store.lists[.questions]?.counter, 4)
-        }
-    }
-
-    func testListExpiryAndCounterChanges() async {
-        let now = Date()
-        let list = TaskList(fetchedAt: now, counter: 4)
-        XCTAssertFalse(list.needsLoad(count: 4, at: now.addingTimeInterval(120)))
-        XCTAssertTrue(list.needsLoad(count: 4, at: now.addingTimeInterval(121)))
-        XCTAssertTrue(list.needsLoad(count: 5, at: now))
-        XCTAssertTrue(list.needsLoad(count: nil, at: now))
-        XCTAssertFalse(TaskList(loading: true).needsLoad(count: 4, at: now))
-    }
-
-    func testEveryRefreshReadsTheQuestionsAlsoWithTheSameCount() async throws {
-        let client = DelayedLists(total: 4)
-        let store = MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true })
+    func testAnotherQuestionToTheHubShowsNoRowsOfTheOneBefore() async {
+        let lists = Lists()
+        let (store, state) = make(lists)
         defer { store.stop() }
-        await store.refreshAll()
-        try await waitUntil { await client.first != nil }
-        await client.release()
-        try await waitUntil { store.lists[.questions]?.loading == false }
-        XCTAssertEqual(store.lists[.questions]?.rows.first?.taskId, "1")
-        await store.refreshAll()
-        try await waitUntil { store.lists[.questions]?.loading == false }
-        XCTAssertEqual(store.lists[.questions]?.rows.first?.taskId, "2")
-        XCTAssertEqual(store.lists[.questions]?.counter, 4)
+        state.load()
+        await store.tasksJob?.value
+        for change in [{ $0.urgency = "high" }, { $0.situation = .stuck }, { $0.scope = .all }] as [(inout TaskFilters) -> Void] {
+            change(&state.filters)
+            XCTAssertNil(store.tasks.value)
+            await store.tasksJob?.value
+            XCTAssertEqual(ids(store)?.count, 1)
+        }
+        let queries = await lists.calls.map(\.query)
+        XCTAssertEqual(queries, [TaskQuery(), TaskQuery(urgency: "high"), TaskQuery(situation: .stuck, urgency: "high"),
+                                 TaskQuery(scope: .all, situation: .stuck, urgency: "high")])
     }
 
-    func testChangedCounterQueuesOneReloadAndOldSearchCannotWin() async throws {
-        let client = DelayedLists()
-        let store = MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true })
+    func testOnlyTheLastTextIsSearchedAndALateAnswerStaysHidden() async {
+        let lists = Lists()
+        let (store, state) = make(lists)
         defer { store.stop() }
-        await store.refreshAll()
-        for _ in 0..<100 {
-            if await !client.calls.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        await store.refreshAll()
-        await client.change()
-        await store.refreshAll()
-        await store.refreshAll()
-        let initial = await client.calls
-        XCTAssertEqual(initial, [""])
-        await client.release()
-        for _ in 0..<100 {
-            if store.lists[.questions]?.loading != true { break }
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        let calls = await client.calls
-        XCTAssertEqual(calls, ["", ""])
-        XCTAssertEqual(store.lists[.questions]?.counter, 5)
-        store.search(.questions, text: "old")
-        for _ in 0..<125 {
-            if await client.calls.contains("old") { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        store.search(.questions, text: "ab")
-        store.search(.questions, text: "new")
-        await client.finishSearch()
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(store.searches[.questions]?.rows.isEmpty == true)
-        for _ in 0..<125 {
-            if store.searches[.questions]?.loading != true { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let final = await client.calls
-        XCTAssertEqual(final, ["", "", "old", "new"])
-        XCTAssertEqual(store.searches[.questions]?.rows.first?.title, "new")
-        store.search(.questions, text: "x")
-        XCTAssertNil(store.searches[.questions])
+        state.load()
+        await store.tasksJob?.value
+        state.filters.text = "x"
+        XCTAssertNotNil(store.tasks.value, "one letter is no search")
+        let gate = Gate()
+        await lists.hold(gate)
+        state.load()
+        let late = store.tasksJob
+        while await lists.calls.count < 2 { await Task.yield() }
+        for text in ["ol", " old", "new "] { state.filters.text = text }
+        XCTAssertEqual(state.tasks.message, "Loading…")
+        await lists.hold(nil)
+        await gate.release()
+        await late?.value
+        XCTAssertNil(store.tasks.value)
+        await store.tasksJob?.value
+        let queries = await lists.calls.map(\.query.search)
+        XCTAssertEqual(queries, ["", "", "new"])
+        XCTAssertEqual(ids(store), ["3-0"])
     }
 
-    func testUrgencyThenOldestAndTwentyRowPages() async throws {
-        let data = Data(#"""
-        {"counts":{"total":4},"tasks":[
-          {"task_id":"a","urgency":"high","last_activity_at":"2026-01-03T00:00:00Z"},
-          {"task_id":"b","urgency":"urgent","last_activity_at":"2026-01-04T00:00:00Z"},
-          {"task_id":"c","urgency":"high","last_activity_at":"2026-01-02T00:00:00.001Z"},
-          {"task_id":"d","urgency":"low","last_activity_at":"2026-01-01T00:00:00Z"}]}
-        """#.utf8)
-        let rows = try TaskOverview.decode(data).list.rows
-        let activity = try XCTUnwrap(rows.first?.activity)
-        XCTAssertEqual(activity.timeIntervalSince1970, 1767398400, accuracy: 0.001)
-        XCTAssertEqual(rows[2].activity?.timeIntervalSince1970 ?? 0, 1767312000.001, accuracy: 0.0001)
-        XCTAssertEqual(TaskOrder.urgency.sorted(rows).compactMap(\.taskId), ["b", "c", "a", "d"])
-        XCTAssertEqual(TaskOrder.oldest.sorted(rows).compactMap(\.taskId), ["d", "c", "a", "b"])
-        XCTAssertEqual(TaskOrder.newest.sorted(rows).compactMap(\.taskId), ["b", "a", "c", "d"])
-        var page = TaskPage()
-        let many = Array(repeating: rows, count: 11).flatMap { $0 }
-        XCTAssertEqual(page.shown(many).count, 20)
-        page.more()
-        XCTAssertEqual(page.shown(many).count, 40)
-        page.more()
-        XCTAssertEqual(page.shown(many).count, 44)
-        page.reset()
-        XCTAssertEqual(page.shown(many).count, 20)
+    func testMoreAddsOnePageAndARefreshReadsAsFarAsTheListIsShown() async {
+        let lists = Lists()
+        await lists.lengthen(30)
+        let (store, state) = make(lists)
+        defer { store.stop() }
+        state.load()
+        await store.tasksJob?.value
+        store.moreTasks("b")
+        XCTAssertNil(store.tasksJob, "this list has no next page")
+        store.moreTasks("a")
+        store.moreTasks("a")
+        await store.tasksJob?.value
+        XCTAssertEqual(ids(store)?.count, 31)
+        store.moreTasks("a")
+        XCTAssertNil(store.tasksJob)
+        let pages = await lists.pages
+        XCTAssertEqual(pages, 1)
+        await store.refreshAll()
+        await store.tasksJob?.value
+        let limits = await lists.calls.map(\.limit)
+        XCTAssertEqual(limits, [20, 31])
+    }
+
+    func testAFailedReadMarksTheLastRowsWithTheirTime() async {
+        let lists = Lists()
+        let (store, state) = make(lists)
+        defer { store.stop() }
+        await lists.fail(.timeout)
+        state.load()
+        await store.tasksJob?.value
+        XCTAssertEqual(state.tasks.message, "The tasks could not be loaded.")
+        XCTAssertTrue(state.tasks.retry)
+        await lists.fail(nil)
+        state.showTasks()
+        await store.tasksJob?.value
+        XCTAssertNil(state.tasks.message)
+        await lists.fail(.timeout)
+        date = date.addingTimeInterval(600)
+        store.moreTasks("a")
+        await store.tasksJob?.value
+        XCTAssertEqual(ids(store), ["2-0"])
+        XCTAssertTrue(state.tasks.message?.hasPrefix("The tasks could not be loaded. As of ") == true)
+        XCTAssertTrue(state.tasks.retry)
+        XCTAssertFalse(store.offline)
+    }
+
+    // MARK: What the page shows
+
+    private func model(_ sections: [TaskSection], filters: TaskFilters = TaskFilters()) -> TasksModel {
+        TasksModel(Reading(value: sections, fetchedAt: date), filters: filters, counts: nil, now: date)
+    }
+
+    func testTheRowsKeepTheOrderAndTheTotalOfTheHub() {
+        let rows = [("a", "low", "2026-12-28"), ("b", "urgent", "2026-12-30"), ("c", "high", "2026-12-29")].map {
+            TaskRow(taskId: $0.0, orgId: nil, urgency: $0.1, lastActivityAt: $0.2 + "T00:00:00Z")
+        }
+        let organization = TaskFixture.groupID(1)
+        let one = model([TaskSection(organization: organization, name: "Only", rows: rows, total: 57, next: "next")])
+        XCTAssertEqual(one.sections.map { $0.rows.map(\.id) }, [["a", "b", "c"]])
+        XCTAssertEqual(one.sections[0].total, "Tasks: 57")
+        XCTAssertNil(one.sections[0].heading, "one organization needs no name")
+        XCTAssertTrue(one.sections[0].more)
+        XCTAssertEqual(one.sections[0].url?.absoluteString,
+                       "https://agent.dfx.swiss/o/\(organization)/situation?show=answer")
+
+        let several = model([TaskSection(organization: "a", name: "First", rows: [rows[0]], total: 1000),
+                             TaskSection(organization: "b", rows: [rows[1]], total: 1001),
+                             TaskSection(organization: "c", name: "Empty", total: 0)])
+        XCTAssertEqual(several.sections.map(\.heading), ["First", "Organization without a readable name"])
+        XCTAssertEqual(several.sections.map(\.total), ["Tasks: 1,000", "Tasks: more than 1,000"])
+        XCTAssertEqual(several.sections.map(\.more), [false, false])
+    }
+
+    func testASearchNamesNoTotalAndSaysWhenItEnds() {
+        let row = TaskRow(taskId: "a", orgId: nil)
+        func total(_ count: Int) -> String? {
+            model([TaskSection(organization: "a", rows: Array(repeating: row, count: count))]).sections.first?.total
+        }
+        XCTAssertNil(total(199))
+        XCTAssertEqual(total(200), "The search shows the first 200 matches.")
+    }
+
+    func testAnEmptyListNamesItsSituationAndAFilterSaysThatNothingMatches() {
+        XCTAssertEqual(TaskSituation.allCases.map { model([], filters: TaskFilters(situation: $0)).message },
+                       ["No question or approval waits.", "No task waits for a person.", "No agent is running.",
+                        "Nothing is stuck."])
+        for filters in [TaskFilters(text: "ab"), TaskFilters(urgency: "low")] {
+            XCTAssertEqual(model([TaskSection(organization: "a", total: 0)], filters: filters).message,
+                           "No task matches the filters.")
+        }
+        XCTAssertEqual(TasksModel(Reading(), filters: TaskFilters(), counts: nil).message, "Loading…")
+    }
+
+    func testRowNamesItsUrgencyAndFailure() throws {
+        let row = TaskRow(taskId: "a", orgId: nil, title: "", urgency: "high", state: "failed")
+        let model = TasksModel.Row(row, now: date)
+        XCTAssertEqual(model.details, "High, Failed")
+        XCTAssertEqual(model.title, "Task without a readable title")
+        XCTAssertEqual(model.age, "—")
+        XCTAssertNil(model.url)
+        XCTAssertEqual(TasksModel.Row(TaskRow(taskId: "a", orgId: nil, urgency: "normal"), now: date).details, "")
+        let activity = try XCTUnwrap(TaskRow(taskId: "a", orgId: nil, lastActivityAt: "2026-01-02T00:00:00.001Z").activity)
+        XCTAssertEqual(activity.timeIntervalSince1970, 1_767_312_000.001, accuracy: 0.0001)
     }
 }

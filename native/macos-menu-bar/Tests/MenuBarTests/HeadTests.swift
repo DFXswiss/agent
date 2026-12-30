@@ -7,88 +7,54 @@ final class HeadTests: XCTestCase {
 
     override func setUp() { read(as: .en) }
 
-    private func curve(_ points: [(minutes: Double, free: Double)]) -> FreeCurve {
-        FreeCurve(dates: points.map { now.addingTimeInterval($0.minutes * 60) }, values: points.map(\.free))
-    }
+    private typealias Step = (minutes: Double, gain: Double, free: Double)
 
-    private func releases(_ points: [(minutes: Double, free: Double)], after minutes: Double = 0) -> [[Double]] {
-        Release.next(curve(points), after: now.addingTimeInterval(minutes * 60)).map {
-            [$0.date.timeIntervalSince(now) / 60, $0.gain, $0.free]
+    private func model(_ free: Double?, _ steps: [Step]? = [], at minutes: Double = 0) -> HeadModel {
+        let releases = steps?.map {
+            Overview.Release(date: now.addingTimeInterval($0.minutes * 60), gain: $0.gain, free: $0.free)
         }
-    }
-
-    private func model(_ points: [(minutes: Double, free: Double)], at minutes: Double = 0) -> HeadModel {
-        let group = ProviderGroup("one", free: points.first?.free, curve: curve(points))
-        let summary = Summary(free: points.first?.free, groups: [group])
+        let summary = Summary(free: free, groups: [ProviderGroup("one", free: free)],
+                              overview: .sample(at: now, releases: releases))
         return HeadModel(Reading(value: summary, fetchedAt: now), now: now.addingTimeInterval(minutes * 60))
     }
 
     // MARK: The releases
 
-    func testStepsTooSmallToBeSeenCountWithTheNextOne() {
-        XCTAssertEqual(releases([(0, 48.6), (30, 48.62), (60, 48.64), (90, 48.7), (120, 49.5)]),
-                       [[90, 0.1, 48.7], [120, 0.8, 49.5]])
-        XCTAssertEqual(releases([(0, 10), (30, 10.04), (60, 10.08)]), [[60, 0.1, 10.1]])
-        XCTAssertEqual(releases([(0, 10), (30, 10.04)]), [])
-    }
-
-    func testTheFirstFiveAreShownAndAPassedOneMakesRoom() {
-        let points = (0...7).map { (minutes: Double($0) * 30, free: 40 + Double($0)) }
-        XCTAssertEqual(releases(points).map { $0[0] }, [30, 60, 90, 120, 150])
-        XCTAssertEqual(releases(points, after: 29.9).map { $0[0] }, [30, 60, 90, 120, 150])
-        XCTAssertEqual(releases(points, after: 30), [[60, 1, 42], [90, 1, 43], [120, 1, 44], [150, 1, 45], [180, 1, 46]])
-        XCTAssertEqual(releases(points, after: 185).map { $0[0] }, [210])
-        XCTAssertEqual(releases(points, after: 210), [])
-    }
-
-    func testAFallIsNoReleaseAndTheNextStepCountsFromThere() {
-        XCTAssertEqual(releases([(0, 50), (30, 48), (60, 49), (90, 49)]), [[60, 1, 49]])
-    }
-
-    func testAPreviewThatBeginsLaterHasNoStepAtItsFirstPoint() {
-        XCTAssertEqual(releases([(10, 50), (40, 51)]), [[40, 1, 51]])
-        XCTAssertEqual(releases([]), [])
-    }
-
-    func testStepsOfOneProviderAloneCountWithItsWeightOverAll() throws {
-        let one = ProviderGroup("one", accounts: 3, free: 10, curve: curve([(0, 10), (30, 14), (60, 14)]))
-        let two = ProviderGroup("two", accounts: 1, free: 50, curve: curve([(0, 50), (30, 50), (60, 50)]))
-        let combined = try XCTUnwrap(Summary(free: 20, groups: [one, two]).combined)
-        XCTAssertEqual(Release.next(combined, after: now),
-                       [Release(date: now.addingTimeInterval(1800), gain: 3, free: 23)])
-    }
-
     func testAColumnNamesItsDayOnlyWhenItIsNotTodayAndSaysPercentagePoints() {
-        let points = [(minutes: 0.0, free: 48.6), (30, 49.5), (81, 50.5), (660, 51.2), (1440, 52)]
-        func columns() -> [[String]] { model(points).releases.map { [$0.day ?? "", $0.time, $0.remaining, $0.gain] } }
+        let steps: [Step] = [(30, 0.9, 49.5), (81, 1, 50.5), (660, 0.7, 51.2), (1440, 0.8, 52)]
+        func columns() -> [[String]] { model(48.6, steps).releases.map { [$0.day ?? "", $0.time, $0.remaining, $0.gain] } }
         XCTAssertEqual(columns(), [["", "13:30", "in 30 min", "+0.9%"],
                                    ["", "14:21", "in 1 hr 21 min", "+1.0%"],
                                    ["Thu 12/31", "00:00", "in 11 hr", "+0.7%"],
                                    ["Thu 12/31", "13:00", "in 1 day", "+0.8%"]])
-        XCTAssertEqual(model(points).releases.map(\.spoken).first, "13:30, in 30 min, 0.9 percentage points more")
-        XCTAssertEqual(model(points).releases.map(\.spoken).last,
-                       "Thu 12/31 13:00, in 1 day, 0.8 percentage points more")
+        let spoken = model(48.6, steps).releases.map(\.spoken)
+        XCTAssertEqual(spoken.first, "13:30, in 30 min, 0.9 percentage points more")
+        XCTAssertEqual(spoken.last, "Thu 12/31 13:00, in 1 day, 0.8 percentage points more")
         read(as: .de)
         XCTAssertEqual(columns()[1], ["", "14:21", "in 1 Std. 21 Min.", "+1,0\u{00A0}%"])
         XCTAssertEqual(columns()[2][0], "Do. 31.12.")
-        XCTAssertEqual(model(points).releases.first?.spoken, "13:30, in 30 Min., 0,9 Prozentpunkte mehr")
+        XCTAssertEqual(model(48.6, steps).releases.first?.spoken, "13:30, in 30 Min., 0,9 Prozentpunkte mehr")
     }
 
-    func testAColumnGoesWithTheClockAndWithoutANewRead() {
-        let points = [(minutes: 0.0, free: 40.0), (30, 41), (60, 42)]
-        XCTAssertEqual(model(points, at: 29).releases.map(\.remaining), ["in 1 min", "in 31 min"])
-        XCTAssertEqual(model(points, at: 30).releases.map(\.time), ["14:00"])
-        XCTAssertNil(model(points, at: 30).message)
-        XCTAssertEqual(model(points, at: 60).message, "No release in the next 7 days.")
+    func testAColumnGoesWithTheClockAndTheOthersStayAsTheHubSentThem() {
+        let steps: [Step] = [(30, 5, 41), (60, 6, 42)]
+        XCTAssertEqual(model(40, steps, at: 29).releases.map(\.remaining), ["in 1 min", "in 31 min"])
+        let later = model(40, steps, at: 30)
+        XCTAssertEqual(later.releases.map(\.time), ["14:00"])
+        XCTAssertEqual(later.releases.map(\.gain), ["+6.0%"])
+        XCTAssertEqual(later.releases.map(\.share), [42])
+        XCTAssertNil(later.message)
+        XCTAssertEqual(model(40, steps, at: 60).message, "The next releases are not known right now.",
+                       "what comes after the last one the hub sent is not known here")
     }
 
-    func testAMissingPreviewIsNotTheSameAsNoRelease() {
-        let bare = Summary(free: 40, groups: [ProviderGroup("one", free: 40)])
+    func testMissingReleasesAreNotTheSameAsNoRelease() {
         let unknown = "The next releases are not known right now."
-        XCTAssertEqual(HeadModel(Reading(value: bare, fetchedAt: now), now: now).message, unknown)
+        XCTAssertEqual(model(40, nil).message, unknown)
+        XCTAssertEqual(HeadModel(Reading(value: Summary(free: 40), fetchedAt: now), now: now).message, unknown)
         XCTAssertEqual(HeadModel(Reading(failed: true), now: now).message, unknown)
         XCTAssertEqual(HeadModel(Reading(), now: now).message, "Loading the subscriptions…")
-        XCTAssertEqual(model([(0, 100), (60, 100)]).message, "No release in the next 7 days.")
+        XCTAssertEqual(model(100).message, "No release in the next 7 days.")
     }
 
     // MARK: The figure and the providers
@@ -127,7 +93,7 @@ final class HeadTests: XCTestCase {
     }
 
     func testOneProviderHasItsTileAndNothingCountedIsNotUsable() {
-        let summary = Summary(free: nil, groups: [ProviderGroup("one", accounts: 0, free: nil)])
+        let summary = Summary(free: nil, groups: [ProviderGroup("one", total: 0, free: nil)])
         let tiles = HeadModel(Reading(value: summary, fetchedAt: now), now: now).tiles
         XCTAssertEqual(tiles.map(\.name), ["one"])
         XCTAssertEqual(tiles.map(\.free), ["—"])
@@ -145,7 +111,7 @@ final class HeadTests: XCTestCase {
             read(as: language)
             for tenth in 0...1000 {
                 let share = Double(tenth) / 10
-                let model = model([(0, share)])
+                let model = model(share)
                 let end = HeadPose(model, filled: true)
                 XCTAssertEqual(model.figure.text(at: end.rows), Format.number(share))
                 XCTAssertEqual(end.rows.count, model.figure.glyphs.count)
@@ -153,7 +119,7 @@ final class HeadTests: XCTestCase {
                 XCTAssertEqual(Set(HeadPose(model, filled: false).rows), [0])
             }
         }
-        XCTAssertEqual(model([(0, 49.6)]).figure.text(at: HeadPose(model([(0, 49.6)]), filled: false).rows), "00,0")
+        XCTAssertEqual(model(49.6).figure.text(at: HeadPose(model(49.6), filled: false).rows), "00,0")
         XCTAssertEqual(Figure("—").text(at: HeadPose(HeadModel(Reading(), now: now), filled: true).rows), "—")
     }
 
@@ -166,7 +132,7 @@ final class HeadTests: XCTestCase {
     }
 
     func testTheLightArcReachesToTheLastReleaseAtRestAndToTheOneUnderThePointer() {
-        let model = model([(0, 49.6), (1, 50.5), (21, 51.3), (31, 51.8), (60, 52.4), (81, 52.6), (90, 60)])
+        let model = model(49.6, [(1, 0.9, 50.5), (21, 0.8, 51.3), (31, 0.5, 51.8), (60, 0.6, 52.4), (81, 0.2, 52.6)])
         let rest = HeadPose(model, filled: true)
         XCTAssertEqual([rest.arc, rest.reach], [49.6, 52.6])
         XCTAssertEqual([rest.fill, rest.rail], [0, 0.8])
@@ -181,23 +147,24 @@ final class HeadTests: XCTestCase {
     }
 
     func testFewerReleasesKeepTheirPlaceFromTheLeftAndNoneLightsNothing() {
-        let two = HeadPose(model([(0, 40), (30, 41), (60, 42)]), filled: true)
+        let two = HeadPose(model(40, [(30, 1, 41), (60, 1, 42)]), filled: true)
         XCTAssertEqual([two.rail, two.reach], [0.2, 42])
-        XCTAssertEqual(HeadPose(model([(0, 40), (30, 41)]), filled: true).rail, 0)
-        let none = HeadPose(model([(0, 40), (30, 40)]), filled: true)
+        XCTAssertEqual(HeadPose(model(40, [(30, 1, 41)]), filled: true).rail, 0)
+        let none = HeadPose(model(40), filled: true)
         XCTAssertEqual([none.rail, none.fill, none.arc, none.reach], [0, 0, 40, 40])
         XCTAssertEqual(none.lit, 0)
-        // The figure of the hub may already be above the preview: the light arc never ends inside the blue one.
-        let summary = Summary(free: 45, groups: [ProviderGroup("one", free: 45, curve: curve([(0, 40), (30, 41)]))])
-        XCTAssertEqual(HeadPose(HeadModel(Reading(value: summary, fetchedAt: now), now: now), filled: true).reach, 45)
+        // The figure may already be above the releases, which the hub keeps a little longer: the light arc never ends
+        // inside the blue one.
+        XCTAssertEqual(HeadPose(model(45, [(30, 1, 41)]), filled: true).reach, 45)
     }
 
     func testTheCardStartsEmpty() {
-        let start = HeadPose(model([(0, 49.6), (30, 50)]), filled: false)
+        let model = model(49.6, [(30, 0.4, 50)])
+        let start = HeadPose(model, filled: false)
         XCTAssertEqual([start.arc, start.reach], [0.01, 0.01])
         XCTAssertEqual(start.bars, [0])
-        XCTAssertEqual(HeadPose(model([(0, 49.6), (30, 50)]), filled: true).bars, [49.6])
-        XCTAssertEqual(HeadPose(model([(0, 0)]), filled: true).arc, 0.01, "nothing free still shows the round end")
+        XCTAssertEqual(HeadPose(model, filled: true).bars, [49.6])
+        XCTAssertEqual(HeadPose(self.model(0), filled: true).arc, 0.01, "nothing free still shows the round end")
     }
 
     // MARK: The motion

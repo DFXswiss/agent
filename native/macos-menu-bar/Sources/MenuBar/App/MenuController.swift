@@ -158,7 +158,7 @@ final class MenuController: NSObject {
         let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let view = OverviewView(model: OverviewModel(store: store), solid: solid,
                                 open: { [weak self] in self?.show($0, $1) },
-                                retry: { [weak self] in self?.store.retryQuestions() })
+                                retry: { [weak self] in self?.store.opened() })
         let host = content ?? NSHostingView(rootView: view)
         host.rootView = view
         host.sizingOptions = [.intrinsicContentSize]

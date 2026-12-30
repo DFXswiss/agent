@@ -12,12 +12,6 @@ enum Reader {
     }
 
     static var locale: Locale { Locale(identifier: language.rawValue) }
-
-    static var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = zone
-        return calendar
-    }
 }
 
 /// The files `scripts/menu_bar_app.py` puts into the app bundle. Without a bundle (`swift run`, `swift test`) they
@@ -66,6 +60,8 @@ enum TextKey: String, CaseIterable {
 
     case usageTitle = "usage.title"
     case usageLine = "usage.line"
+    case usageUnknown = "usage.unknown"
+    case usageZone = "usage.zone"
     case usageMissing = "usage.missing"
     case usageUnprepared = "usage.unprepared"
 
@@ -92,6 +88,7 @@ enum TextKey: String, CaseIterable {
 
     case histogramTitle = "histogram.title"
     case histogramRange = "histogram.range"
+    case histogramUnknown = "histogram.unknown"
 
     case waiting = "tasks.waiting"
     case showAll = "tasks.show-all"
@@ -111,14 +108,12 @@ enum TextKey: String, CaseIterable {
     case whoseAll = "tasks.all"
     case search = "tasks.search"
     case searchClear = "tasks.search-clear"
-    case order = "order.label"
-    case orderUrgency = "order.urgency"
-    case orderNewest = "order.newest"
-    case orderOldest = "order.oldest"
     case failed = "tasks.failed"
     case more = "tasks.more"
-    case shown = "tasks.shown"
-    case loaded = "tasks.loaded"
+    case total = "tasks.total"
+    case totalMore = "tasks.total-more"
+    case searchLimit = "tasks.search-limit"
+    case organizationUnknown = "tasks.organization-unknown"
     case openPlatform = "tasks.open-platform"
 
     case loading = "state.loading"
@@ -139,7 +134,7 @@ enum TextKey: String, CaseIterable {
     case noticeQuestions = "notice.questions"
     case noticePausedSwitch = "notice.paused-switch"
     case noticePaused = "notice.paused"
-    case noticeBelow = "notice.below"
+    case noticeLowest = "notice.lowest"
     case noticeResumed = "notice.resumed"
     case noticeFree = "notice.free"
     case noticeQuestionHint = "notice.question-hint"
@@ -217,16 +212,6 @@ extension TaskSituation {
         case .person: return t(.emptyPerson)
         case .working: return t(.emptyWorking)
         case .stuck: return t(.emptyStuck)
-        }
-    }
-}
-
-extension TaskOrder {
-    var label: String {
-        switch self {
-        case .urgency: return t(.orderUrgency)
-        case .oldest: return t(.orderOldest)
-        case .newest: return t(.orderNewest)
         }
     }
 }

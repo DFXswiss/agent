@@ -16,8 +16,8 @@ struct PeopleModel {
     let showAll: String?
     let url: URL?
 
-    init(_ reading: PeopleReading?, period: UsagePeriod) {
-        let people = reading?.value
+    init(_ reading: PeopleReading, period: UsagePeriod, now: Date = Date()) {
+        let people = reading.value
         // Calm pages show at most ten entries of a list.
         rows = (people?.usage.people ?? []).prefix(10).map { person in
             let name = people?.names.name(person.id) ?? t(.personUnknown)
@@ -27,9 +27,10 @@ struct PeopleModel {
                                                       : t(.sessionsMany, ["count": Format.count(person.sessions)]),
                        barLabel: t(.peopleBar, ["name": name]))
         }
-        retry = reading?.error != nil
-        if let error = reading?.error {
-            message = t(.peopleFailed, ["reason": error.reason])
+        retry = reading.error != nil
+        if let error = reading.error {
+            let old = reading.fetchedAt.map { " \(Format.asOf($0, offline: false, now: now))." } ?? ""
+            message = t(.peopleFailed, ["reason": error.reason]) + old
         } else if let people {
             message = people.usage.people.isEmpty ? t(.peopleEmpty) : nil
         } else {

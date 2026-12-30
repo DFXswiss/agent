@@ -38,8 +38,6 @@ struct TaskRow: Decodable, Sendable {
     var urgency: String?
     var state: String?
     var lastActivityAt: String?
-    var titleEventId: String?
-    var nameEventId: String?
 
     var activity: Date? { lastActivityAt.flatMap(HubTime.parse) }
     var url: URL? { Platform.task(taskId, organization: orgId) }
@@ -89,75 +87,49 @@ struct TaskCounts: Sendable {
     }
 }
 
-struct TaskListKey: Hashable, Sendable {
-    let scope: TaskScope
-    let situation: TaskSituation
-    static let questions = TaskListKey(scope: .mine, situation: .answer)
-    static let all = TaskScope.allCases.flatMap { scope in
-        TaskSituation.allCases.map { TaskListKey(scope: scope, situation: $0) }
-    }
-}
-
-struct TaskList: Sendable {
-    var rows: [TaskRow] = []
-    var total: Int?
-    var loading = false
-    var failed = false
-    var fetchedAt: Date?
-    var counter: Int?
-    var query = ""
-
-    func needsSearch(_ trimmed: String) -> Bool {
-        trimmed.count >= 2 && (total ?? 0) > rows.count
-    }
-
-    func needsLoad(count: Int?, at now: Date) -> Bool {
-        guard !loading, let fetchedAt else { return !loading }
-        return count != counter || now.timeIntervalSince(fetchedAt) > 120
-    }
-}
-
-/// An answer of `agent-platform task overview`: the rows with their opened titles, and the workgroups it read.
-struct TaskOverview: Sendable {
-    let list: TaskList
-    let workgroups: [String]
-    let complete: Bool
-
-    static func decode(_ data: Data) throws -> Self {
-        struct Response: Decodable {
-            struct Counts: Decodable { let total: Int }
-            let counts: Counts
-            let tasks: [TaskRow]
-            let workgroups: [String]?
-            let complete: Bool?
-        }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let response = try decoder.decode(Response.self, from: data)
-        return Self(list: TaskList(rows: response.tasks, total: response.counts.total),
-                    workgroups: response.workgroups ?? [], complete: response.complete ?? true)
-    }
-}
-
-enum TaskOrder: String, CaseIterable, Sendable {
-    case urgency, oldest, newest
-
+/// What a list of tasks is asked for. The hub filters and orders it; only a title is searched on this Mac, by
+/// `agent-platform`, because titles are sealed for the hub.
+struct TaskQuery: Hashable, Sendable {
+    /// How many tasks of an organization one page holds.
+    static let page = 20
+    /// The most rows one answer holds, of the hub and of a search.
+    static let largest = 200
     static let urgencies = ["urgent", "high", "normal", "low"]
 
-    /// Orders the loaded rows. The hub orders one workgroup at a time, these rows come from several.
-    func sorted(_ rows: [TaskRow]) -> [TaskRow] {
-        rows.map { row in
-            (row, Self.urgencies.firstIndex(of: row.urgency ?? "normal") ?? 2, row.activity ?? Date.distantFuture)
-        }.sorted { lhs, rhs in
-            if self == .urgency && lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
-            return self == .newest ? lhs.2 > rhs.2 : lhs.2 < rhs.2
-        }.map { $0.0 }
+    var scope: TaskScope = .mine
+    var situation: TaskSituation = .answer
+    /// Nothing for any urgency.
+    var urgency = ""
+    /// Part of a title, or nothing.
+    var search = ""
+
+    /// The filters as the hub names them.
+    var filter: String {
+        "situation=\(situation.rawValue)" + (scope == .mine ? "&mine=1" : "") + (urgency.isEmpty ? "" : "&urgency=\(urgency)")
     }
 }
 
-struct TaskPage: Sendable {
-    private(set) var limit = 20
-    mutating func more() { limit += 20 }
-    mutating func reset() { limit = 20 }
-    func shown(_ rows: [TaskRow]) -> [TaskRow] { Array(rows.prefix(limit)) }
+/// The tasks of one organization, in the order of the hub: the latest activity first.
+struct TaskSection: Sendable {
+    let organization: String
+    /// The name of the organization, when its list could be opened.
+    var name: String?
+    var rows: [TaskRow] = []
+    /// How many tasks the filters leave, counted by the hub up to one more than `counted`. A search has no such figure.
+    var total: Int?
+    /// Where the next page begins, or nothing at the end.
+    var next: String?
+
+    static let counted = 1000
+}
+
+/// The questions that wait for the person.
+struct Questions: Sendable {
+    /// How many the small overview names.
+    static let named = 3
+
+    /// Every one the hub listed, without a title.
+    var rows: [TaskRow] = []
+    /// The first ones, with their titles.
+    var first: [TaskRow] = []
 }

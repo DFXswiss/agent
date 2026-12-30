@@ -27,6 +27,6 @@ struct SubscriptionsPage: View {
     }
 
     private func people(fill: Bool) -> some View {
-        PeopleCard(model: model.people, period: $state.usagePeriod, fill: fill) { state.showPeople(force: true) }
+        PeopleCard(model: model.people, period: $state.usagePeriod, fill: fill) { state.showPeople() }
     }
 }

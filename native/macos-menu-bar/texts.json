@@ -2,7 +2,6 @@
   "page.subscriptions": {"en": "My subscriptions", "de": "Meine Abos", "web": "subscriptions:title"},
   "page.tasks": {"en": "Tasks", "de": "Tasks", "web": "shell:tasks"},
   "page.settings": {"en": "Settings", "de": "Einstellungen", "web": "shell:account.settings"},
-
   "free.headline": {"en": "Net free (DFX Workspace)", "de": "Netto frei (DFX Workspace)", "web": "subscriptions:figure.free"},
   "free.value": {"en": "{p} free", "de": "{p} frei", "web": "subscriptions:free"},
   "free.now": {"en": "free right now", "de": "gerade frei"},
@@ -11,13 +10,11 @@
   "provider.label": {"en": "Provider", "de": "Anbieter", "web": "subscriptions:filter.provider"},
   "provider.all": {"en": "All", "de": "Alle", "web": "calm:filter.all"},
   "provider.usable": {"en": "{n} of {total} usable", "de": "{n} von {total} nutzbar"},
-
   "releases.title": {"en": "Next releases", "de": "Nächste Freigaben"},
   "releases.gain-spoken": {"en": "{n} percentage points more", "de": "{n} Prozentpunkte mehr"},
   "releases.caption": {"en": "without further use", "de": "ohne weiteren Verbrauch"},
   "releases.none": {"en": "No release in the next 7 days.", "de": "Keine Freigabe in den nächsten 7 Tagen."},
   "releases.unknown": {"en": "The next releases are not known right now.", "de": "Die nächsten Freigaben sind gerade nicht bekannt."},
-
   "urgency.title": {"en": "Paused by urgency", "de": "Wegen Dringlichkeit pausiert", "web": "subscriptions:urgency.label"},
   "urgency.label": {"en": "Urgency", "de": "Dringlichkeit", "web": "tickets:field.urgency"},
   "urgency.low": {"en": "Low", "de": "Niedrig", "web": "tickets:urgency.low"},
@@ -28,12 +25,12 @@
   "urgency.unknown": {"en": "Unknown", "de": "Unbekannt", "web": "community:unknown"},
   "urgency.none-paused": {"en": "No urgency is paused", "de": "Keine Dringlichkeit pausiert"},
   "urgency.runs-again": {"en": "{urgency} runs again {time}, without further use.", "de": "{urgency} läuft wieder {time}, ohne weiteren Verbrauch."},
-
   "usage.title": {"en": "Token use per hour", "de": "Tokenverbrauch pro Stunde", "web": "subscriptions:hours.title"},
   "usage.line": {"en": "{today} so far today, {average} per day on average", "de": "Heute bisher {today}, im Mittel {average} pro Tag"},
+  "usage.unknown": {"en": "The use of today and the average are not known right now.", "de": "Der Verbrauch von heute und der Durchschnitt sind gerade nicht bekannt."},
+  "usage.zone": {"en": "Days and times are those of the zone {zone}.", "de": "Tage und Zeiten sind die der Zeitzone {zone}."},
   "usage.missing": {"en": "The token use cannot be read right now.", "de": "Der Tokenverbrauch ist gerade nicht abrufbar."},
   "usage.unprepared": {"en": "The token use is still being added up: older hours may be missing.", "de": "Der Tokenverbrauch wird noch zusammengezählt: Ältere Stunden können fehlen.", "web": "subscriptions:hours.unprepared"},
-
   "people.title": {"en": "Who used how much", "de": "Wer hat wie viel genutzt", "web": "subusage:title"},
   "people.title-spoken": {"en": "Who used how much, in tokens", "de": "Wer hat wie viel genutzt, in Tokens"},
   "people.period": {"en": "Period", "de": "Zeitraum", "web": "subusage:period"},
@@ -54,9 +51,9 @@
   "reason.timeout": {"en": "agent.dfx.swiss did not answer in time.", "de": "agent.dfx.swiss hat nicht rechtzeitig geantwortet."},
   "reason.failed": {"en": "agent-platform reported an error or did not answer.", "de": "agent-platform hat einen Fehler gemeldet oder nicht geantwortet."},
   "reason.response": {"en": "the answer could not be read.", "de": "die Antwort war nicht lesbar."},
-
   "histogram.title": {"en": "Subscriptions by free share", "de": "Abos nach freiem Anteil"},
   "histogram.range": {"en": "{from} to {to} free", "de": "{from} bis {to} frei"},
+  "histogram.unknown": {"en": "The distribution is not known right now.", "de": "Die Verteilung ist gerade nicht bekannt."},
   "tasks.waiting": {"en": "Waiting for you", "de": "Wartet auf dich", "web": "home:card.waiting"},
   "tasks.show-all": {"en": "Show all {count}", "de": "Alle {count} anzeigen", "web": "calm:overview.show-all"},
   "tasks.untitled": {"en": "Task without a readable title", "de": "Task ohne lesbaren Titel", "web": "home:steps.untitled"},
@@ -75,16 +72,13 @@
   "tasks.all": {"en": "All tasks", "de": "Alle Tasks", "web": "tasks:filter.situation.all"},
   "tasks.search": {"en": "Search title", "de": "Titel suchen", "web": "attention:search"},
   "tasks.search-clear": {"en": "Clear the search", "de": "Suche leeren"},
-  "order.label": {"en": "Order", "de": "Reihenfolge", "web": "pulls:every.sort"},
-  "order.urgency": {"en": "Most urgent", "de": "Dringendste zuerst", "web": "tasks:order.urgency"},
-  "order.newest": {"en": "Newest first", "de": "Neueste zuerst", "web": "direct:messages.sort.newest"},
-  "order.oldest": {"en": "Oldest first", "de": "Älteste zuerst", "web": "direct:messages.sort.oldest"},
   "tasks.failed": {"en": "Failed", "de": "Fehlgeschlagen", "web": "attention:state.failed"},
   "tasks.more": {"en": "Show 20 more", "de": "20 weitere anzeigen"},
-  "tasks.shown": {"en": "{n} of {total}", "de": "{n} von {total}", "web": "subscriptions:figure.usable.value"},
-  "tasks.loaded": {"en": "{n} of {total} tasks loaded", "de": "{n} von {total} Tasks geladen"},
+  "tasks.total": {"en": "Tasks: {n}", "de": "Tasks: {n}"},
+  "tasks.total-more": {"en": "Tasks: more than {n}", "de": "Tasks: mehr als {n}"},
+  "tasks.search-limit": {"en": "The search shows the first {n} matches.", "de": "Die Suche zeigt die ersten {n} Treffer."},
+  "tasks.organization-unknown": {"en": "Organization without a readable name", "de": "Organisation ohne lesbaren Namen"},
   "tasks.open-platform": {"en": "Open on agent.dfx.swiss", "de": "Auf agent.dfx.swiss öffnen"},
-
   "state.loading": {"en": "Loading…", "de": "Wird geladen …", "web": "attention:loading"},
   "state.loading-subscriptions": {"en": "Loading the subscriptions…", "de": "Abos werden geladen…", "web": "subscriptions:loading"},
   "state.tasks-failed": {"en": "The tasks could not be loaded.", "de": "Die Tasks konnten nicht geladen werden."},
@@ -96,14 +90,13 @@
   "state.pairing-command": {"en": "In the Terminal: agent-platform pair --hub https://agent.dfx.swiss", "de": "Im Terminal: agent-platform pair --hub https://agent.dfx.swiss"},
   "state.connected": {"en": "Paired through agent-platform", "de": "Über agent-platform gekoppelt"},
   "state.connection": {"en": "Connection", "de": "Verbindung"},
-
   "notice.title": {"en": "Notifications", "de": "Benachrichtigungen", "web": "shell:notifications"},
   "notice.question": {"en": "Question for you", "de": "Frage an dich", "web": "attention:state.question"},
   "notice.answer": {"en": "A task waits for your answer.", "de": "Ein Task wartet auf deine Antwort."},
-  "notice.questions": {"en": "{n} new questions for you", "de": "{n} neue Fragen an dich"},
+  "notice.questions": {"en": "New questions for you", "de": "Neue Fragen an dich"},
   "notice.paused-switch": {"en": "An urgency pauses", "de": "Eine Dringlichkeit pausiert"},
   "notice.paused": {"en": "Urgency {urgency} is paused", "de": "Dringlichkeit {urgency} pausiert"},
-  "notice.below": {"en": "Less than {p} is free.", "de": "Weniger als {p} sind frei."},
+  "notice.lowest": {"en": "{p} is free.", "de": "{p} sind frei."},
   "notice.resumed": {"en": "Every urgency runs again", "de": "Jede Dringlichkeit läuft wieder"},
   "notice.free": {"en": "{p} is free again.", "de": "{p} sind wieder frei."},
   "notice.question-hint": {"en": "At once, several in one notification", "de": "Sofort, mehrere in einer Benachrichtigung"},
@@ -112,7 +105,6 @@
   "polling.label": {"en": "Read again", "de": "Neu lesen", "web": "monitoring:reload"},
   "polling.minutes": {"en": "Every {n} minutes", "de": "Alle {n} Minuten"},
   "polling.hint": {"en": "Each read stands in the read log of the platform.", "de": "Jede Abfrage steht im Leseprotokoll der Plattform."},
-
   "menu.open-window": {"en": "Open overview", "de": "Übersicht öffnen"},
   "menu.refresh": {"en": "Refresh", "de": "Aktualisieren"},
   "menu.quit": {"en": "Quit {app}", "de": "{app} beenden"},
@@ -121,7 +113,6 @@
   "menu.copy": {"en": "Copy", "de": "Kopieren", "web": "security:copy"},
   "menu.paste": {"en": "Paste", "de": "Einsetzen"},
   "menu.select-all": {"en": "Select All", "de": "Alles auswählen"},
-
   "time.now": {"en": "now", "de": "jetzt", "web": "subscriptions:preview.now"},
   "time.minutes": {"en": "{n} min ago", "de": "vor {n} Min."},
   "time.hours": {"en": "{n} h ago", "de": "vor {n} Std."},
@@ -140,7 +131,6 @@
   "span.days": {"en": "{n} days", "de": "{n} Tage"},
   "span.hours": {"en": "{n} hr", "de": "{n} Std."},
   "span.minutes": {"en": "{n} min", "de": "{n} Min."},
-
   "demo.task": {"en": "Example task {n}", "de": "Beispiel-Task {n}"},
   "demo.person": {"en": "Person {n}", "de": "Person {n}"}
 }

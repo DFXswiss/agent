@@ -70,13 +70,16 @@ final class WindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window?.saveFrame(usingName: frameName)
-        store.hideList()
+        store.hideTasks()
         store.hidePeople()
         state = nil
         window?.contentView = nil
         closed?()
     }
 
-    func windowDidMiniaturize(_ notification: Notification) { store.hidePeople() }
+    func windowDidMiniaturize(_ notification: Notification) {
+        store.hideTasks()
+        store.hidePeople()
+    }
     func windowDidDeminiaturize(_ notification: Notification) { state?.load() }
 }

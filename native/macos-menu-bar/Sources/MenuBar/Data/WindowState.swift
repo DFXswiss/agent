@@ -1,14 +1,17 @@
 import Foundation
 
+/// The choices on the page of the tasks.
 struct TaskFilters: Equatable {
     var scope: TaskScope = .mine
     var situation: TaskSituation = .answer
     var text = ""
     var urgency = ""
-    var order: TaskOrder = .urgency
 
-    var key: TaskListKey { TaskListKey(scope: scope, situation: situation) }
-    var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// What the list is asked for. One letter is no search yet.
+    var query: TaskQuery {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TaskQuery(scope: scope, situation: situation, urgency: urgency, search: text.count < 2 ? "" : text)
+    }
 }
 
 /// What the window shows: its page and the choices on it.
@@ -23,13 +26,8 @@ final class WindowState: ObservableObject {
         didSet { if usagePeriod != oldValue { showPeople() } }
     }
     @Published var filters: TaskFilters {
-        didSet {
-            guard filters != oldValue else { return }
-            taskPage.reset()
-            if filters.key != oldValue.key { load() } else if filters.text != oldValue.text { search() }
-        }
+        didSet { if filters.query != oldValue.query { showTasks(delay: filters.text != oldValue.text) } }
     }
-    @Published var taskPage = TaskPage()
 
     init(store: MenuBarStore, page: WindowPage = .subscriptions, scope: TaskScope = .mine,
          situation: TaskSituation = .answer) {
@@ -41,34 +39,29 @@ final class WindowState: ObservableObject {
 
     func navigate(_ target: WindowPage) {
         page = target
-        if target != .tasks { store.hideList() }
+        if target != .tasks { store.hideTasks() }
         if target != .subscriptions { store.hidePeople() }
         load()
     }
 
-    func showPeople(force: Bool = false) {
-        guard page == .subscriptions, !store.unpaired else { return }
-        store.showPeople(usagePeriod, force: force)
-    }
-
-    func load(force: Bool = false) {
-        guard !store.unpaired else { return }
+    /// Reads what the page shows, every time it is shown.
+    func load() {
         showPeople()
-        if page == .subscriptions { store.requestTokenUse() }
-        guard page == .tasks else { return }
-        store.load(filters.key, force: force)
-        search()
+        if page == .subscriptions, !store.unpaired { store.requestTokenUse() }
+        showTasks()
     }
 
-    func search() {
+    func showPeople() {
+        guard page == .subscriptions, !store.unpaired else { return }
+        store.showPeople(usagePeriod)
+    }
+
+    func showTasks(delay: Bool = false) {
         guard page == .tasks, !store.unpaired else { return }
-        store.search(filters.key, text: filters.text)
+        store.showTasks(filters.query, delay: delay)
     }
 
-    var tasks: TasksModel {
-        TasksModel(filters: filters, page: taskPage, base: store.lists[filters.key] ?? TaskList(),
-                   result: store.searches[filters.key], counts: store.counts.value)
-    }
+    var tasks: TasksModel { TasksModel(store.tasks, filters: filters, counts: store.counts.value) }
 
     var readAt: String {
         store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline, now: Date())
@@ -76,7 +69,7 @@ final class WindowState: ObservableObject {
     var connection: String { store.unpaired || store.offline || store.readAt == nil ? readAt : t(.connected) }
 }
 
-/// The page of the tasks: the loaded rows after the filters.
+/// The page of the tasks: a list per organization, each as the hub filtered, ordered and counted it.
 struct TasksModel {
     struct Row {
         let id: String?
@@ -93,67 +86,75 @@ struct TasksModel {
         }
     }
 
+    struct Section {
+        let id: String
+        /// The name of the organization, when the person has several.
+        let heading: String?
+        /// How many tasks the filters leave, as the hub counts them.
+        let total: String?
+        let url: URL?
+        let rows: [Row]
+        let more: Bool
+    }
+
     let segments: [String]
-    let rows: [Row]
-    let shown: String?
-    let loaded: String?
-    let listURL: URL?
+    let sections: [Section]
     let message: String?
     let retry: Bool
-    let more: Bool
-    /// The hub searches, because not every task is loaded.
-    let remote: Bool
 
-    init(filters: TaskFilters, page: TaskPage, base: TaskList, result: TaskList?, counts: TaskCounts?,
-         now: Date = Date()) {
+    init(_ reading: Reading<[TaskSection]>, filters: TaskFilters, counts: TaskCounts?, now: Date = Date()) {
         segments = TaskSituation.allCases.map { "\($0.label) \(Format.count(counts?.count(filters.scope, $0)))" }
-        let query = filters.query
-        remote = base.needsSearch(query)
-        let source = remote ? (result?.query == query ? result : nil) ?? TaskList(loading: true) : base
-        let local = remote ? "" : query
-        let selected = source.rows.filter { row in
-            (filters.urgency.isEmpty || (row.urgency ?? "normal") == filters.urgency)
-                && (local.isEmpty || row.displayTitle.localizedCaseInsensitiveContains(local))
+        let lists = reading.value ?? []
+        sections = lists.filter { !$0.rows.isEmpty }.map { list in
+            Section(id: list.organization, heading: lists.count > 1 ? list.name ?? t(.organizationUnknown) : nil,
+                    total: Self.total(list), url: Platform.list(filters.situation, organization: list.organization),
+                    rows: list.rows.map { Row($0, now: now) }, more: list.next != nil)
         }
-        let visible = page.shown(filters.order.sorted(selected))
-        rows = visible.map { Row($0, now: now) }
-        more = visible.count < selected.count
-        func of(_ key: TextKey, _ n: Int, _ total: Int) -> String {
-            t(key, ["n": Format.count(n), "total": Format.count(total)])
-        }
-        shown = visible.isEmpty ? nil : of(.shown, visible.count, selected.count)
-        if let total = source.total, total > source.rows.count {
-            loaded = of(.loaded, source.rows.count, total)
-            listURL = Platform.list(filters.situation, organization: (source.rows.first ?? base.rows.first)?.orgId)
-        } else {
-            loaded = nil
-            listURL = nil
-        }
-        retry = source.failed
-        if source.failed {
-            message = t(.tasksFailed)
-        } else if source.loading || source.fetchedAt == nil && source.total == nil {
+        retry = reading.failed
+        if reading.failed {
+            let old = reading.fetchedAt.map { " \(Format.asOf($0, offline: false, now: now))." } ?? ""
+            message = t(.tasksFailed) + old
+        } else if reading.value == nil {
             message = t(.loading)
-        } else if selected.isEmpty {
-            message = query.isEmpty && filters.urgency.isEmpty ? filters.situation.empty : t(.noMatch)
+        } else if sections.isEmpty {
+            message = filters.query.search.isEmpty && filters.urgency.isEmpty ? filters.situation.empty : t(.noMatch)
         } else {
             message = nil
         }
+    }
+
+    private static func total(_ list: TaskSection) -> String? {
+        guard let total = list.total else {
+            return list.rows.count < TaskQuery.largest ? nil : t(.searchLimit, ["n": Format.count(TaskQuery.largest)])
+        }
+        return total > TaskSection.counted ? t(.totalMore, ["n": Format.count(TaskSection.counted)])
+                                           : t(.total, ["n": Format.count(total)])
     }
 }
 
 /// What the page of the subscriptions shows. The provider switch belongs to the card of the tokens alone.
 struct SubscriptionsModel {
     let tokens: TokenModel
-    /// The subscriptions of every provider.
-    let histogram: Histogram
+    let histogram: HistogramModel
     let people: PeopleModel
 
     @MainActor init(_ state: WindowState) {
         let store = state.store
-        let summary = store.summary.value
-        tokens = TokenModel(store.tokenUse, provider: state.provider, providers: summary?.groups.map(\.provider) ?? [])
-        histogram = Histogram(summary?.subscriptions ?? [])
-        people = PeopleModel(store.people[state.usagePeriod], period: state.usagePeriod)
+        tokens = TokenModel(store.tokenUse, summary: store.summary, provider: state.provider)
+        histogram = HistogramModel(store.summary)
+        people = PeopleModel(store.people, period: state.usagePeriod)
+    }
+}
+
+/// The card "Subscriptions by free share": the counts of the hub, over every provider.
+struct HistogramModel: Equatable {
+    /// One count per tenth of the scale, or nothing while there are none.
+    let columns: [Int]?
+    let message: String?
+
+    init(_ reading: Reading<Summary>) {
+        columns = reading.value?.overview?.tenths
+        message = columns != nil ? nil
+                                 : t(reading.value == nil && !reading.failed ? .loadingSubscriptions : .histogramUnknown)
     }
 }

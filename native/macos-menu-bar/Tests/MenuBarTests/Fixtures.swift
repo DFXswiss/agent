@@ -34,85 +34,41 @@ actor Gate {
     }
 }
 
+/// The answers of the hub and of the tool to a list of tasks. All values are JSON primitives.
 enum TaskFixture {
-    struct Row {
-        let id: String
-        let title: String?
-        let titleEvent: String?
-        let nameEvent: String?
-        let activity: String
-
-        init(_ number: Int, _ title: String?, titleEvent: String? = "title-1", nameEvent: String? = nil, id: String? = nil) {
-            self.id = id ?? TaskFixture.taskID(number)
-            self.title = title
-            self.titleEvent = titleEvent
-            self.nameEvent = nameEvent
-            activity = Date(timeIntervalSince1970: Double(number)).ISO8601Format()
-        }
-
-        func wire(overview: Bool) -> [String: Any] {
-            var fields: [String: Any] = ["task_id": id, "last_activity_at": activity]
-            if overview {
-                fields["title"] = TaskFixture.nullable(title)
-            } else {
-                fields["title_event_id"] = TaskFixture.nullable(titleEvent)
-                fields["name_event_id"] = TaskFixture.nullable(nameEvent)
-            }
-            return fields
-        }
-    }
+    static let organizations = ["org", "list"]
 
     static func taskID(_ number: Int) -> String { String(format: "00000000-0000-0000-0000-%012d", number) }
     static func groupID(_ number: Int) -> String { String(format: "10000000-0000-0000-0000-%012d", number) }
 
-    static func json(_ fields: [String: Any]) -> Data {
-        // All values here are JSON fixture primitives.
-        try! JSONSerialization.data(withJSONObject: fields)
+    static func json(_ fields: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: fields) }
+
+    static func orgs(_ numbers: [Int]) -> Data {
+        json(["orgs": numbers.map { ["org_id": groupID($0), "name": "Example \($0)"] }])
     }
 
-    static func overview(_ rows: [Row], workgroups: [Int] = [1], complete: Bool = true) -> Data {
-        json(["counts": ["total": rows.count], "tasks": rows.map { $0.wire(overview: true) },
-              "workgroups": workgroups.map(groupID), "complete": complete])
+    /// A page of the hub, which knows no title.
+    static func page(_ numbers: [Int], total: Int, next: String? = nil) -> Data {
+        json(["ok": true, "answer": ["tasks": numbers.map { ["task_id": taskID($0), "org_id": groupID(1)] },
+                                      "next_before": next.map { $0 as Any } ?? NSNull(), "total": total]])
     }
 
-    static func page(_ rows: [Row], next: String? = nil) -> Data {
-        json(["ok": true, "answer": ["tasks": rows.map { $0.wire(overview: false) },
-                                      "next_before": nullable(next)]])
+    /// The tool's list of the same tasks, with the titles it opened.
+    static func titles(_ titles: [Int: String?]) -> Data {
+        json(["tasks": titles.sorted { $0.key < $1.key }.map { number, title in
+            ["task_id": taskID(number), "org_id": groupID(1), "title": title.map { $0 as Any } ?? NSNull()]
+        }])
     }
 
-    static func count(_ total: Int) -> Data { json(["ok": true, "answer": ["total": total]]) }
-    static func title(_ title: String?) -> Data { json(["title": nullable(title)]) }
+    static func title(_ title: String?) -> Data { json(["title": title.map { $0 as Any } ?? NSNull()]) }
 
-    private static func nullable(_ value: String?) -> Any { value.map { $0 as Any } ?? NSNull() }
-
-    static func pageCommand(_ group: Int, _ scope: TaskScope, _ situation: TaskSituation) -> [String] {
-        let path = "/v1/workgroups/\(groupID(group))/tasks?limit=200&order=activity&situation=\(situation.rawValue)"
-        return ["api", "GET", path + (scope == .mine ? "&mine=1" : "")]
+    static func pageCommand(_ organization: Int, _ filter: String) -> [String] {
+        ["api", "GET", "/v1/orgs/\(groupID(organization))/tasks?\(filter)"]
     }
 
-    static func countCommand(_ scope: TaskScope, _ situation: TaskSituation) -> [String] {
-        let path = "/v1/me/tasks/counts?situation=\(situation.rawValue)"
-        return ["api", "GET", path + (scope == .mine ? "&mine=1" : "")]
+    static func showCommand(_ number: Int) -> [String] { ["task", "show", "--task", taskID(number), "--limit", "1"] }
+
+    static func shown(_ numbers: [Int]) -> CommandScript.Replies {
+        Dictionary(uniqueKeysWithValues: numbers.map { (showCommand($0), .success(title("Title \($0)"))) })
     }
-
-    static func overviewCommand(_ scope: TaskScope, _ situation: TaskSituation) -> [String] {
-        ["task", "overview"] + (scope == .mine ? ["--mine"] : []) + ["--overview", situation.rawValue, "--limit", "200"]
-    }
-
-    static func showCommand(_ id: String) -> [String] { ["task", "show", "--task", id, "--limit", "1"] }
-
-    static func fast(_ rows: [Row], total: Int? = nil) -> CommandScript.Replies {
-        [pageCommand(1, .all, .person): .success(page(rows)),
-         countCommand(.all, .person): .success(count(total ?? rows.count))]
-    }
-}
-
-func warmTitleDirectory(rows: [TaskFixture.Row], scope: TaskScope = .all, situation: TaskSituation = .person,
-                       workgroups: [Int] = [1]) async throws -> (CommandScript, AgentClient) {
-    let script = CommandScript()
-    let client = AgentClient(run: { try await script.run($0) })
-    let command = TaskFixture.overviewCommand(scope, situation)
-    await script.set([command: .success(TaskFixture.overview(rows, workgroups: workgroups))])
-    _ = try await client.fetchList(scope: scope, situation: situation)
-    return (script, client)
 }

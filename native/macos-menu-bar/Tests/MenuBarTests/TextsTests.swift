@@ -22,12 +22,11 @@ final class TextsTests: XCTestCase {
 
     func testValuesAreFilledIn() {
         read(as: .en)
-        XCTAssertEqual(t(.loaded, ["n": "1", "total": "2"]), "1 of 2 tasks loaded")
+        XCTAssertEqual(t(.usable, ["n": "1", "total": "2"]), "1 of 2 subscriptions usable")
         read(as: .de)
-        XCTAssertEqual(t(.loaded, ["n": "1", "total": "2"]), "1 von 2 Tasks geladen")
+        XCTAssertEqual(t(.usable, ["n": "1", "total": "2"]), "1 von 2 Abos nutzbar")
         XCTAssertEqual(["low", "normal", "high", "urgent", "other"].map(urgencyName),
                        ["Niedrig", "Normal", "Hoch", "Dringend", "other"])
-        XCTAssertEqual(TaskOrder.allCases.map(\.label), ["Dringendste zuerst", "Älteste zuerst", "Neueste zuerst"])
         XCTAssertEqual(WindowPage.allCases.map(\.title), ["Meine Abos", "Tasks", "Einstellungen"])
         XCTAssertEqual(TaskSituation.allCases.map(\.label),
                        ["Wartet auf Antwort", "Bei einer Person", "Läuft", "Steckt fest"])
@@ -72,6 +71,9 @@ final class TextsTests: XCTestCase {
         read(as: .en)
         XCTAssertEqual(words(), ["13:00", "Tomorrow 13:00", "Fri 13:00", "Tue 13:00", "01/06/2027 13:00"])
         XCTAssertEqual(Format.day(now), "Wed 12/30")
+        let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+        XCTAssertEqual(Format.day(now.addingTimeInterval(4 * 3600), in: tokyo), "Thu 12/31")
+        XCTAssertEqual(Format.dayClock(now, now: now, in: tokyo), "21:00")
         XCTAssertEqual(Format.asOf(now, offline: false, now: now), "As of 13:00")
         XCTAssertEqual(Format.asOf(now.addingTimeInterval(-86400), offline: false, now: now), "As of Tue 13:00")
         XCTAssertEqual(Format.asOf(now, offline: true, now: now), "Offline · As of 13:00")

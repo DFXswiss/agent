@@ -20,17 +20,13 @@ struct TasksPage: View {
             HStack(spacing: 8) {
                 search
                 GlassMenu(label: t(.urgencyLabel),
-                          options: [("", t(.urgencyAny))] + TaskOrder.urgencies.map { ($0, urgencyName($0)) },
+                          options: [("", t(.urgencyAny))] + TaskQuery.urgencies.map { ($0, urgencyName($0)) },
                           selection: $state.filters.urgency)
                     .frame(width: 176)
-                GlassMenu(label: t(.order), options: TaskOrder.allCases.map { ($0, $0.label) },
-                          selection: $state.filters.order)
-                    .frame(width: 176)
             }
-            list
+            if let message = model.message { status(message) }
+            ForEach(model.sections, id: \.id) { section in list(section) }
         }
-        .onChange(of: state.store.lists[state.filters.key]?.total) { state.search() }
-        .onChange(of: state.store.lists[state.filters.key]?.rows.count) { state.search() }
     }
 
     private var search: some View {
@@ -51,36 +47,36 @@ struct TasksPage: View {
         .frame(minWidth: 140, maxWidth: .infinity)
     }
 
-    private var list: some View {
+    private func status(_ message: String) -> some View {
+        HStack {
+            Text(verbatim: message)
+            if model.retry {
+                Button { state.showTasks() } label: { Text(verbatim: t(.reload)) }.buttonStyle(GlassButtonStyle())
+            }
+        }
+        .font(.system(size: 12)).foregroundStyle(Ink.sub)
+        .windowCard()
+    }
+
+    private func list(_ section: TasksModel.Section) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let loaded = model.loaded {
-                HStack {
-                    Text(verbatim: loaded)
-                    Spacer()
-                    Button { if let url = model.listURL { NSWorkspace.shared.open(url) } } label: {
-                        Text(verbatim: t(.openPlatform))
-                    }.buttonStyle(.link).disabled(model.listURL == nil)
-                }
-                .padding(.bottom, 8)
+            if let heading = section.heading {
+                Text(verbatim: heading).cardTitle().foregroundStyle(Ink.text).padding(.bottom, 8)
             }
-            if let message = model.message {
-                HStack {
-                    Text(verbatim: message)
-                    if model.retry {
-                        Button { if model.remote { state.search() } else { state.load(force: true) } } label: {
-                            Text(verbatim: t(.retry))
-                        }.buttonStyle(GlassButtonStyle())
-                    }
-                }
-                .padding(.vertical, 8)
+            HStack {
+                if let total = section.total { Text(verbatim: total) }
+                Spacer()
+                Button { if let url = section.url { NSWorkspace.shared.open(url) } } label: {
+                    Text(verbatim: t(.openPlatform))
+                }.buttonStyle(.link).disabled(section.url == nil)
             }
-            if let shown = model.shown { Text(verbatim: shown).padding(.bottom, 8) }
-            ForEach(Array(model.rows.enumerated()), id: \.offset) { _, row in
+            .padding(.bottom, 8)
+            ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in
                 Divider()
                 entry(row)
             }
-            if model.more {
-                Button { state.taskPage.more() } label: { Text(verbatim: t(.more)) }
+            if section.more {
+                Button { state.store.moreTasks(section.id) } label: { Text(verbatim: t(.more)) }
                     .buttonStyle(GlassButtonStyle()).padding(.top, 16)
             }
         }

@@ -154,46 +154,53 @@ struct HoursPlot: View {
     @ViewBuilder private func pointer(_ proxy: ChartProxy, plot: CGRect) -> some View {
         ChartPointer(proxy: proxy, plot: plot, time: $hover)
         if let hover, let use = model.use(at: hover), let x = proxy.position(forX: use.hour) {
-            ChartTip(time: Format.dayClock(use.hour, now: model.now), lines: use.lines)
+            ChartTip(time: use.time, lines: use.lines)
                 .position(x: plot.minX + x + (x > plot.width / 2 ? -112 : 112), y: 40)
         }
     }
 }
 
-/// The card "Subscriptions by free share". It counts the subscriptions of every provider.
+/// The card "Subscriptions by free share".
 struct HistogramCard: View {
-    let histogram: Histogram
+    let histogram: HistogramModel
     var fill = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(verbatim: t(.histogramTitle)).cardTitle()
-            // Beside a higher card the bars grow with it, so the card has no empty half.
-            GeometryReader { area in columns(height: area.size.height - 20) }
-                .frame(minHeight: 128, maxHeight: fill ? .infinity : 128)
-                .padding(.top, 16)
-            HStack(spacing: 4) {
-                Text(verbatim: t(.free, ["p": Format.percent(0)])).fixedSize()
-                Spacer(minLength: 0)
-                Text(verbatim: t(.free, ["p": Format.percent(100)])).fixedSize()
-            }.font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 6)
+            if let counts = histogram.columns { chart(counts) }
+            if let message = histogram.message {
+                Text(verbatim: message).foregroundStyle(Ink.sub).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+            }
         }
         .monospacedDigit()
         .pageCard(fill: fill)
     }
 
-    private func columns(height: CGFloat) -> some View {
-        let peak = CGFloat(max(1, histogram.columns.max() ?? 0))
+    @ViewBuilder private func chart(_ counts: [Int]) -> some View {
+        // Beside a higher card the bars grow with it, so the card has no empty half.
+        GeometryReader { area in columns(counts, height: area.size.height - 20) }
+            .frame(minHeight: 128, maxHeight: fill ? .infinity : 128)
+            .padding(.top, 16)
+        HStack(spacing: 4) {
+            Text(verbatim: t(.free, ["p": Format.percent(0)])).fixedSize()
+            Spacer(minLength: 0)
+            Text(verbatim: t(.free, ["p": Format.percent(100)])).fixedSize()
+        }.font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 6)
+    }
+
+    private func columns(_ counts: [Int], height: CGFloat) -> some View {
+        let peak = CGFloat(max(1, counts.max() ?? 0))
         return HStack(alignment: .bottom, spacing: 4) {
-            ForEach(histogram.columns.indices, id: \.self) { index in
-                column(index, height: max(2, height * CGFloat(histogram.columns[index]) / peak))
+            ForEach(counts.indices, id: \.self) { index in
+                column(index, counts[index], height: max(2, height * CGFloat(counts[index]) / peak))
             }
         }
     }
 
-    private func column(_ index: Int, height: CGFloat) -> some View {
-        let count = histogram.columns[index]
-        return VStack(spacing: 2) {
+    private func column(_ index: Int, _ count: Int, height: CGFloat) -> some View {
+        VStack(spacing: 2) {
             if count > 0 {
                 Text(verbatim: Format.count(count)).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.7)
                 UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)

@@ -94,7 +94,7 @@ final class PeopleTests: XCTestCase {
             Fixture.members(1): .success(Fixture.list([1: "Person A", 2: "Person B"], me: 2)),
             Fixture.members(2): .success(Fixture.list([2: "Other name", 3: "Person C"]))
         ])
-        let people = try await client.fetchPeople(.fiveHour, known: nil)
+        let people = try await client.fetchPeople(.fiveHour)
         XCTAssertEqual(people.usage.people.map { people.names.name($0.id) }, ["Person A", "you", "Person C"])
         XCTAssertEqual(people.names.members[Fixture.id(2)], "Person B")
         let calls = await script.calls
@@ -111,28 +111,13 @@ final class PeopleTests: XCTestCase {
             Fixture.agents: .success(agents)
         ]
         let (_, client) = await client(replies)
-        let people = try await client.fetchPeople(.fiveHour, known: nil)
+        let people = try await client.fetchPeople(.fiveHour)
         let unknown = "Name not known yet"
         XCTAssertEqual(people.usage.people.map { people.names.name($0.id) }, ["you", "Agent of Person A", unknown, unknown])
 
         let (_, failing) = await self.client(replies.merging([Fixture.agents: .failure(ReadError.timeout)]) { $1 })
-        let rest = try await failing.fetchPeople(.fiveHour, known: nil)
+        let rest = try await failing.fetchPeople(.fiveHour)
         XCTAssertEqual(rest.usage.people.map { rest.names.name($0.id) }, ["you", unknown, unknown, unknown])
-    }
-
-    func testKnownNamesAreNotReadAgainUntilSomebodyIsMissing() async throws {
-        let known = PeopleNames(me: Fixture.id(1), members: [Fixture.id(1): "Person A"])
-        let (script, client) = await client([Fixture.week: .success(Fixture.usage([Fixture.row(1)]))])
-        _ = try await client.fetchPeople(.week, known: known)
-        let first = await script.calls
-        XCTAssertEqual(first, [Fixture.week])
-        await script.set([
-            Fixture.week: .success(Fixture.usage([Fixture.row(1), Fixture.row(2)])),
-            Fixture.organizations: .success(Fixture.orgs([1])),
-            Fixture.members(1): .success(Fixture.list([1: "Person A", 2: "Person B"]))
-        ])
-        let people = try await client.fetchPeople(.week, known: known)
-        XCTAssertEqual(people.names.name(Fixture.id(2)), "Person B")
     }
 
     func testOneOrganizationMayFailButNotEveryOne() async throws {
@@ -143,14 +128,14 @@ final class PeopleTests: XCTestCase {
             Fixture.members(2): .success(Fixture.list([2: "Person B"]))
         ]
         let (_, client) = await client(replies)
-        let people = try await client.fetchPeople(.fiveHour, known: nil)
+        let people = try await client.fetchPeople(.fiveHour)
         XCTAssertEqual(people.usage.people.map { people.names.name($0.id) }, ["Name not known yet", "Person B"])
 
         for replaced in [[Fixture.members(2)], [Fixture.organizations], [Fixture.fiveHour]] {
             let broken = replies.merging(replaced.map { ($0, .failure(ReadError.timeout)) }) { $1 }
             let (_, client) = await self.client(broken)
             do {
-                _ = try await client.fetchPeople(.fiveHour, known: nil)
+                _ = try await client.fetchPeople(.fiveHour)
                 XCTFail("Expected an error for \(replaced)")
             } catch { XCTAssertEqual(error as? ReadError, .timeout) }
         }
@@ -178,18 +163,22 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(many.rows.map(\.id), (1...10).map(Fixture.id))
         XCTAssertEqual(many.showAll, "Show all 37")
         XCTAssertEqual(many.url?.absoluteString, "https://agent.dfx.swiss/subscriptions/usage/people?period=week")
-        XCTAssertEqual(PeopleModel(nil, period: .fiveHour).url?.absoluteString,
+        XCTAssertEqual(PeopleModel(PeopleReading(), period: .fiveHour).url?.absoluteString,
                        "https://agent.dfx.swiss/subscriptions/usage/people")
     }
 
     func testLoadingNobodyAndAFailureHaveTheirOwnWords() {
-        XCTAssertEqual(PeopleModel(nil, period: .week).message, "Loading usage…")
+        XCTAssertEqual(PeopleModel(PeopleReading(), period: .week).message, "Loading usage…")
         XCTAssertEqual(PeopleModel(PeopleReading(value: Fixture.people([])), period: .week).message,
                        "Nobody used a subscription in this period.")
         let failed = PeopleModel(PeopleReading(value: Fixture.people([1]), error: .timeout), period: .week)
         XCTAssertEqual(failed.message, "The usage could not be loaded: agent.dfx.swiss did not answer in time.")
         XCTAssertTrue(failed.retry)
         XCTAssertEqual(failed.rows.count, 1)
+        let noon = HubTime.parse("2026-12-30T12:00:00Z")!
+        let marked = PeopleModel(PeopleReading(value: Fixture.people([1]), fetchedAt: noon, error: .timeout), period: .week,
+                                 now: noon)
+        XCTAssertEqual(marked.message, "The usage could not be loaded: agent.dfx.swiss did not answer in time. As of 13:00.")
         XCTAssertEqual(Set([ReadError.timeout, .processFailed, .badResponse, .unpaired].map(\.reason)).count, 4)
         XCTAssertEqual(UsagePeriod.allCases.map(\.label), ["5 hours", "Week"])
         read(as: .de)
@@ -199,7 +188,6 @@ final class PeopleTests: XCTestCase {
 
 private actor PeopleStub: AgentReading {
     private(set) var calls: [UsagePeriod] = []
-    private(set) var known: [Bool] = []
     private var error: ReadError?
     private var unpaired = false
     private var gate: Gate?
@@ -208,9 +196,8 @@ private actor PeopleStub: AgentReading {
     func unpair() { unpaired = true }
     func hold(_ gate: Gate) { self.gate = gate }
 
-    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People {
+    func fetchPeople(_ period: UsagePeriod) async throws -> People {
         calls.append(period)
-        self.known.append(known != nil)
         await gate?.wait()
         if let error { throw error }
         return Fixture.people([1], names: PeopleNames(members: [Fixture.id(1): "Person A"]))
@@ -221,7 +208,6 @@ private actor PeopleStub: AgentReading {
         return Summary(free: 40)
     }
     func fetchCounts() -> TaskCounts { TaskCounts(mine: ["answer": 0], all: [:]) }
-    func fetchList(scope: TaskScope, situation: TaskSituation, search: String) -> TaskList { TaskList(total: 0) }
 }
 
 @MainActor
@@ -250,38 +236,33 @@ final class PeopleStoreTests: XCTestCase {
         state.navigate(.subscriptions)
         count = await calls()
         XCTAssertEqual(count, 1)
-        XCTAssertEqual(store.people[.fiveHour]?.value?.usage.people.count, 1)
+        XCTAssertEqual(store.people.value?.usage.people.count, 1)
         await store.refreshAll()
         count = await calls()
         XCTAssertEqual(count, 2)
         state.navigate(.settings)
+        XCTAssertNil(store.people.value, "a page that is gone leaves nothing behind")
         await store.refreshAll()
         count = await calls()
         XCTAssertEqual(count, 2)
-        let known = await stub.known
-        XCTAssertEqual(known, [false, false], "a refresh reads the names again")
     }
 
-    func testAnAnswerOfTheLastMinuteServesAndTheOtherPeriodIsReadWithTheKnownNames() async {
+    func testEveryShowingReadsAndTheUseOfAnotherPeriodIsNeverShown() async {
         let stub = PeopleStub()
         let (store, state) = make(stub)
         defer { store.stop() }
         state.load()
         await store.peopleJob?.value
-        state.usagePeriod = .week
-        await store.peopleJob?.value
-        state.usagePeriod = .fiveHour
-        await store.peopleJob?.value
-        var calls = await stub.calls
-        XCTAssertEqual(calls, [.fiveHour, .week])
-        let known = await stub.known
-        XCTAssertEqual(known, [false, true])
-        date = date.addingTimeInterval(60)
+        for period in [UsagePeriod.week, .fiveHour] {
+            state.usagePeriod = period
+            XCTAssertNil(store.people.value)
+            await store.peopleJob?.value
+            XCTAssertNotNil(store.people.value)
+        }
         state.load()
+        XCTAssertNotNil(store.people.value, "the same period stays until its new answer")
         await store.peopleJob?.value
-        state.showPeople(force: true)
-        await store.peopleJob?.value
-        calls = await stub.calls
+        let calls = await stub.calls
         XCTAssertEqual(calls, [.fiveHour, .week, .fiveHour, .fiveHour])
     }
 
@@ -294,10 +275,10 @@ final class PeopleStoreTests: XCTestCase {
         await store.peopleJob?.value
         for error in [ReadError.timeout, .processFailed] {
             await stub.fail(error)
-            state.showPeople(force: true)
+            state.showPeople()
             await store.peopleJob?.value
-            XCTAssertEqual(store.people[.fiveHour]?.error, error)
-            XCTAssertNotNil(store.people[.fiveHour]?.value)
+            XCTAssertEqual(store.people.error, error)
+            XCTAssertNotNil(store.people.value)
             XCTAssertEqual(store.summary.value?.free, 40)
             XCTAssertFalse(store.offline)
             XCTAssertFalse(store.unpaired)
@@ -305,7 +286,7 @@ final class PeopleStoreTests: XCTestCase {
         await stub.fail(nil)
         state.load()
         await store.peopleJob?.value
-        XCTAssertNil(store.people[.fiveHour]?.error)
+        XCTAssertNil(store.people.error)
     }
 
     func testLeavingThePageDropsTheReadInFlight() async {
@@ -320,10 +301,10 @@ final class PeopleStoreTests: XCTestCase {
         state.navigate(.settings)
         await gate.release()
         await job?.value
-        XCTAssertNil(store.people[.fiveHour]?.value)
+        XCTAssertNil(store.people.value)
         state.navigate(.subscriptions)
         await store.peopleJob?.value
-        XCTAssertNotNil(store.people[.fiveHour]?.value)
+        XCTAssertNotNil(store.people.value)
     }
 
     func testPeopleStayInMemoryAndGoWithThePairing() async {
@@ -334,18 +315,18 @@ final class PeopleStoreTests: XCTestCase {
         await store.refreshAll()
         state.load()
         await store.peopleJob?.value
-        XCTAssertEqual(store.people.count, 1)
+        XCTAssertNotNil(store.people.value)
         let stored = String(describing: defaults.dictionaryRepresentation())
         XCTAssertFalse(stored.contains("Person A") || stored.contains(Fixture.id(1)))
         store.stop()
-        XCTAssertTrue(store.people.isEmpty)
+        XCTAssertNil(store.people.value)
         state.load()
         await store.peopleJob?.value
-        XCTAssertEqual(store.people.count, 1)
+        XCTAssertNotNil(store.people.value)
         state.navigate(.settings)
         await stub.unpair()
         await store.refreshAll()
         XCTAssertTrue(store.unpaired)
-        XCTAssertTrue(store.people.isEmpty)
+        XCTAssertNil(store.people.value)
     }
 }

@@ -5,19 +5,20 @@ protocol AgentReading: Sendable {
     /// The ID of the paired agent. Every pairing has its own.
     func fetchPairing() async throws -> String
     func fetchSummary() async throws -> Summary
-    func fetchTokenUse() async throws -> TokenUse
+    /// The tokens per hour of the days the hub names.
+    func fetchTokenUse(_ days: Overview.Tokens) async throws -> TokenUse
     func fetchCounts() async throws -> TaskCounts
-    /// The use of a period with the names of its people; `known` are the names of an earlier read.
-    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People
-    func fetchList(scope: TaskScope, situation: TaskSituation, search: String) async throws -> TaskList
+    /// The use of a period with the names of its people.
+    func fetchPeople(_ period: UsagePeriod) async throws -> People
+    func fetchQuestions() async throws -> Questions
+    /// The first `limit` tasks of every organization of the person, one list per organization.
+    func fetchTasks(_ query: TaskQuery, limit: Int) async throws -> [TaskSection]
+    /// The list with its next page.
+    func fetchMore(_ query: TaskQuery, of section: TaskSection) async throws -> TaskSection
 }
 
-extension AgentReading {
-    func fetchTokenUse() async throws -> TokenUse { throw ReadError.badResponse }
-    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People { throw ReadError.badResponse }
-}
-
-/// Reads the hub with `agent-platform`, which alone holds the credential. Nothing here is logged or written to disk.
+/// Reads the hub with `agent-platform`, which alone holds the credential. Nothing here is logged, written to disk or
+/// kept for the next read.
 struct AgentClient: AgentReading {
     static func locate(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                        executable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> URL? {
@@ -25,37 +26,23 @@ struct AgentClient: AgentReading {
             .map { home.appendingPathComponent($0) }.first { executable($0.path) }
     }
 
+    /// Up to so many titles are opened one by one; for more, one command opens those of the whole list.
+    static let singleTitles = 9
+
     private let run: @Sendable ([String]) async throws -> Data
     // A long order of the hours must never occupy a summary, counter or list slot.
     private let tokenRun: @Sendable ([String]) async throws -> Data
-    private let directory: TitleDirectory
     private let sleep: @Sendable (Int) async throws -> Void
-    private let now: @Sendable () -> Date
 
     init(run: @escaping @Sendable ([String]) async throws -> Data = { try await AgentCommand().run($0) },
-         now: @escaping @Sendable () -> Date = { Date() },
          sleep: @escaping @Sendable (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         let slots = CommandSlots()
-        let directory = TitleDirectory()
-        self.directory = directory
-        let trackedRun: @Sendable ([String]) async throws -> Data = { arguments in
-            try Task.checkCancellation()
-            do {
-                let result = try await run(arguments)
-                try Task.checkCancellation()
-                return result
-            } catch {
-                if case ReadError.unpaired = error { await directory.clear() }
-                try Task.checkCancellation()
-                throw error
-            }
-        }
-        self.tokenRun = trackedRun
-        self.now = now
+        tokenRun = run
         self.run = { arguments in
             await slots.enter()
             do {
-                let result = try await trackedRun(arguments)
+                try Task.checkCancellation()
+                let result = try await run(arguments)
                 await slots.leave()
                 return result
             } catch {
@@ -68,10 +55,10 @@ struct AgentClient: AgentReading {
 
     func fetchPairing() async throws -> String {
         struct Agent: Decodable { let agentId: String }
-        let agent = try await readListResponse(["api", "GET", "/v1/agent/me"], decode: Envelope<Agent>.decode)
-        await directory.belong(to: agent.agentId)
-        return agent.agentId
+        return try await read(["api", "GET", "/v1/agent/me"], decode: Envelope<Agent>.decode).agentId
     }
+
+    // MARK: The subscriptions
 
     func fetchSummary() async throws -> Summary {
         let response = try await ordered("/v1/me/subscriptions/summary", using: run, decode: SummaryResponse.decode) {
@@ -80,14 +67,10 @@ struct AgentClient: AgentReading {
         return try response.summary()
     }
 
-    func fetchTokenUse() async throws -> TokenUse {
-        let calendar = Reader.calendar
-        guard let start = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: now())) else {
-            throw ReadError.badResponse
-        }
+    func fetchTokenUse(_ days: Overview.Tokens) async throws -> TokenUse {
         // The hours of a zone such as UTC+05:30 begin between two full hours; the hub takes steps of five minutes.
-        let minute = Int(start.timeIntervalSince1970 / 300) * 5 % 60
-        let endpoint = "/v1/me/subscriptions/usage/hours?since=\(HubTime.query(start))&minute=\(minute)"
+        let minute = Int(days.first.timeIntervalSince1970 / 300) * 5 % 60
+        let endpoint = "/v1/me/subscriptions/usage/hours?since=\(HubTime.query(days.first))&minute=\(minute)"
         let response = try await ordered(endpoint, using: tokenRun, decode: TokenUseResponse.decode) {
             $0.answer.hours == nil ? $0.answer.order?.id ?? "" : nil
         }
@@ -112,6 +95,53 @@ struct AgentClient: AgentReading {
         throw ReadError.timeout
     }
 
+    func fetchPeople(_ period: UsagePeriod) async throws -> People {
+        let path = "/v1/me/subscriptions/usage?period=" + period.rawValue
+        async let use = read(["api", "GET", path], decode: PeopleUsage.decode)
+        var names = try await fetchNames()
+        let usage = try await use
+        if !usage.people.allSatisfy({ names.knows($0.id) }) { names.agents = await fetchOwnAgents() }
+        try Task.checkCancellation()
+        return People(usage: usage, names: names)
+    }
+
+    /// The members of the person's organizations. One organization that cannot be read leaves its people without a name;
+    /// when none can be read, the read fails.
+    private func fetchNames() async throws -> PeopleNames {
+        var names = PeopleNames()
+        var failure: Error?
+        var found = 0
+        for organization in try await fetchOrganizations() {
+            do {
+                names.add(try await read(["member", "list", "--org", organization.orgId],
+                                         decode: Self.plain(MemberList.self)))
+                found += 1
+            } catch {
+                try Task.checkCancellation()
+                failure = error
+            }
+        }
+        if found == 0, let failure { throw failure }
+        return names
+    }
+
+    private func fetchOrganizations() async throws -> [OrganizationList.Organization] {
+        try await read(["org", "list"], decode: Self.plain(OrganizationList.self)).orgs
+            .filter { Platform.valid($0.orgId) }
+    }
+
+    /// The agents of the person, or none when they cannot be read: then their rows stay without a name.
+    private func fetchOwnAgents() async -> Set<String> {
+        struct Agents: Decodable {
+            struct Agent: Decodable { let agentId: String }
+            let agents: [Agent]
+        }
+        let answer = try? await read(["api", "GET", "/v1/me/agents"], decode: Envelope<Agents>.decode)
+        return Set(answer?.agents.map(\.agentId) ?? [])
+    }
+
+    // MARK: The tasks
+
     func fetchCounts() async throws -> TaskCounts {
         async let mine = counts("/v1/me/tasks/counts?mine=1")
         async let all = counts("/v1/me/tasks/counts")
@@ -127,54 +157,124 @@ struct AgentClient: AgentReading {
         throw ReadError.timeout
     }
 
-    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) async throws -> People {
-        let path = "/v1/me/subscriptions/usage?period=" + period.rawValue
-        async let use = readListResponse(["api", "GET", path], decode: PeopleUsage.decode)
-        var names: PeopleNames
-        let usage: PeopleUsage
-        if let known {
-            usage = try await use
-            names = known
-            if !usage.people.allSatisfy({ known.knows($0.id) }) { names = try await fetchNames() }
-        } else {
-            names = try await fetchNames()
-            usage = try await use
+    func fetchQuestions() async throws -> Questions {
+        var questions = Questions()
+        for organization in try await fetchOrganizations() {
+            let page = try await fetchPage(TaskQuery(), of: organization.orgId, limit: TaskQuery.largest)
+            questions.rows += page.tasks
         }
-        if !usage.people.allSatisfy({ names.knows($0.id) }) { names.agents = await fetchOwnAgents() }
-        try Task.checkCancellation()
-        return People(usage: usage, names: names)
+        questions.first = try await entitled(Array(questions.rows.prefix(Questions.named)))
+        return questions
     }
 
-    /// The members of the person's organizations. One organization that cannot be read leaves its people without a name;
-    /// when none can be read, the read fails.
-    private func fetchNames() async throws -> PeopleNames {
-        let list = try await readListResponse(["org", "list"], decode: Self.plain(OrganizationList.self))
-        let organizations = list.orgs.map(\.orgId).filter(Platform.valid)
-        var names = PeopleNames()
-        var failure: Error?
-        var read = 0
-        for id in organizations {
-            do {
-                names.add(try await readListResponse(["member", "list", "--org", id], decode: Self.plain(MemberList.self)))
-                read += 1
-            } catch {
-                try Task.checkCancellation()
-                failure = error
+    func fetchTasks(_ query: TaskQuery, limit: Int) async throws -> [TaskSection] {
+        let organizations = try await fetchOrganizations()
+        return try await withThrowingTaskGroup(of: (Int, TaskSection).self) { group in
+            for (place, organization) in organizations.enumerated() {
+                group.addTask {
+                    let list = TaskSection(organization: organization.orgId, name: organization.name)
+                    let first = query.search.isEmpty ? try await page(query, of: list, limit: limit)
+                                                     : try await search(query, in: list)
+                    return (place, first)
+                }
+            }
+            var sections: [Int: TaskSection] = [:]
+            for try await (place, section) in group { sections[place] = section }
+            return organizations.indices.compactMap { sections[$0] }
+        }
+    }
+
+    func fetchMore(_ query: TaskQuery, of section: TaskSection) async throws -> TaskSection {
+        try await page(query, of: section, limit: TaskQuery.page)
+    }
+
+    private struct Page: Decodable {
+        let tasks: [TaskRow]
+        let nextBefore: String?
+        let total: Int
+    }
+
+    private func fetchPage(_ query: TaskQuery, of organization: String, before: String? = nil,
+                           limit: Int) async throws -> Page {
+        var path = "/v1/orgs/\(organization)/tasks?\(query.filter)&limit=\(limit)"
+        if let before {
+            guard let cursor = before.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+                throw ReadError.badResponse
+            }
+            path += "&before=" + cursor
+        }
+        return try await read(["api", "GET", path], decode: Envelope<Page>.decode)
+    }
+
+    /// The list with one more page of the hub and the titles of its rows.
+    private func page(_ query: TaskQuery, of section: TaskSection, limit: Int) async throws -> TaskSection {
+        let page = try await fetchPage(query, of: section.organization, before: section.next, limit: limit)
+        var section = section
+        section.rows += try await entitled(page.tasks, from: (query, section.organization))
+        section.total = page.total
+        section.next = page.nextBefore
+        return section
+    }
+
+    /// The tasks whose title holds a text. The tool opens every title of the list and compares it, as the web client does.
+    private func search(_ query: TaskQuery, in section: TaskSection) async throws -> TaskSection {
+        let text = query.search.hasPrefix("-") ? ["--search=" + query.search] : ["--search", query.search]
+        var section = section
+        section.rows = try await read(Self.overview(query, of: section.organization) + text,
+                                      decode: Self.plain(TitleList.self)).tasks
+        return section
+    }
+
+    private static func overview(_ query: TaskQuery, of organization: String) -> [String] {
+        ["task", "overview", "--org", organization] + (query.scope == .mine ? ["--mine"] : [])
+            + ["--overview", query.situation.rawValue] + (query.urgency.isEmpty ? [] : ["--urgency", query.urgency])
+            + ["--limit", String(TaskQuery.largest)]
+    }
+
+    private struct TitleList: Decodable { let tasks: [TaskRow] }
+
+    /// The rows with their titles, which only the tool can open. The rows and their order stay those of the hub.
+    /// A title that cannot be opened leaves its row without one.
+    private func entitled(_ rows: [TaskRow], from list: (query: TaskQuery, organization: String)? = nil) async throws -> [TaskRow] {
+        var titles: [String: String] = [:]
+        var missing = Set(rows.compactMap(\.taskId).filter(Platform.valid))
+        if let list, rows.count > Self.singleTitles {
+            let opened = try await read(Self.overview(list.query, of: list.organization), decode: Self.plain(TitleList.self))
+            for row in opened.tasks {
+                if let id = row.taskId, missing.remove(id) != nil { titles[id] = row.title }
             }
         }
-        if read == 0, let failure { throw failure }
-        return names
+        titles.merge(try await fetchTitles(missing)) { $1 }
+        return rows.map { row in
+            var row = row
+            row.title = row.taskId.flatMap { titles[$0] }
+            return row
+        }
     }
 
-    /// The agents of the person, or none when they cannot be read: then their rows stay without a name.
-    private func fetchOwnAgents() async -> Set<String> {
-        struct Agents: Decodable {
-            struct Agent: Decodable { let agentId: String }
-            let agents: [Agent]
+    private func fetchTitles(_ ids: Set<String>) async throws -> [String: String] {
+        struct Shown: Decodable { let title: String? }
+        return try await withThrowingTaskGroup(of: (String, String?).self) { group in
+            for id in ids {
+                group.addTask {
+                    do {
+                        return (id, try await read(["task", "show", "--task", id, "--limit", "1"],
+                                                   decode: Self.plain(Shown.self)).title)
+                    } catch ReadError.unpaired {
+                        throw ReadError.unpaired
+                    } catch {
+                        try Task.checkCancellation()
+                        return (id, nil)
+                    }
+                }
+            }
+            var titles: [String: String] = [:]
+            for try await (id, title) in group { titles[id] = title }
+            return titles
         }
-        let answer = try? await readListResponse(["api", "GET", "/v1/me/agents"], decode: Envelope<Agents>.decode)
-        return Set(answer?.agents.map(\.agentId) ?? [])
     }
+
+    // MARK: Answers
 
     /// Decodes an answer of a command of the tool, which has no envelope.
     private static func plain<Answer: Decodable>(_ type: Answer.Type) -> (Data) throws -> Answer {
@@ -185,161 +285,12 @@ struct AgentClient: AgentReading {
         }
     }
 
-    func fetchList(scope: TaskScope, situation: TaskSituation, search: String = "") async throws -> TaskList {
-        try Task.checkCancellation()
-        let read = await directory.beginRead()
-        if search.isEmpty, !read.workgroups.isEmpty {
-            let fast: TaskList?
-            do {
-                fast = try await fetchListRows(scope: scope, situation: situation, workgroups: read.workgroups)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch ReadError.unpaired {
-                try Task.checkCancellation()
-                throw ReadError.unpaired
-            } catch {
-                try Task.checkCancellation()
-                fast = nil
-            }
-            if let fast {
-                return try await resolveTitles(fast, scope: scope, situation: situation, read: read)
-            }
-        }
-
-        try await directory.check(read)
-        let overview = try await fetchOverview(scope: scope, situation: situation, search: search)
-        try await directory.record(read, overview: overview)
-        return overview.list
-    }
-
-    private func fetchOverview(scope: TaskScope, situation: TaskSituation, search: String) async throws -> TaskOverview {
-        var arguments = ["task", "overview"]
-        if scope == .mine { arguments.append("--mine") }
-        arguments += ["--overview", situation.rawValue, "--limit", "200"]
-        if !search.isEmpty {
-            arguments += search.hasPrefix("-") ? ["--search=" + search] : ["--search", search]
-        }
-        return try await readListResponse(arguments, decode: TaskOverview.decode)
-    }
-
-    private func fetchListRows(scope: TaskScope, situation: TaskSituation, workgroups: [String]) async throws -> TaskList? {
-        guard workgroups.allSatisfy(Platform.valid) else { return nil }
-        let filter = "situation=\(situation.rawValue)" + (scope == .mine ? "&mine=1" : "")
-        return try await withThrowingTaskGroup(of: ListReply.self) { group in
-            group.addTask {
-                let counts = try await readListResponse(["api", "GET", "/v1/me/tasks/counts?" + filter],
-                                                        decode: Envelope<ListCount>.decode)
-                return .total(counts.total)
-            }
-            for id in workgroups {
-                group.addTask {
-                    let path = "/v1/workgroups/\(id)/tasks?limit=200&order=activity&" + filter
-                    let page = try await readListResponse(["api", "GET", path], decode: Envelope<ListPage>.decode)
-                    return .rows(page)
-                }
-            }
-
-            var total = 0
-            var moreRows = false
-            var rows: [TaskRow] = []
-            for try await reply in group {
-                switch reply {
-                case .total(let count): total = count
-                case .rows(let page):
-                    rows += page.tasks
-                    moreRows = moreRows || page.nextBefore != nil
-                }
-            }
-
-            let byActivity = rows.compactMap { row -> (id: String, row: TaskRow, activity: Date)? in
-                guard let id = row.taskId, Platform.valid(id) else { return nil }
-                return (id, row, row.activity ?? .distantPast)
-            }.sorted { lhs, rhs in
-                if lhs.activity == rhs.activity { return lhs.id < rhs.id }
-                return lhs.activity > rhs.activity
-            }
-            var seen: Set<String> = []
-            let merged = byActivity.filter { seen.insert($0.id).inserted }.map { $0.row }
-            guard moreRows || merged.count == total else { return nil }
-            return TaskList(rows: Array(merged.prefix(200)), total: total)
-        }
-    }
-
-    private func resolveTitles(_ list: TaskList, scope: TaskScope, situation: TaskSituation,
-                               read: TitleDirectory.Read) async throws -> TaskList {
-        let entries = try await directory.titles(for: list.rows.compactMap(\.taskId), read: read)
-        var titles: [String: TitleDirectory.Title] = [:]
-        var unknown: [String] = []
-        for row in list.rows {
-            guard let id = row.taskId else { continue }
-            guard let entry = entries[id] else { unknown.append(id); continue }
-            if let events = entry.events {
-                if events != TitleDirectory.Events(row) { unknown.append(id) }
-            } else {
-                // This is the first event-bearing row for an overview candidate.
-                titles[id] = entry.title
-            }
-        }
-
-        let overview: TaskOverview?
-        if unknown.count > 9 {
-            let fallback = try await fetchOverview(scope: scope, situation: situation, search: "")
-            let missing = Set(unknown)
-            for row in fallback.list.rows {
-                if let id = row.taskId, missing.contains(id) { titles[id] = TitleDirectory.Title(value: row.title) }
-            }
-            overview = fallback
-        } else {
-            titles.merge(try await fetchTitles(unknown)) { _, verified in verified }
-            overview = nil
-        }
-
-        try await directory.record(read, overview: overview, rows: list.rows, resolved: titles)
-        var result = list
-        result.rows = list.rows.map { row in
-            var row = row
-            row.title = row.taskId.flatMap { titles[$0] ?? entries[$0]?.title }?.value
-            return row
-        }
-        return result
-    }
-
-    private func fetchTitles(_ ids: [String]) async throws -> [String: TitleDirectory.Title] {
-        try await withThrowingTaskGroup(of: (String, TitleDirectory.Title?).self) { group in
-            for id in ids where Platform.valid(id) {
-                group.addTask {
-                    do {
-                        let reply = try await readListResponse(["task", "show", "--task", id, "--limit", "1"],
-                                                              decode: ShownTitle.decode)
-                        return (id, TitleDirectory.Title(value: reply.title))
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch ReadError.unpaired {
-                        try Task.checkCancellation()
-                        throw ReadError.unpaired
-                    } catch {
-                        try Task.checkCancellation()
-                        return (id, nil)
-                    }
-                }
-            }
-            var titles: [String: TitleDirectory.Title] = [:]
-            for try await (id, title) in group { titles[id] = title }
-            return titles
-        }
-    }
-
-    private func readListResponse<Response>(_ arguments: [String], decode: (Data) throws -> Response) async throws -> Response {
+    private func read<Response>(_ arguments: [String], decode: (Data) throws -> Response) async throws -> Response {
         let data = try await run(arguments)
         do {
             return try decode(data)
         } catch {
-            try Task.checkCancellation()
-            if Self.pairingError(data) {
-                await directory.clear()
-                try Task.checkCancellation()
-                throw ReadError.unpaired
-            }
+            if Self.pairingError(data) { throw ReadError.unpaired }
             throw error
         }
     }
@@ -363,30 +314,4 @@ private struct Envelope<Answer: Decodable>: Decodable {
         guard response.ok else { throw ReadError.badResponse }
         return response.answer
     }
-}
-
-private struct ListPage: Decodable, Sendable {
-    let tasks: [TaskRow]
-    let nextBefore: String?
-}
-
-private struct ListCount: Decodable {
-    let total: Int
-}
-
-private enum ListReply: Sendable {
-    case rows(ListPage)
-    case total(Int)
-}
-
-private struct ShownTitle: Decodable {
-    private enum CodingKeys: String, CodingKey { case title }
-    let title: String?
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        title = try fields.decode(String?.self, forKey: .title)
-    }
-
-    static func decode(_ data: Data) throws -> Self { try JSONDecoder().decode(Self.self, from: data) }
 }

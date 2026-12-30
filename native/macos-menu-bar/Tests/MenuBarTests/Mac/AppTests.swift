@@ -53,7 +53,7 @@ final class AppTests: XCTestCase {
         let window = try XCTUnwrap(windows.window)
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(menu.surface, .window)
-        XCTAssertEqual(windows.state?.filters.key, TaskListKey(scope: .mine, situation: .stuck))
+        XCTAssertEqual(windows.state?.filters.query, TaskQuery(situation: .stuck))
         menu.toggle()
         XCTAssertFalse(window.isVisible)
         XCTAssertEqual(menu.surface, .overview)
@@ -134,7 +134,7 @@ final class ViewTests: XCTestCase {
                 let store = sample(name)
                 for page in WindowPage.allCases {
                     let state = WindowState(store: store, page: page, scope: .all, situation: .working)
-                    if page == .tasks { state.filters.text = String(repeating: "Example ", count: 15) }
+                    state.load()
                     for size in [WindowController.initialSize, WindowController.minimumSize] {
                         let view = WindowView(state: state)
                         let renderer = ImageRenderer(content: view)
@@ -180,7 +180,7 @@ final class ViewTests: XCTestCase {
                     } else {
                         XCTAssertLessThan(head, 340, "\(language) \(name)")
                     }
-                    let people = PeopleModel(store.people[.fiveHour], period: .fiveHour)
+                    let people = PeopleModel(store.people, period: .fiveHour)
                     let card = PeopleCard(model: people, period: .constant(.fiveHour), reload: {})
                     heights[name] = try height(card, width: min(width, 440), "\(language) \(name) people")
                 }
@@ -196,10 +196,13 @@ final class ViewTests: XCTestCase {
     func testHeadCardKeepsItsHeightWithOtherDaysAndFewerReleases() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func height(days: Double, releases: Int, providers: Int) throws -> Int {
-            let dates = (0...releases).map { now.addingTimeInterval(Double($0) * (days * 86400 + 4860)) }
-            let curve = FreeCurve(dates: dates, values: dates.indices.map { 40 + Double($0) })
-            let groups = (0..<providers).map { ProviderGroup("provider-\($0)", free: 40, curve: curve) }
-            let reading = Reading(value: Summary(free: 40, groups: groups), fetchedAt: now)
+            let steps = (0..<releases).map {
+                Overview.Release(date: now.addingTimeInterval(Double($0 + 1) * (days * 86400 + 4860)), gain: 1,
+                                 free: 41 + Double($0))
+            }
+            let groups = (0..<providers).map { ProviderGroup("provider-\($0)", free: 40) }
+            let summary = Summary(free: 40, groups: groups, overview: .sample(at: now, releases: steps))
+            let reading = Reading(value: summary, fetchedAt: now)
             let card = HeadContent(model: HeadModel(reading, now: now)).fixedSize(horizontal: false, vertical: true)
             let renderer = ImageRenderer(content: card)
             renderer.proposedSize = ProposedViewSize(width: 807, height: nil)
@@ -234,8 +237,11 @@ final class ViewTests: XCTestCase {
     func testTheRingShowsNowInBlueAndTheReleaseInLightBlue() throws {
         read(as: .en)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let curve = FreeCurve(dates: [now, now.addingTimeInterval(600), now.addingTimeInterval(1200)], values: [40, 60, 80])
-        let summary = Summary(free: 40, groups: [ProviderGroup("one", free: 40, curve: curve)])
+        let releases = [60.0, 80].enumerated().map { place, free in
+            Overview.Release(date: now.addingTimeInterval(Double(place + 1) * 600), gain: 20, free: free)
+        }
+        let summary = Summary(free: 40, groups: [ProviderGroup("one", free: 40)],
+                              overview: .sample(at: now, releases: releases))
         let model = HeadModel(Reading(value: summary, fetchedAt: now), now: now)
         func ring(filled: Bool = true, focus: Int? = nil) -> HeadRing {
             HeadRing(model: model, pose: HeadPose(model, filled: filled, focus: focus),
@@ -257,7 +263,9 @@ final class ViewTests: XCTestCase {
         let use = TokenUse(hours: hours, tokens: ["one": hours.map { _ in 1_000_000 }])
         for language in Reader.Language.allCases {
             read(as: language)
-            let model = TokenModel(Reading(value: use, fetchedAt: now), provider: nil, providers: ["one"])
+            let summary = Summary(free: 40, groups: [ProviderGroup("one", free: 40)], overview: .sample(at: now))
+            let model = TokenModel(Reading(value: use, fetchedAt: now), summary: Reading(value: summary, fetchedAt: now),
+                                   provider: nil, at: now)
             // The chart in the default and in the smallest window. The space at its right shows what leaves it.
             for width in [759, 527] {
                 let plot = HoursPlot(model: model).frame(width: CGFloat(width)).padding(.trailing, 60).background(.white)
@@ -279,13 +287,12 @@ final class ViewTests: XCTestCase {
 
     func testCardsRenderWithoutValuesAndWithManySubscriptions() throws {
         read(as: .en)
-        let use = sample(.live).tokenUse
-        let providers = Kinds.shared.kinds.map(\.family)
-        for count in [0, 1, 600] {
-            let model = TokenModel(count == 0 ? Reading() : use, provider: count == 1 ? providers[0] : nil,
-                                   providers: providers)
-            let histogram = Histogram((0..<count).map { Double($0 % 101) })
-            for card in [AnyView(TokenCard(model: model, provider: .constant(model.shown.count == 1 ? providers[0] : nil))),
+        for name in [DemoState.live, .big, .unpaired] {
+            let store = sample(name)
+            let first = store.summary.value?.groups.first?.provider
+            let model = TokenModel(store.tokenUse, summary: store.summary, provider: name == .big ? first : nil)
+            let histogram = HistogramModel(store.summary)
+            for card in [AnyView(TokenCard(model: model, provider: .constant(name == .big ? first : nil))),
                          AnyView(HistogramCard(histogram: histogram))] {
                 for width in [288.0, 527, 807] {
                     let renderer = ImageRenderer(content: card.frame(width: width))

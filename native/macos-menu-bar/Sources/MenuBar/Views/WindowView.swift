@@ -30,7 +30,7 @@ struct WindowView: View {
         .environment(\.colorScheme, .light)
         .environment(\.locale, Reader.locale)
         .onChange(of: store.unpaired) { _, missing in
-            if missing { store.hideList() } else { state.load() }
+            if !missing { state.load() }
         }
     }
 

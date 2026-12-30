@@ -44,15 +44,15 @@ struct HeadModel {
         asking = (summary?.counts.asking).flatMap { $0 > 0 ? t(.asking, ["n": Format.count($0)]) : nil }
         offline = reading.failed
 
-        releases = summary?.combined.map { curve in
-            Release.next(curve, after: now).map { ReleaseColumn($0, now: now) }
-        } ?? []
+        // A release that has passed goes with the clock; the ones after it stay as the hub sent them.
+        let known = summary?.overview?.releases
+        releases = (known ?? []).filter { $0.date > now }.map { ReleaseColumn($0, now: now) }
         if summary == nil, !reading.failed {
             message = t(.loadingSubscriptions)
-        } else if summary?.combined == nil {
-            message = t(.releasesUnknown)
+        } else if let known, known.isEmpty {
+            message = t(.releasesNone)
         } else {
-            message = releases.isEmpty ? t(.releasesNone) : nil
+            message = releases.isEmpty ? t(.releasesUnknown) : nil
         }
 
         // Calm pages show at most ten entries of a list.
@@ -71,7 +71,7 @@ struct HeadModel {
 }
 
 extension HeadModel.ReleaseColumn {
-    init(_ release: Release, now: Date) {
+    init(_ release: Overview.Release, now: Date) {
         day = Format.otherDay(release.date, now: now)
         time = Format.time(release.date)
         remaining = Format.until(release.date, now: now)

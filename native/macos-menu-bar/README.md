@@ -26,19 +26,25 @@ There is no download, no updater and no release workflow; a signed and notarised
 
 ## What it reads and keeps
 
-- It runs `agent-platform` with reading commands only and shows the hub's answers.
+- It runs `agent-platform` with reading commands only and shows the hub's figures, orders and totals as they are; it computes none of them.
   Signing in, keys and requests stay in that tool; the app holds no credential.
+- The next releases, the paused urgencies, the tokens of today and the average, and the distribution come from the field `overview` of the hub's summary ([ADR-4570](https://github.com/DFXswiss/agent/pull/4570)).
+  A hub that does not send the field yet leaves these parts out, and the app says so in their place.
+- Days and hours of the token use are those of the hub's time zone; the card names the zone when the Mac stands in another one.
 - Answers and decrypted task titles stay in memory and are gone when the app or the pairing ends; every refresh first asks whether the pairing is still the same.
+  No read is answered from an earlier one.
+  After a failed read the last values stay visible, marked with their time, as in the web client.
   A notification about a question names no title, because macOS keeps it outside the app.
-- The tokens per hour, who used how many of them, and the names of these people it reads only while the page My subscriptions is shown.
-  The names stay in memory as well and stand in no error text.
+- The tokens per hour, who used how many of them, the names of these people and the lists of tasks it reads only while their page is shown, and drops them when the page is left.
+  The names stand in no error text.
+- The hub cannot search a title, because titles are sealed for it; the agent tool opens and compares them on the Mac, at most 200 matches per organization.
 - Its settings (how often it reads, which notifications it sends, what the last notification was about and with which pairing) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.
 - It logs nothing.
 
 ## Files
 
 - Directory: `Sources/MenuBar/Model`
-  - Content: the answers of the hub and what the app derives from them, among them the next releases (`Release.swift`) and the tokens of a day (`TokenUse.swift`)
+  - Content: the answers of the hub, among them the figures it keeps for a small view (`Overview.swift`), and what a new notification is (`Notice.swift`)
 - Directory: `Sources/MenuBar/Texts`, file `texts.json`
   - Content: the one catalog of both languages, and the forms of numbers and times; `web` names the entry of the web client a text equals
 - Directory: `Sources/MenuBar/Data`

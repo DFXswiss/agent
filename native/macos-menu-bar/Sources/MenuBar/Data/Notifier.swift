@@ -27,12 +27,10 @@ final class Notifier {
         defaults.removeObject(forKey: Self.stateKey)
     }
 
-    func refresh(pairing: String?, summary: Summary?, questions: [TaskRow]?, settings: NoticeSettings) {
+    func refresh(pairing: String?, urgency: Overview.Urgency?, questions: [TaskRow]?, settings: NoticeSettings) {
         // Another pairing may be another person's, also when the app did not run in between.
         let before = known?.pairing == pairing ? known : NoticeState(pairing: pairing)
-        let free = summary?.urgencyKnown == true ? summary?.compared : nil
-        let (next, notice) = Notice.decide(known: before, questions: questions, free: free,
-                                           thresholds: summary?.thresholds ?? [:], settings: settings)
+        let (next, notice) = Notice.decide(known: before, questions: questions, urgency: urgency, settings: settings)
         if known != next, let data = try? JSONEncoder().encode(next) {
             defaults.set(data, forKey: Self.stateKey)
             known = next
