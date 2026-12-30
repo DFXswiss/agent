@@ -1943,7 +1943,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `past_review` boolean (default false; true: the Review 1 of the head was missing and an admin passed over it, always with an `actor_id` and never with `rerun`, hub migration `20261230054312_ci_start_past_review`),
     `unserved_by` uuid NULL (the first device whose CI controller reported that it does not serve the repository; the start stays open, the same migration),
     `by_admin` boolean (default false; true: only the role of an admin of the organization let the member ask, the same migration),
-    `waiting` text NULL (`head_not_synced` or `archive_not_synced`: what an open start waits for of the controller's regular poll, the same migration),
+    `waiting` text NULL (`head_not_synced`: an open start waits until the controller's poll follows the head, the same migration),
     `actor_id` uuid NULL (the member who asked; null when the hub ordered the start itself, hub migration `20261227174500_ci_start_by_hub`),
     `state` (`open`, `taken`, `refused`, and since hub migration `20261228104500_ci_start_ended` `not_open`, `not_the_head`, `expired`), `reason` text NULL (`unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`; exactly when `refused`), `created_at`,
     `ended_at` NULL (exactly when no longer `open`), `device_id` uuid NULL (exactly when `taken` or `refused`: the device whose CI controller ended it);

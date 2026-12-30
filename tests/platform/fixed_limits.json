@@ -2342,7 +2342,6 @@
   },
   "src/agent_runner/ci/controller.py": {
    "AUDIT_UNSENT_MAX": "answer",
-   "KEPT_ARCHIVES_MAX": "size",
    "LEFTOVER_MAX": "answer",
    "ORDERS_SEEN_MAX": "answer"
   },

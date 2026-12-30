@@ -3339,7 +3339,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "pull_request_left",
                         "repository_not_served",
                         "head_not_synced",
-                        "archive_not_synced",
                     ],
                 },
                 {"type": "null"},

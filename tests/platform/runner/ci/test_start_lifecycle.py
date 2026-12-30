@@ -23,7 +23,8 @@ from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 
 from .kit import SHA
-from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, _statuses
+from .test_controller import HEAVY_DEFINITION, NEW, _statuses
+from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_starts_controller import (
     FOURTH,
     KEY,
@@ -46,8 +47,6 @@ from .test_starts_controller import (
     start,
 )
 
-HEAVY_ONLY = MIXED.replace(b'"kind": "light"', b'"kind": "heavy"')
-"""No light check, so nothing but the regular poll itself waits for the head's archive."""
 DRAFT = Pull(7, SHA, "develop", draft=True)
 
 
@@ -165,6 +164,52 @@ def test_a_check_that_arrives_after_the_runner_said_there_is_none_starts_nothing
             asyncio.run(link.area.joined(broken))
 
 
+@pytest.mark.parametrize("then", ["the Review 1", "a new start of an admin"])
+@pytest.mark.parametrize("repeats", [False, True], ids=["no retry", "the hub's retry"])
+@pytest.mark.parametrize("how", ["closed", "superseded"])
+def test_a_head_that_came_back_after_a_lost_release_starts_its_light_check(
+    tmp_path: Path, how: str, repeats: bool, then: str
+) -> None:
+    """Review 1 of #4463 at `c7e3b180`: the runner answered `joined` with nothing and closed the key of a light check.
+    The pull request left and came back within the hour, and the head's new run used the same key: refused `key_closed`,
+    the check ended `error` although the head had its Review 1. It starts under the next key, without a new order."""
+    control, link, github, clock, _logs = _real(tmp_path)
+    if not repeats:
+        link.schedule = None
+    link.lose_check = True
+    given = {**past_start(), "checks": ["unit"]}
+    assert _pass_over(control, link, clock, given) == ("taken", None)
+    link.restart()
+    link.lose_check = False
+    _ticks(control, clock, 3)
+    assert (len(link.launched), len(link.area.closed), control.past_review) == (1, 1, {})
+    _leaves(control, github, clock, how)
+    if then == "the Review 1":
+        link.first[SHA] = True
+        _ticks(control, clock, 6)
+    else:
+        assert _pass_over(control, link, clock, {**past_start(FOURTH), "checks": ["unit"]}) == ("taken", None)
+        _ticks(control, clock, 4)
+    assert len(link.launched) == len(set(link.launched)) == 2
+    assert all("/unit" in key for key in link.launched)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+
+
+def test_a_release_spent_on_a_closed_key_goes_to_the_next_one(tmp_path: Path) -> None:
+    """The runner refused the start, so nothing began: the release starts its one check under the next key."""
+    control, link, _github, clock, logs = _real(tmp_path)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 2)
+    head = control.heads[KEY]
+    [run] = [run for run in head.runs if run.check.name == "lint"]
+    assert asyncio.run(link.area.joined({"key": control._key(head, run)})) == {"check_id": None}
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    _ticks(control, clock, 3)
+    assert "ci.check_refused number=7 check=lint code=key_closed" in logs
+    assert (len(link.ops("check")), len(link.launched), control.past_review) == (2, 1, {})
+    assert link.launched[0].endswith("/lint#1")
+
+
 @pytest.mark.parametrize("code", ["unknown_op", "internal"])
 def test_a_runner_that_cannot_say_starts_nothing(tmp_path: Path, code: str) -> None:
     """A runner from before `joined` refuses it: the release is lost and the check ends, held for the Review 1. Any
@@ -220,19 +265,19 @@ def test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left(
 
 @pytest.mark.parametrize("how", ["closed", "superseded"])
 def test_a_start_not_taken_yet_ends_for_good_once_the_pull_request_left(tmp_path: Path, how: str) -> None:
-    """The start waits for the head's archive when the pull request leaves. The hub lists such a start no more, and
-    listed it again when the pull request was back within the hour: the controller ends it at the hub, also when that
-    answer is lost first."""
-    control, link, github, clock, _logs = _setup(tmp_path, definition=HEAVY_ONLY)
+    """The start waits for the poll to follow its draft when the pull request leaves. The hub lists such a start no
+    more, and listed it again when the pull request was back within the hour: the controller ends it at the hub, also
+    when that answer is lost first."""
+    control, link, github, clock, _logs = _setup(tmp_path)
     link.first[SHA] = link.first[NEW] = False
-    github.fail["archive"] = ["server_error"] * 4
+    github.open = [DRAFT]
     link.hub.starts[OTHER], link.past = past_start(), {OTHER}
     _ticks(control, clock, 3)
-    assert (link.hub.ended, link.hub.waiting) == ({}, [(OTHER, "archive_not_synced")])
+    assert (link.hub.ended, link.hub.waiting) == ({}, [(OTHER, "head_not_synced")])
     link.hub.hidden, link.lose = {OTHER}, 1
     _leaves(control, github, clock, how)
     link.hub.hidden = set()
-    github.fail.clear()
+    github.open = [replace(DRAFT, labels=("ci",))]
     _ticks(control, clock, 4)
     assert link.hub.ended == {OTHER: ("refused", "pull_request_left", "device-a")}
     assert (control.start_intents, control.past_review, _started(link)) == ({}, {}, [])
@@ -342,10 +387,31 @@ ADMITTED = {
 """Every kind of start the hub refused before ADR-4463."""
 
 
+ORDINARY = {
+    "outside": start(checks=("lint",)),
+    "outside, every heavy one": start(),
+    "outside, a rerun": rerun(START),
+    "past review": start(checks=("lint",)),
+    "by an admin": start(checks=("lint",)),
+}
+"""The start of the same checks the hub took on `develop`."""
+TRANSFERS = ("archive", "archive_url")
+"""The calls that bring the code of the head; every other one of `Counted` reads a fact."""
+
+
+def _facts(reads: Counter[str]) -> dict[str, int]:
+    return {name: count for name, count in reads.items() if name not in TRANSFERS}
+
+
+def _transfers(reads: Counter[str]) -> list[int]:
+    return [reads[name] for name in TRANSFERS]
+
+
 def _reads(
-    tmp_path: Path, given: dict[str, Any], case: str, definition: bytes, *, past: bool
+    tmp_path: Path, given: dict[str, Any], case: str, definition: bytes, *, past: bool, added: bool = True
 ) -> tuple[Counter[str], StartsLink]:
-    """The calls at GitHub of one course of polls with the start `given`; `past`: one past the missing Review 1."""
+    """The calls at GitHub of one course of polls with the start `given`; `past`: one past the missing Review 1;
+    `added`: the hub refused it before ADR-4463."""
     control, link, github, clock, _logs = _setup(tmp_path, definition=definition)
     counted = Counted(github)
     control.github = counted
@@ -355,8 +421,9 @@ def _reads(
     if "no room" in case:
         link.fits = dict(NO_ROOM)
     _ticks(control, clock, 3)
-    link.hub.starts[OTHER] = given
-    (link.past if past else link.beyond).add(OTHER)
+    link.hub.starts[given["id"]] = given
+    if added:
+        (link.past if past else link.beyond).add(given["id"])
     _ticks(control, clock, 4)
     if "restart" in case:
         control, clock = _restarted(tmp_path, link, counted, definition)
@@ -368,22 +435,27 @@ def _reads(
 @pytest.mark.parametrize("definition", [MIXED, HEAVY_DEFINITION], ids=["mixed", "heavy only"])
 @pytest.mark.parametrize("case", ["draft", "followed", "followed, no room, restart", "draft, restart"])
 @pytest.mark.parametrize("kind", list(ADMITTED))
-def test_a_start_the_hub_refused_before_causes_no_read_of_github(
+def test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does(
     tmp_path: Path, kind: str, case: str, definition: bytes
 ) -> None:
-    """KONZEPT E-93, Review 2 of #4463: the same polls ask GitHub for exactly the same with the start and without it. At
-    `4fd86805` the start of an unlabelled draft read the definition and fetched the archive. A draft nobody follows
-    stays so, and the hub is told what the start waits for; on a followed head the check starts."""
+    """KONZEPT E-93, Reviews of #4463: the same polls read the same facts at GitHub with the start and without it, and
+    on a followed head the code of the check is fetched exactly as often as for an ordinary start. At `4fd86805` the
+    start of an unlabelled draft read the definition; at `c7e3b180` the poll fetched the code of every head ahead. A
+    draft nobody follows stays so, and the hub is told what the start waits for."""
     past = kind == "past review"
     with_it, link = _reads(tmp_path / "with", ADMITTED[kind], case, definition, past=past)
     twin = {**ADMITTED[kind], "head_sha": "f" * 40}  # of a head the pull request does not have: it starts nothing
     without, other = _reads(tmp_path / "without", twin, case, definition, past=past)
-    assert (with_it, other.ops("start_end")) == (without, [])
+    assert (_facts(with_it), other.ops("start_end")) == (_facts(without), [])
     if "draft" in case:
-        assert (_started(link), link.hub.ended) == ([], {})
+        assert (with_it, _started(link), link.hub.ended) == (without, [], {})
         assert set(link.hub.waiting) == {(OTHER, "head_not_synced")}
         assert len(link.hub.waiting) == (2 if "restart" in case else 1)  # said once by each controller
-    elif kind == "outside, a rerun":
+        return
+    ordinary, usual = _reads(tmp_path / "ordinary", ORDINARY[kind], case, definition, past=False, added=False)
+    assert _transfers(with_it) == _transfers(ordinary)
+    assert link.hub.ended[OTHER][:2] == usual.hub.ended[START][:2]
+    if kind == "outside, a rerun":
         assert link.hub.ended[OTHER][:2] == ("refused", "unknown_check")  # no heavy check for the first time
     else:
         assert link.hub.ended[OTHER][0] == "taken"
@@ -391,9 +463,55 @@ def test_a_start_the_hub_refused_before_causes_no_read_of_github(
         assert _started(link) != []
 
 
-def test_the_regular_poll_that_follows_the_head_takes_the_start_that_waited(tmp_path: Path) -> None:
-    """The label `ci` makes the poll follow the draft and bring its archive; the start goes on by itself. The report of
-    what it waits for is given again only when the hub did not take it."""
+@pytest.mark.parametrize("added", [False, True], ids=["ordinary", "refused before"])
+def test_the_code_is_fetched_when_a_check_is_queued_and_dropped_when_all_ended(tmp_path: Path, added: bool) -> None:
+    """The regular poll of a followed head whose checks ended, or that has none queued, fetches nothing ahead and keeps
+    nothing on the disk, whoever may start one later; the poll that queues a check fetches the code."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    spool, given = tmp_path / "spool", outside_start if added else lambda ident, checks: start(ident, checks=checks)
+    _ticks(control, clock, 3)
+    assert (control.heads[KEY].archive, github.archives) == (None, [])
+    for count, (ident, name) in enumerate(((START, "unit"), (OTHER, "lint")), 1):
+        link.hub.starts[ident] = given(ident, checks=(name,))
+        link.beyond |= {ident} if added else set()
+        _ticks(control, clock, 2)
+        assert (len(github.archives), len(list(spool.glob("*.tar.gz")))) == (count, 1)
+        link.finish(f"ck-{count:012d}")
+        _ticks(control, clock, 3)
+        assert (len(github.archives), list(spool.glob("*.tar.gz"))) == (count, [])
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+
+
+class Elsewhere(StartsLink):
+    """No room on this device, and another device of the workgroup has some (`capacity` with the owner)."""
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        if op != "capacity":
+            return await super().call(op, **body)
+        return {"fits": True, "elsewhere": True} if "owner" in body else {"fits": False, "reason": "slot"}
+
+
+@pytest.mark.parametrize("kind", [None, *(kind for kind in ADMITTED if "rerun" not in kind)])
+def test_its_check_takes_the_room_of_another_device_as_an_ordinary_one_does(tmp_path: Path, kind: str | None) -> None:
+    """The download link is the address of the same transfer: GitHub is asked for it only when the check goes there."""
+    control, _link, _github, clock, _logs = _setup(tmp_path)
+    link, github = Elsewhere(Hub()), LinkingGitHub(tmp_path / "spool")
+    github.files["develop"] = HEAVY_DEFINITION
+    control.link, control.github = link, github
+    given = start(OTHER, checks=("lint",)) if kind is None else {**ADMITTED[kind], "checks": ["lint"]}
+    past = kind == "past review"
+    link.hub.starts[OTHER], link.first[SHA] = given, not past
+    if kind is not None:
+        (link.past if past else link.beyond).add(OTHER)
+    _ticks(control, clock, 4)
+    assert [body["fetch"] for body in link.ops("check")] == [{"url": URL}]
+    assert (len(github.linked), len(github.archives)) == (1, 1)
+
+
+def test_the_poll_that_follows_the_head_takes_the_start_that_waited(tmp_path: Path) -> None:
+    """The label `ci` makes the poll follow the draft, and the start goes on by itself. The report of what it waits for
+    is given again only when the hub did not take it. A fetch of the code that fails holds the taken start as every
+    other one: the next poll fetches again, and the hub is told nothing."""
     control, link, github, clock, logs = _setup(tmp_path)
     github.open = [DRAFT]
     link.hub.starts[OTHER], link.beyond = outside_start(OTHER), {OTHER}
@@ -403,24 +521,41 @@ def test_the_regular_poll_that_follows_the_head_takes_the_start_that_waited(tmp_
     assert "ci.start_waits number=7 reason=head_not_synced" in logs
     github.fail["archive"] = ["server_error"] * 2
     github.open = [replace(DRAFT, labels=("ci",))]
-    _ticks(control, clock, 3)
-    assert link.hub.waiting == [(OTHER, "archive_not_synced")]
-    _ticks(control, clock, 3)
-    assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+    _ticks(control, clock, 6)
+    assert logs.count("ci.github_failed call=archive error=server_error") == 2
+    assert (link.hub.ended[OTHER][0], _started(link), link.hub.waiting) == ("taken", [(7, SHA, "lint")], [])
     assert control.unfollowed == {}
 
 
-def test_an_ordinary_start_beside_it_follows_the_draft_as_before(tmp_path: Path) -> None:
-    """A start the hub took before ADR-4463 follows its head and fetches the archive as on develop; the other one then
-    finds both."""
+@pytest.mark.parametrize("past", [False, True], ids=["by an admin", "past review"])
+def test_a_release_waits_while_the_code_cannot_be_fetched(tmp_path: Path, past: bool) -> None:
+    """The start is taken, and its order and release wait for the fetch: the check starts once."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    link.first[SHA] = not past
+    github.fail["archive"] = ["server_error"] * 3
+    link.hub.starts[OTHER] = past_start() if past else outside_start(OTHER, by_admin=True)
+    (link.past if past else link.beyond).add(OTHER)
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [])
+    _ticks(control, clock, 5)
+    assert (_started(link), control.past_review) == ([(7, SHA, "lint")], {})
+
+
+@pytest.mark.parametrize("name", ["unit", "lint"])
+def test_an_ordinary_start_beside_it_follows_the_draft_as_before(tmp_path: Path, name: str) -> None:
+    """A start the hub took before ADR-4463 follows its head as on develop; the other one then finds it followed. Both
+    end `taken`, and a check both order runs once."""
     control, link, github, clock, _logs = _setup(tmp_path)
     github.open = [DRAFT]
-    link.hub.starts[START] = start(checks=("unit",))
     link.hub.starts[OTHER], link.beyond = outside_start(OTHER), {OTHER}
+    _ticks(control, clock, 2)
+    assert link.hub.waiting == [(OTHER, "head_not_synced")]
+    link.hub.starts[START] = start(checks=(name,))
     _ticks(control, clock, 4)
     link.finish("ck-000000000001")
-    _ticks(control, clock, 3)
-    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _ticks(control, clock, 4)
+    assert [link.hub.ended[ident][0] for ident in (START, OTHER)] == ["taken", "taken"]
+    assert sorted(check for _number, _sha, check in _started(link)) == sorted({name, "lint"})
 
 
 def test_the_check_of_such_a_start_waits_in_the_ledger_until_the_poll_follows_the_head(tmp_path: Path) -> None:
@@ -448,25 +583,6 @@ def test_an_admins_start_in_a_core_repository_needs_no_comparison_of_the_workgro
     link.hub.starts[OTHER], link.beyond = outside_start(OTHER, by_admin=True, wg=THIRD), {OTHER}
     _ticks(control, clock, 4)
     assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
-
-
-def test_the_archives_of_ended_heads_are_kept_up_to_a_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The regular poll keeps the archive of a followed head whose checks all ended, for a start that comes later; past
-    the bound the oldest head loses its own, and the poll does not fetch it again while there is no room."""
-    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
-    github.open = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop")]
-    size = len(b"tar.gz of " + SHA.encode())
-    monkeypatch.setattr(controller_module, "KEPT_ARCHIVES_MAX", size)
-    _ticks(control, clock, 2)
-    for check_id in list(link.results):
-        link.finish(check_id)
-    _ticks(control, clock, 3)
-    assert [control.heads[(KEY[0], number)].archive is None for number in (7, 8)] == [True, False]
-    assert len(github.archives) == 2
-    assert sorted(path for path in (tmp_path / "spool").glob("*.tar.gz")) == [control.heads[(KEY[0], 8)].archive]
-    monkeypatch.setattr(controller_module, "KEPT_ARCHIVES_MAX", 2 * size)
-    _ticks(control, clock, 1)
-    assert control.heads[KEY].archive is not None
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:

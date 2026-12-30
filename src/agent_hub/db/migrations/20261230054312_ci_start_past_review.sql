@@ -6,9 +6,9 @@
 -- `ci_start.unserved_by` (uuid): the first device whose CI controller reported that it does not serve the repository of
 -- the start; null: none did. The start stays open for another controller.
 -- `ci_start.by_admin` (boolean): only the role of the organization let the person start checks in the workgroup, so the
--- controller takes the start with what its regular poll brought alone (KONZEPT E-93).
--- `ci_start.waiting` (text): what an open start waits for of that poll, as the controller reported it: `head_not_synced`
--- or `archive_not_synced`; null: nothing is known to be missing.
+-- controller follows no head for the start (KONZEPT E-93).
+-- `ci_start.waiting` (text): what an open start waits for, as the controller reported it: `head_not_synced`, its poll does
+-- not follow the head yet; null: nothing is known to be missing.
 -- `ci_start.reason` takes three more values the controller judges: `other_workgroup` (another workgroup bears the head's
 -- checks), `not_from_session` (no session of the platform created the pull request) and `pull_request_left` (the pull
 -- request of a start past the review rule closed or got another head before the start was taken).
@@ -22,7 +22,7 @@ ALTER TABLE hub.ci_start ADD COLUMN unserved_by uuid;
 ALTER TABLE hub.ci_start ADD COLUMN by_admin boolean NOT NULL DEFAULT false;
 ALTER TABLE hub.ci_start ADD COLUMN waiting text;
 ALTER TABLE hub.ci_start ADD CONSTRAINT ci_start_waiting_check
-  CHECK (waiting IN ('head_not_synced', 'archive_not_synced')) NOT VALID;
+  CHECK (waiting = 'head_not_synced') NOT VALID;
 ALTER TABLE hub.ci_start ADD CONSTRAINT ci_start_past_review
   CHECK (NOT past_review OR (actor_id IS NOT NULL AND NOT rerun)) NOT VALID;
 ALTER TABLE hub.ci_start DROP CONSTRAINT ci_start_reason_check;

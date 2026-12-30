@@ -842,12 +842,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Its checks are borne by the workgroup whose session created it, else by that of the row's task.
     Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate`, each audited `pr.ci_start` with result `denied`.
     `duplicate`: a member's start of the head is open, also in another linked workgroup; `detail.wg_id` names that workgroup to whoever may read it.
+    An open start past the review rule, or by the role org:admin alone, is none for a start or rerun with write rights in the workgroup (ADR-4463).
     `past_review` true starts the checks of a head without its Review 1, only for an admin of the organization, never with `rerun` and never by a session; a local agent and the hosted orchestrator of the admin may give it.
     The start keeps `past_review` true only when the Review 1 was missing, and its audit row then names `passed_over` `review1_missing`; an open ordinary start of the head is no `duplicate` of it.
     `rerun` true (at least one name) runs the named checks that ended on this head again whatever their end was, as "Re-run jobs" does on GitHub (ADR-889, amendment of 2026-12-29).
     It has the same right and is never `review1_missing`; a release pull request no task leads needs no linked task for it, one that only tasks of other workgroups lead is `other_workgroup`, and it is a `duplicate` only of an open rerun of the head by the same workgroup that names one of its checks.
     `state` is `open`, `taken` or `refused` (with the controller's `reason` `unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`).
-    `waiting` names what an open start waits for of the controller's regular poll, which reads nothing at GitHub for it: `head_not_synced` or `archive_not_synced`, else null (ADR-4463).
+    `waiting` names what an open start waits for: `head_not_synced`, the controller's poll does not follow the head and is not made to for the start, else null (ADR-4463).
     `unserved` true: a CI controller of the workgroup does not serve the repository, and the start stays open for another one.
     An open start no controller can take any more reads `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour) at once, from the kept pull request.
     The job `cistart.ended` ends it with that state, every minute for at most 100 starts (`ended_at` set, `device_id` null, audited `ended` with the actor kind `hub`).
@@ -7251,15 +7252,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `past_review` are the starts of an admin past a missing Review 1, in the form of `reruns` and in no other list, so a controller from before that rule takes none and holds none ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun` and `by_admin` and in no other list: those of pull requests outside the core repositories, and those of an admin in a workgroup they hold no grant in.
-    The controller compares the `wg_id` of the former with the bearer and reads nothing at GitHub for any of them; one from before the list takes none.
-    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
+    The controller compares the `wg_id` of the former with the bearer and reads no fact at GitHub for any of them; one from before the list takes none.
+    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     When more of the hub's own wait than fit, they take turns every five minutes.
     None is older than one hour; the list is for the device's CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
   - Request → Response: `{outcome, reason}` (`taken` with reason null, or `refused` with `unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`; another body `400`) → `{state, automatic}`: the one end of an open start of the device's workgroups whose head is still the head of the open pull request.
     `refused` with `repository_not_served` ends nothing: the answer is `open`, the start reads `unserved`, and a repeat changes nothing.
-    `refused` with `head_not_synced` or `archive_not_synced` ends nothing either: the start reads that as `waiting` until it ends.
+    `refused` with `head_not_synced` ends nothing either: the start reads that as `waiting` until it ends.
     `pull_request_left` ends a start past the review rule for good, also when the hub's records show the pull request open at that head again.
     `automatic` says whether the hub ordered the start itself, also on the repeat of an end ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md) point 6).
     It is one conditional update, so a start is taken at most once, also across restarts of the controller and between two controllers; the controller runs a start only after the hub confirmed its `taken`.

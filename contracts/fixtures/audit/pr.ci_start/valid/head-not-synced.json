@@ -1,6 +1,6 @@
 {
   "event": "refused",
   "state": "open",
-  "reason": "archive_not_synced",
+  "reason": "head_not_synced",
   "checks": 1
 }

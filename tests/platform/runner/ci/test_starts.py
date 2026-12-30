@@ -440,7 +440,6 @@ def test_the_starts_the_hub_refused_before_are_relayed_apart() -> None:
         "pull_request_left",
         "repository_not_served",
         "head_not_synced",
-        "archive_not_synced",
     ],
 )
 def test_every_reason_of_the_controller_reaches_the_hub(reason: str) -> None:
