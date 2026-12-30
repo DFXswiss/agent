@@ -17,7 +17,9 @@ may void it (`handoff.hand_off_safely`, `heads.doubted`).
 - points 1 and 3 of Review 2 of #4457: a rate limit of the REST compare keeps what the first page proved, and every
   delivery of another GitHub ID is a sign, a tag push and an event the reader takes nothing of too;
 - points S5 and R3 of the follow-up of #4526: a first page GitHub answered in part keeps what it proves before the read
-  fails, and a hold of the REST compare records no successful read.
+  fails, and a hold of the REST compare records no successful read;
+- the follow-up of #4558: a first page that failed on the default branch, a comparison or no named part keeps another
+  GitHub ID, and the expiry and the relay's signs lock the repositories in the order of their id.
 
 `heads.wanted` (the heads the proofs of the open pull requests rest on, by the owners' rows) is replaced by the heads a
 test names, the kept tip always first (`ASKED` empty: the real one); its statements are tested in
@@ -568,7 +570,62 @@ def test_s5_a_partial_first_page_keeps_what_it_proves_before_it_fails(
     assert proof(scene, C, "0a" * 20) is not None, "the whole reads after it did not give the proof back"
 
 
-@pytest.mark.parametrize("event", ["push of a tag", "workflow_run", "issues"])
+@pytest.mark.parametrize("failed", ["default branch", "comparison", "no part"])
+def test_a_partial_first_page_that_failed_on_the_default_branch_keeps_another_github_id(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    """Follow-up of #4558: a first page GitHub answered in part whose error also names the default branch, one of its
+    comparisons or no part at all made `graphql.parse_chain` answer nothing, so the other GitHub ID of the repository
+    created again under its name, on that same page, was dropped and the old proof counted on. Now the ID is read on its
+    own and breaks the chain; what GitHub failed on is no answer, and a partial page of the same ID that failed there
+    confirms nothing and breaks nothing. Red on develop at f52d8254: the GitHub ID stayed 4242 and the proof counted."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    original = scene.github._reconcile
+
+    def partial(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["pullRequests"]["nodes"].append(None)
+        if failed == "default branch":
+            data["defaultBranchRef"] = None
+        elif failed == "comparison" and isinstance(data.get("defaultBranchRef"), dict):
+            data["defaultBranchRef"]["base0"] = None
+        return data
+
+    errors: list[dict[str, Any]] = [
+        {"type": "FORBIDDEN", "path": ["repository", "pullRequests", "nodes", 0], "message": "Resource protected"}
+    ]
+    paths = {
+        "default branch": ["repository", "defaultBranchRef"],
+        "comparison": ["repository", "defaultBranchRef", "base0"],
+    }
+    if failed in paths:
+        errors.append({"type": "INTERNAL", "path": paths[failed], "message": "Something went wrong"})
+    else:
+        errors.append({"type": "INTERNAL", "message": "Something went wrong"})
+
+    def failing(on: bool) -> None:
+        monkeypatch.setattr(scene.github, "_reconcile", partial if on else original)
+        scene.github.part_errors = errors if on else []
+
+    failing(True)
+    before = answer(scene)
+    read(scene)  # the same repository: GitHub failed on the default branch, which tells nothing
+    assert tuple(answer(scene)[:4]) == tuple(before[:4]), "a page that failed on the default branch moved the chain"
+    assert proof(scene, A, "e6" * 20) is not None, "a page of the same ID that failed on the default branch broke it"
+    failing(False)
+    read(scene)  # a whole read keeps the newest kept read younger than `heads.MAX_AGE_S`
+    assert proof(scene, A, "e7" * 20) is not None
+    failing(True)
+    scene.github.repos[NAME].github_id = 5151
+    at(scene, C)
+    read(scene)
+    assert answer(scene)[1] == 5151, "the GitHub ID of the partial page was dropped with the default branch's failure"
+    assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID the partial page named"
+
+
+@pytest.mark.parametrize("event",["push of a tag", "workflow_run", "issues"])
 def test_review_2_point_3_every_delivery_of_another_github_id_is_a_sign(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, event: str
 ) -> None:
@@ -678,3 +735,62 @@ def test_the_hand_off_and_the_reader_of_one_repository_in_two_sessions(
         round(max(delivery_waits) * 1000, 3),
         round(sorted(delivery_waits)[100] * 1000, 3),
     )
+
+
+def test_the_expiry_and_the_relay_s_signs_lock_the_repositories_in_the_order_of_their_id(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, migrated_db: HubDatabase
+) -> None:
+    """Follow-up of #4558: `heads.expire` (in the claim of the hub's Ready, `prflow.ready._by_admin`, and in the passes
+    of the reader and the decision) updated every repository whose newest kept read is too old in the order the table
+    scan met them, while the relay's signs take the repositories a delivery names in the order of their id
+    (`handoff.signs`, `listed_repos`, `heads.doubted`). With the higher id stored first, the relay held the lower row
+    and waited for the higher one the expiry held while it waited for the lower one: PostgreSQL ended one of them as a
+    deadlock. Now the expiry locks its rows in the order of their id first. Red on develop at f52d8254: a deadlock."""
+    scene = Scene(writer, pool, key, github(A))
+    read(scene)
+    low, high = (row[0] for row in writer.execute("SELECT id FROM hub.core_repo ORDER BY id LIMIT 2").fetchall())
+    now = scene.clock()
+    with writer.transaction():
+        writer.execute(
+            "UPDATE hub.core_repo SET ancestry_read_at = %s, ancestry_doubt_at = NULL WHERE id IN (%s, %s)",
+            (now - timedelta(hours=1), low, high),
+        )
+        # the lower id's row a newer version, stored after the higher one: the scan meets the higher id first
+        writer.execute("UPDATE hub.core_repo SET ancestry_doubt_at = NULL WHERE id = %s", (low,))
+    scanned = writer.execute("SELECT id FROM hub.core_repo WHERE id IN (%s, %s) ORDER BY ctid", (low, high))
+    stored = [row[0] for row in scanned.fetchall()]
+    assert stored == [high, low], "the scan does not meet the higher id first: the order this test needs"
+    failures: list[BaseException] = []
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as relay,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as ready,
+    ):
+        for connection in (relay, ready):
+            connection.execute("SET statement_timeout = '20s'")
+        pid = ready.info.backend_pid
+
+        def expiry() -> None:
+            try:
+                with ready.transaction():
+                    heads.expire(ready, now)
+            except BaseException as error:  # reported below
+                failures.append(error)
+
+        thread = threading.Thread(target=expiry)
+        try:
+            with relay.transaction():
+                heads.doubted(relay, low, branch=None, plain=True, github_id=1, now=now)  # the lower id first
+                thread.start()
+                waited = "SELECT count(*) FROM pg_stat_activity WHERE pid = %s AND wait_event_type = 'Lock'"
+                deadline = time.monotonic() + 10
+                while relay.execute(waited, (pid,)).fetchone() != (1,) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                heads.doubted(relay, high, branch=None, plain=True, github_id=1, now=now)
+        except psycopg.errors.DeadlockDetected as error:
+            failures.append(error)
+        thread.join(timeout=30)
+    assert failures == [], f"the expiry and the relay's signs waited for each other in a circle: {failures}"
+    doubts = writer.execute(
+        "SELECT count(*) FROM hub.core_repo WHERE id IN (%s, %s) AND ancestry_doubt_at IS NOT NULL", (low, high)
+    )
+    assert doubts.fetchone() == (2,)

@@ -344,15 +344,21 @@ _DOUBTED = (
 """A delivery that may mean the default branch went back (`doubted`), by the primary key: the newest such time by the
 hub's clock."""
 _EXPIRE = (
-    "UPDATE hub.core_repo SET ancestry_doubt_at = ancestry_read_at - make_interval(secs => %(window)s)"
-    " + interval '1 microsecond'"
-    " WHERE ancestry_read_at < %(now)s - make_interval(secs => %(age)s)"
-    " AND (ancestry_doubt_at IS NULL OR ancestry_doubt_at + make_interval(secs => %(window)s) <= ancestry_read_at)"
+    "WITH due AS MATERIALIZED (SELECT r.id FROM hub.core_repo r"
+    " WHERE r.ancestry_read_at < %(now)s - make_interval(secs => %(age)s)"
+    " AND (r.ancestry_doubt_at IS NULL"
+    " OR r.ancestry_doubt_at + make_interval(secs => %(window)s) <= r.ancestry_read_at)"
+    " ORDER BY r.id FOR NO KEY UPDATE)"
+    " UPDATE hub.core_repo r SET ancestry_doubt_at = r.ancestry_read_at - make_interval(secs => %(window)s)"
+    " + interval '1 microsecond' FROM due WHERE r.id = due.id"
 )
 """The repositories whose newest kept read began more than `MAX_AGE_S` seconds ago and are not suspended yet (`expire`):
 the sign `WINDOW_S` seconds less a microsecond before that read began, by the reader's own clock, so that read counts no
 more and any later read that confirms the chain gives the answers back, whatever the clock of the process that expires
-it; written once per kept read, over the listed core repositories of the hub (a few dozen rows)."""
+it; written once per kept read, over the listed core repositories of the hub (a few dozen rows). The rows are locked in
+the order of their id (`due`), as the hand-off's signs take them (`agent_hub.pulls.handoff.listed_repos`, `doubted`),
+so an expiry in the claim of the hub's Ready, the reader's pass or the decision's pass never waits for the relay in a
+circle (follow-up of #4558)."""
 
 
 def before(written: Any) -> tuple[str | None, bool]:
@@ -494,6 +500,7 @@ def answered(
     began: datetime,
     now: datetime,
     confirm: bool = True,
+    default: bool = True,
 ) -> bool:
     """Keep what the hub's read of the repository found (`agent_hub.pulls.reader`, first in the transaction that writes
     the read, before the rows of the repository and its branches; module docstring): GitHub's ID of the repository,
@@ -506,7 +513,10 @@ def answered(
     it keeps its answers; either becomes the newest kept read when it began after the one before. True when it
     confirmed the chain (whether a proof counts is `hub.core_head_chain`'s to say): the caller has auto-merge decide the
     repository's pull requests again after the commit (`decide_again`). Without `confirm` (a partial answer whose rest
-    GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5)."""
+    GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5).
+    Without `default` (GitHub failed on the default branch, `graphql.Chain.default_read`) `branch`, `tip` and `answers`
+    say nothing: only another GitHub ID than the hub kept breaks the chain, the same one tells nothing (follow-up of
+    #4558)."""
     row = connection.execute(_LOCKED, (repo,)).fetchone()
     if row is None:
         return False
@@ -516,15 +526,17 @@ def answered(
     states = dict(answers)
     if tip is not None and tip in ask.asked:
         states[tip] = True  # the tip GitHub names is contained in itself
-    other = (kept_id is not None and named != kept_id) or branch != kept_branch
-    other = other or (answer_id is not None and named != answer_id)
+    other_id = (kept_id is not None and named != kept_id) or (answer_id is not None and named != answer_id)
+    other = other_id or branch != kept_branch
     other = other or (answer_branch is not None and branch != answer_branch)
     # the asked tip in the tip found: True links every answer kept before to it, False breaks the chain, None tells
     # nothing; the first read of all starts the chain
     link = (True if kept_tip is None else None) if ask.tip is None else states.get(ask.tip)
     broken = other or tip is None or branch is None or link is False
+    if not default:  # GitHub failed on the default branch: its ID alone, never a confirmation
+        broken, link, branch, tip = other_id, None, None, None
     newer = read_at is None or read_at < began
-    confirmed = confirm and not broken and link is True and newer and kept_tip == ask.tip
+    confirmed = confirm and default and not broken and link is True and newer and kept_tip == ask.tip
     values = {"repo": repo, "cursor": ask.cursor, "cycle": ask.cycle, "broken": broken, "now": now, "began": began}
     values |= {"moved": newer and (broken or confirmed), "github_id": named, "branch": branch, "tip": tip}
     connection.execute(_KEEP, values)

@@ -505,6 +505,30 @@ def test_github_s_rest_compare_reads_as_the_comparison_of_the_first_page() -> No
     assert graphql.compared_rest(None, SHA, commit) is None
 
 
+def test_the_chain_of_a_partial_first_page_reads_github_s_id_on_its_own() -> None:
+    """Follow-up of #4558: `parse_chain` answered nothing where GitHub named an error of the default branch, of one of
+    its comparisons or of no part, so another GitHub ID on the same page was dropped. Now the ID is read on its own: the
+    chain then carries it alone (`default_read` false) and every comparison is no answer; only an error of the ID or an
+    ID that does not parse gives nothing. Red on develop at f52d8254: None for each failed part."""
+    base = "a" * 40
+    default = {"name": "main", "target": {"oid": SHA}, "base0": compared("BEHIND", base)}
+    node = GraphQLIssue("FORBIDDEN", ("repository", "pullRequests", "nodes", 0))
+
+    def chain(*issues: GraphQLIssue, **change: Any) -> graphql.Chain | None:
+        answer = page_answer(**({"defaultBranchRef": default} | change))
+        return graphql.parse_chain(GraphQLAnswer(answer.data, (node, *issues)), (base,))
+
+    assert chain() == graphql.Chain(4242, "main", SHA, {base: True})
+    unread = graphql.Chain(4242, None, None, {base: None}, default_read=False)
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef"))) == unread
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "base0"))) == unread
+    assert chain(GraphQLIssue("INTERNAL", ())) == unread
+    assert chain(defaultBranchRef={"name": 7, "target": {"oid": SHA}}) == unread, "a default branch out of form"
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "databaseId"))) is None
+    assert chain(databaseId=None) is None
+    assert graphql.parse_chain(GraphQLAnswer({"repository": None}, (node,)), (base,)) is None
+
+
 @pytest.mark.parametrize(
     ("text", "authors"),
     [

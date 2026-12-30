@@ -578,12 +578,14 @@ class Reader:
         answers: Mapping[str, bool | None],
         decide: bool = True,
         confirm: bool = True,
+        default: bool = True,
     ) -> bool:
         """Keep what the first page proved of the default branch's ancestry for `ask` (`heads.answered`), in a
         transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
         whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
         (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
-        break is kept (`_partial`). With `decide` auto-merge decides the repository again after the commit when the read
+        break is kept (`_partial`), without `default` only one of the GitHub ID (`graphql.Chain.default_read`). With
+        `decide` auto-merge decides the repository again after the commit when the read
         confirmed the chain (`heads.decide_again`); whether it did is the answer."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
@@ -599,6 +601,7 @@ class Reader:
                 began=now,
                 now=context.clock(),
                 confirm=confirm,
+                default=default,
             )
         if began and decide:
             heads.decide_again(repo.id)
@@ -610,11 +613,22 @@ class Reader:
         """A first page GitHub answered in part, whose rest does not parse (a null pull request node beside an error):
         what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
         it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
-        `confirm`; follow-up of #4526, point S5). Nothing is kept where GitHub names an error of those parts or of no
-        part, or they do not parse themselves (`parse_chain`)."""
+        `confirm`; follow-up of #4526, point S5). Where GitHub names an error of the default branch, of a comparison or
+        of no part, only another GitHub ID is kept as a break (`parse_chain`, follow-up of #4558); nothing is kept where
+        the ID itself failed or does not parse."""
         chain = parse_chain(answer, bases)
         if chain is not None:
-            self._chain(context, repo, now, ask=ask, page=chain, answers=chain.compared, decide=False, confirm=False)
+            self._chain(
+                context,
+                repo,
+                now,
+                ask=ask,
+                page=chain,
+                answers=chain.compared,
+                decide=False,
+                confirm=False,
+                default=chain.default_read,
+            )
 
     def _write_first(
         self,
