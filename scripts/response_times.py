@@ -1118,6 +1118,15 @@ def limit(path: Path, endpoint: str, ms: str, reason: str) -> None:
         store(path, list((rows | {endpoint: row}).values()))
 
 
+def give(path: Path, values: Sequence[str]) -> None:
+    """Do what `--maximum` says: the endpoint, the ms and the reason, which may be missing up to the default."""
+    if len(values) not in (2, 3):
+        raise ValueError("--maximum takes the endpoint, the ms and, above the default, the reason")
+    name, ms, reason = *values, *[""] * (3 - len(values))
+    limit(path, name, ms, reason)
+    print(f"{name}: at most {ms} ms")
+
+
 def as_file(args: argparse.Namespace) -> None:
     """Do what the options about the file as a whole say (module docstring)."""
     with alone(args.file):
@@ -1163,11 +1172,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
             print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
             return 0
         if args.maximum:
-            if len(args.maximum) not in (2, 3):
-                raise ValueError("--maximum takes the endpoint, the ms and, above the default, the reason")
-            name, ms, reason = *args.maximum, *[""] * (3 - len(args.maximum))
-            limit(args.file, name, ms, reason)
-            print(f"{name}: at most {ms} ms")
+            give(args.file, args.maximum)
         if args.maximum or args.table:
             store_table(args.file)
         elif args.column or args.show or args.fold or args.new:
