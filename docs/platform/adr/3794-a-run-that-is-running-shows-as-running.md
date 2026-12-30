@@ -122,7 +122,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
    The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when the static checks fail.
    A final verdict of `heavy test rows` stays for the same reason.
-   `release source branch` stays as well: its run ends within seconds, and only a run for a head a newer one replaced posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
+   `release source branch` stays as well: its run ends within seconds, and only a run for a head that a newer one replaced or that is merged already posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
    A start of `platform-heavy-results-check` replaces its own earlier verdict in the same way.
    The gate `ci-after-review-1.yml` posts nothing before a dispatch, and `error` when GitHub refuses it.
    A `pending` that says something waits stays, and is posted only while nothing of it runs:

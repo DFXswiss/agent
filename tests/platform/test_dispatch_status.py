@@ -58,9 +58,9 @@ def load(name: str) -> dict[Any, Any]:
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
     lists of the release gate posts verdicts (`LISTS_POST_STEP`, tests/platform/test_list_checks.py), the light result
-    of a head of develop has steps of its own (`DEVELOP_STEPS`), and the release source check shows a replaced head as
-    not judged (`RELEASE_SOURCE_OUTDATED_STEP`)."""
-    others = {ds.LISTS_POST_STEP, *ds.DEVELOP_STEPS, ds.RELEASE_SOURCE_OUTDATED_STEP}
+    of a head of develop has steps of its own (`DEVELOP_STEPS`), and the release source check shows a replaced or
+    merged head as not judged (`RELEASE_SOURCE_NOT_JUDGED_STEP`)."""
+    others = {ds.LISTS_POST_STEP, *ds.DEVELOP_STEPS, ds.RELEASE_SOURCE_NOT_JUDGED_STEP}
     return [
         step
         for step in job.get("steps") or []
@@ -332,8 +332,8 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
 def test_the_dispatched_release_source_check_posts_its_result_as_the_required_status() -> None:
     """GitHub does not evaluate the check run of a `workflow_dispatch` run for a required check, so the release source
     check, which the release automation dispatches, posts its result last as the status of the required check itself; a
-    `pull_request` run posts nothing for a head it judges and reports through its check run. A run for a replaced head
-    posts `pending` in the second step and no result."""
+    `pull_request` run posts nothing for a head it judges and reports through its check run. A run for a replaced or
+    merged head posts `pending` in the second step and no result."""
     name, job_name = ds.RELEASE_SOURCE
     data = load(name)
     job = data["jobs"][job_name]
@@ -342,8 +342,8 @@ def test_the_dispatched_release_source_check_posts_its_result_as_the_required_st
     assert status_steps(job) == [job["steps"][-1]]
     assert job["steps"][-1]["if"] == ds.RELEASE_SOURCE_FINAL
     assert job["steps"][-1]["env"]["RESULT"] == "${{ job.status }}"
-    assert [step for step in job["steps"] if step.get("name") == ds.RELEASE_SOURCE_OUTDATED_STEP] == [job["steps"][1]]
-    assert job["steps"][1] == ds.release_source_outdated()
+    assert [step for step in job["steps"] if step.get("name") == ds.RELEASE_SOURCE_NOT_JUDGED_STEP] == [job["steps"][1]]
+    assert job["steps"][1] == ds.release_source_not_judged()
     assert job["permissions"] == ds.RELEASE_SOURCE_PERMISSIONS
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
     # YAML 1.1 reads the key `on` as True
