@@ -209,7 +209,7 @@ The amendment of 2026-12-24 stood in the code as such a constant; it is now one 
 - **The values of 2026-12-26.**
   The migration carries over `develop` of DFXswiss/agent: `review1` for all.
   It also writes the value the owner gave with this decision for `develop` of DFXswiss/app: `review1` for the pull requests of admins.
-  Added on 2026-12-30: these are the values of their date, and [docs/a38.md](../../a38.md#which-reviews-ready-and-a-merge-need) alone says which reviews Ready and a merge need and where the live value is read.
+  Added on 2026-12-30: these are the values of their date, and `docs/a38.md`, "Which reviews Ready and a merge need", alone says which reviews are needed and where the live value is read.
 - **The device's approval gate** (`agent/approval`).
   `limits.review2_after` of the device state names the rules for every pull request.
   For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 16), and a runner from before that keeps holding such a merge on Review 2.

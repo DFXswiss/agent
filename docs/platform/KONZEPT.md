@@ -2391,7 +2391,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Einen fertigen Entwurf nimmt der Hub selbst aus dem Draft, sobald beide Reviews an seinem Head festgehalten sind und keine Session eines Tasks mehr daran arbeitet; ein neuer Commit beginnt die Bedingungen von vorn.
   Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
   Seit dem Entscheid vom 2026-12-27 hält ein Merge-Blocker, den irgendein Review am selben Head eingetragen hat, den Merge auch dort („Amendment (2026-12-27)“).
-  The sentences on the reviews above are the state of their date: [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need) says which reviews Ready and a merge need today and what decides it.
+  Die Sätze oben zu den Reviews geben den Stand ihres Datums wieder: Welche Reviews Ready und ein Merge heute brauchen und was darüber entscheidet, steht allein in [der A38-Methode](../a38.md#which-reviews-ready-and-a-merge-need).
   Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
   Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
 - **Nachtrag (Entscheid des Owners vom 2026-12-26):** Zum Satz „Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet“: „das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.“
@@ -3796,7 +3796,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): das frühere „nie selbst
      ‚Ready‘“ gilt nicht mehr; die Session nimmt ihren fertigen Draft selbst aus dem Draft, sobald Review 1 und ein
      mängelfreier Review 2 genau den aktuellen Head nennen (ADR-1298), und bittet den Hub um den Merge.
-     Which reviews Ready needs today is in [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need).
+     Welche Reviews Ready heute braucht, steht allein in [der A38-Methode](../a38.md#which-reviews-ready-and-a-merge-need).
   4. **Fail-closed.**
      Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
      Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
@@ -5633,8 +5633,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: dort genannt
 - Regel / Stelle: [Einträge eines Pull Requests](#regel-pull-request-records) – Reviews, Merge-Bedingung und To-dos
   - Gebauter Stand heute: Ein Review ist ein Kommentar auf GitHub, den der Hub liest (`agent_hub.pulls.a38_reviews`).
-    Ein Merge verlangt einen Review 2 ohne Mangel am gemergten Commit ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), ebenso der Schritt aus dem Draft einen mängelfreien Review 2 am aktuellen Head ([ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md)), und die Qualitätsregeln in `docs/a38.md` verlangen, dass jeder Fund im Pull Request behoben wird.
-    Which reviews Ready and a merge need today is in [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need).
+    Welche Reviews der Schritt aus dem Draft ([ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md)) und ein Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)) brauchen, steht allein in [der A38-Methode](../a38.md#which-reviews-ready-and-a-merge-need).
+    Die Qualitätsregeln in `docs/a38.md` verlangen, dass ein Merge-Blocker im Pull Request selbst behoben wird.
     Ein Task hat keine Liste von To-dos.
     Die Texte der Pull Requests tragen keine Zeile mit der Adresse ihrer Seite.
     Der lokale CI-Bericht, der visuelle Review, der Release-Datensatz, der Abschlusskommentar und die Hinweise werden weiter auf GitHub gepostet.

@@ -1525,8 +1525,7 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 ```
 
 **When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
-With `review1` the hub merges a finished pull request after a clean Review 1 and Review 2 follows; with `both`, and without a rule, after both reviews.
-`--pulls admins` lets `review1` hold only for the pull requests of the organization's admins.
+What `review1`, `both`, no rule and `--pulls` mean for the reviews of a pull request is in `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need", alone.
 A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.
 For `main` a rule only adds one: with `--base main --merge-after release_gate` a release waits until the status `release gate` passed on its head, from the hub's next build of its facts on; `both` takes that rule back.
 

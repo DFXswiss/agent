@@ -4,7 +4,8 @@ dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), chec
 Adopters keep only their manifest, integration, `docs/ci-runner-budget.md`, `docs/ci-workflows.md`, and contributing pointer; this guide is not copied into consumer repositories.
 The guard never checks out or executes pull-request code.
 A valid report is a consistent author declaration, not cryptographic proof of execution.
-What this guide says about review comments, `one_review_authors` and Ready holds only for a repository that runs this guard and whose reviews are comments.
+What this guide says about the guard's status, its approvals and its Ready holds only for a repository that runs this guard and whose reviews are comments.
+Its review rule for comments, `one_review_authors` included, holds also where the guard is removed and the reviews are comments: there the approval gate (`agent/approval`) applies it.
 Which reviews the platform's Ready and a merge need is in [the A38 method](a38.md#which-reviews-ready-and-a-merge-need) alone.
 
 ## The platform judges the same rules (ADR-871)
@@ -946,8 +947,8 @@ The final pre-transition read uses the same wait when it is unknown.
 This feature changes readiness only; it creates no
 review approvals and never bypasses review requirements, branch protection or
 human merge.
-Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it merges by default (owner decision of 2026-12-14) every linked pull request no person set `off` (the opt-out), only on a head whose Review 1 and Review 2 are clean and whose A38 verdict is `success`, and never a release pull request or a protected path.
-In a repository whose guard is removed (`a38.guard_removed`) the A38 verdict is the gate's check run `agent/approval`: one that is posted must be `success`, and a missing one holds nothing there, because the hub checks Review 1 and Review 2 itself.
+Auto-merge of agent.dfx.swiss (ADR-695) is no bypass either: it merges by default (owner decision of 2026-12-14) every linked pull request no person set `off` (the opt-out), only on a head that has [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need) and whose A38 verdict is `success`, and never a release pull request or a protected path.
+In a repository whose guard is removed (`a38.guard_removed`) the A38 verdict is the gate's check run `agent/approval`: one that is posted must be `success`, and a missing one holds nothing there, because the hub checks these reviews itself.
 
 The first successful approve of a current-head or merge-commit run in a guard invocation POSTs a new visible
 EN/DE comment (`PR-GUARD:CI-AUTH:v1`).

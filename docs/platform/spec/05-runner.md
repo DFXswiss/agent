@@ -3260,7 +3260,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - The process of a pull request stands in nine topics: `pull-requests`, `run-order`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`.
-    The topic `merge` names no repository for the reviews: which ones Ready and a merge need is in [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need).
+    The topic `merge` names no repository for the reviews: which ones Ready and a merge need is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
     `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry tells a session to hand work to a person.
   - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).

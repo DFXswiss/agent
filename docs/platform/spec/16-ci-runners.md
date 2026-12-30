@@ -2437,7 +2437,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
    until then it holds no merge.
-   Which reviews a merge needs is in [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone.
+   Which reviews a merge needs is in `docs/a38.md`, "Which reviews Ready and a merge need", alone.
 8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)
    §2): every open pull request of a base that declares `.agent/migrations.json` - also one refused in step 2, since
    this reads names and runs nothing - gets the status `agent/migrations` on its head: `failure` "not mergeable: …"
