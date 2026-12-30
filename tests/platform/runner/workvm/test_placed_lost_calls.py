@@ -268,6 +268,86 @@ def test_a_call_with_a_stream_is_left_to_its_time(tmp_path: Path) -> None:
     assert asyncio.run(scene()) == ShellResult(0, b"", False)
 
 
+APPLY = ["sudo", "-n", jobs.HELPER, "apply", "."]
+PACK = ["sudo", "-n", jobs.HELPER, "pack", "."]
+
+
+@pytest.mark.parametrize("way", ["to_vm", "from_vm"])
+def test_a_workspace_that_travels_longer_than_the_call_may_take_arrives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """The mirrors of 2026-12-30 that never arrived: 8 MiB over a line with 0.1 s to each window take well over the
+    call's one second, and the call runs once, because they move on all the time."""
+    monkeypatch.setattr(remote, "MARGIN", 0.9)
+    data = bytes(range(256)) * (32 << 10)
+    ran: list[int] = []
+
+    async def vm(argv: Any, *, stdin: Any, out: Any = None, **_options: Any) -> ShellResult:
+        ran.append(0 if stdin is None else len(sealfile.read_bytes(stdin)))
+        if argv[3] == "pack":
+            out.write(data)
+        return ShellResult(0, b"", False)
+
+    async def scene() -> tuple[ShellResult, float]:
+        hub = Sockets()
+        hub.source.delay = hub.target.delay = 0.1
+        shell = placed_shell(hub.placed(cast(SimVm, vm), tmp_path), [])
+        began = time.monotonic()
+        if way == "to_vm":
+            found = await shell(APPLY, stdin=data, timeout=0.1, limit=64)
+        else:
+            found = await shell(PACK, stdin=None, timeout=0.1, limit=len(data))
+        await shell.close()
+        return found, time.monotonic() - began
+
+    found, seconds = asyncio.run(scene())
+    assert found == ShellResult(0, b"" if way == "to_vm" else data, False)
+    assert ran == [len(data) if way == "to_vm" else 0]
+    assert seconds > 1.0
+
+
+@pytest.mark.parametrize("bound", ["stands-still", "whole-time"])
+def test_a_transfer_that_stands_still_or_never_ends_ends_its_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: str
+) -> None:
+    """The target takes no more of the input after the first records, or takes it for ever but slowly: the call ends
+    after its own time from the last record, or after `TRAVEL_SECONDS` in all, and its command never ran."""
+    monkeypatch.setattr(remote, "MARGIN", 0.9)
+    monkeypatch.setattr(placed_source, "TRAVEL_SECONDS", 2.0)
+    logs: list[str] = []
+
+    async def scene() -> tuple[ShellResult, SimVm, float]:
+        hub, vm = Sockets(), SimVm(tmp_path / "vm")
+        shell = placed_shell(hub.placed(vm, tmp_path), logs)
+        await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)  # it opens the stream
+        hub.target.delay = 60.0 if bound == "stands-still" else 0.2
+        began = time.monotonic()
+        found = await asyncio.wait_for(shell(APPLY, stdin=bytes(64 << 20), timeout=0.1, limit=64), 10.0)
+        seconds = time.monotonic() - began
+        await shell.close()
+        return found, vm, seconds
+
+    found, vm, seconds = asyncio.run(scene())
+    assert found == ShellResult(EXIT_TIMEOUT, b"", False, Lost(False, False))
+    assert [call[3] for call in vm.calls] == ["version"]
+    assert logs == ["error=TimeoutError"]
+    assert seconds >= (1.0 if bound == "stands-still" else 2.0)
+
+
+def test_only_what_no_attempt_reached_before_counts_as_progress() -> None:
+    """A stream that breaks again and again repeats the same records: the call's time does not start anew."""
+
+    async def scene() -> list[bool]:
+        sent, steps = remote.Sent(), []
+        for step in ({"carried": 1}, {"carried": 2}, {"carried": 1}, {"carried": 2}, {"told": 1}, {"carried": 3}):
+            sent.moved = None
+            sent.travelled(**step)
+            steps.append(sent.moved is not None)
+        return steps
+
+    assert asyncio.run(scene()) == [True, True, False, False, True, True]
+
+
 @pytest.mark.parametrize("word", ["running", "error"])
 def test_a_call_without_a_stream_ends_when_the_answer_of_its_tool_is_due(word: str) -> None:
     """The hub still says that the placement runs, or says nothing: the call ends in time for the guest all the same,

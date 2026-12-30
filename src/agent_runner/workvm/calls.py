@@ -76,7 +76,10 @@ KEY_RECORD_BYTES = 4096
 """The largest sealed key (`enc`, the sealed JSON of one key and the tag stay far below)."""
 KEY_SECONDS = 30.0
 """How long the target waits for the key record after the pairing before it leaves the stream."""
-BUSY_TRIES = 5
+BUSY_TRIES = 30
+"""How often the source opens an end the hub refuses `busy`, for each attempt of a call (`remote.ATTEMPTS`): a place
+comes free when another VM's stream goes idle (`remote.IDLE_SECONDS`), so an attempt waits longer than that. The call's
+own time ends the wait earlier (`placed_source.PlacedShell`), also when the answer of its tool call is due."""
 BUSY_SECONDS = 2.0
 JOIN_TRIES = round(stream.PAIR_SECONDS / BUSY_SECONDS)
 """How often the target opens an end the hub refuses `busy`: about as long as the source's end waits for its pairing."""
