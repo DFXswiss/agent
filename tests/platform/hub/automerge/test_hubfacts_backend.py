@@ -1167,7 +1167,7 @@ def test_an_answer_that_names_no_base_sha_changes_nothing_of_the_definition(rule
     """The definition no longer rests on GitHub's `base.sha`: where an answer names none, the tip decides alone."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION})
     read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"].update(base_at(None))
-    assert build(read, noticing=())["checks"] == "success"
+    assert build(read)["checks"] == "success"
     assert read.refs == [TIP]
 
 
