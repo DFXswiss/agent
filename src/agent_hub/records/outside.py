@@ -257,6 +257,13 @@ _UNLISTED: LiteralString = (
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = ANY(%(orgs)s) AND r.full_name = %(name)s"
     " AND r.unlisted_at IS NULL) LIMIT %(same)s"
 )
+UNLISTED: LiteralString = (
+    "NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = q.org_id AND r.full_name = q.repo"
+    " AND r.unlisted_at IS NULL)"
+)
+"""That the organization of a row `q` of `hub.pull_record_pull` does not list its repository at all, not even for the
+overview (one probe of `core_repo_listed_name`); the start of the platform's checks reads it (`agent_hub.cistart.store`,
+ADR-4463)."""
 SEVERAL_BY_NUMBER: LiteralString = (
     "SELECT p.id, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p WHERE p.org_id = ANY(%(orgs)s)"
     " AND p.repo = %(name)s AND p.number = %(number)s" + _UNLISTED

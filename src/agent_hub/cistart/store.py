@@ -227,8 +227,7 @@ PULL_OUTSIDE = {
     " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag WHERE ln.repo = q.repo"
     " AND ln.number = q.number AND ln.org_id = q.org_id AND ln.source = 'device' AND by.role = 'created')"
     " FROM hub.pull_record_pull q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.number = %(number)s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = q.org_id AND r.full_name = q.repo"
-    " AND r.unlisted_at IS NULL)"
+    f" AND {outside.UNLISTED}"
     for records in (False, True)
 }
 """The kept facts of a pull request in a repository the organization does not list (`hub.pull_record_pull`, one row by

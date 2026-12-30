@@ -52,7 +52,7 @@ The hub does not know which repositories a controller serves.
 5. An admin starts checks in every workgroup of the organization that is not archived, without a grant in it.
    The hub decides it from its own rows at the write (`agent_hub.orgs.rights`), and the audit marks such a start (`by_admin`) with the workgroup.
 6. `past_review` (`pr ci-start --past-review`) starts the named checks of a head whose Review 1 is missing.
-   Only an admin gives it, by themselves or by their local agent or hosted orchestrator, which act for them ([ADR-1528](1528-mirror-reads-that-stay-fast-and-an-orchestrator-that-may-answer.md), [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md)).
+   Only an admin gives it, by themselves or by their local agent or hosted orchestrator, which act for them ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md), [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md)).
    A session of a task never does.
 7. The audit names who passed over which rule (`passed_over`), and the start it points to names the pull request, the head and the checks.
    Where the Review 1 is there, nothing is passed over and the start is an ordinary one.

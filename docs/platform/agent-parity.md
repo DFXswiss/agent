@@ -2610,6 +2610,9 @@ persons.
 - Step: next:ci_start_action_off
   - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
   - Kind: outside
+- Step: next:ci_start_session
+  - Way without a person: `pr ci-start --head` (a local agent of the user or the user's hosted orchestrator, outside a session), `pr ci-start --head --past-review` (those of an admin, past a missing Review 1); the agent of a task's session runs ended checks again with its operation ci.rerun (ADR-4463)
+  - Kind: built
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person

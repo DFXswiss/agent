@@ -14,7 +14,7 @@ Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `p
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant.
 By the [ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) the light checks of a pull request no task leads start without a Review 1, and no ruleset of `develop` requires a check.
-Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) for the platform CI controller: an admin of the organization starts exactly the checks they order of a head without its Review 1, by an explicit, audited start.
+Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) for the platform CI controller: an admin of the organization starts exactly the checks they order of a head without its Review 1, by an explicit, audited start.
 Every other check of that head, everything that starts by itself, and every start of anybody else still wait for Review 1.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and the merge of the release pull request `staging` -> `main` has
