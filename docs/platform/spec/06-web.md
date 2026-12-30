@@ -412,7 +412,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
   - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`), a filter or an order other than the first (`sort`) of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`
     - with choices of both lists the section of the address (`#list`, `#open`) decides; without one a filter of the linked list goes first, then the list of every open pull request, then the order of the linked list
-    - the list it opens offers one link to each other list the address named choices of, with these choices (`FormerLists.tsx`); they go along in the history entry, so the address holds only what its own list reads
+    - the list it opens offers one link to each other list the address named choices of, with these choices (`FormerLists.tsx`); they go along in the history entry, which a filter change hands on, so the address holds only what its own list reads and the links stay after a reload
     - `#people` and `#obligations` show the figures of the linked ones
   - Both, the overview and the list pages:
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
@@ -3992,12 +3992,14 @@ The page states no number of the nights, because the hub names none ([E-101](../
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
   "Check again" still reads it.
   Every other row shows the merge state the platform keeps (`watch` of the row, ADR-608) at once, before the read of the hub's row answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for that read.
-  A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
+  A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state, a kept conflict ("Fix conflicts" needs the pull request's own state) and a kept end of a link the hub stores as open again, which is no merge state (`readsByItself`).
   The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
   The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
   The state the hub stored of the link (contracts/changes/PULLS-LINK-STATES.md) wins over every answered read, whichever view asked for it: a read that found an open link merged or closed, an ended one open or ended otherwise, and any read of an unknown one count as none (`displayOf`), and a changed stored state supersedes the answer given before.
+  A superseded answer counts as none, so a link opened again shows "Open" also while the platform still keeps its end.
+  A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
   A link whose address does not open shows the stored state and its reason as well, without a link to GitHub.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v3 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's

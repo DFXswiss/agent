@@ -118,6 +118,10 @@ describe('displayOf', () => {
     // the hub has no row of a pull request whose state it does not know
     expect(readsByItself(null, null, { state: 'unknown', reason: 'not_core' })).toBe(false);
     expect(readsByItself(null, null, { state: 'open', at })).toBe(true);
+    // a kept end of a link that is open again is no merge state; a kept merge state is one
+    for (const value of ['merged', 'closed'] as const)
+      expect(readsByItself(null, kept(value, true), { state: 'open', at })).toBe(true);
+    expect(readsByItself(null, kept('clean', true), { state: 'open', at })).toBe(false);
   });
 
   it('says of a link exactly what the hub stored (PULLS-LINK-STATES)', () => {
@@ -152,6 +156,9 @@ describe('displayOf', () => {
     expect(displayOf(REF, null, null, kept('closed'), stored)).toEqual(open);
     expect(displayOf(REF, null, null, kept('conflict'), stored)).toMatchObject({ conflict: 'conflict' });
     expect(displayOf(REF, ready(), null, null, stored)).toMatchObject({ kind: 'found' });
+    // also over a superseded answer, which is none
+    for (const value of ['merged', 'closed'] as const)
+      expect(displayOf(REF, { ...ready(), superseded: true }, null, kept(value), stored)).toEqual(open);
   });
 
   it('lets no answered read say another state than the hub stored', () => {
@@ -597,6 +604,28 @@ describe('slice pulls', () => {
     answer();
     list({ state: 'unknown', stateReason: 'not_core' });
     expect(read()).toMatchObject({ status: 'ready', superseded: true });
+  });
+
+  it('shows a link that was closed and opened again as open, although the kept end stays', () => {
+    const store = createStore();
+    const at = '2026-12-12T09:00:00.000Z';
+    const watch: PullWatch = { state: 'closed', checkedAt: at, current: true };
+    const list = (state: Partial<PullLink>) =>
+      listPage(store, listKey(WGID, null), [{ ...link('a'), watch, openedAt: at, ...state }], null, true);
+    const shown = () => {
+      const { pulls } = store.getState();
+      const held = pulls.links[`${WGID} 1 a`]!;
+      const read = pullStatus(pulls, WGID, 'org/repo#4');
+      return stateOf(displayOf(REF, read, endedOf(held), held.watch ?? null, storedOf(held)));
+    };
+    list({ state: 'open', stateReason: null, watch: { ...watch, state: 'clean' } });
+    setStatuses(store, WGID, [['org/repo#4', ready()]]);
+    expect(shown()).toBe('open');
+    // a device reported the end: the hub keeps the time of its last check
+    list({ state: 'ended', stateReason: 'closed' });
+    expect(shown()).toBe('closed');
+    list({ state: 'open', stateReason: null });
+    expect(shown()).toBe('open');
   });
 
   it('takes the kept state of a pr_watch frame for a link it holds, and nothing else (PR-LIST-OPEN)', () => {

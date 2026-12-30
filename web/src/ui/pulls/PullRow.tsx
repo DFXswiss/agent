@@ -10,7 +10,7 @@
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;
-// - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
+// - "Check again" (reads the state once more; not for a link of an unknown state) in the quiet menu, and "Unlink" for a link a person made (users with
 //   write access to the workgroup) apart in it, in the danger tone.
 //
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and when it was opened
@@ -343,8 +343,9 @@ export function PullRow({
         testId: 'pulls.fix',
       }
     : undefined;
+  // not for an unknown state: the hub has no row to answer with, and its stored state stays whatever a read says
   const more: RowAction[] =
-    pull !== null && display.kind !== 'checking'
+    pull !== null && display.kind !== 'checking' && display.kind !== 'unknown'
       ? [{ id: 'recheck', label: t('pulls.recheck'), onSelect: recheck, testId: 'pulls.recheck' }]
       : [];
   const destructive: RowAction[] =

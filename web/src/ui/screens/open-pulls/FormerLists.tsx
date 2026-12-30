@@ -29,7 +29,8 @@ const formerOf = (state: unknown): readonly FormerList[] =>
   isPlainObject(state) && Array.isArray(state.former) ? state.former.filter(isFormer) : [];
 
 /** The links to the lists the opened address named as well; nothing for every other address. They stay while the list is
- *  open, also after a filter changed its address. */
+ *  open, also after a filter changed its address and after a reload: a change of the address hands the entry's state on
+ *  (`calm/useQuery.ts`). */
 export function FormerLists() {
   const { t } = useI18n();
   const { state } = useLocation();

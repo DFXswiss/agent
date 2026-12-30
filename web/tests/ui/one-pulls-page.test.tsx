@@ -498,10 +498,11 @@ describe('the addresses of the former page', () => {
       `Also named in the opened address: ${list === 'open' ? 'Open pull requests' : 'Open, linked to tasks'}`,
     );
     expect(paramsOf(other.getAttribute('href'))).toEqual(query);
-    // it stays while a filter changes the address of the list
-    const { pathname, search } = router.state.location;
-    await act(() => router.navigate(`${pathname}${search}&age=all`, { replace: true }));
+    // it stays while a search or a filter changes the address of the list, and in the history entry for a reload
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'app' } });
+    await waitFor(() => expect(router.state.location.hash).toContain('app'));
     expect(screen.getByTestId('pulls.former')).toHaveAttribute('data-list', list);
+    expect(router.state.location.state).toMatchObject({ former: [{ list }] });
     fireEvent.click(screen.getByTestId('pulls.former'));
     const path = list === 'open' ? `/o/${t.org}/pulls/open` : `/o/${t.org}/w/${t.wg}/pulls/all`;
     await waitFor(() => expect(router.state.location.pathname).toBe(path));
@@ -1056,6 +1057,9 @@ describe('the list pages of a workgroup (switch on)', () => {
     expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^69 in total$/);
     expect(screen.getByTestId('pulls.unknown-reason')).toHaveTextContent('The hub does not read this repository');
     expect(screen.getByTestId('pulls.unknown-reason')).toHaveAttribute('data-reason', 'not_core');
+    // the hub has no row to answer "Check again" with, and nothing else acts on a device's link: no menu
+    expect(screen.queryByTestId('pulls.actions.more')).toBeNull();
+    expect(screen.queryByTestId('pulls.recheck')).toBeNull();
     expect(screen.queryByTestId('pulls.unknown.link')).toBeNull();
     expect(explained('pulls.all.info')).toContain('They count in no figure of open pull requests');
     expect(within(screen.getByTestId('pulls.all.sort')).getAllByRole('option')).toHaveLength(2);

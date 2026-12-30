@@ -126,10 +126,8 @@ test('a pull request the hub does not keep is named as such in the row', async (
   await panel.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
   await panel.getByTestId('pulls.link.submit').click();
   await expect(panel.getByTestId('pulls.link.exists.task')).toHaveText('#1 Check the open pull request');
-  // "Check again" (in the row's menu) reads the hub once more; a person's link can be removed (apart in the same menu)
-  await row.getByTestId('pulls.actions.more').click();
-  await row.getByTestId('pulls.recheck').click();
-  await expect(row).toHaveAttribute('data-state', unread);
+  // a person's link can be removed (apart in the row's menu); "Check again" stands there only until the hub stored that
+  // the state is unknown, so the unit tests cover it
   await row.getByTestId('pulls.actions.more').click();
   await expect(row.getByTestId('pulls.unlink')).toHaveAttribute('data-destructive', 'true');
   await row.getByTestId('pulls.unlink').click();

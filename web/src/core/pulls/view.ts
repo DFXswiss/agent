@@ -9,8 +9,8 @@
 //   `current`) until the read of the hub's row answers, which then replaces it (a failed read leaves it, with the
 //   failure's code); a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again
 //   (`superseded`); the row never waits for the read (contracts/changes/PR-LIST-OPEN.md). It reads by itself only a
-//   link whose kept state the hub does not call current, one without a kept state, and a kept conflict
-//   (`readsByItself`);
+//   link whose kept state the hub does not call current, one without a kept state, a kept conflict, and a kept end of a
+//   link the hub stores as open (`readsByItself`);
 // - a link whose state the hub stores (`state`, contracts/changes/PULLS-LINK-STATES.md) says exactly that: `unknown` with
 //   its reason, never read by itself, and `open` also without a kept merge state or after a failed read. An answered
 //   read never replaces it: one that found an open link merged or closed, and any one of an unknown link, counts as no
@@ -135,11 +135,13 @@ export function displayOf(
   const status = other ? null : asked;
   if (ended !== null && status?.status !== 'ready' && status?.status !== 'checking')
     return { kind: 'ended', state: ended.outcome, at: ended.at, url };
-  // only a read that runs ("Check again") shows in place of the hub's word that it knows no state
+  // only a read that runs (another view may have asked for it) shows in place of the hub's word that it knows no state
   if (stored?.state === 'unknown' && status?.status !== 'checking')
     return { kind: 'unknown', reason: stored.reason, url };
-  // the hub holds it open and no merge state of it: open is what the row says, whatever became of a read
-  if (stored?.state === 'open' && status?.status !== 'ready' && !isLive(kept))
+  // the hub holds it open and no merge state of it: open is what the row says, whatever became of a read; a superseded
+  // answer is none, or a kept end from before the pull request was opened again would show
+  const answered = status?.status === 'ready' && status.superseded !== true;
+  if (stored?.state === 'open' && !answered && !isLive(kept))
     return {
       kind: 'kept',
       state: 'open',
@@ -189,10 +191,13 @@ export const stateOf = (display: PullDisplay): string =>
 
 /** Whether a row reads its pull request through a device by itself (`ui/pulls/hooks.ts` `usePull`): never for a link
  *  the hub knows as ended or whose kept state the hub calls current - except a kept conflict, since "Fix conflicts"
- *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. Never for one of an unknown
- *  state either: the hub has no row of it to answer with. */
+ *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. A kept end of a link the hub
+ *  stores as open (opened again) is no merge state: such a row reads once, like one without a kept state. Never for one
+ *  of an unknown state either: the hub has no row of it to answer with. */
 export const readsByItself = (ended: Ended | null, kept: PullWatch | null, stored: Stored | null = null): boolean =>
-  ended === null && stored?.state !== 'unknown' && (kept === null || !kept.current || kept.state === 'conflict');
+  ended === null &&
+  stored?.state !== 'unknown' &&
+  (kept === null || !kept.current || kept.state === 'conflict' || (stored?.state === 'open' && !isLive(kept)));
 
 /** How a link ended as `displayOf` takes it, null while the hub knows of no end: the stored state decides wherever the
  *  hub sends one - `ended` with its reason, so a merge state kept from before (a conflict) never shows for a merged one,
