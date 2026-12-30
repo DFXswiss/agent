@@ -65,16 +65,20 @@ export const CALM: Readonly<
  *  the page its decision names. A decision as text holds at both sizes; one that accepts a single size names it
  *  (`{ reason, only: 'desktop' }`), and C2 still holds at the other. */
 export type C2Acceptance = string | { readonly reason: string; readonly only: CalmSize };
+/** The overview of the pull requests: 1 157 px on the desktop and 2 047 px on the phone, and with the card of the four
+ *  reasons of an unknown state 1 406 and 2 332 px, so the phone keeps C2 (measured by this gate on 2026-12-30). */
+const PULLS_OVERVIEW: C2Acceptance = {
+  reason:
+    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones, about 1 406 px on the desktop',
+  only: 'desktop',
+};
 export const C2_ACCEPTED: Readonly<Record<string, C2Acceptance>> = {
   'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
   // the hubs of the volume suite have `pulls_one_page` on: the overview of figures (C3 applies to it)
-  'route:/o/:org/pulls':
-    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones',
+  'route:/o/:org/pulls': PULLS_OVERVIEW,
   // the two former addresses that lead to that page
-  'route:/o/:org/open-pulls':
-    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones',
-  'route:/o/:org/w/:wg/pulls':
-    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones',
+  'route:/o/:org/open-pulls': PULLS_OVERVIEW,
+  'route:/o/:org/w/:wg/pulls': PULLS_OVERVIEW,
   // the start page of net free (`NetFreeScreen`, shown while `start_net_free` is on; `home.spec.ts` measures it under
   // this id; its other form, Home, below). The hubs of the volume suite have every feature on, so it shows the device capacity of ADR-1291 section
   // 1 (its charts open) below the cards of Home. The sub-page of the situations

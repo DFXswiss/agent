@@ -326,7 +326,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every user invitation that is open, or accepted and not past its expiry (§7.1)
   - Right: org:admin
 - Route: `/o/:org/members/:member/access/:kind`
-  - Screen: every passkey, connected agent or valid browser session of one member (`kind`: `passkey`, `agent` or `session`, §7.1)
+  - Screen: every passkey, connected agent or valid browser session of one member, oldest or newest first (`kind`: `passkey`, `agent` or `session`, §7.1)
   - Right: org:admin
 - Route: `/o/:org/messages`
   - Screen: direct messages: the newest ten conversations, the hub's counts, writing to another member (§6.3, ADR-1050; feature `direct_messages`)
@@ -554,13 +554,13 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
 - Route: `/settings/passkeys`
-  - Screen: every passkey of the account, newest first (§3.6)
+  - Screen: every passkey of the account, newest or oldest first (§3.6)
   - Right: user
 - Route: `/settings/confirmations`
   - Screen: every open confirmation of a step of the person, newest or oldest first, with search in the method, the route and the target (§8.3, ADR-1750; feature `step_confirmation`)
   - Right: user
 - Route: `/settings/agents`
-  - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
+  - Screen: every agent ever connected to the account, newest first, oldest first or by name, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
   - Right: user
 - Route: `/settings/activity`
   - Screen: every row of the account's audit, newest or oldest first (§8.3)
@@ -569,7 +569,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
   - Right: user
 - Route: `/settings/preferences/push`
-  - Screen: every push device of the account, newest first (§10.6)
+  - Screen: every push device of the account, newest or oldest first (§10.6)
   - Right: user
 - Route: `/settings/connections`
   - Screen: GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5)
@@ -578,10 +578,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every GitHub account of the user (§8.1)
   - Right: user
 - Route: `/settings/connections/mailboxes`
-  - Screen: every mailbox of the user, newest change first (§8.1)
+  - Screen: every mailbox of the user, newest change first or by name (§8.1)
   - Right: user
 - Route: `/settings/connections/mailboxes/workgroups`
-  - Screen: every workgroup one mailbox is released to (`?mailbox=`, §8.1)
+  - Screen: every workgroup one mailbox is released to, in the order of the release or by name (`?mailbox=`, §8.1)
   - Right: user
 - Route: `/settings/connections/vault`
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
@@ -1013,6 +1013,7 @@ existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, th
 device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`).
 The section reads the ten newest passkeys with the hub's total (`GET /v1/me/passkeys?limit=10`), which also numbers them; "Show all {n}" leads to the list page `/settings/passkeys` (list `settings.passkeys`, §12.3c C3) with the same cells and the same "Remove".
+There the hub also gives the oldest first (`sort`, §12.3c C4); a passkey keeps its number in both orders.
 `GET /v1/me` still names every passkey: the browser confirms an addition with any of them.
 With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
@@ -4100,6 +4101,7 @@ Until the setting names a task no run can start, and the page says so.
   The summary names the open pull requests of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
   The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
   The figures are the hub's `counts` over every open pull request of the workgroup - its counted link only, one per pull request linked under several key epochs (contracts/changes/PR-LINK-SAME.md) - (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
+  "Open" is a pull request the hub knows as open: a link whose state it does not know is in no figure of the open ones and in no open list, but in the hub's list `state=unknown` with its reason (contracts/changes/PULLS-LINK-STATES.md).
   The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
   While the hub sends `stale_people` (the feature `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) and any pull request is older than 24 hours, "By responsible person" stands directly below the figures, closed until asked for (C6; `?people=1` opens it, `ui/screens/pulls/StalePeople.tsx`).
   Opened, it is a compact table of the first ten persons with the number of their open pull requests older than 24 hours, in the hub's order (the most first); the numbers of all persons add up to the figure.
@@ -4571,6 +4573,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions"; on a phone the cell names itself ("Access").
   The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, the first ten passkeys and the first ten agents with how each is connected and its times, and, in a disclosure, the ten newest valid browser sessions with the number of their passkey.
   Each of these lists is asked for on its own (`GET /v1/orgs/{org}/access/{user}/entries?kind=&limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/members/:member/access/:kind` (list `members.access`), which has no search, since the hub names only numbers and times.
+  Its order is the newest or the oldest first (`sort`, §12.3c C4), of the times a member's entries begin; no order names a time the hub withholds.
   The page "Members" asks for the figures of the ten members its table shows (`?members=&detail=false`) and again when the order brings others.
   The member whose access is open is asked for as well when the table no longer shows them.
   Its table is not ordered by the permanent access, since that needs the figures of every member; the list page `/o/:org/members/all` reads them all, 50 at a time, and offers that order.
@@ -5682,7 +5685,8 @@ login" on the primary one; "Add a mailbox" (name, purpose, address, IMAP host, p
 to; the sealed `use {wgs}` and its plaintext mirror), "Check" (device request `mailbox.check` with the mailbox body,
 sealed to the device) and "Remove" (one confirmation).
 "Show all {n}" with the hub's total leads to `/settings/connections/mailboxes`, which reads 25 a page from the hub while it is scrolled and searches the ones read.
-Of a release it names the first ten workgroups; "Show all" leads to `/settings/connections/mailboxes/workgroups`.
+It also has an order by name, made in the browser, because the hub holds the names only sealed (E-101): while it is chosen the page reads on to the last page, keeps the hub's order until then, and says so.
+Of a release it names the first ten workgroups; "Show all" leads to `/settings/connections/mailboxes/workgroups`, in the order of the release or by name.
 A new name is compared with the mailboxes shown while it is typed and, when there are more, with every one before it is saved, because the names are sealed.
 Sessions of a released workgroup read the mailbox with
 `mail.find`; the password never leaves the record and the device.
@@ -5783,7 +5787,8 @@ read names no source and says so).
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
   The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
-  The list page also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
+  The list page has the orders newest and oldest first, both by the hub (`sort`), also of one half.
+  It also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
   Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
@@ -6490,8 +6495,8 @@ No page has a footer link to it: the app shell has no footer, and the footer of 
 - Push notifications (03-api.md §4.9): switched on per browser in Settings → Push notifications, which asks the
   browser's permission only on the person's click; the section lists the ten newest push subscriptions of the account from the
   hub (`limit=10` with `endpoint_sha256`, by which the hub names this browser's own row; rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on
-  the device), and "Show all {n}" with the hub's total leads to every one of them, `/settings/preferences/push`; any of
-  them is removed in both places.
+  the device), and "Show all {n}" with the hub's total leads to every one of them, `/settings/preferences/push`, newest or oldest first
+  by the hub (`sort`); any of them is removed in both places.
   On an iPhone, push works only in the app added to the home screen; the section says so in
   Safari.
   The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page
@@ -7886,7 +7891,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
     The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
-    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher as well, because it holds the chart, the figures of the setting's repositories and those of the linked pull requests (ADR-1516 section 15).
+    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the chart, the figures of the setting's repositories and those of the linked pull requests: about 1 406 px with the card of the reasons of an unknown state, 1 157 px without it (ADR-1516 section 15); on the phone it keeps the bound.
     The platform overview `/platform/fleet` and the cost overview `/o/:org/costs` may be higher on the desktop, because their charts stand one below the other in the full width (ADR-3757 point 9, 2026-12-28).
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
@@ -7900,7 +7905,8 @@ A **list page** is a sub-page whose single purpose is one list.
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
-    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`): the log queries of a workgroup, the confirmations, the platform invitations and, by its order alone, the security activity.
+    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`): the log queries of a workgroup, the confirmations and the platform invitations.
+    By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
     There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.

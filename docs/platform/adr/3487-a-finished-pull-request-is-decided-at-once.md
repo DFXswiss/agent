@@ -79,7 +79,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
 
 - No condition of a merge changes.
 - A green check needs no new trigger: its delivery already begins `pulls.ready`, and the decision and the step now follow that build.
-- `agent/light-checks` stays outside of this: it is the hub's own status, made from the checks whose deliveries begin the build.
+- `agent/light-checks` stays outside of this: it is the hub's own display (a check run since ADR-3794), made from the checks whose deliveries begin the build.
 - A Ready costs usually four reads in place of a build: the pull request, and the check runs, statuses and workflow runs of its merge commit.
   The hub's own rows prove those three only about 65 seconds after the Ready.
   Another merge commit adds the same three, a merge state `unstable` the checks of the head, and a merge state GitHub still computes up to three reads.

@@ -56,7 +56,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A check run that says its run goes is followed until it ends, also after a push, a merge or the closing of the pull request.
    The job reads the database alone (E-93); the end comes from the hub's mirror, and the central synchronization asks GitHub to send a lost delivery again, for three days.
    A run without any news for four days gets its check run closed as `cancelled` with the words "no end arrived", never as passed.
-   An end that still arrives later gets a check run of its own with the real result.
+   An end that still arrives later gets a check run of its own with the real result, however old it is and also on a commit that is no head any more: GitHub would show the run there as cancelled for good.
    Each creation is stored before it is sent, so a hub that stops between the request and its answer still knows of it.
    Such a creation, like every one without a usable answer, is found again in the mirror by its name and by the run it was sent for.
    One that has already ended counts as the result only when it was sent for the same attempt and says the same conclusion.
@@ -68,6 +68,36 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
+   The push step (`agent run`) and the coordinator take the displays from the hub, which leaves out every name another check or commit status it knows carries, in whatever case.
+   What is left is a check the hub does not know yet, since the mirror may be five seconds behind: only GitHub's list shows it, and `gh` prints neither the App nor the ID of an entry.
+   So whatever is ambiguous is a check, and an entry of that list is a display only when all of this holds:
+   - It is the only entry of its name in the whole list, of any kind, in whatever case and also counting the jobs of workflows.
+     GitHub keeps the check runs of each App in a check suite of its own, so a check of another App stands beside the display and never in its place.
+   - The hub knows a display with its name, exactly its status, its conclusion and GitHub's time of that state: the end of a check run that ended, else its start.
+     The hub names of each name only the newest display, since GitHub shows no older one, and only one whose delivery holds that time.
+     Without it the mirror keeps another time in its place, which is no evidence, so such a display counts.
+   - The hub had stored that display ten seconds before the caller began to read GitHub's list.
+     The caller reads the list first and the hub after it, so a display that came in between is not in the list yet, and a check with its name would stand there alone.
+     The times of a display say nothing about that, because the hub sets them to those of the run.
+     The caller measures how long ago its read began by the monotonic and by the wall clock and takes the larger time, since the first may stand still while the computer sleeps.
+
+   Every other entry counts, so a display whose change the hub has not read yet, or read only seconds ago, holds the head for that moment.
+   GitHub sends no delivery when a check run only goes from `queued` to `in_progress`, so `agent/light-checks` counts from then until its end; the light checks run meanwhile, and the head is not ready anyway.
+   The hub sends no start with a `queued` entry: nothing has started, and GitHub would count the wait as time the checks ran.
+   Where GitHub's list then shows no start, the entry matches nothing and counts until it ends.
+   A commit status is never a display: of a context GitHub shows only the newest status, whoever posted it.
+   So a status `agent/light-checks` that did not pass, from before this decision, holds its old head until the next push.
+   A passed entry without a workflow proves no run to the coordinator unless every check of its name the hub keeps has the status `completed` and the same conclusion, also while the hub says nothing.
+   Commit statuses prove it, but not the hub's own: `agent/light-checks`, and `agent/hub`, which is `success` whatever it says.
+   `gh pr checks` lists of one name, workflow and event only the newest entry, so the step judges those without a workflow in `statusCheckRollup`, which drops none.
+   That list is read a moment later: a failure there without a workflow is the one of `statusCheckRollup` only when name, state, link, start and end are the same, and counts otherwise.
+   A job of a workflow is judged in the later list.
+   One of `statusCheckRollup` that is missing there, or whose newest entry there began earlier, stops the step, since that list is then of another head.
+   On one head it never does: `gh pr checks` keeps the entry that began last, so its newest start is at least the one of `statusCheckRollup`.
+   One gap of `gh pr checks` stays as it was: two workflow files with the same workflow name, job name and event hide each other there.
+   Neither list names the file, and the hub's answer names a workflow by its name only.
+   Counting every run apart would hold a normal pull request until its next push: a label or a change of the draft state starts a workflow again on the same head and often cancels the earlier run.
+   That is one more field of its one `gh pr view`, no further request, and so opens no new way to GitHub beside the gap of E-93 that this step already is.
 5. **No display can carry the name of a verdict.**
    The operation `run.display` (role `coordinator`, metadata at read, checks at write) sends one form of body only and refuses each of these names before anything reaches GitHub:
    - `agent/approval` and every other name with `agent/` but `agent/light-checks`,
@@ -86,11 +116,13 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    GitHub deletes no status and has no state for "running", so `pending` is the only one that is neither red nor a false green.
    The yellow dot then stands beside the check run that shows the run as running, and its text says that the earlier result no longer counts.
    Every job that begins a run does this, and a job that waits for others does it when the run is repeated, so "Re-run failed jobs" is covered as well.
+   In `platform-pr-check` the job `begin` does it beside the parts and the job `check` in a repeat: the parts run code of the branch, so they hold no token that writes ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early) point 3).
+   "Re-run failed jobs" leaves `begin` out when it passed, so there the red result of that run stays until `check` begins after the parts; it is never a false green, and the check run `check` waits meanwhile.
    Only the last job `cancelled` of `test.yml`, `platform-runner.yml` and `platform-web-e2e.yml` does not: it posts nothing but the end of a run that was cut off.
    A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
-   The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when an earlier check fails.
+   The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when the static checks fail.
    A final verdict of `heavy test rows` stays for the same reason.
-   `release source branch` stays as well: its run ends within seconds, and only a run for a head a newer one replaced posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
+   `release source branch` stays as well: its run ends within seconds, and only a run for a head that a newer one replaced or that is merged already posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
    A start of `platform-heavy-results-check` replaces its own earlier verdict in the same way.
    The gate `ci-after-review-1.yml` posts nothing before a dispatch, and `error` when GitHub refuses it.
    A `pending` that says something waits stays, and is posted only while nothing of it runs:
@@ -98,12 +130,12 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
      While a run goes, its own check runs show it.
      A run that is only queued does not go yet and may be cancelled before a job of it starts, so the release automation waits up to 30 seconds for its start and then posts `pending`.
    - `release gate` posts nothing while all it waits for are light checks that run and it has not spoken on this head yet.
-     When it also waits for something nobody started, or already has a status there, it posts `pending`, and its text names what waits and what runs apart.
+     When it also waits for something nobody started or for a run GitHub has not begun yet, or already has a status there, it posts `pending`, and its text names what waits and what runs apart.
 
    GitHub cannot show the rest otherwise: a commit status has only the states `error`, `failure`, `pending` and `success`, none of them means "running", and a status can be replaced but never deleted.
    So a head whose gate once said `pending` cannot go back to having none, and any other state would be a false verdict.
 7. **`agent/light-checks` is a check run.**
-   It is `queued` with the reason while the checks wait, `in_progress` while they run and `completed` at their end.
+   It is `queued` with the reason while the checks wait, also while their run waits in GitHub's queue, `in_progress` while they run and `completed` at their end.
    A commit status cannot be deleted, so a head that got the entry as a status before this decision keeps it as a status until the next push; that status says `pending` at most until its checks end.
 8. **No required check, no feature switch.**
    No ruleset may require a display.
@@ -117,6 +149,14 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    So a refused repeat also leaves the earlier result as it is.
    The jobs after the first ones run nothing of a refused branch either.
    A run counts as refused when every first job that asked was refused; one whose first shard ran posts its result.
+   A first job reports its own cancelled end only after it accepted the branch: cancelled before it asked, it cannot know whether another first job was refused.
+   The last job `cancelled` of the suite knows every answer and posts the end of a run in which nobody asked.
+   The jobs of `platform-web.yml` and `platform-guest-linux.yml` have no such job after them; cancelled before they asked they post nothing, as when they are cancelled in the queue, and they took no earlier result off by then.
+   A first job that ended before it asked, for example in the setup of its runner, neither refused nor accepted: `merge` of `platform-web-e2e.yml` checks a branch out only when a first job accepted it, and a run in which none asked still posts its red.
+   One case does not leave the earlier result: a person repeats only some of the first jobs of a run, for example one shard, and the branch is refused then.
+   GitHub keeps what the other first jobs said in the earlier attempt, so the run counts as accepted: its last job posts `pending` and then `failure` over the earlier result.
+   That is never a false green, a repeat runs the same commit the branch was accepted with, and a new run on the branch of an open pull request replaces the red.
+   It stays so because judging each attempt apart needs an order of the attempts in every condition, and how GitHub merges the outputs of a matrix of which one shard is repeated cannot be tested here.
    The exceptions, each with its reason:
    - `develop`, `staging` and `main` pass everywhere but in `due-tests.yml`: a release needs results of these branches, also at a moment without an open release pull request.
      `due-tests.yml` runs what a branch changes against `develop`, so it needs a pull request; `develop` and `staging` pass there while their release pull request is open, because they are its head.
@@ -142,7 +182,7 @@ Each repository's own readers of the `pending` state are checked in its pull req
 
 - Two writes to GitHub for each dispatched run, one when the hub first sees it ended, and no read at all.
   A check run that no row names costs one more, from what the same budget has left.
-- The entry of the light checks costs as many writes as before.
+- The entry of the light checks costs as many writes as before, and one more when its run was seen in the queue: from `queued` to `in_progress`.
   Both jobs take their writes from the one budget all such writes of the hub share (`agent_hub.prflow.live`), at most 380 an hour.
   It stays below GitHub's secondary limits of 80 content-creating requests a minute and 500 an hour.
   When the budget is used up, the ends go first, then the starts, then results never shown; the rest waits for a later pass.

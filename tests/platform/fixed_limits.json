@@ -688,7 +688,6 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
-   "LINKS_TOTAL_MAX": "page",
    "PEOPLE_MAX": "page",
    "max_object_bytes": "size"
   },
@@ -2395,6 +2394,9 @@
    "RUN_ID_MAX": "integer"
   },
   "src/agent_hub/ghmirror/ci.py": {
+   "MAX_ROWS": "page"
+  },
+  "src/agent_hub/ghmirror/displays.py": {
    "MAX_ROWS": "page"
   },
   "src/agent_hub/webhooks/routes.py": {
@@ -5027,7 +5029,6 @@
   "contracts/api/workgroup-pr-links.response.json": {
    "/properties/items/maxItems": "answer",
    "/properties/titles/maxProperties": "page",
-   "/properties/total/maximum": "page",
    "/properties/stale_people/maxItems": "answer",
    "/properties/open_people/maxItems": "answer"
   },

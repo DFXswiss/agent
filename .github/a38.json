@@ -195,6 +195,11 @@
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
+      "job": "begin",
+      "reason": "The first job of the required light check of platform-pr-check.yml, of seconds, started like the job check under ADR-902: it takes an earlier result of the same commit off while a run repeats it (ADR-3794), on a runner of its own because its token writes statuses and no job that runs code of the branch may hold one; it checks nothing out and tests nothing; the job check is green only when it is; not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-pr-check.yml",
       "job": "platform",
       "reason": "A part of the required light check of platform-pr-check.yml on a runner of its own (ADR-1998, amendment of 2026-12-24): the JSON and Markdown checks and the fast consistency tests of the platform, started like the job check under ADR-902; the job check is green only when it is; not part of the author report."
     },

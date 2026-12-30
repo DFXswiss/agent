@@ -57,8 +57,9 @@ Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-reque
    - The pull request owes a renewed row that passed or is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) of every heavy run it touches or brings.
      The check has a result only once each of these runs has its row: green when all passed or are ignored, red when one failed and is not ignored or an entry is not valid.
      While a run has no row, the check is open: it has no commit status, neither red nor pending, and holds like a check without a result.
-   - The part `platform tests` of `platform-pr-check` computes it with `scripts/list_checks.py --rows`, names the result in an annotation of its job and posts a final one as a commit status, so it needs no runner of its own and none before Review 1.
-     An open or a red one leaves that part green; one that could not be judged, that the script did not write or that could not be posted fails it, so green light checks always come with an answer.
+   - The part `platform tests` of `platform-pr-check` computes it with `scripts/list_checks.py --rows`, names the result in an annotation of its job and hands it to the job `check`, which posts a final one as a commit status; so it needs no runner of its own and none before Review 1.
+     An open or a red one leaves both jobs green.
+     One that could not be judged fails the part and so `check`, and one that the script did not write or that could not be posted fails `check`, so green light checks always come with an answer.
      The level of the annotation is that answer: a notice is green, a warning open and names every open run, an error red.
    - The hub reads the result from that annotation and never from the commit status, which only shows it (`agent_hub.automerge.heavyrows`).
      A status names no run and no creator, so whoever may post one could turn it green; a check run and its annotations belong to one workflow run at exactly one commit.

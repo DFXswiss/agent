@@ -5235,7 +5235,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Hub speichert eine Meldung einer Prüfung, kann sie aber nicht einarbeiten, wenn ihr Inhalt kein JSON-Objekt ist oder keinen lesbaren Commit oder keine lesbare Repository-ID nennt.
     Eine solche Meldung macht keinen Commit `unknown`: Die eine Prüfung fehlt an ihrem Commit, bis eine neuere Meldung von ihr eintrifft.
     Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub; einen fehlenden Workflow-Lauf ohne eigene Prüfung zeigen diese Zahlen nicht.
-    Ebenso unbemerkt bleibt ein Workflow-Lauf des Heads, dessen Meldung mehr als drei Tage vor dem Öffnen des Pull Requests verloren ging (`mirrored.BEFORE_S`).
+    Diese Zahlen zeigen auch keine fehlgeschlagene Prüfung, die eine neuere bestandene gleichen Namens verdeckt.
+    Zeigt das Meldungsbuch, dass eine Meldung einer Prüfung verloren ging, liest der Bau die Prüfungen des Heads bei GitHub und beurteilt die Zeilen des Spiegels daneben (`mirrored._lost`, `hubfacts.check_lists`, #4451).
+    Bevor das Meldungsbuch danach gesehen hat, bleibt die fehlgeschlagene Prüfung an einem Head mit dem Eintrag der leichten Prüfungen unbemerkt.
+    Gesucht wird ab drei Tagen vor der ältesten gespeicherten Prüfung des Heads, oder vor dem Öffnen des Pull Requests, wenn das früher liegt (`mirrored.BEFORE_S`); ein Verlust noch davor bleibt unbemerkt.
     Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie unbemerkt, bis ein Bau GitHub fragt.
   - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
@@ -5449,6 +5452,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
     No complete list of such places exists yet.
+    Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-101](#e-101) The former pull request pages while `pulls_one_page` is off
   - Gebauter Stand heute: The pages that stand only while the feature is off still compute in the client, because the hub stores no order, filter or total for the reads they use ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 15):

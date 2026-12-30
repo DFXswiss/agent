@@ -1,8 +1,9 @@
-// Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
-// workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
+// Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 open links over the hub's cursor
+// pages, beside 160 of unknown state and 40 ended ones) – the workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
 // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
 // reviews or fixes are pending (ADR-1153), every approval key of the person (ADR-1821), and the "Pull requests" tab of
 // the big task (750 links).
+import { expect } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -36,6 +37,15 @@ test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('pulls.summary.link.open'),
     primary: (page) => page.getByTestId('open-pulls.title'),
   });
+  // the links of unknown state are a figure of their own, a part of it for each of the four reasons, and each figure
+  // leads to a list of exactly as many (`pr_links_unknown` of the seed)
+  const page = volume.page;
+  const unknown = String(volume.data.counts.pr_links_unknown);
+  await expect(page.getByTestId('pulls.summary.link.unknown')).toHaveAttribute('data-count', unknown);
+  await expect(page.getByTestId('pulls.one.why').getByTestId('pulls.count')).toHaveCount(4);
+  await page.getByTestId('pulls.summary.link.unknown').click();
+  await expect(page.getByTestId('pulls.all.total')).toHaveAttribute('data-total', unknown);
+  await expect(page.getByTestId('pulls.item').first()).toHaveAttribute('data-state', 'unknown');
 });
 
 test('route:/o/:org/pulls/all', async ({ volume }, info) => {
@@ -58,7 +68,7 @@ test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
   });
 });
 
-// every person with open pull requests and the hub's numbers of each (half of the volume links are older than 24 hours)
+// every person with open pull requests and the hub's numbers of each (half of the open links are older than 24 hours)
 test('route:/o/:org/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls/people',

@@ -9,9 +9,10 @@ stored class, never a time.
 
 The age of a pull request is the one definition of the page: the time since GitHub opened it, the stored
 `hub.core_pull.created_at` of the central synchronizer (ADR-1137, KONZEPT E-93). A sealed link of a workgroup
-(`hub.pr_link`, ADR-608) names no pull request in the clear; its age is the one of the pull request its involvement rows
-name in the clear (`agent_hub.contexts.store.link_opened_sql`), else, for a link the hub cannot name, the time of the
-link itself, the closest the hub holds (ADR-1516 section 11).
+(`hub.pr_link`, ADR-608) names no pull request in the clear; its age is the one of the pull request the hub ties it to,
+else, for a link the hub cannot tie, the time of the link itself, the closest the hub holds (ADR-1516 section 11). The
+job `contexts.link_states` (`agent_hub.contexts.linkstates`) stores the class of a link when it crosses a bound; no
+request compares it with a clock (contracts/changes/PULLS-LINK-STATES.md).
 
 The module holds no state and imports nothing of the hub, so the contexts area and the pulls area both read it.
 """

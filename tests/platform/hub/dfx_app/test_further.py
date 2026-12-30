@@ -389,8 +389,9 @@ def test_a_definite_refusal_ends_that_installation_and_no_other(
     assert outcome[7373] == code
     assert isinstance(outcome[8484], Further)
     assert _code(made) == "repo_outside_account"
-    with pytest.raises(DfxAppError):  # also a client made before
+    with pytest.raises(DfxAppError) as raised:  # also a client made before
         client.request("GET", f"/repos/{GIFT}/pulls")
+    assert raised.value.code == "head_read_unverified"  # `cistatus.NO_CLIENT` holds what a start can get here
     assert not [kept for kept in made.kept_keys() if kept.installation_id == 7373]
     assert _rest(_reader(world, made), "third-org/site").data == {}
     _own_works(world, made)

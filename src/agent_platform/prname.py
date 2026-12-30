@@ -2,12 +2,13 @@
 
 A link is an opaque tag (04-crypto.md section 4.11a); the hub learns which pull request it is only from a key holder.
 A device names it with its involvement rows (`agent_hub.pulls.linked`); a link stored before, or one whose task was
-wiped so that no device can name it any more, is named by a member with write access: this command opens every link
-the hub keeps as open in the workgroup with the user's own key of its epoch (`pulls.wg_links`, which verifies the
+wiped so that no device can name it any more, is named by a member with write access: this command opens every link of
+the workgroup that is open or whose state the hub does not know (`pulls.GOING`; a link without a name is an unknown one,
+contracts/changes/PULLS-LINK-STATES.md) with the user's own key of its epoch (`pulls.wg_links`, which verifies the
 sealed body against its tag) and posts the repository and number of each opened link to the hub
 (`POST /v1/workgroups/{wg}/pr-links/pulls`, at most `BATCH` per request). The hub then reads whether the pull request
 ended with its own installation and settles the link by its own state; it deletes nothing, and a link it cannot read
-stays open (`agent_hub.pulls.linked`). The open list shows one link per pull request (the one that counts for it,
+stays unknown (`agent_hub.pulls.linked`). Both lists show one link per pull request (the one that counts for it,
 contracts/changes/PR-LINK-SAME.md); the hub gives a named link's name to the other links of a closed task it holds
 marked same with it (`linked.spread`), so one run ends a pull request linked under several key epochs as well.
 
@@ -50,7 +51,7 @@ def pr_name(account: Account, wg: str) -> dict[str, Any]:
     """Name the pull requests of the workgroup's open links to the hub (module docstring)."""
     wg = uuid_argument(wg)
     org = find_org(account, wg)
-    items, dropped = pulls.wg_links(account, org, wg, None, open_only=True)
+    items, dropped = pulls.wg_links(account, org, wg, None, lists=pulls.GOING)
     named = [item for item in items if item["details"] == "available"]
     totals = dict.fromkeys(COUNTS, 0)
     for start in range(0, len(named), BATCH):

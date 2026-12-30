@@ -1068,7 +1068,7 @@ def test_conflict_remedy_does_not_enter_the_execution_binding(
 
 def failing_ci(fake) -> None:
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "failure", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "failure", "status": "completed"}
     ]
     fake.workflow_runs = [
         {

@@ -49,7 +49,7 @@ from tests.platform.hub.autofix.test_autofix_timing import SEEDED_PULLS, Timer, 
 from tests.platform.hub.automerge.support import LINK_ONLY, by_admin
 from tests.platform.hub.automerge.test_decision import facts, merge_item, ready, setting
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, stored_states
 from tests.platform.hub.contexts.test_pr_links import TAG, sealed
 from tests.platform.hub.contexts.test_pr_links_timing import seed as seed_links
 from tests.platform.hub.contexts.test_pr_watch import TARGET
@@ -234,6 +234,7 @@ def prepare(
     def flip() -> Any:
         assert setting(checkpoints, next(flips), actor=scene.admin, extensions=NOT_CONTRACT)[0] == 200
 
+    stored_states(checkpoints)
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     routes = {

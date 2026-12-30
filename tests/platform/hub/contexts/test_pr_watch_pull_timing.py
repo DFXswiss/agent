@@ -36,7 +36,7 @@ from tests.platform.hub.automerge.reasons_timing import (
 )
 from tests.platform.hub.automerge.test_decision import merge_item
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, stored_states
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import TARGET
 from tests.platform.hub.quiet import quiet
@@ -147,8 +147,8 @@ became a conflict nobody was told of, past the bound (its stored state kept, rep
 is `untold` with the hub's reason `reader` and its `read` (`watch._reader`)."""
 UNTIE = """
 UPDATE hub.pr_link_watch SET state = 'conflict', conflict_key = repeat('A', 43), conflict_since = now()
-  WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 3 = 0;
-UPDATE hub.pr_link_watch SET number = number + 1000000 WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 2 = 0
+  WHERE wg_id = %(wg)s AND ascii(substr(tag, 2, 1)) %% 3 = 0;
+UPDATE hub.pr_link_watch SET number = number + 1000000 WHERE wg_id = %(wg)s AND ascii(substr(tag, 2, 1)) %% 2 = 0
 """
 """D2 and D3 of the post-merge Review 1 of #1968: about every second link names a pull request of its repository that
 the hub's records do not tie to the link's task (`hub.core_pull_task` is append-only, so the link's kept number moves
@@ -206,11 +206,13 @@ def test_the_untold_of_links_whose_reader_fails_stays_below_100_ms(
     """D2 of Review 2: the link reads and the report's frames read `untold` with the reader's state of each covered
     link (`watch._COVERED`) in the statement they read `untold` with, no statement per link."""
     timer, values = _untold_seed(checkpoints, owner, monkeypatch)
+    stored_states(checkpoints)
     reader, device = checkpoints.scene.reader.browser, checkpoints.client()
     links = f"/v1/workgroups/{values['wg']}/pr-links"
     page = ok(reader.get(links, params={"state": "open", "limit": "200"}, extensions=NOT_CONTRACT))
     # every link is past the bound; the seed's links carry no sealed body, so the hub's `unsealed` comes first, while
     # the statement reads the reader's state of each covered link all the same (the generic-plan test counts them)
+    assert page["items"]
     assert all(row.get("untold") for row in page["items"]), page["items"][:3]
 
     def report() -> Any:

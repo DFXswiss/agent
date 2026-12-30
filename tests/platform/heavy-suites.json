@@ -2808,6 +2808,10 @@
     "src/agent_platform/automation.py": [
       "tests/platform/tool/test_automation.py"
     ],
+    "src/agent_platform/displays.py": [
+      "tests/platform/tool/test_displays.py",
+      "tests/platform/tool/test_display_cases.py"
+    ],
     "src/agent_platform/flamegraph.py": [
       "tests/platform/tool/test_flamegraph.py"
     ],

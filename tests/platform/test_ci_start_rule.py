@@ -53,6 +53,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LIGHT_JOBS = frozenset(
     {
         ("platform-static.yml", "static"),
+        ("platform-pr-check.yml", "begin"),
         ("platform-pr-check.yml", "platform"),
         ("platform-pr-check.yml", "web"),
         ("platform-pr-check.yml", "check"),
@@ -60,8 +61,8 @@ LIGHT_JOBS = frozenset(
 )
 """Light jobs: format, lint, types, build, unit tests without services, each on its own runner, all automatic jobs of
 an event within the default CI budget of 10 runner-minutes in total (tests/platform/test_ci_budget.py). The parts
-`platform` and `web` of platform-pr-check and its required job `check` after them (ADR-1998, amendment on runners of
-their own)."""
+`platform` and `web` of platform-pr-check, its first job `begin` beside them and its required job `check` after them
+(ADR-1998, amendment on runners of their own)."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
 """The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
@@ -160,8 +161,8 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
     "auto-release-pr.yaml": "0e76bd7b7517b42f8dca3bf59a1d43b757e1031fd6da71cbb8f1fa77473f8641",
-    "platform-release-source.yml": "34e01827838debcfc69b66daaabcc6fa8eaa6298e86e252ec5536cde6afd9bd2",
-    RELEASE_GATE_FILE: "298743aabc5970518fbe3c715ea4d3b06706d69c7a35a843747e9ee886f8a731",
+    "platform-release-source.yml": "5da63f57777d6dc87c4991d73187d9afab3799adc7b421fed8b10593a04b5108",
+    RELEASE_GATE_FILE: "8f2e83f712b43f73e2b082d7f859f2dc2fc99b31f623cc2b5b6f2903b34884ec",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -203,9 +204,9 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "77898d66da2418732660c5fc5a4d1ebb915f5e294814ac6c140c067f0133e899",
-    f"{WF}{RELEASE_GATE_FILE}": "e78a715ce01dc385a1cb38f2d5b25229a7a4ce7c44d625e0218a429fdf8d1cb3",
-    f"{WF}{HEAVY_CHECK_FILE}": "cb1d1198956d4be02634dabaf6795049661b8bf6405b0df288fbbdbd28947482",
+    f"{WF}platform-release-source.yml": "c4366135712ad60192a854ecaf78e2286f862afdf3d8d9595d4137d09537fd27",
+    f"{WF}{RELEASE_GATE_FILE}": "c558e94640e2395d47ebe46f4317b97204727a49f41942065b493230f66e149d",
+    f"{WF}{HEAVY_CHECK_FILE}": "88506157aae811b50d21df538667e1c225c66d42d94796d3ded7e1d2cfbb28b9",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -237,9 +238,9 @@ GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
 paste a comment's body, a title or a branch name into the code (script injection)."""
-LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["platform", "web"]}
+LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["begin", "platform", "web"]}
 """The exact `needs` of each light job (`<file>/<job>` -> value): only the required job `check` of platform-pr-check
-waits for its two parts, every other light job has none, so any other `needs` is refused."""
+waits for the jobs before it, every other light job has none, so any other `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
 """The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
@@ -1516,14 +1517,15 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition. The one
     # step that must run is pinned here exactly: the last step, which posts a dispatched run's result as its commit
     # status (ADR-2111) and runs no code of the head; any other text, key or place of it is a breach. The job `check`
-    # has one more, pinned the same way: the light result of a head of develop, before the budget step (ADR-957)
+    # has more, each pinned in its one place: the light result of a head of develop, before the budget step (ADR-957),
+    # before it the result of the static checks (ADR-2775) and before that the verdicts on the two lists (ADR-2559)
     steps = job.get("steps") or []
     final = _light_final(where)
     for index, step in enumerate(steps[1:], start=1):
         if index == len(steps) - 1 and final is not None and step == final:
             continue
-        develop = where == "/".join(dispatch_status.DEVELOP_RESULT) and index == len(steps) - 3
-        if develop and step == dispatch_status.develop_result():
+        pinned = {3: dispatch_status.develop_result(), 4: dispatch_status.static_result()}.get(len(steps) - index)
+        if where == "/".join(dispatch_status.DEVELOP_RESULT) and step == pinned:
             continue
         if _lists_step(where, steps, index):
             continue
@@ -1533,14 +1535,18 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
 
 
 def _lists_step(where: str, steps: list[dict[str, Any]], index: int) -> bool:
-    """Whether this is the step of the two lists (ADR-2559, amendment of 2026-12-27) in its one place, with exactly its
-    condition. That condition needs the static checks to have passed, and they have no condition of their own, so none
-    of this runs after a failed head check."""
+    """Whether this is one of the two steps of the two lists (ADR-2559, amendment of 2026-12-27), the one of the part
+    `platform` that judges or the one of the job `check` that posts, in its one place, with exactly its condition. That
+    condition needs the static checks to have passed, and they have no condition of their own, so none of this runs
+    after a failed head check of the part."""
     step, static = steps[index], [step for step in steps[:index] if step.get("id") == "static"]
+    if where == "platform-pr-check.yml/check":
+        named = step.get("name") == dispatch_status.LISTS_POST_STEP and len(steps) - index == 5
+        return named and step.get("if") == dispatch_status.LISTS_POST_CONDITION
     return (
         where == "platform-pr-check.yml/platform"
-        and index == len(steps) - 3
         and step.get("name") == dispatch_status.LISTS_STEP
+        and len(steps) - index == 2
         and step.get("if") == dispatch_status.LISTS_CONDITION
         and [set(checks) for checks in static] == [{"name", "id", "run"}]
     )
@@ -1573,25 +1579,31 @@ def _of(steps: list[dict[str, Any]], key: str, value: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "edit",
+    ("job", "edit"),
     [
-        lambda steps: steps[-3].update({"if": "${{ !cancelled() }}"}),
-        lambda steps: steps[-3].update({"name": "other"}),
-        lambda steps: steps.insert(1, steps.pop(-3)),
-        lambda steps: _of(steps, "id", "static").update({"if": "always()"}),
-        lambda steps: _of(steps, "id", "static").update({"continue-on-error": True}),
-        lambda steps: steps.insert(1, {"id": "static", "run": "true"}),
+        ("platform", lambda steps: steps[-2].update({"if": "${{ !cancelled() }}"})),
+        ("platform", lambda steps: steps[-2].update({"name": "other"})),
+        ("platform", lambda steps: steps.insert(1, steps.pop(-2))),
+        ("check", lambda steps: steps[-5].update({"if": "${{ !cancelled() }}"})),
+        ("check", lambda steps: steps.insert(1, steps.pop(-5))),
+        ("platform", lambda steps: _of(steps, "id", "static").update({"if": "always()"})),
+        ("platform", lambda steps: _of(steps, "id", "static").update({"continue-on-error": True})),
+        ("platform", lambda steps: steps.insert(1, {"id": "static", "run": "true"})),
     ],
-    ids=["any-failure", "other-step", "before-the-checks", "static-always", "static-may-fail", "two-static"],
+    ids=[
+        *("any-failure", "other-step", "before-the-checks", "post-any-failure", "post-before-the-checks"),
+        *("static-always", "static-may-fail", "two-static"),
+    ],
 )
-def test_the_step_of_the_two_lists_runs_after_a_failed_test_only_exactly_as_pinned(edit: Any) -> None:
-    workflows = committed()
-    where = "platform-pr-check.yml/platform"
-    job = workflows["platform-pr-check.yml"]["jobs"]["platform"]
-    assert job["steps"][-3]["name"] == dispatch_status.LISTS_STEP
-    assert _light_job_breaches(where, job, light_condition(where)) == []
-    edit(job["steps"])
-    assert any("runs after a failure" in line for line in _light_job_breaches(where, job, light_condition(where)))
+def test_the_steps_of_the_two_lists_run_after_a_failed_test_only_exactly_as_pinned(job: str, edit: Any) -> None:
+    jobs = committed()["platform-pr-check.yml"]["jobs"]
+    assert jobs["platform"]["steps"][-2]["name"] == dispatch_status.LISTS_STEP
+    assert jobs["check"]["steps"][-5]["name"] == dispatch_status.LISTS_POST_STEP
+    where = f"platform-pr-check.yml/{job}"
+    assert _light_job_breaches(where, jobs[job], light_condition(where)) == []
+    edit(jobs[job]["steps"])
+    found = _light_job_breaches(where, jobs[job], light_condition(where))
+    assert any("runs after a failure" in line for line in found)
 
 
 @pytest.mark.parametrize(("name", "job"), sorted(LIGHT_JOBS & set(dispatch_status.LIGHT_CONTEXTS)))
@@ -1614,10 +1626,17 @@ def test_the_status_step_after_a_failure_is_allowed_only_exactly_as_pinned(
         lambda steps: steps[-3].update({"if": "always()"}),
         lambda steps: steps[-3]["env"].update({"CONTEXT": "check"}),
         lambda steps: steps.insert(1, steps.pop(-3)),
+        lambda steps: steps[-4].update({"run": steps[-4]["run"] + "make platform-web-check\n"}),
+        lambda steps: steps[-4].update({"if": "always()"}),
+        lambda steps: steps[-4]["env"].update({"RESULT": "success"}),
+        lambda steps: steps.insert(1, steps.pop(-4)),
     ],
-    ids=["runs-code", "any-ref", "other-context", "before-the-checks"],
+    ids=[
+        *("runs-code", "any-ref", "other-context", "before-the-checks"),
+        *("static-runs-code", "static-any-event", "static-always-green", "static-before-the-checks"),
+    ],
 )
-def test_the_develop_result_after_a_failure_is_allowed_only_exactly_as_pinned(edit: Any) -> None:
+def test_the_other_results_after_a_failure_are_allowed_only_exactly_as_pinned(edit: Any) -> None:
     workflows = committed()
     name, job = dispatch_status.DEVELOP_RESULT
     edit(workflows[name]["jobs"][job]["steps"])
@@ -2119,6 +2138,8 @@ LIGHT_ACTIONS: dict[str, frozenset[str]] = {
         {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION, CACHE_RESTORE_ACTION}
     ),
     "platform-pr-check.yml/check": frozenset(),
+    # it holds a token that writes, so it checks out nothing and uses no action
+    "platform-pr-check.yml/begin": frozenset(),
 }
 """The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
 hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
@@ -4285,7 +4306,7 @@ def test_a_dispatch_posts_no_status(tmp_path: Path) -> None:
     calls = run_gate(tmp_path, comments=[review_comment()], writes=writes)
     assert _dispatched(calls) == sorted(LIGHT_FILES)
     assert writes == calls
-    # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
+    # platform-static names no context since ADR-2775: the job `check` of platform-pr-check posts it
     assert sorted(REPORTING) == ["platform-pr-check.yml"]
 
 
@@ -4339,8 +4360,9 @@ def _without_report(name: str) -> str:
         for line in text.splitlines(keepends=True)
         if not line.strip().startswith("CONTEXT: ") or line.strip() == develop
     ]
-    contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
-    assert len(kept) == len(text.splitlines(keepends=True)) - len(contexts)
+    # platform-pr-check posts the result of the run and that of its static checks
+    posted = 2 if name == "platform-pr-check.yml" else 0
+    assert len(kept) == len(text.splitlines(keepends=True)) - posted
     return "".join(kept)
 
 
@@ -4835,6 +4857,8 @@ cat "$FAKE_FACTS"
 """
 SOURCE_HEAD = "a" * 40
 SOURCE_AUTOMATION = "github-actions[bot]"
+MERGED = {"state": "closed", "merged": "true"}
+"""The facts of a pull request that is merged."""
 
 
 def _source(tmp: Path, facts: dict[str, str] | None = None, raw: str | None = None, **env: str) -> tuple[int, str, str]:
@@ -4849,6 +4873,7 @@ def _source(tmp: Path, facts: dict[str, str] | None = None, raw: str | None = No
         "head_ref": "develop",
         "head_sha": SOURCE_HEAD,
         "author": SOURCE_AUTOMATION,
+        "merged": "false",
     } | (facts or {})
     answer = "".join(f"{value}\n" for value in known.values()) if raw is None else raw
     (tmp / "facts").write_text(answer, encoding="utf-8")
@@ -4893,7 +4918,21 @@ def test_the_release_source_check_fails_a_case_variant(tmp_path: Path, env: dict
     [
         ({"author": "someone"}, {}, "only the release automation (github-actions[bot]) opens develop -> staging"),
         ({"author": "GitHub-Actions[bot]"}, {}, "not GitHub-Actions[bot]"),
-        ({"state": "closed"}, {}, "pull request #7 is closed, not open"),
+        ({"state": "closed"}, {}, "pull request #7 is closed without a merge, not open"),
+        (
+            {"state": "closed"},
+            {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"},
+            "pull request #7 is closed without a merge, not open",
+        ),
+        # only GitHub's `true` says merged
+        ({"state": "closed", "merged": "null"}, {}, "pull request #7 is closed without a merge, not open"),
+        # a merge excuses no other refusal
+        ({**MERGED, "author": "someone"}, {}, "only the release automation"),
+        ({**MERGED, "head_ref": "feature"}, {}, "not from feature of o/r"),
+        ({**MERGED, "head_repo": "x/r"}, {}, "not from develop of x/r"),
+        ({**MERGED, "base": "develop"}, {}, "develop is no release branch"),
+        ({**MERGED, "head_sha": "b" * 40}, {"FAKE_RELATION": "diverged"}, "which does not replace it (diverged)"),
+        (MERGED, {"EVENT": "workflow_dispatch", "REF": "refs/heads/feature"}, "runs on develop, not on"),
         ({"base": "develop"}, {}, "develop is no release branch"),
         ({"head_repo": ""}, {}, "not from develop of "),
         # another head without the commit of the run did not replace it, and an unread relation proves nothing
@@ -4923,34 +4962,67 @@ def test_the_release_source_check_reads_the_pull_request_fresh_and_fails_closed(
 ) -> None:
     """The first step judges the facts GitHub has now, not the event's: the author, the state, the base, the head
     repository and branch, and the head commit, which must still be the one this run checks; a dispatch must run on the
-    head branch. Each case fails before anything is checked out, and writes no base for the next steps."""
+    head branch. Each case fails before anything is checked out, and writes nothing for the next steps."""
     code, out, output = _source(tmp_path, facts, **env)
     assert code != 0, out
     assert message in out, out
     assert output == ""
 
 
-@pytest.mark.parametrize("state", ["open", "closed"])
+@pytest.mark.parametrize("state", [{}, {"state": "closed"}, MERGED], ids=["open", "closed", "merged"])
 @pytest.mark.parametrize(
     "env", [{}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}], ids=["pull-request", "dispatch"]
 )
-def test_a_run_for_a_replaced_head_is_outdated_and_not_failed(tmp_path: Path, state: str, env: dict[str, str]) -> None:
-    """Owner, 2026-12-28 (ADR-943, addendum of 2026-12-29): a newer merge replaced the head before its run started, so
-    the first step ends without a failure, also when the pull request is merged by then. It hands on no base, only that
-    the head is outdated, so nothing judges it."""
-    facts = {"head_sha": "b" * 40, "state": state}
+def test_a_run_for_a_replaced_head_is_outdated_and_not_failed(
+    tmp_path: Path, state: dict[str, str], env: dict[str, str]
+) -> None:
+    """ADR-943, addendum of 2026-12-29: a newer merge replaced the head before its run started, so the first step ends
+    without a failure, also when the pull request is merged by then. It hands on no base, only that the head is
+    outdated, so nothing judges it."""
+    facts = {"head_sha": "b" * 40, **state}
     code, out, output = _source(tmp_path, facts, FAKE_RELATION="ahead", **env)
     assert code == 0, out
     assert f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now; the run of that head decides" in out
     assert output == "outdated=yes\n"
 
 
+@pytest.mark.parametrize(
+    ("facts", "env"),
+    [
+        ({}, {}),
+        ({"base": "main", "head_ref": "staging"}, {}),
+        ({}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}),
+        ({"base": "main", "head_ref": "staging"}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/staging"}),
+    ],
+)
+def test_a_run_for_a_merged_pull_request_judges_nothing_and_is_not_failed(
+    tmp_path: Path, facts: dict[str, str], env: dict[str, str]
+) -> None:
+    """ADR-943, addendum of 2026-12-30: the release pull request was merged at the head of the run before the run read
+    its facts, so the first step ends without a failure on either event. It hands on no base, only that the pull
+    request is merged, so nothing judges the head."""
+    code, out, output = _source(tmp_path, {**MERGED, **facts}, **env)
+    assert code == 0, out
+    assert f"pull request #7 is merged at {SOURCE_HEAD} already; this run judges nothing" in out
+    assert output == "merged=yes\n"
+
+
 @pytest.mark.parametrize("fails", [False, True])
-def test_a_replaced_head_shows_pending_under_the_required_name(tmp_path: Path, fails: bool) -> None:
-    """The green end of an outdated run is no result: the required name stands `pending` on the older head, never
+@pytest.mark.parametrize(
+    ("merged", "description"),
+    [
+        ("", "outdated: a newer head replaced this one"),
+        ("yes", "not judged: the pull request was merged already"),
+    ],
+    ids=["replaced", "merged"],
+)
+def test_a_head_that_is_not_judged_shows_pending_under_the_required_name(
+    tmp_path: Path, merged: str, description: str, fails: bool
+) -> None:
+    """The green end of a run that judged nothing is no result: the required name stands `pending` on its head, never
     `success`, and a post that fails three times fails the job."""
     step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][1]
-    assert step == dispatch_status.release_source_outdated()
+    assert step == dispatch_status.release_source_not_judged()
     tools = tmp_path / "bin"
     tools.mkdir()
     (tools / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> "$LOG"\nexit {int(fails)}\n', encoding="utf-8")
@@ -4965,17 +5037,26 @@ def test_a_replaced_head_shows_pending_under_the_required_name(tmp_path: Path, f
         "GITHUB_RUN_ID": "42",
         "CONTEXT": step["env"]["CONTEXT"],
         "COMMIT": SOURCE_HEAD,
+        "MERGED": merged,
     }
     done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
     call = (
         f"api -X POST repos/o/r/statuses/{SOURCE_HEAD} -f state=pending -f context=release source branch "
-        "-f description=outdated: a newer head replaced this one -f target_url=https://github.com/o/r/actions/runs/42"
+        f"-f description={description} -f target_url=https://github.com/o/r/actions/runs/42"
     )
     assert (tmp_path / "log").read_text(encoding="utf-8").splitlines() == [call] * (3 if fails else 1)
     assert (done.returncode != 0) is fails, done.stdout + done.stderr
 
 
-@pytest.mark.parametrize("raw", ["open\nstaging\n", "", "open\nstaging\no/r\ndevelop\nsha\nbot\nextra\n"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "open\nstaging\n",
+        "",
+        "closed\nstaging\no/r\ndevelop\nsha\nbot\n",
+        "open\nstaging\no/r\ndevelop\nsha\nbot\nfalse\nextra\n",
+    ],
+)
 def test_an_incomplete_answer_of_github_fails_the_release_source_check(tmp_path: Path, raw: str) -> None:
     code, out, output = _source(tmp_path, raw=raw)
     assert code != 0, out
@@ -5011,9 +5092,9 @@ def test_the_release_source_check_runs_on_the_dispatched_head_and_not_on_ready()
     assert "ready_for_review" not in on["pull_request"]["types"]
     assert on["workflow_dispatch"]["inputs"]["pr"]["required"] is True
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
-    first, outdated, checkout, ancestry, status = data["jobs"]["source"]["steps"]
-    # a head a newer one replaced is shown as not judged, on the commit the run checks, and nothing after it judges it
-    assert outdated == dispatch_status.release_source_outdated()
+    first, not_judged, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    # a replaced or merged head is shown as not judged, on the commit the run checks, and nothing after it judges it
+    assert not_judged == dispatch_status.release_source_not_judged()
     assert checkout["if"] == ancestry["if"] == dispatch_status.RELEASE_SOURCE_JUDGED
     # a dispatched run reports as the required status, since GitHub does not evaluate its check run for a required check
     assert status == dispatch_status.release_source_final()
@@ -5784,8 +5865,9 @@ RELEASE_SOURCE_RULE = (
     "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
     "a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source "
     "branch` as `pending` on its older head and ends without a red result, and only the run of the current head "
-    "decides. GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run "
-    "posts its result last as "
+    "decides; a run whose pull request is merged at the head it checks judges nothing and ends the same way, with "
+    "`pending` on that head, while a pull request closed without a merge fails. GitHub does not evaluate the check "
+    "run of a dispatched run for a required check, so the dispatched run posts its result last as "
     "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
     "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
     "stands already."
@@ -7423,13 +7505,13 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     jobs = committed()["platform-pr-check.yml"]["jobs"]
-    assert list(jobs) == [*PARTS_JOBS, "check"]
+    assert list(jobs) == [dispatch_status.BEGIN, *PARTS_JOBS, "check"]
     for name, title in PARTS_JOBS.items():
         assert jobs[name]["name"] == title
         assert jobs[name]["timeout-minutes"] == 10
     assert normal(jobs["web"]["if"]) == normal(LIGHT_GATE)
-    assert jobs["web"]["permissions"] == dispatch_status.WEB_PERMISSIONS
-    assert jobs["check"]["needs"] == list(PARTS_JOBS)
+    assert jobs["web"]["permissions"] == dispatch_status.PART_PERMISSIONS
+    assert jobs["check"]["needs"] == [dispatch_status.BEGIN, *PARTS_JOBS]
     steps = _pr_check_steps()
     step = _web_check_step()
     index = steps.index(step)
@@ -7599,13 +7681,10 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     start = lines.index(ALONE_RULE[0])
     assert lines[start : start + len(ALONE_RULE)] == ALONE_RULE
     assert need["run"].count("alone=") == 3
-    # the two steps for a repeated run ask besides whether it is one (ADR-3794)
-    assert steps[2:4] == dispatch_status.light_replace("web")
-    assert all(item["if"].startswith(f"{NEED_CONDITION} && ") for item in steps[2:4])
-    assert all(item.get("if") == NEED_CONDITION for item in steps[4:])
+    assert all(item.get("if") == NEED_CONDITION for item in steps[2:])
     verdict = _named_step(None, "check", "Every part that had to run passed")
     assert "alone" not in verdict["run"]
-    assert set(verdict["env"]) == {"PLATFORM", "WEB"}
+    assert set(verdict["env"]) == {"PLATFORM", "WEB", "BEGIN"}
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
@@ -7631,8 +7710,8 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
 
 def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> None:
     """ADR-2775: the static checks run in the part `platform`, right after its install and before its consistency tests;
-    its last step posts their result as the commit status of a dispatched run (ADR-2111), after the saves of the two
-    caches and the time of the part. platform-static runs its head check and one shell step."""
+    the job `check` posts their result as the commit status of a dispatched run (ADR-2111). platform-static runs its
+    head check and one shell step."""
     platform = _pr_check_steps(job="platform")
     checks = {
         "name": "Static checks for this branch",
@@ -7645,9 +7724,9 @@ def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> 
     assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
     # after the saves, so that an old row on develop costs no later run its cache
     assert platform[at + 4]["name"] == dispatch_status.LISTS_STEP
-    assert at + 5 == len(platform) - 2
-    assert platform[-2]["name"] == "The time of this part"
-    assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
+    assert at + 5 == len(platform) - 1
+    assert platform[-1]["name"] == "The time of this part"
+    assert dispatch_status.static_result() in _pr_check_steps(job="check")
     assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
     runs = [str(step.get("run") or "") for step in platform]
     assert not any("npm" in run or "platform-static-web" in run for run in runs)

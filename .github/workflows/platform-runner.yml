@@ -159,7 +159,7 @@ jobs:
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
       # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && steps.branch.outcome != 'failure' && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: cancelled() && (steps.branch.outcome == 'success' || inputs.commit != '') && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)

@@ -298,18 +298,9 @@ def test_the_executor_refuses_a_queued_request_once_any_link_is_set_off(checkpoi
     assert refusals == 0
 
 
-def test_the_open_count_agrees_with_the_answer(checkpoints: Checkpoints) -> None:
-    """`store.WAITING_SQL` (the workgroup's count of waiting links) agrees with the link's answer: a link held by an
-    `off` of another link of its pull request is no waiting link."""
+def test_a_link_held_by_the_off_of_another_link_shows_no_state(checkpoints: Checkpoints) -> None:
+    """A link held by an `off` of another link of its pull request waits for nothing, so the workgroup's figure
+    `waiting`, which the job takes from what the row shows (`agent_hub.contexts.linkstates`), does not count it."""
     task = covered(checkpoints)
     other_link(checkpoints, task, epoch=2, value="off")
-    desk = checkpoints.outbox.desk
-    statement = (
-        "SELECT count(*) FILTER (WHERE "
-        + store.WAITING_SQL
-        + ") FROM hub.pr_link"
-        + store.WAITING_JOINS
-        + " WHERE pr_link.wg_id = %s AND pr_link.tag = %s"
-    ).format(link="pr_link")
-    assert desk.rows(statement, desk.wg, TAG) == [(0,)]
     assert shown(checkpoints)["state"] is None
