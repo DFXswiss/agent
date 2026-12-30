@@ -242,9 +242,7 @@ _WAIT_BEGAN = "SELECT coalesce(unconfirmed_at, updated_at) FROM hub.merge_reques
 """When the request began to wait after a refusal that may hide a merge (`unconfirmed_at`, set once by
 `_wait_unconfirmed`; one that waited from before migration `20261229183000_merge_request_unconfirmed_at` counts from its
 last change): the primary key, one row."""
-WAITING = (
-    f"q.state = 'queued' AND q.enqueued_at IS NULL AND q.person_act IS NULL AND q.reason IN ({_WAITING_REASONS})"
-)
+WAITING = f"q.state = 'queued' AND q.enqueued_at IS NULL AND q.person_act IS NULL AND q.reason IN ({_WAITING_REASONS})"
 """A queued request that waits after a refusal that may hide a merge (`UNCONFIRMED_WAITING`), a cancel marked or not
 (`requests.cancel`): settled by the hub's facts alone (`_confirmed`), never read or written at GitHub, so neither a
 freeze nor a missing writer holds it (`_settle_waiting`): it ends `merged`, or once `CONFIRM_SECONDS` passed `cancelled`
