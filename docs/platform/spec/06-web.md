@@ -1006,8 +1006,11 @@ List (`GET /v1/me`: created, last used, `prf_seen`), "Add passkey" (`04-crypto.m
 existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, then `create()`; option "on another
 device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`).
-The section reads the ten newest passkeys with the hub's total (`GET /v1/me/passkeys?limit=10`), which also numbers them; "Show all {n}" leads to the list page `/settings/passkeys` (list `settings.passkeys`, §12.3c C3) with the same cells and the same "Remove".
-There the hub also gives the oldest first (`sort`, §12.3c C4); a passkey keeps its number in both orders.
+The section reads the ten newest passkeys with the hub's total (`GET /v1/me/passkeys?limit=10`); "Show all {n}" leads to the list page `/settings/passkeys` (list `settings.passkeys`, §12.3c C3) with the same cells and the same "Remove".
+There the hub also gives the oldest first (`sort`, §12.3c C4).
+A passkey is named by the stored time of its creation, to the second and with the UTC offset, in its row, in its menu and in the dialog of its removal, never by a number: the hub names none, and one counted from the rows a page holds would move with every row left out (KONZEPT E-101).
+The offset tells the two hours apart when the clock is set back.
+Two passkeys of one second share the name and are told apart by their credential ID: the row and the dialog hand it out behind the copy control (`NameWithId`, C9), and the accessible names of that control and of the row's menu name it.
 `GET /v1/me` still names every passkey: the browser confirms an addition with any of them.
 With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
