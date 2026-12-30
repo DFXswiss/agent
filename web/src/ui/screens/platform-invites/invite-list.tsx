@@ -16,6 +16,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { InviteErrors } from '../members/InviteErrors';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 
 /** The ring of an invitation's state (the prototype's `inviteRing`). */
@@ -57,6 +58,9 @@ function useInviteColumns(busy: boolean, onRevoke: (id: string) => void): readon
         id: 'state',
         header: t('platform-invites.column.state'),
         kind: 'status',
+        // an order of the list page alone (`columnSorts`): the landing table takes no order
+        sortable: true,
+        sortValue: (row) => t(`platform-invites.state.${row.state}`),
         cell: (row) => (
           <span className="inline-flex flex-wrap items-center gap-x-2">
             <StateLabel
@@ -110,8 +114,8 @@ const NO_ROWS: readonly PlatformInviteRow[] = [];
 export interface PlatformInviteList {
   readonly list: PagedList<PlatformInviteRow>;
   readonly rows: readonly PlatformInviteRow[];
-  /** The code of the last failed revocation or read. */
-  readonly code: string | null;
+  /** The code of the last failed revocation; the one of a failed read is the list's (`InviteErrors`). */
+  readonly failed: string | null;
   readonly columns: readonly Column<PlatformInviteRow>[];
 }
 
@@ -138,24 +142,15 @@ export function usePlatformInvites(version: number, limit?: number, active = tru
     [app],
   );
   const columns = useInviteColumns(busy, revoke);
-  return { list, rows: list.rows ?? NO_ROWS, code: failed ?? list.code, columns };
+  return { list, rows: list.rows ?? NO_ROWS, failed, columns };
 }
 
-/** Why the invitations could not be read or revoked, and that an old hub cut its list. */
-export function PlatformInviteNotes({ code, list }: Pick<PlatformInviteList, 'code' | 'list'>) {
-  const { t, error } = useI18n();
+/** Why the invitations could not be read, with "Try again", or revoked, and that an old hub cut its list. */
+export function PlatformInviteNotes({ failed, list }: Pick<PlatformInviteList, 'failed' | 'list'>) {
+  const { t } = useI18n();
   return (
     <>
-      {code !== null && (
-        <p
-          role="alert"
-          className="px-4 pb-2 text-sm text-red-800"
-          data-testid="platform-invites.list.error"
-          data-code={code}
-        >
-          {error(code).title}
-        </p>
-      )}
+      <InviteErrors failed={failed} list={list} testId="platform-invites.list" />
       {list.truncated && (
         <p className="px-4 pb-2 text-sm text-gray-700" role="note" data-testid="platform-invites.list.truncated">
           {t('platform-invites.list.truncated')}

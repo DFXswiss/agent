@@ -32,6 +32,7 @@
   "col.device": "Gerät",
   "col.added": "Hinzugefügt",
   "col.last": "Letzte Benachrichtigung",
+  "sort.last": "Neueste Benachrichtigung zuerst",
   "col.actions": "Aktionen",
   "remove.name": "{device}, hinzugefügt {time}"
 }

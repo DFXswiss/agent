@@ -70,15 +70,24 @@ export const confirmationAttributes = (item: ConfirmationItem) => ({
   'data-confirmation': item.row.id,
 });
 
+/** The step a request asks for in words, else its method and route. */
+export function useStepText(): (step: StepConfirmation) => string {
+  const { t } = useI18n();
+  return useCallback(
+    (step) => {
+      const key = stepWords(step);
+      return key === undefined ? `${step.method} ${step.route}` : t(`confirmations.step.${key}`);
+    },
+    [t],
+  );
+}
+
 export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
   const { row, agent, busy, onAct } = item;
   const { t, locale } = useI18n();
   const pages = usePlacePages(row.act?.over ?? []);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const words = (step: StepConfirmation) => {
-    const key = stepWords(step);
-    return key === undefined ? `${step.method} ${step.route}` : t(`confirmations.step.${key}`);
-  };
+  const words = useStepText();
   const fieldName = (name: string) => (FIELD_WORDS.has(name) ? t(`confirmations.field.${name}`) : name);
   const fieldValue = (value: StepField) => {
     if (value === true) return t('confirmations.value.yes');

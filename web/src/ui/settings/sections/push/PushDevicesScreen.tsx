@@ -1,12 +1,15 @@
 // Every push device of the account, the list page `/settings/preferences/push` below the page "Preferences"
 // (06-web.md section 10.6): newest first, as the hub sends them - an account has at most 20, so one answer is the whole
-// list -, each with "Remove" in its row menu as in the section "Push notifications".
+// list, which the search and the orders cover -, each with "Remove" in its row menu as in the section "Push
+// notifications".
 import '../../../../core/i18n/lazy/pushview';
 import { DEVICES_MAX, type PushDevice } from '../../../../core/push/api';
 import type { PushEnv } from '../../../../core/push/device';
 import { FullListPage } from '../../../calm/FullListPage';
+import { byLatest } from '../../../calm/orders';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
+import { useListSorts } from '../../../screens/task/work/sorts';
 import {
   DeviceAdded,
   deviceAttributes,
@@ -15,6 +18,7 @@ import {
   DevicesFailed,
   DeviceUsed,
   PushNotice,
+  useDeviceWords,
   usePushDevices,
   usePushEnv,
 } from './devices';
@@ -28,6 +32,7 @@ interface Item {
 
 const keyOf = (item: Item): string => item.device.id;
 const attributesOf = (item: Item) => deviceAttributes(item.device);
+const lastAt = (item: Item) => item.device.lastUsedAt;
 
 function DeviceRow({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -59,6 +64,10 @@ export function PushDevicesScreen({ env: given }: { readonly env?: PushEnv | und
     const mine = device.id === list?.own;
     return { device, own: mine, busy, onRemove: () => void remove(device, mine) };
   });
+  const { service } = useDeviceWords();
+  const nameOf = ({ device }: Item) => service(device.service);
+  const others = [{ id: 'last', label: t('pushview.sort.last'), compare: byLatest(lastAt) }];
+  const sorts = useListSorts(items, keyOf, { given: 'newest', back: true, name: nameOf, others });
   return (
     <FullListPage<Item>
       listId="settings.push"
@@ -74,6 +83,8 @@ export function PushDevicesScreen({ env: given }: { readonly env?: PushEnv | und
       getKey={keyOf}
       Row={DeviceRow}
       rowAttributes={attributesOf}
+      text={(item) => [nameOf(item), item.own ? t('pushview.this-device') : ''].join(' ')}
+      sorts={sorts}
       ready={list !== null}
       empty={
         devices.kind === 'loading' ? (

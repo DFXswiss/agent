@@ -4,20 +4,16 @@
 // with `without=` of all but that one, whose own list (`InvolvedAll.tsx`) names its tasks with what they did.
 //
 // The same rows, read page by page while the reader scrolls: the task that took part last first, or the other way round
-// (`?sort=oldest`). Both orders are the hub's over every task it reads for the total, never the browser's over the pages
-// read so far; an order by title or person there is none, for the hub holds both only sealed. The search looks through
-// the pages read, over the number and the title. While the browser holds no key of the organization yet the page says so
+// (`?sort=oldest`), both the hub's (`taken.ts`). The search looks through the pages read, over the number and the title. While the browser holds no key of the organization yet the page says so
 // and reads nothing.
 import '../../core/i18n/lazy/pulls';
 import { useMemo } from 'react';
-import { SORT_KEY } from '../../core/calm/query';
 import { type PullRef, pullKey, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath, WITHOUT_KEY } from '../../core/pulls/deeplink';
 import { type OthersPage, readOthers, type ResponsibleTask } from '../../core/pulls/responsible';
 import { isUuid } from '../../core/records/model';
 import { orgEntry } from '../../core/store/slices/orgs';
-import { FullListPage, type SortDef } from '../calm/FullListPage';
-import { asGiven } from '../calm/orders';
+import { FullListPage } from '../calm/FullListPage';
 import { useQueryParam } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -26,13 +22,14 @@ import { ListState } from '../merges/parts';
 import { useAppEnv } from '../shell/context';
 import { InvolvedNotes } from './Involved';
 import { taskAttributes, taskKey, TaskRow } from './Responsible';
+import { atLastPlace, useTakenOrder } from './taken';
 
 export function OthersAll({ pull }: { readonly pull: PullRef }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [org] = useQueryParam('org');
   const [without] = useQueryParam(WITHOUT_KEY);
-  const oldest = useQueryParam(SORT_KEY)[0] === 'oldest';
+  const { oldest, sorts } = useTakenOrder<ResponsibleTask>();
   const known = isUuid(org) && (without === '' || isUuid(without));
   // the verified log names the workgroups and their keys open the rows: a new one may open further rows
   const held = useStore((state) => {
@@ -45,19 +42,13 @@ export function OthersAll({ pull }: { readonly pull: PullRef }) {
     on ? (before) => readOthers(app.tasks, org, pull, without === '' ? null : without, before, oldest) : null,
   );
   const { pages } = read;
-  const items = useMemo(() => {
-    const rows = pages.flatMap(({ tasks }) => tasks);
-    // with the oldest first a task that took part again between two pages stands on both: its place is the later one
-    const place = new Map(rows.map(({ taskId }, index) => [taskId, index]));
-    return rows.filter(({ taskId }, index) => place.get(taskId) === index);
-  }, [pages]);
-  // the rows come in the order chosen
-  const sorts = useMemo<readonly SortDef<ResponsibleTask>[]>(
-    () => [
-      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
-      { id: 'oldest', label: t('calm.list.sort.oldest'), compare: asGiven },
-    ],
-    [t],
+  const items = useMemo(
+    () =>
+      atLastPlace(
+        pages.flatMap(({ tasks }) => tasks),
+        taskKey,
+      ),
+    [pages],
   );
   const notes = {
     unverified: pages.reduce((sum, page) => sum + page.unverified, 0),

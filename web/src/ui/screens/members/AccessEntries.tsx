@@ -109,11 +109,32 @@ export function useEntries(org: string, user: string, kind: EntryKind, limit: nu
   return { list, state: { answer: list.rows, error: list.code, reload } };
 }
 
+/** The words of an entry: what it is, and the line below it ('' for a session, which has none). */
+export function useEntryWords() {
+  const { t } = useI18n();
+  const plural = useCountText();
+  return useMemo(
+    () => ({
+      label: (row: AccessEntry): string =>
+        row.kind === 'session'
+          ? t('members.accounts.passkey', { number: String(row.passkey) })
+          : t(`members.accounts.${row.kind}`, { number: String(row.number) }),
+      sub: (row: AccessEntry): string => {
+        if (row.kind === 'session') return '';
+        return row.kind === 'passkey'
+          ? plural('members.accounts.session-count', row.sessions)
+          : t(`members.accounts.paired-${row.agent}`);
+      },
+    }),
+    [t, plural],
+  );
+}
+
 /** The columns of a list of `kind`: what it is, and its two times. Every row of such a list has this kind
  *  (`readEntries`), so the columns name the fields of its form. */
 export function useEntryColumns(kind: EntryKind, now: number): readonly Column<AccessEntry>[] {
   const { t } = useI18n();
-  const plural = useCountText();
+  const { label, sub } = useEntryWords();
   return useMemo(() => {
     const time = <T extends AccessEntry>(
       id: string,
@@ -142,18 +163,13 @@ export function useEntryColumns(kind: EntryKind, now: number): readonly Column<A
           id: 'sign-in',
           header: t('members.accounts.session.sign-in'),
           kind: 'title',
-          cell: (row) => t('members.accounts.passkey', { number: String(row.passkey) }),
+          cell: label,
         },
         time('start', t('members.accounts.session.start'), (row) => row.startedAt),
         time('until', t('members.accounts.session.until'), (row) => row.expiresAt, true),
       ];
       return columns as readonly Column<AccessEntry>[];
     }
-    const label = (row: Passkey | Agent) => t(`members.accounts.${row.kind}`, { number: String(row.number) });
-    const sub = (row: Passkey | Agent) =>
-      row.kind === 'passkey'
-        ? plural('members.accounts.session-count', row.sessions)
-        : t(`members.accounts.paired-${row.agent}`);
     const setUp = (row: Passkey | Agent) => (row.kind === 'agent' ? (row.activatedAt ?? row.createdAt) : row.createdAt);
     const columns: readonly Column<Passkey | Agent>[] = [
       {
@@ -174,7 +190,7 @@ export function useEntryColumns(kind: EntryKind, now: number): readonly Column<A
       time('used', t('members.accounts.entry.last-used'), (row) => row.lastUsedAt),
     ];
     return columns as readonly Column<AccessEntry>[];
-  }, [t, plural, kind, now]);
+  }, [t, label, sub, kind, now]);
 }
 
 /** The reading or the failure of a list. */

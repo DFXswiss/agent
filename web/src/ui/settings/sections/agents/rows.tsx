@@ -72,6 +72,17 @@ export function useAgentPages(half: AgentHalf | null, version: number, limit?: n
   return { ...usePagedList(read, agentKey, `${version}/${changes}`), liveHeld };
 }
 
+/** What a row says of an agent, for the search: its name, where it runs, its computer and its state. */
+export function agentText(t: ReturnType<typeof useI18n>['t'], entry: AgentEntry): string {
+  const { label, remote, state } = entry;
+  return [
+    label === null ? t('agents.unknown') : `${label.name} ${label.host}`,
+    t(KIND_TEXT[kindOf(entry)]),
+    remote ? t('agents.remote') : '',
+    t(`agents.state.${state}`),
+  ].join(' ');
+}
+
 /** A time of the table relative to now (the design's lists); `exact` the local date and time for its title. */
 function useTime(): ((at: string) => string) & { readonly exact: (at: string) => string } {
   const { locale } = useI18n();

@@ -3,7 +3,7 @@
 // a known VM – mostly paused sessions without a VM and sessions being continued. A list page of the monitoring page,
 // whose quiet link leads here: the hub's pages of these entries alone (`core/monitoring/unassigned.ts`), read on while
 // the list is scrolled, with the same rows and charts as below the open card of a device on the page "Devices"
-// (`tree.ts`, `rows.tsx`). Live: the `metrics` frames of the org's channel reach the loaded entries through the store
+// (`tree.ts`, `rows.tsx`), searched and ordered entry by entry (`tree-list.ts`). Live: the `metrics` frames of the org's channel reach the loaded entries through the store
 // (`showEntities`); the loaded pages are read again every `POLL_MS`.
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -22,6 +22,7 @@ import { PagedNotes } from '../members/PagedNotes';
 import { usePagedList } from '../members/usePagedList';
 import { TreeContext, TreeRowView, treeRowAttributes } from './rows';
 import { rowKey, sameRow, type TreeRow, unassignedRows } from './tree';
+import { useTreeList } from './tree-list';
 import { POLL_MS, useTreeData } from './view';
 
 /** The loaded pages of the unassigned entries of `org`, and their entities with the live samples (null until read). */
@@ -46,6 +47,12 @@ export function UnassignedScreen() {
   const { actions, input } = useTreeData(org, entities);
   const items = useMemo(() => (input === null ? [] : unassignedRows(input)), [input]);
   const { hasMore, loading, failed, loadMore } = pages.paging;
+  const { text, sorts } = useTreeList(
+    items,
+    0,
+    { given: { label: t('monitoring.sort.vms') }, back: { label: t('monitoring.sort.sessions') }, named: true },
+    pages.paging,
+  );
   const title = t('monitoring.unassigned.title');
   return (
     <TreeContext.Provider value={actions}>
@@ -76,6 +83,8 @@ export function UnassignedScreen() {
         Row={TreeRowView}
         same={sameRow}
         rowAttributes={treeRowAttributes}
+        text={text}
+        sorts={sorts}
         ready={input !== null}
         empty={
           input === null ? (

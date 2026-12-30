@@ -17,6 +17,12 @@ export const byText =
     return Number(one === '') - Number(other === '') || one.localeCompare(other, locale);
   };
 
+/** By a stored time (Unix ms), the latest first, the rows without one last. */
+export const byLatest =
+  <T>(time: (item: T) => number | null) =>
+  (a: T, b: T): number =>
+    (time(b) ?? 0) - (time(a) ?? 0);
+
 /** Reads on while the address names another order than the first of `sorts`; `read` undefined: the list is whole. */
 export function useWholeList(
   sorts: readonly SortChoice[],

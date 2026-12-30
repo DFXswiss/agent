@@ -1,17 +1,20 @@
 // Every agent ever connected to the account, the list page `/settings/agents` below the page "Account" (06-web.md
 // section 8.3): newest first, read page by page as the list is scrolled; `?state=live|ended` shows the orchestrators or
-// the earlier agents alone, which the hub filters. A live agent has "Disconnect" in its row menu, as in the section.
+// the earlier agents alone, which the hub filters. The search covers what a row says (`agentText`); the orders are the
+// hub's, its reverse, by name and by last use, each of the whole list. A live agent has "Disconnect" in its row menu, as in the section.
 import { useCallback, useMemo, useState } from 'react';
 import { AGENT_HALVES } from '../../../../core/agents/list';
 import '../../../../core/i18n/lazy/agents';
 import { type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agents';
 import type { FilterDef } from '../../../calm/FilterBar';
 import { FullListPage } from '../../../calm/FullListPage';
+import { byLatest } from '../../../calm/orders';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { PRESENCE_REFRESH_MS } from '../../../screens/devices/presence';
+import { useListSorts } from '../../../screens/task/work/sorts';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { DisconnectDialog } from './Disconnect';
@@ -20,6 +23,7 @@ import {
   AgentCreated,
   AgentMenu,
   AgentStateLabel,
+  agentText,
   AgentTitle,
   AgentUsed,
   useAgentPages,
@@ -32,6 +36,9 @@ interface Item {
 
 const keyOf = (item: Item): string => item.entry.agentId;
 const attributesOf = (item: Item) => agentAttributes(item.entry);
+/** An agent whose label does not open has no name to order by: it stands last. */
+const nameOf = (item: Item): string => item.entry.label?.name ?? '';
+const usedAt = ({ entry }: Item): number | null => (entry.lastUsedAt === null ? null : Date.parse(entry.lastUsedAt));
 
 function AgentRow({ item }: RowProps<Item>) {
   const { entry, onDisconnect } = item;
@@ -67,6 +74,9 @@ export function AgentsScreen() {
   useFreshReload(app.store, load, PRESENCE_REFRESH_MS);
   const { rows } = list;
   const items = useMemo(() => (rows ?? []).map((entry): Item => ({ entry, onDisconnect: setTarget })), [rows]);
+  const others = [{ id: 'used', label: t('calm.list.sort.used'), compare: byLatest(usedAt) }];
+  const sorts = useListSorts(items, keyOf, { given: 'newest', back: true, name: nameOf, others }, list.paging);
+  const text = useCallback((item: Item) => agentText(t, item.entry), [t]);
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -98,6 +108,8 @@ export function AgentsScreen() {
         })}
         filters={filters}
         filteredByHub
+        text={text}
+        sorts={sorts}
         items={items}
         getKey={keyOf}
         Row={AgentRow}

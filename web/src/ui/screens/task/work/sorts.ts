@@ -15,6 +15,8 @@ export interface ListOrders<T> {
   /** What an entry is ordered by "by name", and the words of that order where they are others. */
   readonly name?: (item: T) => string;
   readonly nameLabel?: string;
+  /** Further orders of the page's own behind these, of the whole list as well (`columnSorts`). */
+  readonly others?: readonly SortDef<T>[];
 }
 
 /** What the page reads on with (`PagedList.paging`). */
@@ -29,7 +31,7 @@ export interface Paging {
 export function useListSorts<T>(
   items: readonly T[],
   getKey: (item: T) => string,
-  { given, back, name, nameLabel }: ListOrders<T>,
+  { given, back, name, nameLabel, others = [] }: ListOrders<T>,
   paging?: Paging,
 ): readonly SortDef<T>[] {
   const { t, locale } = useI18n();
@@ -50,6 +52,7 @@ export function useListSorts<T>(
     });
   if (name !== undefined)
     sorts.push({ id: 'name', label: nameLabel ?? t('calm.list.sort.name'), compare: byText(name, locale) });
+  sorts.push(...others);
   useWholeList(sorts, paging);
   return sorts;
 }

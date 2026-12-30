@@ -55,7 +55,7 @@ const failedRead = (item: Subscription): boolean =>
   item.status === 'unchecked' && item.code !== null && item.code !== 'author_not_writer';
 
 /** Why a listed subscription of `found` could not be read, null when none failed so far. */
-export const unreadCode = (found: OwnManaged): string | null => found.items.find(failedRead)?.code ?? null;
+export const unreadCode = (found: Pick<OwnManaged, 'items'>): string | null => found.items.find(failedRead)?.code ?? null;
 
 const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: () => true };
 

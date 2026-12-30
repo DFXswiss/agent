@@ -137,12 +137,12 @@ function Result(props: { readonly created: PreparedPlatformInvite; readonly onDo
 /** The ten newest invitations in the design's card table, with the hub's total and the link to all of them. */
 function InviteList({ version }: { readonly version: number }) {
   const { t } = useI18n();
-  const { list, rows, code, columns } = usePlatformInvites(version, PREVIEW);
+  const { list, rows, failed, columns } = usePlatformInvites(version, PREVIEW);
   return (
     <Overview total={list.total} more={list.more} allTo={PLATFORM_INVITES_ALL_PATH} testId="platform-invites.newest">
       {/* no number beside the card's title: the link below the card names the hub's total (rule E-58) */}
       <Card title={t('platform-invites.list.title')} testId="platform-invites.list">
-        <PlatformInviteNotes code={code} list={list} />
+        <PlatformInviteNotes failed={failed} list={list} />
         {list.rows !== null && rows.length === 0 && (
           <p className="px-4 pb-4 text-sm text-gray-600" data-testid="platform-invites.list.empty">
             {t('platform-invites.list.empty')}

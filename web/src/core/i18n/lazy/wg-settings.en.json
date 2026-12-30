@@ -46,6 +46,7 @@
   "logs.queries": "Log queries",
   "logs.loading": "Loading the log queries…",
   "logs.none": "No log queries yet.",
+  "logs.search": "Search by query or outcome",
   "logs.running": "running",
   "logs.row": "{started} · {outcome} · {entries} entries",
   "logs.task": "Untitled task",

@@ -46,6 +46,7 @@
   "logs.queries": "Log-Abfragen",
   "logs.loading": "Log-Abfragen werden geladen…",
   "logs.none": "Noch keine Log-Abfragen.",
+  "logs.search": "Nach Abfrage oder Ergebnis suchen",
   "logs.running": "läuft",
   "logs.row": "{started} · {outcome} · {entries} Einträge",
   "logs.task": "Aufgabe ohne Titel",

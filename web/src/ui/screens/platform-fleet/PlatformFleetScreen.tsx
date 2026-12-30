@@ -1691,8 +1691,11 @@ function Group(props: {
   readonly filters: Readonly<Record<string, string>>;
   readonly fleet: Fleet;
   readonly names: KnownNames;
+  /** The VMs and their number are those of the filter before, until the hub has answered this one: the group names that
+   *  number no more and opens for no find of it; how many VMs it has at all is no matter of the filter. */
+  readonly pending: boolean;
 }) {
-  const { device, entry, filtered, filters, fleet, names } = props;
+  const { device, entry, filtered, filters, fleet, names, pending } = props;
   const { t } = useI18n();
   const units = useUnits();
   const items = useMemo(() => entry.vms.map((vm): VmItem => ({ vm, fleet, names })), [entry, fleet, names]);
@@ -1704,18 +1707,19 @@ function Group(props: {
       data-group={entry.group}
       data-count={entry.count}
       data-attention={String(attention)}
+      aria-busy={pending}
     >
       {/* closed while calm, open by itself while the group needs attention - also when that comes with a later read -
           or the filter finds something in it; its lock pins it per device (`calm/Disclosure.tsx`) */}
       <Disclosure
         summary={t(`platform-fleet.group.${entry.group}`)}
         hint={
-          filtered
+          filtered && !pending
             ? t('platform-fleet.group.found', { shown: units.number(entry.total), count: units.number(entry.count) })
             : units.number(entry.count)
         }
         attention={attention}
-        defaultOpen={filtered && entry.total > 0}
+        defaultOpen={filtered && !pending && entry.total > 0}
         urlKey={entry.group}
         heading={3}
         lockId={deviceSection(device, `group.${entry.group}`)}
@@ -1729,12 +1733,17 @@ function Group(props: {
           <Overview
             limit={VM_FIRST}
             // the hub counts the group, also in the state of the filter
-            total={entry.total}
+            total={pending ? null : entry.total}
             allTo={vmsPath(device)}
             filters={{ ...filters, group: entry.group }}
             testId={`platform-fleet.vms.${entry.group}`}
           >
-            {items.length === 0 ? (
+            {pending ? (
+              // the VMs of the filter before are no find of this one
+              <p className="text-sm text-gray-600" role="status" data-testid="platform-fleet.group.pending">
+                {t('platform-fleet.loading')}
+              </p>
+            ) : items.length === 0 ? (
               <p className="text-sm text-gray-600" data-testid="platform-fleet.group.none">
                 {t('calm.list.none')}
               </p>
@@ -1916,9 +1925,11 @@ function DeviceDetail(
     Pick<ReturnType<typeof useUrlFilters>, 'values' | 'set' | 'reset'> & {
       readonly fleet: Fleet;
       readonly names: KnownNames;
+      /** `fleet` answers the filter before, not yet the one in the address. */
+      readonly pending: boolean;
     },
 ) {
-  const { device, name, shown, fleet, names, values, set, reset } = props;
+  const { device, name, shown, fleet, names, values, set, reset, pending } = props;
   const { t } = useI18n();
   const units = useUnits();
   const startsText = useStartsText();
@@ -2087,6 +2098,7 @@ function DeviceDetail(
             filters={values}
             fleet={fleet}
             names={names}
+            pending={pending}
           />
         ))}
       </div>
@@ -2271,6 +2283,7 @@ export function PlatformFleetDeviceScreen() {
           values={{ state }}
           set={set}
           reset={reset}
+          pending={read.asked !== target}
         />
       )}
       {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}
