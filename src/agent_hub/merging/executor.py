@@ -1544,10 +1544,11 @@ def _settle_tried(pool: Pool, clock: Callable[[], datetime]) -> int:
                 continue
             claimed = _running(connection, row, clock())
         try:
-            _merged(pool, clock, claimed, str(sha))
+            ended = _merged(pool, clock, claimed, str(sha))
         except Exception:  # one request's failure never stops the pass; its lease returns it to the queue
             LOG.exception("merging.execute proven request failed")
-        moved += 1
+            continue
+        moved += ended == "merged"  # a claim fenced meanwhile (`lost`) or a failure carried nothing to a new state
     return moved
 
 
