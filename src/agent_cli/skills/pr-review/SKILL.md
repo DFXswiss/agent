@@ -321,11 +321,10 @@ The checklist
 keys for the second run are `n_a` with evidence exactly
 `second review not posted` only when the pull request opener is listed in
 `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
-That list is the
-exception.
-A missing file, a missing key, and an empty list keep the standard,
-and `done` waits for both gates.
-An entry that exists only on the pull request head does not count.
+That list is the exception of this local command line and of the comment-based guard;
+without it `done` waits for both gates.
+It waives no review on agent.dfx.swiss: which reviews Ready and a merge need there, and what counts as listed, is in
+[the A38 method](../../../../docs/a38.md#which-reviews-ready-and-a-merge-need) alone.
 The frozen `dfx-local-ci/v1` format and legacy verifier do not
 themselves determine applicability.
 Private visibility alone is not A38 opt-in or
@@ -348,12 +347,7 @@ not mark ready if it denies.
 Then one comment whose lanes are exactly
 `conformity-a` with `logic-a`, and a later comment whose lanes are exactly
 `conformity-b` with `logic-b`.
-Two reviews are required before Ready.
-One
-review is enough only when the pull request opener is listed in
-`one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+Two reviews are required before this Ready, but for an opener on that exception list.
 The second
 comment does not replace the first-run comment and is not used when the guard
 chooses the review comment, but it can complete the review rule that held fork
@@ -420,10 +414,7 @@ A coordinator A38 task never sets
 Once both review runs on **this** head are `approved` and CI on this head is
 green, insert a `review.post` with `event: APPROVE` alongside the first review run comment.
 A coordinator A38 task posts no `APPROVE`; the guard owns Ready.
-One review is enough for that step only when the pull request opener is listed in
-`one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+One review is enough for that step only for an opener on the exception list above.
 That is a review this account submits on the pull request, not a merge and not
 completion: the agent still does not merge, and a human still does.
 Claim

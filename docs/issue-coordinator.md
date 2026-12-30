@@ -1064,13 +1064,9 @@ pair.
    retires after the pull request is merged or closed before merge verification
    continues; finalization to `await_merge` clears stale reply recovery fields.
    `n_a` alone does not grant Ready or done.
-   One review is enough only when
-   the pull request opener is listed in one_review_authors in the trusted
-   .github/pr-guard.json on the default branch.
-   A missing file, a missing
-   key, or an empty list keeps two reviews required.
-   An entry that exists
-   only on the pull request head does not count.
+   This coordinator goes on without a second review only for an opener listed in
+   `one_review_authors`; what that key changes, and that it waives no review of
+   the platform, is in [the A38 method](a38.md#which-reviews-ready-and-a-merge-need).
 8. **CI**: exact-head PR check rollup **and** paginated head workflow inventory
    (path+event, newest run id, then attempt within that run), classified by one
    shared observer used by both ordinary `phase_ci` and Ready-side fresh
@@ -1215,12 +1211,9 @@ pair.
    `review-2` gates are omitted on readiness, formal approve, and leave-draft
    only when both `review_2_*` checklist keys are already `n_a`, the evidence is
    exactly `second review not posted`, and the opener is listed in
-   one_review_authors in the trusted .github/pr-guard.json on the default
-   branch.
-   A missing file, a missing key, or an empty list keeps all four
-   gates required.
-   An entry that exists only on the pull request head does not
-   count.
+   `one_review_authors`
+   ([the A38 method](a38.md#which-reviews-ready-and-a-merge-need)); otherwise all
+   four gates are required.
    Fresh
    CI rechecks on readiness / formal_approve / leave-draft (including after the
    Ready evidence comment) treat pending / absent-yet evidence and transient
@@ -1283,13 +1276,8 @@ pair.
    later read retries and does not set Ready.
    A later leave-draft that
    has both review gates posts its own evidence comment.
-   One review is enough
-   only when the pull request opener is listed in one_review_authors in the
-   trusted .github/pr-guard.json on the default branch.
-   A missing file, a
-   missing key, or an empty list keeps two reviews required.
-   An entry that
-   exists only on the pull request head does not count.
+   The one-review exception is the one of `one_review_authors`
+   ([the A38 method](a38.md#which-reviews-ready-and-a-merge-need)).
    `allow pr-ready`, then leave draft and verify `isDraft=false`.
    In
    `phase_leave_draft`, an unreadable head before Ready returns to `leave_draft`

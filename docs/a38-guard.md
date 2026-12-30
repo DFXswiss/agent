@@ -4,6 +4,8 @@ dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), chec
 Adopters keep only their manifest, integration, `docs/ci-runner-budget.md`, `docs/ci-workflows.md`, and contributing pointer; this guide is not copied into consumer repositories.
 The guard never checks out or executes pull-request code.
 A valid report is a consistent author declaration, not cryptographic proof of execution.
+What this guide says about review comments, `one_review_authors` and Ready holds only for a repository that runs this guard and whose reviews are comments.
+Which reviews the platform's Ready and a merge need is in [the A38 method](a38.md#which-reviews-ready-and-a-merge-need) alone.
 
 ## The platform judges the same rules (ADR-871)
 
@@ -40,9 +42,7 @@ Replace `USES_REF_PIN_ME` with a reviewed, published **full commit SHA** of this
 The example is not deployable until that placeholder is replaced.
 Keep the guard's executable action pinned even when approving policy migrations.
 This revision requires two review comments before Ready.
-One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+The guard's one exception, an opener listed in `one_review_authors`, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
 An adopter that still pins an older SHA keeps that older Ready rule until the pin moves to this revision.
 From this revision on, the input `attribution_patterns` is required as well: set the Actions variable described in [Attribution patterns](#attribution-patterns) before the pin moves.
 
@@ -339,7 +339,8 @@ Optional [`.github/pr-guard.json`](../examples/pr-guard.json) on the trusted def
     Two review comments are required.
     A missing file, a missing key, or an empty list keeps that requirement.
     Omitted, or `[]`, is that standard: Ready requires two review comments.
-    A login in this array is the only exception, and only for the pull request opener: one review comment is then enough.
+    A login in this array is the only exception, and only for the pull request opener: one review comment is then enough for this guard.
+    It waives no review of the platform; who else reads the key is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
     Logins match case-insensitively and are stored lowercase.
     At most 64.
     Each is a GitHub login of 1–39 characters: letters, digits, and hyphens that are not leading, trailing, or doubled.
@@ -366,8 +367,7 @@ Rules enforced centrally by the Agent:
   A commit SHA that contains the hex digits 404 is not a missing file.
 - The live PR's `base.repo.default_branch` metadata (never the head repository) is validated, resolved to an immutable commit via `GET /repos/{repo}/commits/{urlencoded_default_branch}` (lowercase 40- or 64-hex SHA), then the file is read from that revision in the **base** repository.
   Configuration from the PR head can never self-exempt.
-  `one_review_authors` follows that same rule: two review comments are required unless the opener is already on the trusted default-branch list.
-  A missing file, a missing key, or an empty list keeps two reviews required.
+  `one_review_authors` follows that same rule.
 - Assessment JSON records `trusted_default_branch` and `config_revision` for audit.
   Closed PRs remain successful no-ops **before** any configuration lookup.
 
@@ -470,9 +470,7 @@ Labels such as `ci` / `ci:full` are repository-specific scope, not the A38 gate.
 4. The **trusted** guard (pinned action, no PR checkout) validates that report.
 5. The local report gate (an accepted report or an existing waiver) and the review rule that Ready uses, on an open enforce pull request, may **approve** those waiting **initial** `pull_request` runs of this pull request whose head SHA is the current head or the merge commit, whether or not the workflow path is listed in `workflow_approval.workflows`.
    Two review comments for this head are required.
-   One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-   A missing file, a missing key, or an empty list keeps two reviews required.
-   An entry that exists only on the pull request head does not count.
+   The guard's one exception, an opener listed in `one_review_authors`, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
    A missing review record does not approve Ready.
 6. The guard approves an initial held `pull_request` run of this pull request only when its head SHA is the current head or the merge commit.
    It never approves a run on a superseded commit of the branch, and it neither cancels nor reruns that run; the held-run drain removes it once it is older than one hour.
@@ -537,9 +535,7 @@ A run on a superseded commit of the pull request is never approved, never cancel
 Every CI-AUTH entry names a run whose head SHA is the current head or `pull.merge_commit_sha`, still one entry per workflow path.
 Approval follows the local report gate (accepted report or an existing waiver) and the review rule that Ready uses, on an open enforce pull request.
 Two review comments for this head are required.
-One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+The guard's one exception, an opener listed in `one_review_authors`, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
 A missing review record does not approve Ready.
 Failed or incomplete local-report evidence, observe mode, excluded targets, closed PRs and same-repository PRs cannot trigger approval.
 Existing migration authorization remains required for policy/workflow/config changes.
@@ -838,7 +834,7 @@ inventory-only.
 For **every open Ready PR targeting an A38-enforced branch**, confirmed merge
 conflicts, CI that is missing, queued, waiting, running, or failed, a
 missing or invalid review completion, a missing second review comment
-(reason `second review comment missing`; one review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch; a missing file, a missing key, or an empty list keeps two reviews required; an entry that exists only on the pull request head does not count), or second-run defects that block the
+(reason `second review comment missing`; not for an opener listed in `one_review_authors`), or second-run defects that block the
 merge (`blocks_merge` true with `defects` >= 1), cause a
 Draft transition.
 While workflow approval is enabled, a hold that is not
@@ -862,7 +858,7 @@ A write collaborator holds Ready through
 missing or red CI only: the PR author currently has `write`/`maintain`/`admin`
 on the target, or the latest human `ready_for_review` timeline actor does.
 Confirmed merge conflicts, a missing or invalid review completion, a missing
-second review comment (reason `second review comment missing`; one review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch; a missing file, a missing key, or an empty list keeps two reviews required; an entry that exists only on the pull request head does not count), and
+second review comment (reason `second review comment missing`; not for an opener listed in `one_review_authors`), and
 second-run defects that block the merge (`blocks_merge` true with `defects` >= 1,
 reason `Review defects block the merge`) always
 return Ready to Draft, including while that
@@ -872,7 +868,7 @@ does not waive policy, workflow inventory, or migration failures, and it does
 not skip auto-ready when A38 is already a fresh enforce `pass`.
 Restore after
 an auto-draft requires GitHub `mergeable` true, no conflicts, a valid
-review completion, the second review comment is not missing unless this pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch (a missing file, a missing key, or an empty list keeps two reviews required, and an entry that exists only on the pull request head does not count), and no second-run
+review completion, a second review comment that is not missing (or an opener listed in `one_review_authors`), and no second-run
 block (CI may still be red).
 That restore does not require `auto_ready`.
 
@@ -1056,9 +1052,7 @@ The comment Ready reads contains exactly one full run, and that run is `conformi
 `conformity-b` with `logic-b` is a later separate comment.
 The guard ignores it when choosing the review comment, but it can complete the review rule that held fork CI approval and Ready require.
 Ready requires this second comment.
-One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+The guard's one exception, an opener listed in `one_review_authors`, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
 A newer second-run comment does not hide an older valid first-run comment.
 Choosing that comment ignores the second run.
 The newest well-formed second-run comment that covers this head still returns a ready pull request to draft when its JSON boolean `blocks_merge` is true and `defects` is an integer >= 1.
@@ -1072,8 +1066,7 @@ Two review comments are required before Ready.
 Absence of a well-formed second-run comment fails Ready with `second review comment missing`.
 A blocking second run fails with `Review defects block the merge` and does not also report the second comment as missing.
 A comment that is not a well-formed second-run signal leaves the second comment missing under that standard and does not clear an older blocking comment.
-One review is enough only when the pull request opener is listed in `one_review_authors` on the trusted default-branch `.github/pr-guard.json`.
-A missing file, a missing key, an empty list, and an entry that exists only on the pull request head all keep the two-review standard.
+For an opener listed in `one_review_authors` a missing second comment alone does not fail it.
 Posted before the first run, it still does not replace the first-run comment.
 If the only review comment is the second run, the result is `review completion comment missing`.
 The comment Ready reads is the first run.
@@ -1107,8 +1100,7 @@ An `n_a` run names no model, and its title stays `Second review` / `Zweiter Revi
 With no defects the only sentence under each title is `No defects.` / `Keine Mängel.`, and `blocks_merge` is false with `defects` 0.
 `Nothing in this review blocks the merge.` and `Nichts aus diesem Review blockiert den Merge.` are not that text, including inside the details.
 Defects that do not block the merge use one sentence, `There are defects that do not block the merge.` / `Es gibt Mängel, die den Merge nicht blockieren.`, with `blocks_merge` false and `defects` an integer >= 1.
-Where [ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) applies, such defects still keep the pull request from merging: a merge needs a Review 2 of the merged head with `defects` 0; the sentence and `blocks_merge` keep their meaning for Draft and Ready only.
-The exception for `develop` of `DFXswiss/agent` is named in [Review records](a38.md#review-records), "Ready and the merge".
+Where [ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) applies, such defects still keep the pull request from merging, also where Review 2 follows the merge; the sentence and `blocks_merge` keep their meaning for Draft and Ready only.
 Defects that must be fixed use one sentence, `There are defects that must be fixed.` / `Es gibt Mängel, die behoben werden müssen.`,
 with `blocks_merge` true and `defects` an integer >= 1.
 `blocks_merge` is a JSON boolean on schema `a38-review/v2` and only on the second run.
@@ -1257,10 +1249,10 @@ Only `User` actors can grant the write waiver (allowlist); bots and apps cannot,
 Invalid policy, unclassified workflows, and pr-guard migration failures are not waived by write access or by markdown-only or guard-docs detection.
 No-write authors who mark Ready without a valid report still fail and are still auto-drafted by lifecycle unless the markdown-only, guard-docs, or public-repository waiver applies.
 Lifecycle does not override Ready back to Draft while the write hold applies for missing or red CI.
-Confirmed merge conflicts, a missing or invalid review completion, a missing second review comment (reason `second review comment missing`; one review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch; a missing file, a missing key, or an empty list keeps two reviews required;
-an entry that exists only on the pull request head does not count), and second-run defects that block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`) always return the pull request to Draft, including while that write hold would otherwise apply.
-It restores Ready after an auto-draft if the Ready actor still has write, GitHub `mergeable` is true, there are no conflicts, the review completion is valid, the second review comment is not missing unless this pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch (a missing file, a missing key, or an empty list keeps two reviews required,
-and an entry that exists only on the pull request head does not count), and there is no second-run block.
+Confirmed merge conflicts, a missing or invalid review completion, a missing second review comment (reason `second review comment missing`; not for an opener listed in `one_review_authors`),
+and second-run defects that block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`) always return the pull request to Draft, including while that write hold would otherwise apply.
+It restores Ready after an auto-draft if the Ready actor still has write, GitHub `mergeable` is true, there are no conflicts, the review completion is valid, the second review comment is not missing (or the opener is listed in `one_review_authors`),
+and there is no second-run block.
 **Author-report Ready waivers:** When the PR author is a GitHub `User` who currently has `write`, `maintain`, or `admin` on the target repository, or when a GitHub `User` with one of those roles is the latest `ready_for_review` timeline actor **or** the `ready_for_review` webhook sender (only when an external trusted event handler supplies a `pull_request` or `pull_request_target` payload;
 the installed workflow receives pull request events through `workflow_run` without the sender and reads the Ready actor from the timeline), the author-report gate is waived and enforce status may succeed with an explicit waiver description.
 Independently confirmed markdown-only change sets (every changed path ends with `.md`, fail-closed) also waive the author-report gate with reason `markdown-only change set`, reusing the same status-pass path so fork workflow approval and auto-ready can proceed without a local suite.
@@ -1273,10 +1265,10 @@ Only `User` actors can grant the write waiver (allowlist); bots and apps cannot,
 Invalid policy, unclassified workflows, and pr-guard migration failures are not waived by write access or by markdown-only or guard-docs detection.
 No-write authors who mark Ready without a valid report still fail and are still auto-drafted by lifecycle unless the markdown-only, guard-docs, or public-repository waiver applies.
 Lifecycle does not override Ready back to Draft while the write hold applies for missing or red CI.
-Confirmed merge conflicts, a missing or invalid review completion, a missing second review comment (reason `second review comment missing`; one review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch; a missing file, a missing key, or an empty list keeps two reviews required;
-an entry that exists only on the pull request head does not count), and second-run defects that block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`) always return the pull request to Draft, including while that write hold would otherwise apply.
-It restores Ready after an auto-draft if the Ready actor still has write, GitHub `mergeable` is true, there are no conflicts, the review completion is valid, the second review comment is not missing unless this pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch (a missing file, a missing key, or an empty list keeps two reviews required,
-and an entry that exists only on the pull request head does not count), and there is no second-run block.
+Confirmed merge conflicts, a missing or invalid review completion, a missing second review comment (reason `second review comment missing`; not for an opener listed in `one_review_authors`),
+and second-run defects that block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`) always return the pull request to Draft, including while that write hold would otherwise apply.
+It restores Ready after an auto-draft if the Ready actor still has write, GitHub `mergeable` is true, there are no conflicts, the review completion is valid, the second review comment is not missing (or the opener is listed in `one_review_authors`),
+and there is no second-run block.
 
 ## Statuses and events
 

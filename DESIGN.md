@@ -1033,9 +1033,8 @@ Each names this head, or a commit after the pull request base that this head sti
 CI on this head must be green.
 Two review runs are required.
 The first review run is required, and so is the second.
-One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+This local command line has one exception, an opener listed in `one_review_authors`; it waives no review on agent.dfx.swiss.
+[docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need), alone says who reads that key and which reviews Ready and a merge need there.
 Without those skills, the target repository’s written contributing rules apply.
 `agent allow --action pr-ready` only checks that a task is in `pushing` or `pr-review`; it is not the leave-draft verdict.
 `task-done` still needs the workflow checklist and both summary sentences; ledger `task-done` is not pull-request completion.
@@ -1079,11 +1078,7 @@ For applicable GitHub CI checks, `skipped` and `cancelled` are not green unless 
 A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
 Independently required GitHub-only checks, technical merge restrictions, review gates, and human merge remain required.
 Stay draft until the applicable rules hold.
-Two review runs are required.
-The first review run is required, and so is the second.
-One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+Both review runs are required, with the one exception named above.
 One comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
 The first comment stays valid when a later commit still contains that head, that head is after the pull request base, and every file changed between it and the current head ends with `.md`.
 Then mark Ready for review (`isDraft=false`).

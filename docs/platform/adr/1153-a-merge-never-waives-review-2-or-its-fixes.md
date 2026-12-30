@@ -15,6 +15,7 @@ Amended by [ADR-3826](3826-the-hub-judges-the-database-change-notice.md) (amendm
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge past a missing review or check through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-merge)).
+Amended on 2026-12-30: one place says which reviews Ready and a merge need, and the values named here are those of their dates ([amendment](#amendment-2026-12-30-one-place-says-which-reviews-a-merge-needs)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -295,3 +296,8 @@ Decision of the owner of 2026-12-27.
 - The rule itself stays: such a merge waives neither Review 2 nor a fix.
   It counts as a merge outside the platform's own conditions, so the obligation of decision 4 opens for it as for a merge on GitHub's page.
 - Every merge of the hub, of auto-merge and of a session keeps every condition above, "holds every merge" of 2026-12-27 included.
+
+## Amendment (2026-12-30): one place says which reviews a merge needs
+
+- [docs/a38.md, "Which reviews Ready and a merge need"](../../a38.md#which-reviews-ready-and-a-merge-need), alone says which reviews Ready and a merge need and where the live value of the setting is read.
+- A value this ADR names is the value of its date: the one of 2026-12-26 for `develop` of DFXswiss/app was changed on 2026-12-30.

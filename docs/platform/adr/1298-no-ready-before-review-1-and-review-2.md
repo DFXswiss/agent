@@ -9,6 +9,7 @@ Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its revi
 Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): for Ready, a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
 Since 2026-12-27 that holds too for a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may mark ready without these reviews through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-ready)).
+Amended on 2026-12-30: [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone says which reviews Ready needs and where the live value of the setting is read; a value named here is the one of its date.
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no

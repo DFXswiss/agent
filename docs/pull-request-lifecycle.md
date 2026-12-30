@@ -113,10 +113,11 @@ Before a defect-free Review 1 comment names the current head, only a person sets
 The one exception is the platform's own Review 1: when it posts a defect-free Review 1 comment the A38 guard counts on a draft without `ci`, it sets `ci` right before the comment, so the gate finds the label (ADR-1145).
 So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
 Once the light checks of the head passed, the guard marks the draft ready, and leaving draft starts nothing.
-The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14): a draft whose head is in a class of auto-merge (ADR-1276) with both reviews clean on its head and no red check is marked ready by the hub, and the hub merges it only once its light checks passed.
+The hub's Ready step of auto-merge comes earlier ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), owner decision of 2026-12-14).
+It marks a draft ready whose head is in a class of auto-merge (ADR-1276), with [the reviews Ready needs](a38.md#which-reviews-ready-and-a-merge-need) clean on its head and no red check, and the hub merges it only once its light checks passed.
 In DFXswiss/agent that Ready follows the light checks, since it also needs their green `heavy test rows` ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9); elsewhere the light checks can start with it.
 While the hub merges by itself, an admin's draft needs no class for that, and no other draft leaves draft by the hub's own decision ([The hub merges by itself](#the-hub-merges-by-itself)).
-Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once both reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
+Otherwise a draft whose head is in no class waits `not_eligible`: the authoring session marks it ready itself once those reviews name its head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)), its light checks start as above, and it asks the hub to merge it (`github.merge`) when its instructions ask for the merge.
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
@@ -175,7 +176,7 @@ Only `User` actors can grant it; bots/apps and association strings cannot; timel
 
 Ready for review does **not** start GitHub Actions.
 Where the repository opts in to [bot-owned fork workflow approval](a38-guard.md#how-fork-github-actions-are-meant-to-work), the trusted guard approves held fork runs after the local report is accepted or an existing waiver applies and the review rule that Ready uses holds for this head (two review comments,
-or one when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch; a missing file, a missing key, or an empty list keeps two reviews required, and an entry only on the pull request head does not count).
+or one for an opener of [the guard's exception](a38.md#which-reviews-ready-and-a-merge-need)).
 Ready still requires the review record, an accepted or waived local report, and green required CI.
 That approval starts execution; it is not itself a green check.
 The merger does not click **Approve and run workflows**.
@@ -185,8 +186,8 @@ Lifecycle Draft/Ready writes run only on A38-enforced targets; excluded bases (f
 Exact target `main` is out of scope for A38 when it is not the repository default branch, not only when listed in `a38.exclude`.
 A repository whose default branch is `main` may list `main` in `a38.enforce`.
 An open Ready PR on an enforced target returns to Draft with an explanatory comment when required CI
-is missing, queued, running, blocked or failed, GitHub confirms merge conflicts, the review completion is missing or invalid, the second review comment is missing (reason `second review comment missing`; one review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch;
-a missing file, a missing key, or an empty list keeps two reviews required; an entry that exists only on the pull request head does not count), or second-run defects block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`).
+is missing, queued, running, blocked or failed, GitHub confirms merge conflicts, the review completion is missing or invalid, the second review comment is missing (reason `second review comment missing`; not for an opener of [the guard's exception](a38.md#which-reviews-ready-and-a-merge-need)),
+or second-run defects block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`).
 A stale first-run or second-run review on an ancestor head whose later changes are not all markdown fails with `review head <a> is not the current head <b>`.
 A human draft hold is separate: the newest `convert_to_draft` timeline event by a GitHub `User` other than the guard, newer than the newest `User` `ready_for_review`, keeps a draft in draft and returns a Ready PR to draft.
 A non-`User` ready event does not release it.
@@ -199,10 +200,10 @@ Titles: `Back to draft` / `Zurück auf Entwurf`, `Ready despite blockers` / `Ber
 `CI succeeded` / `CI erfolgreich`, `CI finished with failures` / `CI mit Fehlern abgeschlossen`, `CI started manually` / `CI manuell gestartet`.
 A write collaborator holds Ready through missing or red CI only (author is a GitHub `User` with write on a Ready PR, or the latest `User` `ready_for_review` actor — or the matching webhook sender, which only an external trusted event handler supplies; the installed guard reads the Ready actor from the timeline — has write).
 In that hold, lifecycle leaves the PR Ready (`action: unchanged`) and still records the CI reasons for audit; it does not post a draft-intent comment or call the draft transition.
-Confirmed merge conflicts, a missing or invalid review completion, a missing second review comment (reason `second review comment missing`; one review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch; a missing file, a missing key, or an empty list keeps two reviews required;
-an entry that exists only on the pull request head does not count), and second-run defects that block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`) always return Ready to Draft, including while that write hold would otherwise apply.
-If a lagged timeline caused an auto-draft, the next reconcile still sees the Ready actor on draft and restores Ready only when GitHub `mergeable` is true, there are no conflicts, the review completion is valid, the second review comment is not missing unless this pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch (a missing file,
-a missing key, or an empty list keeps two reviews required, and an entry that exists only on the pull request head does not count), and that second-run block is clear, even when CI is red.
+Confirmed merge conflicts, a missing or invalid review completion, a missing second review comment (reason `second review comment missing`; not for an opener of that exception),
+and second-run defects that block the merge (`blocks_merge` true with `defects` >= 1, reason `Review defects block the merge`) always return Ready to Draft, including while that write hold would otherwise apply.
+If a lagged timeline caused an auto-draft, the next reconcile still sees the Ready actor on draft and restores Ready only when GitHub `mergeable` is true, there are no conflicts, the review completion is valid, the second review comment is not missing (or the opener is one of that exception),
+and that second-run block is clear, even when CI is red.
 This restore does not require `auto_ready`.
 No-write authors who mark Ready without a valid author report still fail A38 and are still auto-drafted unless the markdown-only, guard-docs, or public-repository waiver applies.
 After the CI authorized by the bot succeeds, it can restore Ready only with
@@ -219,7 +220,8 @@ Do not instruct merging through red statuses.
 
 Stay draft until Ready for review is earned for the current head.
 Checks and the local CI report stay bound to that exact clean signed final head.
-Where the organization's setting lets Review 2 follow the merge ([ADR-1153, amendment of 2026-12-26](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)), leaving draft follows that ADR instead of the Review 2 condition of this section.
+Which reviews Ready needs on agent.dfx.swiss is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
+What item 4 says of a second review comment is the rule of the guard, for a repository that runs it and whose reviews are comments.
 The review follows item 4:
 
 1. The runs and measurements [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) asks for.
@@ -247,10 +249,7 @@ The review follows item 4:
 4. The [review completion](a38.md#review-completion) for this head: the author's comment inside the `<!-- A38-REVIEW:v1 -->` markers (a new payload is `a38-review/v2`; schema `a38-review/v1` stays readable as JSON, and the human lines in [Review completion](a38.md#review-completion) are still required) and no unresolved review thread the guard rejects.
    That comment contains exactly one full run, and that run is `conformity-a` with `logic-a`.
    `conformity-b` with `logic-b` is a later separate comment: the guard ignores it when choosing the review comment, but it can complete the review rule that held fork CI approval and Ready require.
-   Ready requires this second comment.
-   One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-   A missing file, a missing key, or an empty list keeps two reviews required.
-   An entry that exists only on the pull request head does not count.
+   The guard's Ready requires this second comment, but for an opener of [its exception](a38.md#which-reviews-ready-and-a-merge-need).
    A newer second-run comment does not hide an older valid first-run comment.
    Choosing that comment ignores the second run.
    The newest well-formed second-run comment that covers this head still returns a ready pull request to draft when its JSON boolean `blocks_merge` is true and `defects` is an integer >= 1.
@@ -261,12 +260,11 @@ The review follows item 4:
    does not clear an older blocking comment and does not itself return the pull request to draft.
    While the switch `finding_classes` is on, as on agent.dfx.swiss, that block names the integer `merge_blockers`, equal to `defects`, and no `blocks_merge` key: read `blocks_merge` true as `merge_blockers` >= 1 and false as `merge_blockers` 0 ([Review completion](a38.md#review-completion), [ADR-2294](platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
    The guard does not judge that model name and does not keep a list of names.
-   Two review comments are required before Ready.
+   Two review comments are required before the guard's Ready.
    Absence of a well-formed second-run comment fails Ready with `second review comment missing`.
    A blocking second run fails with `Review defects block the merge` and does not also report the second comment as missing.
    A comment that is not a well-formed second-run signal leaves the second comment missing under that standard and does not clear an older blocking comment.
-   One review is enough only when the pull request opener is listed in `one_review_authors` on the trusted default-branch `.github/pr-guard.json`.
-   A missing file, a missing key, an empty list, and an entry that exists only on the pull request head all keep the two-review standard.
+   For an opener of the guard's exception a missing second comment alone does not fail it.
    Posted before the first run, it still does not replace the first-run comment.
    If the only review comment is the second run, the result is `review completion comment missing`.
    The comment Ready reads is the first run.
@@ -295,11 +293,10 @@ The review follows item 4:
    `passes` stays an integer `>= 1`.
    The guard's ordinary leave-draft runs only when trusted config enables lifecycle reconciliation and `auto_ready`.
    Enforce mode alone does not leave draft.
-   Restoring a write collaborator after the guard's own draft does not require `auto_ready`; it requires lifecycle reconciliation, GitHub `mergeable` true, no merge conflicts, a valid review completion, the second review comment is not missing unless this pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch (a missing file, a missing key,
-   or an empty list keeps two reviews required, and an entry that exists only on the pull request head does not count), and no second-run block.
+   Restoring a write collaborator after the guard's own draft does not require `auto_ready`; it requires lifecycle reconciliation, GitHub `mergeable` true, no merge conflicts, a valid review completion, a second review comment that is not missing (or an opener of the guard's exception), and no second-run block.
    The author does not mark Ready when the guard performs either leave-draft.
 5. Then the guard's leave-draft step (`isDraft=false`): the ordinary case when lifecycle reconciliation and `auto_ready` are both enabled, or the write-collaborator restore above when lifecycle reconciliation is enabled.
-   Otherwise - and in every repository whose guard does not run, DFXswiss/agent included, also where `auto_ready` is set - the authoring session takes the step itself with `github.update_pull_request` and `draft` false once both reviews name exactly the head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); no person has to click Ready.
+   Otherwise - and in every repository whose guard does not run, DFXswiss/agent included, also where `auto_ready` is set - the authoring session takes the step itself with `github.update_pull_request` and `draft` false once the reviews Ready needs name exactly the head ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); no person has to click Ready.
 
 `agent allow --action pr-ready` only checks task state when spine is attached; it is not itself the leave-draft verdict.
 Leaving draft is **Ready for review**, not pull-request completion.
@@ -360,9 +357,9 @@ No person's click and no separate approval is needed because the requester is an
 An agent asks only when its instructions ask for the merge: the task's instructions stay binding, and an order that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge.
 The classes are tests only, a bug fix with its test, and a feature behind a feature switch that stays off on staging and production (ADR-1276, correction of 2026-12-16).
 A bug fix or a switched feature is declared in the pull request's text (`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with `Feature flag: <name>`), confirmed by Review 1 and Review 2 of the head (`Auto-merge class confirmed: <class>`) and checked by the hub on mechanical facts only.
-Finished means, on exactly its current head: Review 1 and Review 2 without a defect, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
-Both review comments name exactly that head and report the integer defects 0; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
-The one exception to the head the comments name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the comments name the reviewed head, and the approved visual review names the merged head.
+Finished means, on exactly its current head: [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need) without an open merge blocker, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
+Those reviews name exactly that head; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
+The one exception to the head they name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the reviews name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
@@ -404,18 +401,14 @@ While it is off, the rules above hold as written.
 - **At once.**
   The pass of the hub's reader that sees the last condition fulfilled decides the pull request and hands it to the merge executor; a sweep every few seconds only catches what no such pass brings, for example the end of a freeze.
 - **The reviews finish a draft.**
-  "Draft" alone holds nothing: once Review 1 and Review 2 are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
+  "Draft" alone holds nothing: once the reviews Ready needs are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
   Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).
-  A new commit starts the conditions anew, since both reviews name exactly one head.
-- **When the hub merges is a setting** per repository and target branch ([ADR-1153, amendment of 2026-12-26](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
-  Without a rule the hub merges after both reviews.
-  A rule lets it merge after Review 1 with Review 2 following, for every pull request or only for those whose creating task belongs to an admin of the organization.
+  A new commit starts the conditions anew, since a review names exactly one head.
+- **When the hub merges is a setting** per repository and target branch: which reviews each value asks for, and where the live value is read, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
-  The values of 2026-12-26 are Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
-- **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge (ADR-1153, amendment of 2026-12-27).
-  The hub takes the draft out of draft once its checks passed.
+- **Where Review 2 follows the merge**, the hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.

@@ -372,6 +372,7 @@ no session can ask for an approval, and a person or session influences it only t
   (`agent_cli.a38_review.evaluate_review_gate` with the trusted `pr-guard.json`: Review 1 on the head, Review 2 unless
   `one_review_authors` waives it, no blocking second run, no open review thread), Review 2 also waived by the owner's
   line.
+  Added on 2026-12-30: `one_review_authors` counts here only where the reviews are comments, and [the A38 method](../../a38.md#which-reviews-ready-and-a-merge-need) alone says who reads that key.
   The A38 status of the head is a required check, so the repository's A38 policy is met only when it is present
   and green - and it counts only as the newest status that one of the guard's accounts posted (`a38.accounts`:
   `github-actions[bot]`, `dfxswiss-pr-guard[bot]`; read with their creator, `GET …/commits/{sha}/statuses`), because
