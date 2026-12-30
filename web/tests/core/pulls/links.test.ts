@@ -128,7 +128,7 @@ describe('isLinkRow', () => {
       expect(isLinkRow({ ...base, obligation })).toBe(false);
     }
     // what the hub holds of the pull request (PULLS-LINK-STATES): a state with a reason of its own, or neither
-    expect(isLinkRow({ ...base, state: 'open', state_reason: null, opened_at: AT })).toBe(true);
+    expect(isLinkRow({ ...base, state: 'open', state_reason: null, opened_at: AT, opened_known: false })).toBe(true);
     expect(isLinkRow({ ...base, state: 'ended', state_reason: 'merged', opened_at: null })).toBe(true);
     for (const reason of UNKNOWN_REASONS) {
       expect(isLinkRow({ ...base, state: 'unknown', state_reason: reason })).toBe(true);
@@ -144,6 +144,8 @@ describe('isLinkRow', () => {
       { state: 1, state_reason: null },
       { state_reason: 'merged' },
       { opened_at: 5 },
+      { opened_known: 'yes' },
+      { opened_known: null },
     ]) {
       expect(isLinkRow({ ...base, ...fields })).toBe(false);
     }
@@ -231,11 +233,12 @@ describe('openLink', () => {
       'obligation',
     );
     // the stored state with its reason and GitHub's opening time (PULLS-LINK-STATES)
-    const told = { ...device, state: 'unknown' as const, state_reason: 'not_tied', opened_at: null };
+    const told = { ...device, state: 'unknown' as const, state_reason: 'not_tied', opened_at: AT, opened_known: false };
     expect(await openLink(t.store, t.org, t.wg, 1, device.tag, told)).toMatchObject({
       state: 'unknown',
       stateReason: 'not_tied',
-      openedAt: null,
+      openedAt: AT,
+      openedKnown: false,
     });
     const person = await row(t, { linkedBy: t.me.id });
     const { session_id: _unused, ...withoutSession } = person;

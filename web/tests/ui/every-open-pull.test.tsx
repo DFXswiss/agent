@@ -11,7 +11,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EVERY_KEYS, queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { BLOCKERS, KINDS, NEXT, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
+import {
+  BLOCKERS,
+  KINDS,
+  NEXT,
+  REVIEW,
+  STATES,
+  WORK_ACTORS,
+  WORK_KINDS,
+  WORK_STEPS,
+} from '../../src/core/repos/openAll';
+import { FORM } from '../../src/core/repos/openCounts';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
@@ -98,6 +108,9 @@ function serve(t: TaskWorld, answer: (query: URLSearchParams) => unknown): Serve
   );
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
     const query = new URL(target, 'https://hub.example').searchParams;
+    // every read asks for the present form of the answer; the tests name the rest of the query
+    expect(query.get('form')).toBe(FORM);
+    query.delete('form');
     targets.push(query);
     return answer(query);
   });
@@ -297,10 +310,10 @@ describe('every open pull request on the one page', () => {
       import('../../src/core/i18n/lazy/pulls.de.json'),
     ]);
     const keys = [
+      ...[...STATES, REVIEW].map((state) => `every.state.${state}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
-      ...STATES.map((state) => `every.state.${state}`),
       ...BLOCKERS.map((blocker) => `every.blocker.${blocker}`),
       ...NEXT.flatMap((next) => [`every.next.${next}`, `every.filter.next.${next}`]),
       ...KINDS.map((kind) => `every.${kind}.title`),
@@ -377,6 +390,56 @@ describe('every open pull request on the one page', () => {
     // every read asks for ten rows and none for a further page
     expect(served.targets.map((query) => query.get('limit'))).toEqual(served.targets.map(() => '10'));
     expect(served.targets.filter((query) => query.has('after'))).toEqual([]);
+  });
+
+  it('shows no number and still leads to the whole list where the hub keeps no figure for the filters', async () => {
+    const t = await taskWorld();
+    switches(t);
+    serve(t, () => ({
+      total: null,
+      uncounted: 0,
+      pulls: Array.from({ length: 10 }, (_, index) =>
+        row(index + 1, { state: 'review_defects', next: index === 0 ? 'session' : 'hub' }),
+      ),
+      more: true,
+      next: id(10),
+    }));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=review_defects&otask=none`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(10));
+    expect(within(feature).queryByTestId('pulls.every.feature.total')).toBeNull();
+    expect(within(feature).getByTestId('pulls.every.feature.overview.show-all')).not.toHaveTextContent(/\d/);
+    const [first, second] = within(feature).getAllByTestId('pulls.every.row') as [HTMLElement, HTMLElement];
+    expect(within(first).getByTestId('pulls.every.state')).toHaveTextContent('Review found defects');
+    expect(within(first).getByTestId('pulls.every.next')).toHaveTextContent('A session of its task');
+    expect(within(second).getByTestId('pulls.every.next')).toHaveTextContent('The hub');
+  });
+
+  it('reads a kept address with the former state "review" as both states of a review', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const served = serve(t, () => ({
+      total: 7,
+      uncounted: 0,
+      pulls: [row(1, { state: 'review_defects' }), row(2, { state: 'review_missing' })],
+      more: false,
+      next: null,
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=review`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
+    // the hub's one stored figure of the union, not a sum of its rows
+    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('7 open');
+    expect(reads(served).at(-1)!.get('state')).toBe('review');
+    const section = screen.getByTestId('pulls.every');
+    const chip = within(section).getByTestId('pulls.every.filter.chip');
+    expect(chip).toHaveTextContent('Review missing or with defects');
+    const state = section.querySelector('select[data-key="ostate"]')!;
+    expect(state).toHaveValue('review');
+    // it is a choice only while the address names it
+    await act(() => router.navigate(`/o/${t.org}/pulls?person=all&ostate=red`));
+    await waitFor(() => expect(state).toHaveValue('red'));
+    expect([...state.querySelectorAll('option')].map((option) => option.value)).toEqual(['', ...STATES]);
   });
 
   it('says so when a list is empty', async () => {
@@ -464,29 +527,30 @@ describe('the parts of the list', () => {
   it('builds the hub query from the address and gives every state a tone', () => {
     expect(queryOf({}, 'newest', null, 'feature')).toEqual({
       kind: 'feature',
+      wg: null,
       repo: '',
       state: '',
       next: '',
-      wg: '',
       age: '',
       sort: 'newest',
       person: null,
     });
-    // the workgroup goes along with a person only
+    // the workgroup of the address goes along; `openAllQuery` names it only with a person
     expect(queryOf({ onext: 'hub' }, 'newest', OTHER, 'all', undefined, 'a-wg')).toMatchObject({
       next: 'hub',
       wg: 'a-wg',
       person: OTHER,
     });
-    expect(queryOf({}, 'newest', null, 'all', undefined, 'a-wg').wg).toBe('');
     // a value of an older link the hub knows no more is never asked for: the hub refuses it
-    expect(queryOf({ ostate: 'review', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
+    expect(queryOf({ ostate: 'merged', onext: 'nobody' }, 'newest', null, 'all')).toMatchObject({
       state: '',
       next: '',
     });
     expect(queryOf({ ostate: 'red' }, 'newest', null, 'all').state).toBe('red');
+    // both states of a review in one, which the hub filters by and stores a figure for
+    expect(queryOf({ ostate: 'review' }, 'newest', null, 'all').state).toBe('review');
     expect(queryOf({ otask: 'none' }, 'state', null, 'release').person).toBe('none');
     expect(queryOf({ otask: 'none' }, 'state', OTHER, 'release').person).toBe(OTHER);
-    expect(Object.keys(STATE_TONE)).toEqual([...STATES]);
+    expect(Object.keys(STATE_TONE).sort()).toEqual([...STATES, REVIEW].sort());
   });
 });

@@ -107,14 +107,15 @@ describe('the lists on the screen', () => {
     const search = linkSearch({ limit: 10 });
     const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)];
     const totals: (number | undefined)[] = [];
-    for (const total of [69, 123_456, null]) {
+    for (const total of [69, 123_456, undefined]) {
       t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
       await loadQuery(t.context, t.org, t.wg, search);
       expect(list()).toMatchObject({ status: 'ready', nextCursor: 'c' });
       totals.push(list()?.total);
     }
     expect(totals).toEqual([69, 123_456, undefined]);
-    for (const total of [-1, 1.5, '3']) {
+    // absent says that none is stored: null is no form of the answer
+    for (const total of [null, -1, 1.5, '3']) {
       t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
       await loadQuery(t.context, t.org, t.wg, search);
       expect(list()).toMatchObject({ status: 'error', code: 'unavailable' });

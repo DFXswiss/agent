@@ -3,8 +3,8 @@
 // task's number (mono), its workgroup and its pull requests as links to the tab "Pull requests" - those of the task at a
 // glance while the head shows it, else the task's links the store holds once they were read (no request of its own) -
 // or "no pull request" where the glance says there is none. The first three pull requests stand in three fixed places
-// (`SHOWN_PULLS`), the rest is one link "…" to the same tab without a number, because the hub stores none of the rest
-// (KONZEPT E-101), so the head stays one line and no list is drawn by map (U-WEB-list-markup). An analysis task (ADR-097
+// (`SHOWN_PULLS`), the rest is one link "…" to the same tab without a number, because the rest would be a
+// number the client computes (KONZEPT E-101), so the head stays one line and no list is drawn by map (U-WEB-list-markup). An analysis task (ADR-097
 // section 6) and a title its session wrote ("Renamed by session", WEB-09) add one quiet word each, in place of a badge. The state is the hub's state of the task in the five words
 // of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), or what its pull request
 // lacks (`workStateKey`), left out while the hub names none.

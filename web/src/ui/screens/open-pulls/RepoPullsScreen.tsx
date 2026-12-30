@@ -36,8 +36,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { openPullsPath, repoPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
-import { useNamedChoices, usePersonChoice } from './filters';
-import { WG_KEY } from './onePage';
+import { useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -68,13 +67,14 @@ async function readPages(
   repo: string,
   pages: number,
   person: string | null,
+  wg: string | null,
   held: OpenList | null,
 ): Promise<OpenList> {
-  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person));
+  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person, null, wg));
   const pulls = [...answer.pulls];
   const first = Math.max(1, Math.ceil(pulls.length / OPEN_LIST_PAGE));
   for (let page = first; page < pages && answer.next !== null; page += 1) {
-    answer = await loadOpenList(tasks, org, repo, answer.next, person);
+    answer = await loadOpenList(tasks, org, repo, answer.next, person, null, wg);
     if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
   }
@@ -138,15 +138,14 @@ const updated = (row: Row): number => (row.updatedAt === null ? 0 : Date.parse(r
 export function RepoPullsScreen() {
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const { app } = useAppEnv();
-  const { person, age } = useNamedChoices();
-  const [wg] = useQueryParam(WG_KEY);
+  const { person, age, wg } = useNamedChoices();
   const [sort] = useQueryParam(SORT_KEY);
   const [text] = useQueryParam(SEARCH_KEY);
   if (!useStore(pullsOnePageOn, app.store)) return <RepoPulls />;
   // the route names an owner, so the repository always has an address; the workgroup a person's list holds stays, as do
   // the search text and the order, whose "last change" has another name there
-  const to = repoPullsPath(org, `${owner}/${name}`, person, age, true)!;
-  const kept = { [WG_KEY]: wg, [SORT_KEY]: sort === 'updated' ? 'changed' : sort, [SEARCH_KEY]: text };
+  const to = repoPullsPath(org, `${owner}/${name}`, person, age, wg, true)!;
+  const kept = { [SORT_KEY]: sort === 'updated' ? 'changed' : sort, [SEARCH_KEY]: text };
   return <Navigate to={addressWith(to, kept)} replace />;
 }
 
@@ -156,6 +155,9 @@ function RepoPulls() {
   const repo = `${owner}/${name}`;
   // no age: its filter belongs to the one page (ADR-1516 section 11), and this page shows only without that one
   const { person, ready } = usePersonChoice();
+  // the workgroup the link named: the list of a person is the one of their tasks in it
+  const chosenWg = useWgChoice();
+  const wg = person === null ? null : chosenWg;
   const named = useNamedChoices();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
   const [sortValue] = useQueryParam(SORT_KEY);
@@ -164,12 +166,13 @@ function RepoPulls() {
   const whole = sortValue === 'oldest' || sortValue === 'updated';
   const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
-    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, held),
-    [org, repo, pages, person],
+    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, wg, held),
+    [org, repo, pages, person, wg],
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (a focus that waits at the
   // end goes on to the first new row, any other stays) and is read alone; the newest `load` names the pages
-  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}`, ready ? load : null, (held) => {
+  const key = `${repo}\n${person ?? ''}\n${wg ?? ''}`;
+  const read = useOrgRead<OpenList>(org, key, ready ? load : null, (held) => {
     return held.next !== null && held.pulls.length < pages * OPEN_LIST_PAGE;
   });
   const { reload, further } = read;
@@ -209,7 +212,7 @@ function RepoPulls() {
   return (
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
-      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.back') }}
+      back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.back') }}
       // the list of the open pull requests, whose place this page takes while the one page is off
       listId="open-pulls.every"
       items={items}

@@ -11,7 +11,8 @@
 // - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository of
 //   the setting (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
 //   page, the pull requests without a responsible task (`otask=none`); the order (`osort`): newest, oldest, last change
-//   or state. The responsible person of the filter at the top of the page is the lists' `person`. While the feature
+//   or state. The responsible person of the filter at the top of the page is the lists' `person`, asked for in
+//   the workgroup of the address (`wg`). While the feature
 //   `pulls_age_filter` is on, the age filter at the top is the lists' `age` (`24h`, `3d`, `7d`) and the bar shows no
 //   age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
@@ -41,6 +42,7 @@ import {
   type OpenKind,
   type OpenState,
   type OpenWork,
+  REVIEW,
   SORTS,
   STATES,
   type WorkKind,
@@ -62,8 +64,8 @@ import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { PULL_GRID, PullColumns } from '../../pulls/columns';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { useNamedChoices } from './filters';
-import { REPO_KEY, TASK_KEY } from './onePage';
+import { useNamedChoices, useWgChoice } from './filters';
+import { REPO_KEY, TASK_KEY, WG_KEY } from './onePage';
 import { useOrgRead } from './OpenPullsScreen';
 
 /** The keys of the address of the list's filters and order (module comment); on the list page the order has the key of
@@ -89,6 +91,7 @@ export const STATE_TONE: Readonly<Record<OpenState, Tone>> = {
   red: 'bad',
   review_defects: 'bad',
   review_missing: 'warn',
+  review: 'warn',
   waiting: 'busy',
   ready: 'good',
 };
@@ -125,23 +128,22 @@ type OrderedQuery = OpenAllQuery & { readonly sort: string };
 /** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
  *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own.
- *  `wg` is the workgroup the address names: the hub counts a person within one workgroup, and without a person every
- *  repository of the setting, so it goes along with a person only. A state or next step the filters do not know (an
- *  older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
+ *  `wg` is the workgroup of the address the person's pull requests are of (null: the default one). A state or next step
+ *  the filters do not know (an older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
 export function queryOf(
   values: Readonly<Record<string, string>>,
   sort: string,
   person: string | null,
   kind: OpenKind,
   top?: { readonly age: string | null },
-  wg = '',
+  wg: string | null = null,
 ): OrderedQuery {
   return {
     kind,
+    wg,
     repo: values[EVERY_KEYS.repo] ?? '',
-    state: STATES.find((state) => state === values[EVERY_KEYS.state]) ?? '',
+    state: [...STATES, REVIEW].find((state) => state === values[EVERY_KEYS.state]) ?? '',
     next: NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
-    wg: person === null ? '' : wg,
     age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
     sort,
     // the person at the top of the page wins over "No task", which the bar offers only without a person
@@ -150,17 +152,28 @@ export function queryOf(
 }
 
 /** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are the
- *  entries of the organization's setting; `own` adds the lists' own age, `person` (chosen) leaves "No task" out, and
- *  `whole` (the list page) adds the kind and who acts next. */
-export function useEveryFilters(org: string, person: string | null, own: boolean, whole = false): readonly FilterDef[] {
+ *  entries of the organization's setting; `own` adds the lists' own age, `person` (chosen) leaves "No task" out. The
+ *  former state `REVIEW` is a choice only while it is chosen (`chosen`), by a kept address. `whole` (the list page)
+ *  adds the kind and who acts next. */
+export function useEveryFilters(
+  org: string,
+  person: string | null,
+  own: boolean,
+  chosen: string | undefined,
+  whole = false,
+): readonly FilterDef[] {
   const { t } = useI18n();
   const load = useCallback((tasks: TasksContext) => loadOverviewSetting(tasks, org), [org]);
   const setting = useOrgRead<OverviewSetting>(org, 'pull-overview', load).answer;
+  const former = chosen === REVIEW;
   return useMemo((): FilterDef[] => {
     const state: FilterDef = {
       key: EVERY_KEYS.state,
       label: t('pulls.every.filter.state'),
-      options: STATES.map((value) => ({ value, label: t(`pulls.every.state.${value}`) })),
+      options: (former ? [...STATES, REVIEW] : STATES).map((value) => ({
+        value,
+        label: t(`pulls.every.state.${value}`),
+      })),
     };
     const repo: FilterDef = {
       key: EVERY_KEYS.repo,
@@ -201,7 +214,7 @@ export function useEveryFilters(org: string, person: string | null, own: boolean
       });
     }
     return found;
-  }, [t, setting, person, own, whole]);
+  }, [t, setting, person, own, former, whole]);
 }
 
 /** The section `#open` (module comment). `person` is the user ID of the filter at the top of the page (null: everyone),
@@ -222,9 +235,10 @@ export function EveryOpenPull({
   const { values, set, write } = useUrlFilters(EVERY_FILTER_KEYS);
   const [sortValue, setSort] = useQueryParam(EVERY_KEYS.sort);
   const sort = SORTS.find((found) => found === sortValue) ?? SORTS[0];
-  const filters = useEveryFilters(org, person, top === undefined);
+  const filters = useEveryFilters(org, person, top === undefined, values[EVERY_KEYS.state]);
+  const wg = useWgChoice();
   const preview = (kind: OpenKind) => (
-    <Preview org={org} query={queryOf(values, sort, person, kind, top)} values={values} ready={ready} />
+    <Preview org={org} query={queryOf(values, sort, person, kind, top, wg)} values={values} ready={ready} />
   );
   return (
     <section
@@ -321,6 +335,7 @@ function Preview({
             {title}
           </h3>
         </InfoRow>
+        {/* the hub keeps no figure for some sets of filters: then no number, never one of the client */}
         {answer !== null && answer.total !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.total`} data-total={answer.total}>
             {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
@@ -347,6 +362,7 @@ function Preview({
             [SORT_KEY]: query.sort === SORTS[0] ? null : query.sort,
             [PERSON_KEY]: named.person,
             [AGE_KEY]: named.age,
+            [WG_KEY]: named.wg,
           }}
           testId={`${testId}.overview`}
         >

@@ -178,16 +178,12 @@ describe('the sub-line of the head', () => {
       return screen.queryByTestId('task.subline.more');
     };
     // more than three are read, or the hub has a further page: the way to them stands without a number
-    for (const next of [
-      answer,
-      { items, next_cursor: null, total: null },
-      { items: items.slice(0, 2), next_cursor: 'c', total: null },
-    ]) {
+    for (const next of [answer, { items, next_cursor: null }, { items: items.slice(0, 2), next_cursor: 'c' }]) {
       answer = next;
       expect(await shown()).toHaveTextContent(/^…$/);
       expect(screen.getByTestId('task.subline.more').getAttribute('aria-label')).not.toMatch(/\d/);
     }
-    answer = { items: items.slice(0, 2), next_cursor: null, total: null };
+    answer = { items: items.slice(0, 2), next_cursor: null };
     expect(await shown()).toBeNull();
   });
 

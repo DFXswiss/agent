@@ -15,6 +15,7 @@ import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { idOf } from '../core/log/world';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 
@@ -61,13 +62,20 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
   on(`/v1/orgs/${t.org}/pulls/open-counts`, (query) =>
     gate(hub.counts, () => {
       const open = hub.open(query);
-      return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: hub.uncounted };
+      return {
+        repos: [{ repo: 'example-org/app', open }],
+        repos_total: 1,
+        total: open,
+        uncounted: hub.uncounted,
+        counted_at: null,
+      };
     }),
   );
   on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
   on(`/v1/orgs/${t.org}/pulls/open-all`, (query) => ({
     total: hub.open(query),
     uncounted: 0,
+    counted_at: null,
     pulls: [],
     more: false,
     next: null,
@@ -78,11 +86,13 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
     pulls: [],
     more: false,
     next: null,
+    counted_at: null,
   }));
   on(`/v1/orgs/${t.org}/pulls/open-history`, (query) => ({
     slot_seconds: 1800,
     days: 30,
     person: query.has('person') ? t.me.id : null,
+    counts: {},
     first_at: new Date(START).toISOString(),
     latest_at: new Date(START + 1_800_000).toISOString(),
     points: [0, 1].map((slot) => ({
@@ -134,6 +144,7 @@ async function allRead(t: TaskWorld) {
 
 const person = () => screen.getByTestId('open-pulls.filter.select');
 const age = () => screen.getByTestId('open-pulls.age.choice').dataset.age;
+/** The query of a link, without the section its fragment names. */
 const searchOf = (element: HTMLElement) =>
   Object.fromEntries(new URL(element.getAttribute('href')!, 'https://hub.example').searchParams);
 
@@ -517,6 +528,71 @@ describe('the links of the page', () => {
     switches(u);
     mount(u, ROUTES, `/o/${u.org}/pulls?person=all`);
     expect(searchOf(await screen.findByTestId('pulls.one.person'))).toEqual({ person: OTHER, age: '24h' });
+  });
+
+  it('and the reads keep the chosen workgroup, which goes to the hub with a person only', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg default filters');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    serve(t);
+    t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null, total: 0 }));
+    switches(t);
+    /** The route, the person, the workgroup and the form of every read of the hub's four routes since the call `from`. */
+    const asked = (from = 0) =>
+      t.client.calls.slice(from).flatMap((call) => {
+        const { pathname, searchParams } = new URL(call.target, 'https://hub.example');
+        const part = /\/pulls\/(open-[a-z]+)$/.exec(pathname)?.[1];
+        if (part === undefined) return [];
+        const [person, wg, form] = ['person', 'wg', 'form'].map((name) => searchParams.get(name));
+        return [{ part, person, wg, form }];
+      });
+    // more pull requests than the preview shows, so it leads to the list page
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: 11,
+      uncounted: 0,
+      counted_at: null,
+      pulls: [],
+      more: false,
+      next: null,
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=${OTHER}&wg=${one}`);
+    await allRead(t);
+    expect(new Set(asked().map((read) => read.part))).toEqual(new Set(['open-counts', 'open-history', 'open-all']));
+    expect(asked().every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
+    expect(explained('open-pulls.history.info')).toContain('in the chosen workgroup');
+    // the links to a repository, to every repository and to every open pull request
+    const named = { person: OTHER, age: '24h', wg: one };
+    const repo = await screen.findByTestId('open-pulls.name');
+    expect(searchOf(repo)).toEqual(named);
+    const every = await screen.findByTestId('pulls.every.feature.overview.show-all');
+    expect(searchOf(every)).toEqual(named);
+    const pages: [string, string, string][] = [
+      [repo.getAttribute('href')!, 'open-list', 'open-pulls.repo.back'],
+      [every.getAttribute('href')!, 'open-all', 'pulls.open.back'],
+      [`/o/${t.org}/pulls/repos?person=${OTHER}&age=24h&wg=${one}`, 'open-counts', 'open-pulls.all.back'],
+    ];
+    for (const [href, part, back] of pages) {
+      const from = t.client.calls.length;
+      await act(() => router.navigate(href));
+      // each list page asks for the same workgroup and leads back to it
+      expect(searchOf(await screen.findByTestId(back)), href).toEqual(named);
+      await waitFor(() => expect(asked(from).some((read) => read.part === part)).toBe(true));
+      expect(asked(from).every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
+    }
+    expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual(named);
+    // without a person, and for those of no task, the figures are no workgroup's
+    for (const search of ['person=all', 'person=all&otask=none']) {
+      const from = t.client.calls.length;
+      await act(() => router.navigate(`/o/${t.org}/pulls?${search}&wg=${one}`));
+      await waitFor(() =>
+        expect(new Set(asked(from).map((read) => read.part))).toEqual(
+          new Set(search.includes('otask') ? ['open-all'] : ['open-counts', 'open-history', 'open-all']),
+        ),
+      );
+      expect(asked(from).every((read) => read.wg === null)).toBe(true);
+    }
   });
 
   it('name nothing where a former landing page leads, and keep the query of a list page', async () => {

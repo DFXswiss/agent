@@ -39,7 +39,7 @@ function serve(t: TaskWorld, page: (after: number | null) => { pulls: unknown[];
     const after = value === null ? null : Number(value);
     reads.push(after);
     const { next, ...answer } = page(after);
-    return { repo: 'example-org/app', ...answer, more: next !== null, next };
+    return { repo: 'example-org/app', ...answer, more: next !== null, next, counted_at: null };
   });
   return reads;
 }
@@ -137,11 +137,17 @@ describe('the open pull requests of one repository', () => {
   });
 
   it('names the address of a repository for either form of the list, and none without an owner', () => {
-    expect(repoPullsPath('o', 'example-org/app', 'mine', '3d')).toBe(
+    expect(repoPullsPath('o', 'example-org/app', 'mine', '3d', '')).toBe(
       '/o/o/pulls/repos/example-org/app?person=mine&age=3d',
     );
-    expect(repoPullsPath('o', 'example-org/app', '', '', true)).toBe('/o/o/pulls/open?orepo=example-org%2Fapp');
-    expect(repoPullsPath('o', 'app', '', '', true)).toBeNull();
+    // the workgroup a person's pull requests are of goes along on either way
+    expect(repoPullsPath('o', 'example-org/app', 'mine', '', 'a-wg')).toBe(
+      '/o/o/pulls/repos/example-org/app?person=mine&wg=a-wg',
+    );
+    expect(repoPullsPath('o', 'example-org/app', '', '', 'a-wg', true)).toBe(
+      '/o/o/pulls/open?orepo=example-org%2Fapp&wg=a-wg',
+    );
+    expect(repoPullsPath('o', 'app', '', '', '', true)).toBeNull();
   });
 });
 

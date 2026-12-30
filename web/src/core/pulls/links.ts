@@ -57,8 +57,9 @@
 //   (`core/pulls/queries.ts`); those on the screen are read anew, as many pages as they hold, after a link, an unlink
 //   or a change of a link's person (`rereadQueries`).
 // - A row carries what the hub holds of its pull request (`state` with `state_reason`) and when GitHub opened it
-//   (`opened_at`), and the figures count the links of an unknown state apart (contracts/changes/PULLS-LINK-STATES.md);
-//   a `total` of null says that the hub stores none for the filters.
+//   (`opened_at`; `opened_known` says whether that is GitHub's time), and the figures count the links of an unknown
+//   state apart (contracts/changes/PULLS-LINK-STATES.md). Where the hub stores no figure with exactly the filters of the
+//   list the answer has no `total`.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -150,6 +151,8 @@ interface LinkRow {
   readonly state?: LinkState;
   readonly state_reason?: string | null;
   readonly opened_at?: string | null;
+  /** `opened_at` is GitHub's time, not the one of the link. */
+  readonly opened_known?: boolean;
 }
 
 /** The reasons each state may carry (`state_reason`). */
@@ -219,7 +222,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     (value.person_id === undefined || isUuid7(value.person_id)) &&
     parseObligation(value.obligation) !== undefined &&
     isStateField(value.state, value.state_reason) &&
-    (value.opened_at === undefined || value.opened_at === null || typeof value.opened_at === 'string')
+    (value.opened_at === undefined || value.opened_at === null || typeof value.opened_at === 'string') &&
+    (value.opened_known === undefined || typeof value.opened_known === 'boolean')
   );
 }
 
@@ -251,10 +255,9 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
   return { ...counts, unknown, unknownReasons, obligation };
 }
 
-/** A total of a list answer: absent (not asked for, a later page), null (the hub stores none for these filters) or a
- *  count. */
-const isTotal = (value: unknown): value is number | null | undefined =>
-  value === undefined || value === null || isCount(value);
+/** A total of a list answer: absent (not asked for, a later page, no stored figure with exactly the filters of the list,
+ *  PULLS-LINK-STATES) or a count. */
+const isTotal = (value: unknown): value is number | undefined => value === undefined || isCount(value);
 
 /** `stale_people` of a list answer (PR-STALE-BY-PERSON): absent (the feature off, an older hub, a later page, a task's
  *  list), or a person and a count of at least one per entry, each person once; undefined for another form (the answer
@@ -264,11 +267,7 @@ export function parseStalePeople(value: unknown): StalePerson[] | null | undefin
   if (value === undefined) return null;
   if (!Array.isArray(value)) return undefined;
   const people = value.map((item: unknown) =>
-    isRecord(item) &&
-    isUuid7(item.person_id) &&
-    isCount(item.count) &&
-    item.count >= 1 &&
-    (item.stale === undefined || isCount(item.stale))
+    isRecord(item) && isUuid7(item.person_id) && isCount(item.count) && item.count >= 1 && isTotal(item.stale)
       ? {
           person: item.person_id as string,
           count: item.count,
@@ -324,6 +323,7 @@ export async function openLink(
     ...(obligation === null ? {} : { obligation }),
     ...(row.state !== undefined && { state: row.state, stateReason: row.state_reason ?? null }),
     ...(row.opened_at !== undefined && { openedAt: row.opened_at }),
+    ...(row.opened_known !== undefined && { openedKnown: row.opened_known }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

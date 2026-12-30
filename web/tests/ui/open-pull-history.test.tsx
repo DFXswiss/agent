@@ -26,7 +26,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 const PERSON = '0193002d-0000-7000-8000-000000000043';
 // the landing page of the one entry "Pull Requests" (ADR-1516 section 5), where the chart stands since #1828
 const PAGES = [{ path: '/o/:org/pulls', element: <OpenPullsScreen /> }];
-const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncounted: 0 };
+const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncounted: 0, counted_at: null };
 
 const slot = (index: number) => new Date(Date.UTC(2026, 11, 19, 10, 0) + index * 1_800_000).toISOString();
 
@@ -35,6 +35,7 @@ function answer(points: readonly (readonly [number, number | null, string])[], e
     slot_seconds: 1800,
     days: 30,
     person: null,
+    counts: {},
     first_at: points.length === 0 ? null : slot(points[0]![0]),
     latest_at: points.length === 0 ? null : slot(points.at(-1)![0]),
     points: points.map(([index, open, state]) => ({ at: slot(index), open, state })),
@@ -335,7 +336,7 @@ describe('the core read of the history', () => {
   });
 
   it('names the window and the person in the address, and takes only an ID as the person', () => {
-    expect(historyTarget('o', 7, PERSON)).toBe(`/v1/orgs/o/pulls/open-history?days=7&person=${PERSON}`);
+    expect(historyTarget('o', 7, PERSON)).toBe(`/v1/orgs/o/pulls/open-history?days=7&person=${PERSON}&form=2`);
     expect(historyTarget('o', 30, null)).toBe('/v1/orgs/o/pulls/open-history?days=30');
     expect(personOf(PERSON.toUpperCase())).toBe(PERSON);
     expect(personOf('')).toBeNull();
@@ -348,6 +349,6 @@ describe('the core read of the history', () => {
     expect(isolatedIndices([1, 2])).toEqual([]);
     // "Mine" of the page's filter: the hub reads it as the reader
     expect(personOf('mine')).toBe('mine');
-    expect(historyTarget('o', 30, 'mine')).toBe('/v1/orgs/o/pulls/open-history?days=30&person=mine');
+    expect(historyTarget('o', 30, 'mine')).toBe('/v1/orgs/o/pulls/open-history?days=30&person=mine&form=2');
   });
 });

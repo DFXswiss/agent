@@ -144,7 +144,7 @@ describe('the list page', () => {
     await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1));
     expect(screen.getByTestId('pulls.open.total')).toHaveAttribute('data-total', '100');
     // no default: an address without a kind, a person and an age asks for every kind, everyone and every age
-    expect(asked[0]!.toString()).toBe('kind=all');
+    expect(asked[0]!.toString()).toBe('kind=all&form=2');
     for (let pages = 2; pages <= MAX_PAGES; pages += 1) {
       readOn('pulls.open.rows');
       await waitFor(() => expect(screen.getByTestId('pulls.open.rows')).toHaveAttribute('data-total', String(pages)));
@@ -179,9 +179,9 @@ describe('the list page', () => {
     const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open?onext=session`);
     await screen.findByTestId('pulls.every.row');
-    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session');
+    expect(asked.at(-1)!.toString()).toBe('kind=all&next=session&form=2');
     await act(() => router.navigate(`/o/${t.org}/pulls/open?kind=feature&onext=hub`));
-    await waitFor(() => expect(asked.at(-1)!.toString()).toBe('next=hub'));
+    await waitFor(() => expect(asked.at(-1)!.toString()).toBe('next=hub&form=2'));
     expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Feature pull requests');
   });
 
@@ -197,7 +197,7 @@ describe('the list page', () => {
     cleanup();
     mount(t, ROUTES, `/o/${t.org}/pulls/open?person=all&wg=${t.wg}`);
     await screen.findByTestId('pulls.every.row');
-    expect(asked.at(-1)!.toString()).toBe('kind=all');
+    expect(asked.at(-1)!.toString()).toBe('kind=all&form=2');
     expect(screen.queryByTestId('pulls.open.wg')).toBeNull();
     // a workgroup the person cannot read has no name here
     cleanup();
@@ -222,6 +222,22 @@ describe('the list page', () => {
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
     expect(new URLSearchParams(router.state.location.search).get('ostate')).toBe('red');
     expect(await screen.findByTestId('pulls.open.wg')).toHaveAttribute('data-wg', other);
+  });
+
+  it("shows the hub's one figure for both states of a review, also against its rows", async () => {
+    const t = await taskWorld();
+    const pulls = [
+      { ...row(1), state: 'review_defects' },
+      { ...row(2), state: 'review_missing' },
+    ];
+    const asked = serve(t, () => ({ ...NOTHING, total: 7, pulls }));
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=${t.me.id}&wg=${t.wg}&ostate=review`);
+    expect(await screen.findByTestId('pulls.open.total')).toHaveTextContent(/^7 open$/);
+    expect(asked.at(-1)!.toString()).toBe(`kind=all&state=review&person=${t.me.id}&form=2&wg=${t.wg}`);
+    expect(screen.getAllByTestId('pulls.every.state').map((state) => state.textContent)).toEqual([
+      'Review found defects',
+      'Review missing',
+    ]);
   });
 
   it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {

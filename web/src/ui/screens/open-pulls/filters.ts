@@ -13,7 +13,7 @@ import { pullsAgeFilterActive, pullsOnePageOn } from '../../../core/work/feature
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
-import { sectionOf, TASK_KEY } from './onePage';
+import { sectionOf, TASK_KEY, WG_KEY } from './onePage';
 
 /** Whether the defaults of the one page apply to the parts below (module comment). */
 export const PageDefaults = createContext(false);
@@ -43,6 +43,14 @@ export function usePersonChoice(): PersonChoice {
   return { choice, person, ready: choice === '' || person !== null };
 }
 
+/** The workgroup of the address (`wg`), null for the default one. The hub answers a person's figures and lists for one
+ *  workgroup (ADR-1516 section 13), so every read that names a person names this one with it, and every link between
+ *  the pages keeps it (`useNamedChoices`). */
+export function useWgChoice(): string | null {
+  const [value] = useQueryParam(WG_KEY);
+  return value === '' ? null : value;
+}
+
 /** The chosen age (module comment): `choice` is '' for "All", `age` the query of the reads (null for "All"). Always
  *  "All" while the hub has the feature `pulls_age_filter` or the one page `pulls_one_page` off
  *  (`pullsAgeFilterActive`), so every read and every part of the pages stay as before. */
@@ -57,13 +65,14 @@ export function useAgeChoice(): { readonly choice: '' | AgeChoice; readonly age:
 
 /** Both choices as a link between the pages of the pull requests names them, "All" as `all`, so nothing changes on the
  *  way to or from the one page and its defaults. '' adds nothing: the age while the page has no age filter, and "All"
- *  while the hub has the one page off. */
-export function useNamedChoices(): { readonly person: string; readonly age: string } {
+ *  while the hub has the one page off. `wg` is the workgroup of the address as it is ('' for the default one). */
+export function useNamedChoices(): { readonly person: string; readonly age: string; readonly wg: string } {
   const { app } = useAppEnv();
   const on = useStore(pullsOnePageOn, app.store);
   const aged = useStore(pullsAgeFilterActive, app.store);
   const { choice: person } = usePersonChoice();
   const { choice: age } = useAgeChoice();
+  const wg = useWgChoice();
   const named = (choice: string) => (choice === '' ? ALL : choice);
-  return { person: on ? named(person) : person, age: aged ? named(age) : '' };
+  return { person: on ? named(person) : person, age: aged ? named(age) : '', wg: wg ?? '' };
 }

@@ -348,10 +348,12 @@ This section says how the list pages answer it; it holds where `pulls_one_page` 
 
 - A row of `/o/:org/pulls/open` and a row of the linked pull requests have the same columns in the same order: the pull request, "State and what blocks it", "What happens next" and "Opened".
   Both lists start with the newest pull request by the time GitHub opened it.
+  A linked one says "Opened" only where the hub says that it knows that time, and "Linked" else.
 - Each fact stands once in a row: a blocker that the state already names is left out, and an error text wraps inside its own column.
 - State, blockers, next actor and next step are the values the hub stored; the client derives none from another and adds no sentence of its own such as "Nothing blocks it".
 - The one number of a list page is the total the hub stored for exactly its filters.
-  Where the hub stores none (`total` null) the page shows no number, and it never counts its rows.
+  Where the hub stores none the page shows no number, and it never counts its rows.
+  The list of a task's links shows the stored total of that task too; one that is still behind the loaded rows is not shown.
   The list of the persons has the hub's order only, because an order by name would be made in the client.
 - With the one page off, the pages of sections 4 to 6 still filter, order and count in the client; they stand in [part D](../KONZEPT.md#d-offen) of the KONZEPT as an open deviation from E-101.
 - `/o/:org/pulls/open` holds every kind; `?kind=feature` and `?kind=release` are its filter "Kind", and "Who acts next" (`?onext=`) is a filter beside the state.

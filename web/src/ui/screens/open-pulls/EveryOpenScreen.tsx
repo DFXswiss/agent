@@ -39,8 +39,17 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Levels, usePullsScope } from '../pulls/parts';
 import { AgeFilter } from './age';
-import { everyOpenPath, Head, KIND_KEY, OPEN_FILTER_KEYS, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
-import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import {
+  everyOpenPath,
+  EVERY_KEYS,
+  Head,
+  KIND_KEY,
+  OPEN_FILTER_KEYS,
+  OpenRow,
+  queryOf,
+  useEveryFilters,
+} from './EveryOpenPull';
+import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 import { onePageAddress, WG_KEY } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
 
@@ -78,10 +87,10 @@ export function EveryOpenScreen() {
   const [kindValue] = useQueryParam(KIND_KEY);
   const kind = KINDS.find((id) => id === kindValue) ?? 'all';
   const release = kind === 'release';
-  const [wg] = useQueryParam(WG_KEY);
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const aged = useStore(pullsAgeFilterActive, app.store);
+  const wg = useWgChoice();
   const named = useNamedChoices();
   const { values } = useUrlFilters(OPEN_FILTER_KEYS);
   const [sortValue] = useQueryParam(SORT_KEY);
@@ -117,7 +126,7 @@ export function EveryOpenScreen() {
   const more = next && (pages < MAX_PAGES || short);
   const capped = next && !more;
   const personFilter = usePersonFilter(org);
-  const own = useEveryFilters(org, person, !aged, true);
+  const own = useEveryFilters(org, person, !aged, values[EVERY_KEYS.state], true);
   const filters = useMemo(() => [personFilter, ...own], [personFilter, own]);
   const sorts = useMemo(
     // the hub orders the list: a stable sort that compares nothing keeps its order
@@ -134,7 +143,7 @@ export function EveryOpenScreen() {
         </Info>
       }
       back={{
-        to: onePageAddress(org, wg === '' ? null : wg, withPerson('', named.person, named.age), '', 'open'),
+        to: onePageAddress(org, wg, withPerson('', named.person, named.age), '', 'open'),
         label: t('pulls.all.back'),
       }}
       searchLabel={t('pulls.all.search')}
@@ -146,7 +155,7 @@ export function EveryOpenScreen() {
       sorts={sorts}
       intro={
         <>
-          {person !== null && <PersonWorkgroup org={org} wg={wg} />}
+          {person !== null && <PersonWorkgroup org={org} wg={named.wg} />}
           <AgeFilter />
           {answer !== null && answer.total !== null && (
             <p className="text-sm text-gray-700" data-testid="pulls.open.total" data-total={answer.total}>

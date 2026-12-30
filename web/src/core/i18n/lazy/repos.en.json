@@ -123,7 +123,7 @@
   "open.history.freshness": "Snapshot every 30 min · newest {at} · since {since}",
   "open.history.stale": "The newest snapshot is older than an hour: the hub has not taken one since.",
   "open.history.gaps": "{count} of {total} slots without a complete count are shown as gaps.",
-  "open.history.person-note": "For the chosen person: the pull requests whose responsible task was theirs at each time, in the workgroups you read.",
+  "open.history.person-note": "For the chosen person: the pull requests whose responsible task was theirs at each time, in the chosen workgroup. If none is chosen, it is the default workgroup.",
   "setting.title": "Open pull request overview",
   "setting.intro": "The repositories of the page \"Open pull requests\", in its order. The hub reads them from GitHub and keeps their counts current.",
   "setting.field": "Repositories (one owner/name per line)",
@@ -192,6 +192,6 @@
   "open.repo.uncounted": "The Agent holds no current read of this repository, so it shows no pull request.",
   "open.person": "Responsible person",
   "open.person.mine": "Mine",
-  "open.person.hint": "A pull request counts when its responsible task is the chosen person's and stands in a workgroup you can read.",
+  "open.person.hint": "A pull request counts when its responsible task is the chosen person's and stands in the chosen workgroup. If none is chosen, it is the default workgroup.",
   "open.repo.capped": "Only the newest open pull requests are loaded; the order covers those."
 }
