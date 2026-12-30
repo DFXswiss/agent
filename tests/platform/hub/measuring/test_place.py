@@ -21,7 +21,7 @@ from agent_hub.capacity import disk
 from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import place, rules, store
+from agent_hub.measuring import place, rules, settings, store
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.conftest import HubDatabase
@@ -38,6 +38,11 @@ NO_LISTS: list[str] = []
 
 @pytest.fixture
 def scene(world: World, fleet: Fleet) -> Moves:
+    return hosting(world, fleet)
+
+
+def hosting(world: World, fleet: Fleet) -> Moves:
+    """The scene with an organization that measures; its setting names no bound, so the defaults hold."""
     desk = Desk(org_device_scene(world))
     scene = Moves(desk, fleet)
     desk.online(scene.short, ROOM)
@@ -230,15 +235,127 @@ def test_no_test_joins_a_vm_that_measures_endpoints(scene: Moves) -> None:
 
 
 def test_the_free_share_of_a_device_stays_free(scene: Moves) -> None:
-    """`ROOM` has 24 GiB of 32 GiB free: a VM of 4 cores (8 GiB) leaves half of the budget, a second one a quarter."""
-    run_of(scene, vm(4, UNIT), vm(4, OTHER), vm(4, ("test-results", "third")))
-    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 51")
+    """`ROOM` has 24 GiB of 32 GiB free: a VM of 2 cores (4 GiB) leaves 62.5 % of the budget, a second one half."""
+    run_of(scene, vm(2, UNIT), vm(2, OTHER), vm(2, ("test-results", "third")))
+    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 63")
     assert placed(scene) == 0
-    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 50")
+    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 62")
     assert placed(scene) == 2
     assert [len(listed(scene, device)) for device in (scene.short, scene.room)] == [1, 1]
-    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 25")
+    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 50")
     assert placed(scene) == 1
+
+
+def vms(count: int, cores: int, seconds: int = 100) -> list[store.Planned]:
+    """VMs of one size, of which those with more `seconds` are placed first."""
+    names = (f"{cores} cores {number}" for number in range(count))
+    return [store.Planned(rules.TEST, cores, seconds, (("test-results", name),)) for name in names]
+
+
+def bound(scene: Moves, **bounds: int) -> None:
+    """The setting with these bounds; it leaves no memory free, so that the bounds alone decide."""
+    for name, value in {"free_percent": 0, **bounds}.items():
+        scene.desk.execute(f"UPDATE hub.measuring_setting SET {name} = %s", value)
+
+
+def running(scene: Moves) -> list[list[int]]:
+    """The cores of the measuring VMs on each device that has one, the most first."""
+    kept = "SELECT array_agg(cores ORDER BY cores) FROM hub.measuring_job WHERE state = 'placed' GROUP BY device_id"
+    return sorted((list(cores) for (cores,) in scene.desk.rows(kept)), reverse=True)
+
+
+def finish(scene: Moves, *devices: Actor) -> None:
+    """The devices start their measuring VMs and report their ends."""
+    for device in devices:
+        for job in listed(scene, device):
+            assert start(scene, device, job) is not None
+            assert end(scene, device, job)
+
+
+@pytest.mark.parametrize(
+    ("bounds", "cores", "there"),
+    [
+        ({}, 1, [1, 1]),
+        ({}, 2, [2, 2]),
+        ({}, 4, [4]),
+        ({"device_vms": 1}, 1, [1]),
+        ({"device_vms": 3, "device_cores": 5}, 1, [1, 1, 1]),
+        ({"device_vms": 3, "device_cores": 5}, 2, [2, 2]),
+    ],
+)
+def test_one_device_holds_a_bounded_number_of_measuring_vms_and_cores(
+    scene: Moves, bounds: dict[str, int], cores: int, there: list[int]
+) -> None:
+    bound(scene, **bounds)
+    run_of(scene, *vms(8, cores))
+    assert placed(scene) == 2 * len(there)
+    assert running(scene) == [there, there]
+    assert placed(scene) == 0
+    finish(scene, scene.room)
+    assert placed(scene) == len(there)  # only what ended makes room
+    assert running(scene) == [there, there]
+
+
+@pytest.mark.parametrize(
+    ("bounds", "cores", "count"),
+    [({"total_vms": 3}, 1, 3), ({"total_cores": 5}, 2, 2), ({"total_cores": 6}, 2, 3), ({"total_vms": 1}, 4, 1)],
+)
+def test_an_organization_has_a_bounded_number_of_measuring_vms_and_cores_in_all(
+    scene: Moves, bounds: dict[str, int], cores: int, count: int
+) -> None:
+    """The two devices alone would take four VMs of 1 or 2 cores and two of 4."""
+    bound(scene, **bounds)
+    run_of(scene, *vms(8, cores))
+    assert (placed(scene), placed(scene)) == (count, 0)
+    finish(scene, scene.short, scene.room)
+    assert (placed(scene), placed(scene)) == (count, 0)
+
+
+def test_the_vms_of_another_organization_count_on_the_device_alone(scene: Moves) -> None:
+    bound(scene, total_vms=2)
+    run_of(scene, *vms(6, 1))
+    assert (placed(scene), placed(scene)) == (2, 0)
+    another = "UPDATE hub.measuring_job SET org_id = gen_random_uuid() WHERE state = 'placed'"
+    scene.desk.execute(another)
+    assert (placed(scene), placed(scene)) == (2, 0)
+    scene.desk.execute(another)
+    assert placed(scene) == 0  # none is its own, but both devices are full
+    assert running(scene) == [[1, 1], [1, 1]]
+
+
+def test_a_vm_with_more_cores_than_a_device_may_give_is_alone_and_the_only_one(scene: Moves) -> None:
+    bound(scene)
+    run_of(scene, *vms(2, 8, seconds=300), *vms(3, 1))
+    assert placed(scene) == 3
+    assert running(scene) == [[8], [1, 1]]  # no second one, and nothing joins it
+    [large] = [device for device in (scene.short, scene.room) if len(listed(scene, device)) == 1]
+    finish(scene, large)
+    assert placed(scene) == 1
+    assert running(scene) == [[8], [1, 1]]
+
+
+def test_a_vm_with_more_cores_than_the_bound_in_all_goes_alone(scene: Moves) -> None:
+    bound(scene, total_cores=4)
+    run_of(scene, *vms(1, 1, seconds=300), *vms(1, 8), *vms(1, 2, seconds=50))
+    assert placed(scene) == 2
+    assert sorted(cores for there in running(scene) for cores in there) == [1, 2]
+    finish(scene, scene.short, scene.room)
+    assert (placed(scene), running(scene)) == (1, [[8]])
+
+
+def test_a_run_goes_on_by_day_under_the_same_bounds(scene: Moves) -> None:
+    """Every three hours of a day and a half: no hour lets the run grow, and none ends its waiting VMs."""
+    run_of(scene, *vms(60, 1))
+    for _ in range(12):
+        online(scene)
+        assert placed(scene) == 4
+        assert running(scene) == [[1, 1], [1, 1]]
+        finish(scene, scene.short, scene.room)
+        later(scene, timedelta(hours=3))
+    assert scene.desk.rows("SELECT state, count(*) FROM hub.measuring_job GROUP BY state ORDER BY state") == [
+        ("done", 48),
+        ("waiting", 12),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -257,7 +374,8 @@ def test_the_memory_of_a_vm_is_that_of_its_class(
     job = store.Job(UUID(uuid7()), UUID(uuid7()), UUID(uuid7()), rules.TEST, size[0], (), None)
     capacity = SimpleNamespace(vm_memory_budget_mib=budget, vm_memory_used_mib=used)
     candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=disk.NONE)]
-    assert place._admits(job, free, {}, {"a": size[1]})(candidates, {}) == (candidates if admitted else [])
+    setting = settings.Setting(UUID(uuid7()), free)
+    assert place._admits(job, setting, {}, {"a": size[1]})(candidates, {}) == (candidates if admitted else [])
 
 
 @pytest.mark.parametrize(
@@ -273,7 +391,8 @@ def test_memory_promised_since_the_last_report_is_no_free_share(
     hosted = {"a": place.Hosted((rules.TEST,) * len(fresh), fresh, fresh)}
     reserved = disk.Reserved(work_memory_mib=promised)
     candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=reserved)]
-    assert place._admits(job, 50, hosted, {"a": "M5"})(candidates, {}) == (candidates if admitted else [])
+    setting = settings.Setting(UUID(uuid7()), 50, settings.Bounds(device_cores=8))
+    assert place._admits(job, setting, hosted, {"a": "M5"})(candidates, {}) == (candidates if admitted else [])
 
 
 def test_at_most_one_device_is_taken_whole(scene: Moves) -> None:

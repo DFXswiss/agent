@@ -63,6 +63,15 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 12. The VMs belong to a fixed task the administrator names, as the scheduled runs have one (D-12 of [16-ci-runners.md](../spec/16-ci-runners.md)), and run on the platform's runner devices that serve its workgroup.
     People come first: a share of every device's VM memory the administrator sets stays free.
     A VM that takes the whole memory of its device goes only to a device without any VM, at most one at a time.
+    A run never takes the capacity of the CI: the setting also bounds how many measuring VMs are placed at the same time and how many cores they have together (`agent_hub.measuring.settings.Bounds`).
+    One device holds at most 2 of them with 4 cores, a third of the cores of the smallest device class, whichever organization they belong to; an organization has at most 8 with 24 cores in all, as many cores as two such devices have.
+    These defaults hold for every setting that names no other bound; an administrator can set others, for one device at most 4 VMs and 6 cores, half of that class, and in all at most 32 VMs and 64 cores.
+    The bounds count every kind of measuring VM, and they are the same by day and by night: a run the night did not finish goes on as slowly as before.
+    A VM with more cores than one device may give is still measured, because its row would otherwise never be renewed: alone among the measuring VMs of its device, on at most one device of the platform at a time, and counted in full in all.
+    One with more cores than the organization may have in all goes only while it has no other VM.
+    CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
+    A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
+    A VM no device took within 12 hours stays not finished only when no VM of its organization was placed within the same time: one that waits for its turn within the bounds is still measured.
     A placement holds the task and session it was made for; when the task changes before the device starts the VM, the VM is placed again.
 13. A device only hosts a VM: the hub chooses it, names the commit and the rows, and judges every end (E-76).
     The order carries no command; the repository describes at the commit how a row is measured and entered.
@@ -94,10 +103,13 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 
 - A night adds one row per test run and endpoint of every repository, about 1,900 at the five repositories of today; no row is deleted (E-66).
 - A run whose results cannot be entered fails, although its results are kept.
+- A run of many VMs takes hours, and longer while CI checks wait: with the default bounds a run of 68 core hours needs about three hours at best.
 
 ## Alternatives considered
 
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
+- **Larger bounds at night**: a run that ends late or a morning with many checks would meet a full fleet, and a bound that holds at every hour needs no clock.
+- **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

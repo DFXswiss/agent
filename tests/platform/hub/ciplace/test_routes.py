@@ -221,6 +221,33 @@ def test_without_room_anywhere_the_request_ends_no_room(scene: Moves) -> None:
         assert store.waited_with_room(connection, scene.now() - store.PLACED_LOST, now=scene.now()) == 0
 
 
+def test_a_check_without_room_anywhere_is_kept_as_waiting(scene: Moves) -> None:
+    """The measuring runs read it (`agent_hub.measuring.precedence`): one row per controller, workgroup and size, which
+    every further answer without room renews and an answer with room leaves as it is."""
+    session = linked(scene)
+    client = scene.fleet.client(scene.short)
+
+    def asked(cpus: int, capacity: dict[str, int]) -> list[tuple[Any, ...]]:
+        scene.desk.online(scene.short, capacity)
+        scene.desk.online(scene.room, capacity)
+        answer = client.post(BASE + "/room", json={"session_id": session, "cpus": cpus})
+        assert answer.json() == {"room": capacity is ROOM}
+        return scene.desk.rows("SELECT source_id::text, wg_id::text, cpus, asked_at FROM hub.ci_wait ORDER BY cpus")
+
+    assert asked(2, ROOM) == []
+    first = scene.now()
+    assert asked(2, FULL) == [(scene.short.id, scene.desk.wg, 2, first)]
+    scene.desk.hub.clock.advance(5)
+    second = scene.now()
+    assert asked(4, FULL) == [
+        (scene.short.id, scene.desk.wg, 2, first),
+        (scene.short.id, scene.desk.wg, 4, second),
+    ]
+    assert asked(2, FULL)[0][3] == second
+    scene.desk.hub.clock.advance(5)
+    assert asked(2, ROOM)[0][3] == second
+
+
 def test_a_device_without_the_feature_is_no_target(scene: Moves) -> None:
     session = linked(scene)
     scene.desk.online(scene.short, FULL)
