@@ -361,12 +361,14 @@ class SubscriptionPoller(OwnLogins):
 
     async def renew_due(self, owner: str, version: int, now: float) -> bool:
         """Write a renewal the hub has not confirmed, or renew the login when it is due; True when the record may have a
-        new version."""
+        new version. A renewal that ended without one leaves the login of this round, which is read now."""
         if not accepts_renewal(self.desired):
             return False
         waiting = await renewal.pending_primary(self.context, owner)
         if waiting is not None:
-            return await self.renewals().write(waiting, now)
+            state = self.owners.get(owner)
+            read = self._read(owner, (state and state.record_id) or "", version)
+            return await self.renewals().write(waiting, now) and await self._login(owner) != read
         found = await self.renewable(owner, version)
         if found is None:
             return False

@@ -296,11 +296,22 @@ def test_a_record_stored_again_with_the_tokens_of_a_waiting_renewal_is_a_new_log
         scene.hub.add(login_of(kind, "1"), version=2, record_id=scene.id, ts=WALL + 10, **of)
         await scene.notice()
         await scene.tick(NOW + renewal.RETRY_S + 1)
-        await scene.tick(NOW + renewal.RETRY_S + 2)
         assert await all_waiting_rows(scene) == 0
-        assert provider.reads[-1:] == ["access-1"]
+        assert provider.reads[-1:] == ["access-1"]  # in the round that ends the renewal (Review 2 of #4465)
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
+
+
+def test_the_login_of_a_renewal_stays_known_while_the_next_one_is_written() -> None:
+    """Review 2 of #4465: the write of the next renewal fails, and the record still holds the login before it."""
+    context = SimpleNamespace()
+    first, again, second, third = ("a", 2, "1"), ("a", 2, "2"), ("a", 3, "3"), ("a", 4, "4")
+    for login in (first, again, second):
+        ahead.stored(context, login)
+    assert all(ahead.renewed(context, login) for login in (first, again, second))
+    ahead.stored(context, third)
+    assert [ahead.renewed(context, login) for login in (first, again, second, third)] == [False, False, True, True]
+    assert not ahead.renewed(context, ("a", 3, "another"))
 
 
 async def _both(scene: Scene, at: float) -> None:
@@ -372,6 +383,37 @@ def test_logins_that_become_due_anew_do_not_push_in() -> None:
         ahead.end_round(context, done=True)
         assert len(found.queue) <= 3
     assert "behind" in taken
+
+
+def test_a_login_in_front_that_is_always_due_leaves_the_others_their_turn() -> None:
+    """Review 1 of #4465: regular rounds and those of a new login alternate, and each notice comes during the read of
+    the login in front. The round that makes up takes the one that waits longest, although no new login waits yet."""
+    context, taken = SimpleNamespace(), list[str]()
+    found = ahead.of(context)
+    found.running = True
+    for step in range(6):
+        ahead.begin_round(context)
+        for name in ("front", "behind"):
+            if ahead.takes(context, name):
+                taken.append(name)
+                found.waiting.add(ORG_A)
+        ahead.end_round(context, done=True)
+        if step % 2:
+            found.waiting.clear()
+    assert taken == ["front", "behind", "front"]
+
+
+def test_a_round_that_makes_up_waits_for_nothing_that_is_no_longer_due() -> None:
+    """What waited longest is not due any more: the next round goes on with the one behind it."""
+    context = SimpleNamespace()
+    found = ahead.of(context)
+    found.running, found.rounds, found.queue = True, ahead.MOST_ROUNDS, ["gone", "a"]
+    took = []
+    for _round in range(2):
+        ahead.begin_round(context)
+        took.append(ahead.takes(context, "a"))
+        ahead.end_round(context, done=True)
+    assert took == [False, True]
 
 
 def test_the_rounds_that_make_up_take_turns() -> None:

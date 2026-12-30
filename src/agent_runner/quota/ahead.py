@@ -13,10 +13,11 @@ makes none of them, so a login noticed during that one read is the next to be re
 for that one read as well.
 
 What is due stands in a queue (`Pass.queue`), filled by the round before the one that makes up and by that one, and the
-one that waits longest goes first: neither a renewal that fails again and again nor logins that become due anew hold
-another one up. What a round that asked for everything no longer finds due leaves the queue. A login this device wrote
-with a renewal of its own (`stored`) is no new one: its read is due like that of a login read before. The signature
-tells it from one stored under the same ID and version after the record was removed, which is read at once.
+one that waits longest goes first, also when no new login waits as the round begins: neither a renewal that fails again
+and again nor logins that become due anew hold another one up. What a round that asked for everything no longer finds
+due leaves the queue. A login this device wrote with a renewal of its own (`stored`) is no new one: its read is due like
+that of a login read before. The signature tells it from one stored under the same ID and version after the record was
+removed, which is read at once.
 """
 
 from __future__ import annotations
@@ -50,7 +51,8 @@ class Pass:
     asked: set[str] = field(default_factory=set)
     """What the round under way found due."""
     renewed: dict[str, frozenset[Login]] = field(default_factory=dict)
-    """Record ID -> the logins this device sent with its last renewal, one per try of its write."""
+    """Record ID -> the logins this device sent with its last renewal, one per try of its write, and those of the
+    version this one replaces, which the record holds until a try succeeds."""
     passed: bool = False
     """The round under way passed something over."""
     rounds: int = 0
@@ -87,8 +89,9 @@ def takes(context: Any, name: str) -> bool:
     `name` names it; asked directly before it is made, when nothing else holds it back."""
     found = of(context)
     found.asked.add(name)
-    turn = found.whole and not found.made and (not found.queue or found.queue[0] == name)
-    if _waits(found) and not turn:
+    first = not found.queue or found.queue[0] == name
+    makes_up = found.whole and not found.made  # the queue decides, also when no new login waits yet
+    if (not first) if makes_up else _waits(found):
         if name not in found.queue:
             found.queue.append(name)
         found.passed = True
@@ -103,7 +106,7 @@ def stored(context: Any, login: Login) -> None:
     """This device writes `login` with a renewal. Said before each try, since its answer may be lost: every one seals
     the login anew, and the hub may hold that of any try."""
     known = of(context).renewed
-    tries = {tried for tried in known.get(login[0], ()) if tried[1] == login[1]}
+    tries = {tried for tried in known.get(login[0], ()) if login[1] - 1 <= tried[1] <= login[1]}
     known[login[0]] = frozenset({*tries, login})
 
 
