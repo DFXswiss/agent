@@ -5,9 +5,16 @@ import { type ReactNode, useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { ListPage } from '../../../core/org/pages';
 import { requestErrorCode } from '../../../core/requests/client';
-import { type LogQuery, type LogsRelease, loadLogs, setLogsRelease } from '../../../core/wg-settings/productionLogs';
+import {
+  type LogQuery,
+  type LogsRelease,
+  loadLogs,
+  OUTCOMES,
+  setLogsRelease,
+} from '../../../core/wg-settings/productionLogs';
 import '../../../core/i18n/lazy/wg-settings';
 import { TimeSentence } from '../../calm/TimeSentence';
+import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useTaskTitle } from '../../pulls/hooks';
@@ -17,6 +24,12 @@ import { usePagedList } from '../members/usePagedList';
 
 export const queryKey = (item: LogQuery) => `${item.operationId}/${item.attempt}`;
 export const queryAttributes = () => ({ 'data-testid': 'wg-settings.logs.query' });
+
+type Translate = ReturnType<typeof useI18n>['t'];
+
+/** The outcome of a query in words, in its row and in the filter; one this client does not know as the hub names it. */
+export const outcomeText = (t: Translate, outcome: string): string =>
+  OUTCOMES.some((known) => known === outcome) ? t(`wg-settings.logs.outcome.${outcome}`) : outcome;
 
 /** A sentence of the catalog with its time as the kit's time (relative, or `exact` for "since"), the exact one on
  *  demand. */
@@ -47,7 +60,7 @@ export function QueryRow({ item }: RowProps<LogQuery>) {
         {when(item.startedAt, 'wg-settings.logs.query.started', (started) =>
           t('wg-settings.logs.row', {
             started,
-            outcome: item.outcome ?? t('wg-settings.logs.running'),
+            outcome: outcomeText(t, item.outcome ?? 'running'),
             entries: item.entries ?? 0,
           }),
         )}
@@ -70,9 +83,11 @@ interface Release extends LogsRelease {
 }
 
 /** The log queries of the workgroup newest first, `limit` a page (the page of the list page without one). `failed` is
- *  why the switch was refused; a read that failed is the list's own (`list.code`, tried again with `list.reload`). */
-export function useProductionLogs(wg: string, limit?: number) {
+ *  why the switch was refused; a read that failed is the list's own (`list.code`, tried again with `list.reload`).
+ *  `asked`: the view of the list page. */
+export function useProductionLogs(wg: string, limit?: number, asked?: AskedView) {
   const { app } = useAppEnv();
+  const { view, took } = asked ?? {};
   // the release, from the newest page of the record (read before the rows are shown)
   const [release, setRelease] = useState<Release | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -82,7 +97,8 @@ export function useProductionLogs(wg: string, limit?: number) {
   // without end and never showed a row
   const read = useCallback(
     async (before: string | null): Promise<ListPage<LogQuery>> => {
-      const page = await loadLogs(app.tasks, wg, before, limit);
+      const page = await loadLogs(app.tasks, wg, before, limit, view);
+      took?.(page);
       if (before === null) {
         setRelease({ released: page.released, setBy: page.setBy, setAt: page.setAt, configured: page.configured });
       }
@@ -93,7 +109,7 @@ export function useProductionLogs(wg: string, limit?: number) {
         ...(page.total !== undefined && { total: page.total }),
       };
     },
-    [app, wg, limit],
+    [app, wg, limit, view, took],
   );
   const list = usePagedList(read, queryKey, wg);
   const toggle = async (shown: Release, enabled: boolean) => {

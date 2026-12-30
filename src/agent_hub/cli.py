@@ -26,6 +26,7 @@ import argparse
 import asyncio
 import contextlib
 import copy
+import logging
 import os
 import socket
 import sys
@@ -117,14 +118,30 @@ PLACEMENT_LOGGER = "agent_hub.scheduler"
 """The logger of the placement log lines `scheduler.placed` and `scheduler.waiting` (ADR-819 section 11)."""
 
 
+class WithoutQuery(logging.Filter):
+    """Cuts the query off uvicorn's own line of a request or a WebSocket, which names the whole request target: a search
+    text (`q`, `search`) may name a person, and no text a reader searches for belongs into the log of the process
+    (03-api.md section 1; `agent_hub.http.timing` names no query either)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name.startswith("uvicorn") and isinstance(record.args, tuple):
+            record.args = tuple(
+                arg.partition("?")[0] if isinstance(arg, str) and arg.startswith("/") else arg for arg in record.args
+            )
+        return True
+
+
 def log_config() -> dict[str, Any]:
     """uvicorn's logging configuration plus the placement log (ADR-626 §2), the durations of requests and
     statements (`TIMING_LOGGER`, `agent_hub.http.timing`), the passes of `health.memory_release` (`MEMORY_LOGGER`,
     `agent_hub.health.memory`), the line `hub.start` (`RESTART_LOGGER`, `agent_hub.health.restarts`) and the line
     `hub.device_connections` (`CONNECTIONS_LOGGER`, `agent_hub.device.rehearsal`), all at INFO on uvicorn's `default`
     handler (stderr). The timing, memory, start and connection lines are not passed on to the root logger (`propagate`
-    false); the placement lines are."""
+    false); the placement lines are. No line of uvicorn names the query of a request (`WithoutQuery`)."""
     settings: dict[str, Any] = copy.deepcopy(LOGGING_CONFIG)
+    settings["filters"] = {"without_query": {"()": WithoutQuery}}
+    for handler in settings["handlers"].values():
+        handler["filters"] = ["without_query"]
     settings["loggers"][PLACEMENT_LOGGER] = {"handlers": ["default"], "level": "INFO"}
     settings["loggers"][TIMING_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}
     settings["loggers"][MEMORY_LOGGER] = {"handlers": ["default"], "level": "INFO", "propagate": False}

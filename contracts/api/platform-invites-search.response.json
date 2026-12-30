@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-invites-search.response.json",
+  "title": "POST /v1/platform/invites/search response",
+  "description": "Body of a successful response to POST /v1/platform/invites/search (03-api.md section 4.2, LISTS-VIEWS): one page of the invitations the caller may list whose ID holds `q`, in the order asked for, as GET /v1/platform/invites answers them and without a total, for the hub counts no hits.",
+  "type": "object",
+  "properties": {
+    "invites": {
+      "type": "array",
+      "items": {
+        "$ref": "platform-invites-list.response.json#/$defs/invite"
+      },
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; a page may hold fewer rows than `limit`, even none, while it is set"
+    }
+  },
+  "required": [
+    "invites",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

@@ -8,6 +8,7 @@ import { exactTime, relativeTime } from '../../../../core/calm/time';
 import { localTimeZone } from '../../../../core/i18n';
 import '../../../../core/i18n/lazy/agents';
 import { agentMarker, type AuditRow } from '../../../../core/monitoring/audit';
+import type { AskedView } from '../../../calm/useHubView';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowAttributes, RowProps } from '../../../lists/WindowedList';
@@ -61,10 +62,18 @@ export function ActivityRow({ item }: RowProps<ActivityItem>) {
 
 const NO_ROWS: readonly AuditRow[] = [];
 
-/** The account's audit newest first, `limit` a page (the page of the list page without one). */
-export function useActivity(limit?: number) {
+/** The account's audit newest first, `limit` a page (the page of the list page without one), or in the view the list page
+ *  asks for. */
+export function useActivity(limit?: number, asked?: AskedView) {
   const { app } = useAppEnv();
-  const read = useCallback((before: string | null) => loadAccountAudit(app.client, before, limit), [app, limit]);
+  const { view, took } = asked ?? {};
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await loadAccountAudit(app.client, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, limit, view, took],
+  );
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn((value) => value + 1), []);
   const list = usePagedList(read, seqOf, turn);

@@ -704,3 +704,44 @@ def test_the_open_confirmations_are_read_by_pages(checkpoints: Checkpoints) -> N
         assert walk(owner.browser, path, "confirmations", limit=limit) == (whole["confirmations"], {3})
     assert refused(owner.browser, path, before="x") == ["/before"]
     assert refused(owner.browser, path, limit="0") == []
+
+
+def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(checkpoints: Checkpoints) -> None:
+    """LISTS-VIEWS: the order by the time they expire, and a search in the method, the route and the target of the
+    person's own open ones."""
+    owner, other = person(checkpoints), checkpoints.scene.reader.id
+    targets = [victim(owner.hub, owner.user_id) for _ in range(3)]
+    for target in targets:
+        required(local_client(checkpoints, owner.user_id).delete(target))
+        owner.hub.clock.advance(1)
+    required(local_client(checkpoints, other).delete(victim(owner.hub, other)))
+    path = "/v1/me/step-confirmations"
+
+    def found(**query: str) -> list[str]:
+        body = owner.browser.get(path, params=query).json()
+        assert body["total"] == len(body["confirmations"])
+        return [row["target"] for row in body["confirmations"]]
+
+    def searched(client: Any, **body: Any) -> tuple[list[str], str | None]:
+        page = client.post(f"{path}/search", json=body).json()
+        assert "total" not in page  # a search names no number (E-101)
+        return [row["target"] for row in page["confirmations"]], page["next_before"]
+
+    whole = found(limit="50")
+    assert len(whole) == 3
+    assert found(sort="newest") == whole
+    assert found(sort="oldest") == whole[::-1]
+    # the method, whatever its case; the person's agents search the same list
+    for client in (owner.browser, local_client(checkpoints, owner.user_id)):
+        assert searched(client, q="delete") == (whole, None)
+    assert searched(owner.browser, q=whole[1]) == ([whole[1]], None)
+    assert searched(owner.browser, q="no such step") == ([], None)
+    first, before = searched(owner.browser, q="delete", sort="oldest", limit=2)
+    assert first == whole[:0:-1]
+    assert searched(owner.browser, q="delete", sort="oldest", limit=2, before=before) == (whole[:1], None)
+    assert walk(owner.browser, path, "confirmations", limit=2, sort="oldest")[1] == {3}
+    assert refused(owner.browser, path, sort="target") == ["/sort"]
+    assert refused(owner.browser, path, q="delete") == []  # the address takes no search text
+    for name, value in (("q", " "), ("before", before)):
+        response = owner.browser.post(f"{path}/search", json={"q": "x", name: value}, extensions={"contract": False})
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})

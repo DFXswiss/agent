@@ -426,7 +426,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every outdated VM of a workgroup with what holds it, `?vm=` one VM, `?kind=` its holds, the sessions that move along or the ones that continue without its state (§7.2)
   - Right: wg:read
 - Route: `/o/:org/w/:wg/settings/logs`
-  - Screen: every production log query of the workgroup (§12.8b)
+  - Screen: every production log query of the workgroup, newest or oldest first, with search and the filter by outcome, all the hub's (§12.8b)
   - Right: wg:read
 - Route: `/o/:org/w/:wg/settings/profiles`
   - Screen: every rights profile usable in the workgroup (§8.0)
@@ -548,13 +548,13 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every passkey of the account, newest first (§3.6)
   - Right: user
 - Route: `/settings/confirmations`
-  - Screen: every open confirmation of a step of the person (§8.3, ADR-1750; feature `step_confirmation`)
+  - Screen: every open confirmation of a step of the person, newest or oldest first, with search in the method, the route and the target (§8.3, ADR-1750; feature `step_confirmation`)
   - Right: user
 - Route: `/settings/agents`
   - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
   - Right: user
 - Route: `/settings/activity`
-  - Screen: every row of the account's audit, newest first (§8.3)
+  - Screen: every row of the account's audit, newest or oldest first (§8.3)
   - Right: user
 - Route: `/settings/preferences`
   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
@@ -668,7 +668,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: platform invitations (§7.4)
   - Right: platform:inviter
 - Route: `/platform/invites/all`
-  - Screen: every platform invitation (§7.4)
+  - Screen: every platform invitation, newest or oldest first, with search by the ID (§7.4)
   - Right: platform:inviter
 - Route: `/platform/fleet`
   - Screen: the platform's devices and VMs: the figures and one row per device (§7.6)
@@ -4826,6 +4826,7 @@ The page
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
+The list page has the orders newest and oldest first and a search by the ID, both the hub's (§12.3c C4).
 
 ### 7.5 Org switcher
 
@@ -4968,7 +4969,8 @@ all still shown, in these places:
   What the hub cut stands above the rows.
   The i symbol of the card of the rows names their source: each row is a physical host with its one state and its free capacity, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
-  Until the hub has answered the filter or the order just chosen, also after a failed read, the rows are marked as busy and "These devices still belong to the previous selection." / "Diese Geräte gehören noch zur vorherigen Auswahl." stands above them (`platform-fleet.devices.pending`); without a row the list says that it is loading, never that no device matches.
+  Until the hub has answered the filter or the order just chosen, also after a failed read, the rows are marked as busy and "These devices still belong to the previous selection." / "Diese Geräte gehören noch zur vorherigen Auswahl." stands above them (`platform-fleet.devices.pending`), outside of the part marked as busy.
+  Without a row the list says that it is loading, never that no device matches, and after a failed read nothing beside the error.
   The page holds the first ten of the hub's order, the newest enrolment first until an order is chosen – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (the hub's `waiting_total`, no total of the page's own).
   Opened, it lists the at most ten devices of the hub's `waiting`, the oldest wait first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
@@ -5779,7 +5781,9 @@ read names no source and says so).
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
   "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
+  The list page has the orders newest and oldest first and a search in the method, the route and the target of the step, both the hub's (§12.3c C4).
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
+  The list page has the orders newest and oldest first, both the hub's (§12.3c C4); it has no search, because no index holds the actions of an account.
 
 ### 8.4 Telegram (ADR-706)
 
@@ -7881,6 +7885,10 @@ A **list page** is a sub-page whose single purpose is one list.
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
+    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`): the log queries of a workgroup, the confirmations, the platform invitations and, by its order alone, the security activity.
+    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
+    A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
+    A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".
     Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5
@@ -8161,6 +8169,7 @@ of them (`14-community.md` §4.2).
   per query its text, start, outcome, number of entries and task by its title, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
   The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
+  That page has the orders newest and oldest first, a search in the text of the queries and the filter "Outcome" / "Ergebnis" (running, successful, invalid query, error of the log store, timed out), all the hub's (§12.3c C4).
   The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.

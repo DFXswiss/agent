@@ -14,6 +14,7 @@ import { ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
+import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { InviteErrors } from '../members/InviteErrors';
@@ -117,13 +118,25 @@ export interface PlatformInviteList {
 }
 
 /** The hub's list, at most `limit` a page; the loaded range is read again after a creation (`version`) or a revocation
- *  and nothing is read while `active` is false. */
-export function usePlatformInvites(version: number, limit?: number, active = true): PlatformInviteList {
+ *  and nothing is read while `active` is false; `asked`: the view of the list page. */
+export function usePlatformInvites(
+  version: number,
+  limit?: number,
+  active = true,
+  asked?: AskedView,
+): PlatformInviteList {
+  const { view, took } = asked ?? {};
   const { app } = useAppEnv();
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
-  const read = useCallback((before: string | null) => listPlatformInvites(app.client, before, limit), [app, limit]);
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await listPlatformInvites(app.client, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, limit, view, took],
+  );
   const list = usePagedList(read, inviteKey, `${version}/${reload}`, active);
   const revoke = useCallback(
     (id: string) => {
