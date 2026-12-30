@@ -66,7 +66,8 @@ OUTSIDE_PULL = (
     " AND k.state = 'merged') OR EXISTS (SELECT 1 FROM hub.pr_involvement n"
     " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag"
     " LEFT JOIN hub.pr_link_pull k ON k.wg_id = l.wg_id AND k.epoch = l.epoch AND k.tag = l.tag"
-    " WHERE n.id = p.noted_by AND l.outcome = 'merged' AND (k.tag IS NULL"
+    " WHERE n.id = p.noted_by AND l.outcome = 'merged' AND l.same_tag IS NULL AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link s WHERE s.wg_id = l.wg_id AND s.same_epoch = l.epoch AND s.same_tag = l.tag) AND (k.tag IS NULL"
     " OR (k.source = 'device' AND k.repo = p.repo AND k.number = p.number)))"
     " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
@@ -76,8 +77,10 @@ so: that of the row (only while the hub acts outside the core repositories), or 
 for the links it keeps by name (`hub.pr_link_pull.state`, one range of `pr_link_pull_number`), whoever named them and
 whatever key epoch of the workgroup they have. Else when its link has the outcome `merged`: the link carries the opaque
 tag of the row's newest registration (`noted_by`), each read by primary key. The hub books an outcome also from its
-read of the pull request a link is named by, so a link a member named, or one named by another pull request, says
-nothing here; nor does the link's watch, which that read settles as well."""
+read of the pull request a link is named by, and from the links marked as the same pull request
+(`hub.pr_link.same_tag`, index `pr_link_same`), which a member may mark. So a link a member named, one named by another
+pull request and one of several marked as the same say nothing here; nor does the link's watch, which those reads
+settle as well."""
 MERGED = "merged"
 LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
 """The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""
