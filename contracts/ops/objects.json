@@ -500,6 +500,23 @@
         "profile": {
           "$ref": "../common.json#/$defs/agent_profile_name",
           "description": "the rights profile the child is started with (ADR-094 section 1): within the requesting session's rights, else rights_denied; default: the child has the requesting session's rights"
+        },
+        "pull_request": {
+          "type": "object",
+          "description": "for a Review 1 (profile review, no model_id): the pull request it reviews (ADR-4487); the child runs on the agent program of the session that pushed to it last; default: the task's session that pushed last",
+          "properties": {
+            "repo": {
+              "$ref": "#/$defs/repo"
+            },
+            "number": {
+              "$ref": "#/$defs/number"
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -3885,7 +3902,7 @@
     },
     "params_task_todo_done": {
       "type": "object",
-      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names the session's task and that head",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head, or, while the switch pull_records_all_repositories is on, of a repository the organization does not list at all whose row of hub.pull_record_pull names that head; the pull request is one of the session's task, or a merged one of another task in the repository of the to-do's pull request of origin (any of these repositories for a to-do without one)",
       "properties": {
         "todo_id": {
           "$ref": "../common.json#/$defs/uuid"

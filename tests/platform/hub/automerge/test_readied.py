@@ -589,6 +589,17 @@ def test_a_loss_older_than_every_row_counts_for_a_ready(hiding: Readied) -> None
     assert hiding.kept()[0]["red_checks"] is True
 
 
+def test_a_workflow_run_without_a_creation_time_counts_for_a_ready(hiding: Readied) -> None:
+    """The time GitHub changed it last stands for it, as in a build. Red before: `OLDEST` left the row out."""
+    early = checks.when(-5 * 24 * 60)
+    hiding.scene.execute("UPDATE hub.gh_workflow_run SET created_at = NULL, as_of = %s WHERE id = 900", early)
+    hiding.out_of_draft()
+    gap(hiding.scene, "check_run", closed_by="expired", minute=-6 * 24 * 60)
+    behind(hiding)
+    assert hiding.build() > CARRIED
+    assert hiding.kept()[0]["red_checks"] is True
+
+
 def test_a_loss_long_before_every_row_costs_a_ready_nothing(draft: Readied) -> None:
     draft.out_of_draft()
     gap(draft.scene, "check_run", closed_by="expired", minute=-mirrored.BEFORE_S // 60 - 1)

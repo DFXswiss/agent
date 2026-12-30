@@ -1,16 +1,18 @@
 // What a pull-request row shows and offers (KOR-48, ADR-084 sections 2 and 3), from the link and the hub's row of the
 // pull request (`hubState.readStatuses`, queued by `status.ts`; ADR-1316 P2):
 //
-// - a link the hub knows as merged or closed (its `outcome`, contracts/changes/PR-LINKS.md) shows that state with the
-//   hub's time and the pull request's address (`ended`): the browser never reads it by itself. A read of the hub's row
-//   shows instead only while it runs ("Check again") or when it found the pull request merged or closed as well; an
-//   earlier read that still saw it open, or a failed one, never hides the hub's outcome;
+// - a link the hub knows as merged or closed (its stored state `ended`, or from a hub without one its `outcome`,
+//   contracts/changes/PR-LINKS.md) shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself.
+//   A read of the hub's row shows instead only while it runs ("Check again") or when it found the pull request merged or
+//   closed as well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
 //   `current`) until the read of the hub's row answers, which then replaces it (a failed read leaves it, with the
 //   failure's code); a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again
 //   (`superseded`); the row never waits for the read (contracts/changes/PR-LIST-OPEN.md). It reads by itself only a
 //   link whose kept state the hub does not call current, one without a kept state, and a kept conflict
 //   (`readsByItself`);
+// - a link whose state the hub stores (`state`, contracts/changes/PULLS-LINK-STATES.md) says exactly that: `unknown` with
+//   its reason, never read by itself, and `open` also without a kept merge state or after a failed read;
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
 // - for an open or draft pull request the conflict state: `conflict` (GitHub's `mergeable: false` – alone; a draft
 //   reports `mergeable_state: "draft"` even with a conflict, so `mergeable_state` is never used), `checking`
@@ -32,18 +34,18 @@
 import { httpsUrl } from '../operations/view';
 import type { HubReader, MigrationStatus } from './checks';
 import type { PullOutcome, PullWatch } from '../store/slices/pulls';
-import type { PullStatus } from './state';
+import type { PullLink, PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
 
-/** The outcome the hub serves on a link (`PullLink.outcome`, `outcomeAt`). */
+/** How a link ended by the hub's word (`endedOf`); `at` is null while the hub names no time of it. */
 export interface Ended {
   readonly outcome: PullOutcome;
-  readonly at: string;
+  readonly at: string | null;
 }
 
 export type PullDisplay =
   | { readonly kind: 'unchecked' }
-  | { readonly kind: 'ended'; readonly state: PullOutcome; readonly at: string; readonly url: string }
+  | { readonly kind: 'ended'; readonly state: PullOutcome; readonly at: string | null; readonly url: string }
   | {
       readonly kind: 'kept';
       readonly state: 'open' | 'merged' | 'closed';
@@ -56,6 +58,8 @@ export type PullDisplay =
       readonly failed: string | null;
     }
   | { readonly kind: 'checking' }
+  /** The hub knows no state of the pull request, and why (`Stored`). */
+  | { readonly kind: 'unknown'; readonly reason: string; readonly url: string }
   | { readonly kind: 'failed'; readonly code: string }
   | {
       readonly kind: 'found';
@@ -71,10 +75,25 @@ export type PullDisplay =
       readonly reader: HubReader | null;
     };
 
+/** What the hub holds of a link that did not end (`PullLink.state`, PULLS-LINK-STATES): open since `at`, or unknown for
+ *  `reason`. */
+export type Stored =
+  { readonly state: 'open'; readonly at: string } | { readonly state: 'unknown'; readonly reason: string };
+
+/** The stored state of a link as `displayOf` takes it; null for an ended one and from a hub that sends none. */
+export function storedOf(link: Pick<PullLink, 'state' | 'stateReason' | 'openedAt' | 'createdAt'>): Stored | null {
+  if (link.state === 'open') return { state: 'open', at: link.openedAt ?? link.createdAt };
+  // an unknown state always names its reason (`isLinkRow`)
+  return link.state === 'unknown' ? { state: 'unknown', reason: link.stateReason! } : null;
+}
+
 /** A device read that runs, or that found the pull request merged or closed: it shows over the hub's outcome. */
 const readsEnd = (status: PullStatus | null): boolean =>
   status?.status === 'checking' ||
   (status?.status === 'ready' && (status.state.merged || status.state.state === 'closed'));
+
+/** A kept merge state of an open pull request. */
+const isLive = (kept: PullWatch | null): boolean => kept !== null && kept.state !== 'merged' && kept.state !== 'closed';
 
 /** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
  *  request with that conflict state. */
@@ -97,9 +116,24 @@ export function displayOf(
   status: PullStatus | null,
   ended: Ended | null = null,
   kept: PullWatch | null = null,
+  stored: Stored | null = null,
 ): PullDisplay {
   if (ended !== null && !readsEnd(status))
     return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
+  // only a read a person asked for ("Check again") shows in place of the hub's word that it knows no state
+  if (stored?.state === 'unknown' && status?.status !== 'ready' && status?.status !== 'checking')
+    return { kind: 'unknown', reason: stored.reason, url: pullUrl(ref) };
+  // the hub holds it open and no merge state of it: open is what the row says, whatever became of a read
+  if (stored?.state === 'open' && status?.status !== 'ready' && !isLive(kept))
+    return {
+      kind: 'kept',
+      state: 'open',
+      conflict: null,
+      current: status?.status !== 'checking',
+      at: stored.at,
+      url: pullUrl(ref),
+      failed: status?.status === 'failed' ? status.code : null,
+    };
   // the kept state shows until a device read answered, stays when the read failed, and shows again when it changed
   // after the answer (`superseded`): the list never waits for a device, and a newer kept state wins (PR-LIST-OPEN)
   if (kept !== null && (status?.status !== 'ready' || status.superseded === true))
@@ -137,15 +171,22 @@ export const stateOf = (display: PullDisplay): string =>
 
 /** Whether a row reads its pull request through a device by itself (`ui/pulls/hooks.ts` `usePull`): never for a link
  *  the hub knows as ended or whose kept state the hub calls current - except a kept conflict, since "Fix conflicts"
- *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. */
-export const readsByItself = (ended: Ended | null, kept: PullWatch | null): boolean =>
-  ended === null && (kept === null || !kept.current || kept.state === 'conflict');
+ *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. Never for one of an unknown
+ *  state either: the hub has no row of it to answer with. */
+export const readsByItself = (ended: Ended | null, kept: PullWatch | null, stored: Stored | null = null): boolean =>
+  ended === null && stored?.state !== 'unknown' && (kept === null || !kept.current || kept.state === 'conflict');
 
-/** The outcome of a link as `displayOf` takes it, null while the hub knows none (`outcomeAt` is set with it). */
-export const endedOf = (link: {
-  readonly outcome: PullOutcome | null;
-  readonly outcomeAt: string | null;
-}): Ended | null => (link.outcome === null ? null : { outcome: link.outcome, at: link.outcomeAt! });
+/** How a link ended as `displayOf` takes it, null while the hub knows of no end: the stored state decides wherever the
+ *  hub sends one - `ended` with its reason, so a merge state kept from before (a conflict) never shows for a merged one,
+ *  and any other state also over an outcome a device reported before the pull request was opened again -, the outcome
+ *  only without one. The time is the outcome's, so it is named only for that same end. */
+export function endedOf(link: Pick<PullLink, 'outcome' | 'outcomeAt' | 'state' | 'stateReason'>): Ended | null {
+  if (link.state === undefined) return link.outcome === null ? null : { outcome: link.outcome, at: link.outcomeAt };
+  if (link.state !== 'ended') return null;
+  // an ended state always names how it ended, `merged` or `closed` (`isLinkRow`)
+  const outcome = link.stateReason as PullOutcome;
+  return { outcome, at: outcome === link.outcome ? link.outcomeAt : null };
+}
 
 /** Whether "Fix conflicts" is offered (module comment). */
 export const canFix = (display: PullDisplay, writer: boolean): boolean =>

@@ -2547,8 +2547,9 @@ def test_the_review_1_subagent_answers_and_the_session_posts_its_comment() -> No
         # KONZEPT E-104: the job names no model, so the hub starts Review 1 on the implementer's agent program
         assert (
             "Request subagent.request with no model_id (Review 1 runs on the implementer's agent program), the profile"
-            ' "review", the purpose' in text
+            ' "review", the pull_request' in text
         )
+        assert f'the pull_request {{"repo": "{REPO}", "number": 7}}' in text
         assert "an explicit model_id" not in text
         assert texts.REVIEW2_ANSWER.format(run=1) in text
         assert texts.REVIEW2_POSTING.format(run=1) not in text
@@ -2929,7 +2930,7 @@ def test_a_job_for_the_rows_is_not_offered_again_without_green_light_checks(ci: 
     assert (cast(machine.Order, offered.order).reoffered, offered.rounds) == (1, 1)
     gone = step(moved, offered, timedelta(minutes=2))
     if ci == "pending":
-        assert (gone.order, gone.rounds) == (None, 0)
+        assert (gone.order, gone.rounds) == (None, 1)
         assert step(open_, gone, timedelta(minutes=3)).rounds == 1
     else:
         assert (cast(machine.Order, gone.order).reason, gone.rounds) == (None, 2)
@@ -2969,6 +2970,34 @@ def test_one_job_for_the_rows_and_its_deliveries_are_told_apart() -> None:
     text = record.read_text(encoding="utf-8")
     assert "gives one job `fix_checks` for it per head" in text
     assert "with a new ID and in the same round" in text
+
+
+def test_the_job_for_the_rows_keeps_its_round_whenever_it_returns() -> None:
+    """Review 1 of #4539: checks pending for longer than `CHECKS_WAIT` ended the step of the job, and each return of the
+    rows counted a round more, until the person was asked for `rounds`."""
+    open_ = facts(ci=machine.ROWS_OPEN, rows_open=True, review1=clean(1), records=True, leads=True)
+    pending = replace(open_, ci="pending", wait=(machine.CHECKS_PENDING, None, ()))
+    minute, now = timedelta(minutes=1), timedelta()
+    given = delivered(step(open_, State()))
+    for _ in range(machine.ROUNDS + 1):
+        now += machine.CHECKS_WAIT + minute
+        waits = step(pending, State.of(json.loads(json.dumps(given.json(NOW)))), now)
+        assert waits.step == "checks"
+        now += minute
+        queued = step(open_, waits, now)
+        order = cast(machine.Order, queued.order)
+        assert (order.kind, order.reason, order.delivered_at, queued.rounds) == (
+            "fix_checks", machine.ROWS_OPEN, None, 1,
+        )  # fmt: skip
+        withdrawn = step(pending, queued, now)  # before a session got it this time: the round stays counted
+        assert (withdrawn.order, withdrawn.rounds) == (None, 1)
+        assert step(open_, withdrawn, now).rounds == 1
+        given = replace(queued, order=replace(order, delivered_at=NOW + now))
+    red = step(replace(open_, ci="failure"), given, now)
+    assert (cast(machine.Order, red.order).reason, red.rounds) == (None, 2)  # another cause counts its own
+    back = step(open_, replace(red, order=replace(cast(machine.Order, red.order), delivered_at=NOW + now)), now)
+    assert (cast(machine.Order, back.order).reason, back.rounds) == (machine.ROWS_OPEN, 2)
+    assert not step(replace(open_, head="d" * 40), back, now).rows_got  # a new head starts anew
 
 
 def test_a_job_for_the_rows_after_the_result_of_review_1_ends_no_review() -> None:

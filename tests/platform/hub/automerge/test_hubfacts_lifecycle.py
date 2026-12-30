@@ -12,8 +12,10 @@ decision."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -602,6 +604,17 @@ def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
     with_names = hubfacts.Kept(UUID(int=1), 7, HEAD, more, True, ())
     conditions = Conditions(0, (), 0)
     assert hubfacts.facts_of(with_names, conditions) == hubfacts.facts_of(plain, conditions)
+
+
+def test_the_release_fixture_of_the_browser_tests_names_facts_the_hub_decides_on() -> None:
+    """Review 1 of #4539: the fixture of the release specs kept the name of the fact before its new version, so its
+    facts were not fresh and decided nothing, which only the heavy browser run would have shown."""
+    path = Path(__file__).resolve().parents[4] / "web" / "e2e" / "helpers" / "release-gate.ts"
+    [green] = re.findall(r"^const GREEN = \{$(.*?)^\}", path.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    facts = dict(re.findall(r"^  (\w+): '([^'\n]*)',", green, re.MULTILINE))
+    row: tuple[Any, ...] = (HEAD, HEAD, facts, None, FIXED_NOW, FIXED_NOW, FIXED_NOW, "ok", None, None)
+    assert facts[checks.ROWS] == "success"
+    assert hubfacts.fresh(row, FIXED_NOW)
 
 
 def test_freshness_reads_every_condition() -> None:

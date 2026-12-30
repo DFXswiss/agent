@@ -82,6 +82,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   pre-check read (`github.rerun_facts.field`), only towards a hub with `limits.api` 20 or more (`rerun_targets`,
   `rerun_facts.hub_takes`). The hub decides whether a session may re-run it and answers the reason of its refusal
   (`Decision.rerun_refused`); an accepted answer names nothing of it.
+- `review_pull` (ADR-4487): for a `subagent.request` that passed the local checks and names the parameter
+  `pull_request`, the opaque tags of that pull request (`review_pull.field`), only towards a hub with `limits.api` 23 or
+  more (`review_pulls`, `review_pull.hub_takes`). The hub chooses the agent program of a Review 1 by it; the answer
+  names nothing of it.
 - `ready_target` (WP-29b of ADR-1932): for a `github.update_pull_request` that passed the local checks, whether it
   takes a draft out of draft and, if so, the repository, the number, the head its pre-check read and the link tag
   (`github.ready_target.registration`), only towards a hub with `limits.api` 9 or more (`ready_targets`,
@@ -187,6 +191,7 @@ from agent_runner.operations import (
     record_fields,
     records,
     release_record,
+    review_pull,
     review_record,
     rules,
 )
@@ -464,6 +469,7 @@ async def build(
     page_facts: bool = False,
     mirror_targets: bool = False,
     rerun_targets: bool = False,
+    review_pulls: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `label_person`: it takes `person` in it
@@ -480,7 +486,8 @@ async def build(
     (`hub_names_texts`); `page_facts`: the hub takes `pull_page` and publishes its switch
     `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `mirror_targets`: the hub takes `mirror_target`
     (`github.rights.hub_takes`, ADR-2032); `rerun_targets`: the hub takes `rerun_target`
-    (`github.rerun_facts.hub_takes`, ADR-3800); `taken`: the kinds of record whose facts the hub
+    (`github.rerun_facts.hub_takes`, ADR-3800); `review_pulls`: the hub takes `review_pull`
+    (`operations.review_pull.hub_takes`, ADR-4487); `taken`: the kinds of record whose facts the hub
     takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
@@ -581,6 +588,18 @@ async def build(
             | rerun_facts.field(op.type, noted, enabled=rerun_targets)
         )
         body.update(await _read_field(conn, op, params, body) if record_fields.REVIEW_READ in taken else {})
+        body.update(
+            await review_pull.field(
+                conn,
+                op.type,
+                params,
+                storage_key=storage_key,
+                wg_id=op.wg_id,
+                epoch=epoch,
+                workgroup_key=key,
+                enabled=review_pulls,
+            )
+        )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
 

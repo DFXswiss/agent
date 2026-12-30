@@ -163,6 +163,14 @@ def going(ops: Ops) -> tuple[list[int], dict[str, int]]:
     return sorted(numbers(ops, "open") + numbers(ops, "unknown")), {key: counts[key] for key in FIGURES}
 
 
+def shown_ended_and_not_settled(ops: Ops) -> None:
+    """The close of #614 read before counts on in the lists after a failed read (PULLS-LINK-STATES.md), but no pass
+    stores it on the watch row: the pull request may have been opened again."""
+    for _look in range(2):
+        assert going(ops)[0] == [544]
+    assert ops.desk.rows("SELECT tag FROM hub.pr_link_watch WHERE state IN ('merged', 'closed')") == []
+
+
 def causes(ops: Ops) -> dict[int, tuple[str | None, str | None]]:
     """Per pull request no end is known of: why its state is unknown, and the cause its row names past the bound."""
     items = page(ops)["items"] + page(ops, "unknown")["items"]
@@ -1066,13 +1074,13 @@ def test_before_github_named_the_installation_s_repositories_the_cause_is_shown(
     assert job(ops, github, unknown) == 0
     assert github.asked == []
     assert named(ops) == [(544, "device", None, "failed"), (614, "device", "closed", "failed")]
-    assert going(ops)[0] == [544, 614]
+    shown_ended_and_not_settled(ops)
     # a hold of the budget records its own cause on the claimed rows
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.guard.hold(at(ops, 60).timestamp())
     assert job(ops, github, unknown) == 0
     assert [row[3] for row in named(ops)] == ["rate_limited", "rate_limited"]
-    assert going(ops)[0] == [544, 614]
+    shown_ended_and_not_settled(ops)
     # GitHub names the repositories: the next read answers and the cause goes
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
@@ -1095,11 +1103,11 @@ def test_an_unconfigured_job_shows_its_cause(ops: Ops, core_org: CoreOrg) -> Non
     )
     assert job(ops, None, None) == 0
     assert named(ops) == [(544, "device", None, "not_installed"), (614, "device", "closed", "not_installed")]
-    assert going(ops)[0] == [544, 614]
+    shown_ended_and_not_settled(ops)
     ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = NULL, tried_at = NULL")
     assert job(ops, None, scope_of(ops.scene.org, NAME)) == 0
     assert [row[3] for row in named(ops)] == ["not_configured", "not_configured"]
-    assert going(ops)[0] == [544, 614]
+    shown_ended_and_not_settled(ops)
     assert delivered(ops, 614, "closed", at(ops), at(ops)) == 1
     assert named(ops)[1] == (614, "device", "closed", None)
     assert job(ops, None, None) == 1
@@ -1279,7 +1287,7 @@ def test_a_stored_end_does_not_settle_after_a_failed_read(ops: Ops, core_org: Co
     scope = scope_of(ops.scene.org, NAME if code != "not_installed" else "example-org/another")
     assert job(ops, github, scope) == 0
     assert named(ops)[1] == (614, "device", "closed", code)
-    assert going(ops)[0] == [544, 614]
+    shown_ended_and_not_settled(ops)
     # a good read answers it open (reopened meanwhile): the error is gone, the link stays open
     ops.hub.clock.advance(linked.RECHECK_CLOSED_S + 1)
     github.refusal, github.answers = None, {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}

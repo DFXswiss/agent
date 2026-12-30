@@ -226,7 +226,7 @@ OLDEST = (
     " LEAST((SELECT min(k.as_of) FROM hub.gh_check_run k WHERE k.repository_id = r.github_id"
     " AND k.head_sha = c.head_sha AND k.owner = o.login), (SELECT min(t.as_of) FROM hub.gh_status t"
     " WHERE t.repository_id = r.github_id AND t.sha = c.head_sha AND t.owner = o.login),"
-    " (SELECT min(w.created_at) FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
+    " (SELECT min(COALESCE(w.created_at, w.as_of)) FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
     " AND w.head_sha = c.head_sha AND w.owner = o.login),"
     " (SELECT min(e.at) FROM hub.gh_pull g JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
     " WHERE g.repository_id = r.github_id AND g.number = c.number AND g.owner = o.login AND e.action = 'opened'))"
@@ -236,7 +236,10 @@ OLDEST = (
     " AND r.full_name IS NOT NULL"
 )
 """The oldest time of any stored check, status or workflow run of the pull request's head and of its opening, NULL
-without any of them, and whether a rebuild may have cleared them (`doubtful`), by the indexes `COMMIT` reads."""
+without any of them, and whether a rebuild may have cleared them (`doubtful`), by the indexes `COMMIT` reads. A workflow
+run without `created_at` counts with its `as_of`. No index holds that expression, which keeps the read on the commit's
+index: for the bare `min(w.created_at)` the server may walk `gh_workflow_run_newest` through every run of the repository
+until it meets one of the head."""
 STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW, OLDEST)
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""

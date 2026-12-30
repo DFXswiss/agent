@@ -19,11 +19,14 @@ The storage is `agent_hub.records.store`; this module adds what both ways around
 - `done_pull`: the pull request a done to-do names, checked against the hub's own facts before anything is written
   (`listed_repo`, then one probe of the unique key of `hub.core_pull`): the task is its responsible task
   (`core_pull.responsible_task`, the rule of ADR-1137 section 6 that the database keeps from the task's links in
-  `hub.core_pull_task`), else `not_found` with the reason `pull`, also for a pull request the hub does not know; and
-  the named head is the head the hub keeps for it (`core_pull.head_sha`), else `conflict` with the reason `head` - a
-  head the hub has not read yet is refused until it has (pull-request-records.md, "How the to-do list is built").
-  While `pull_records_all_repositories` is on, a pull request of a repository the organization does not list at all
-  names its row of `hub.pull_record_pull` instead (`task_todo_item.done_pull_id`): the row's task is the to-do's task
+  `hub.core_pull_task`), or the pull request is merged and of the repository of the to-do's pull request of origin,
+  whichever task it belongs to (two more probes, of the to-do and of the name of its repository; a to-do without a
+  pull request of origin takes any repository the hub takes at all). Else `not_found` with the reason `pull`, also for
+  a pull request the hub does not know; and the named head is the head the hub keeps for it (`core_pull.head_sha`),
+  else `conflict` with the reason `head` - a head the hub has not read yet is refused until it has
+  (pull-request-records.md, "How the to-do list is built"). While `pull_records_all_repositories` is on, a pull
+  request of a repository the organization does not list at all names its row of `hub.pull_record_pull` instead
+  (`task_todo_item.done_pull_id`): the row's task and whether it is merged (`OUTSIDE_PULL`) decide by the same rule
   and the named head is the row's head, with the same reasons.
 
 The text of a to-do is a sealed event of the task's workgroup whose `ref` is the to-do's ID: kind `task.todo` for a
@@ -54,9 +57,31 @@ LISTED_REPO = (
 """A coordinated core repository by its name (`core_repo_listed_name`, one probe): a repository the hub reads only for
 the overview is what an unlisted one is (ADR-1516 section 2)."""
 ADD, DONE, DROP, REOPEN = "task.todo_add", "task.todo_done", "task.todo_drop", "task.todo_reopen"
-TASK_PULL = "SELECT head_sha FROM hub.core_pull WHERE repo_id = %s AND number = %s AND responsible_task = %s"
-"""The stored head of the pull request when the task is its responsible task (`done_pull`; the unique key
+PULL = "SELECT head_sha, responsible_task, state FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+"""The stored head, the responsible task and the state of a pull request (`done_pull`; the unique key
 `(repo_id, number)` of `hub.core_pull`, one row)."""
+OUTSIDE_PULL = (
+    "SELECT p.id, p.head_sha, p.task_id, p.repo, coalesce(p.state = 'merged', false) OR EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull k WHERE k.repo = p.repo AND k.number = p.number AND k.org_id = p.org_id"
+    " AND k.state = 'merged') OR EXISTS (SELECT 1 FROM hub.pr_involvement n"
+    " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag"
+    " LEFT JOIN hub.pr_link_pull k ON k.wg_id = l.wg_id AND k.epoch = l.epoch AND k.tag = l.tag"
+    " WHERE n.id = p.noted_by AND l.outcome = 'merged' AND l.same_tag IS NULL AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link s WHERE s.wg_id = l.wg_id AND s.same_epoch = l.epoch AND s.same_tag = l.tag) AND (k.tag IS NULL"
+    " OR (k.source = 'device' AND k.repo = p.repo AND k.number = p.number)))"
+    " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
+)
+"""The row of a pull request outside the core repositories by its key (`pull_record_pull_key`): its ID, head, task and
+repository, and whether it is merged, all of one snapshot (`_outside_pull`). It is merged when a read of the hub says
+so: that of the row (only while the hub acts outside the core repositories), or that of the pull request by its name
+for the links it keeps by name (`hub.pr_link_pull.state`, one range of `pr_link_pull_number`), whoever named them and
+whatever key epoch of the workgroup they have. Else when its link has the outcome `merged`: the link carries the opaque
+tag of the row's newest registration (`noted_by`), each read by primary key. The hub books an outcome also from its
+read of the pull request a link is named by, and from the links marked as the same pull request
+(`hub.pr_link.same_tag`, index `pr_link_same`), which a member may mark. So a link a member named, one named by another
+pull request and one of several marked as the same say nothing here; nor does the link's watch, which those reads
+settle as well."""
+MERGED = "merged"
 LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
 """The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""
 
@@ -122,36 +147,56 @@ def _count(connection: Connection, task: TaskRow) -> int:
 
 
 def done_pull(
-    connection: Connection, task: TaskRow, repo: str, number: int, head: str, *, beyond: bool = False
+    connection: Connection, task: TaskRow, todo_id: UUID, *, repo: str, number: int, head: str, beyond: bool = False
 ) -> tuple[UUID | None, UUID | None]:
-    """The pull request `repo#number` at `head` that a to-do of `task` is done by, checked against the hub's facts
-    (module docstring), before anything is written: `(repository, None)` of a core repository, two statements. With
-    `beyond` (switch `pull_records_all_repositories` on) a repository the organization does not list at all names its
-    row of `hub.pull_record_pull` instead, `(None, row)` (`_outside_pull`)."""
+    """The pull request `repo#number` at `head` that the to-do `todo_id` of `task` is done by, checked against the hub's
+    facts (module docstring), before anything is written: `(repository, None)` of a core repository, two statements,
+    and two more for a merged pull request of another task (`_same_repo`). With `beyond` (switch
+    `pull_records_all_repositories` on) a repository the organization does not list at all names its row of
+    `hub.pull_record_pull` instead, `(None, row)` (`_outside_pull`). Whether the to-do exists, is one of the task and is
+    open the store's write decides."""
     try:
         repo_id = listed_repo(connection, task.org_id, repo)
     except HubError:
         if not beyond or outside.listed(connection, task.org_id, repo) is not None:
             raise
-        return None, _outside_pull(connection, task, repo, number, head)
-    row = connection.execute(TASK_PULL, (repo_id, number, task.id)).fetchone()
-    if row is None:
+        return None, _outside_pull(connection, task, todo_id, repo=repo, number=number, head=head)
+    row = connection.execute(PULL, (repo_id, number)).fetchone()
+    if row is None or not (
+        row[1] == task.id or (row[2] == MERGED and _same_repo(connection, task, todo_id, repo.lower()))
+    ):
         raise HubError("not_found", detail={"reason": "pull"})
     if row[0] != head:
         raise HubError("conflict", detail={"reason": "head"})
     return repo_id, None
 
 
-def _outside_pull(connection: Connection, task: TaskRow, repo: str, number: int, head: str) -> UUID:
-    """The row of a pull request outside the core repositories a to-do of `task` is done by (`store.outside_of`, one row
-    by key): the row's task - the task that created or last pushed to it - is the to-do's task, else `not_found` with
-    the reason `pull`, also without a row; the named head is the row's head, else `conflict` with the reason `head`."""
-    found = store.outside_of(connection, task.org_id, repo.lower(), number)
-    if found is None or found.task != task.id:
+def _same_repo(connection: Connection, task: TaskRow, todo_id: UUID, name: str) -> bool:
+    """Whether the to-do's pull request of origin is of the repository `name` (`owner/name` in lower case), read by the
+    to-do's key and the key of its origin. The name decides, not the row: a repository the organization listed or
+    unlisted since then is the same one. True for a to-do without a pull request of origin, and alike for no such to-do
+    and for one of another task, which the store's write refuses with one answer: nothing here may tell the two apart
+    or say of which repository a to-do of another task is."""
+    todo = store.todo(connection, task.org_id, todo_id)
+    if todo is None or todo.task != task.id:
+        return True
+    if todo.repo is not None:
+        return repo_names(connection, [todo.repo]).get(todo.repo) == name
+    return todo.pull is None or store.outside_names(connection, [todo.pull]).get(todo.pull) == name
+
+
+def _outside_pull(connection: Connection, task: TaskRow, todo_id: UUID, *, repo: str, number: int, head: str) -> UUID:
+    """The row of a pull request outside the core repositories the to-do is done by (`OUTSIDE_PULL`, one statement): the
+    row's task - the task that created or last pushed to it - is the to-do's task, or the pull request is merged and of
+    the repository of the to-do's pull request of origin (`_same_repo`), else `not_found` with the reason `pull`, also
+    without a row; the named head is the row's head, else `conflict` with the reason `head`."""
+    row = connection.execute(OUTSIDE_PULL, (task.org_id, repo.lower(), number)).fetchone()
+    if row is None or not (row[2] == task.id or (row[4] and _same_repo(connection, task, todo_id, row[3]))):
         raise HubError("not_found", detail={"reason": "pull"})
-    if found.head != head:
+    if row[1] != head:
         raise HubError("conflict", detail={"reason": "head"})
-    return found.id
+    found: UUID = row[0]
+    return found
 
 
 def lock_audit(connection: Connection) -> None:
@@ -214,10 +259,10 @@ def done(
     beyond: bool = False,
     count_contained: bool = False,
 ) -> dict[str, Any]:
-    """A person marks an open to-do done by a pull request of the task at its head (`POST .../todos/{todo}/done`);
-    `beyond` as of `done_pull`, `count_contained` as of `store.finish_todo`."""
+    """A person marks an open to-do done by a pull request of the task, or a merged one of another task, at its head
+    (`POST .../todos/{todo}/done`); `beyond` as of `done_pull`, `count_contained` as of `store.finish_todo`."""
     lock_audit(connection)
-    repo_id, pull_id = done_pull(connection, task, repo, number, head, beyond=beyond)
+    repo_id, pull_id = done_pull(connection, task, todo_id, repo=repo, number=number, head=head, beyond=beyond)
     todo = store.finish_todo(
         connection,
         task.org_id,

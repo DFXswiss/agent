@@ -2,7 +2,7 @@
 // request overview in jsdom against the core task world and a fake hub - the landing page `/o/:org/pulls` (the one
 // entry "Pull Requests", owner decision of 2026-12-19, whose former addresses lead there) opens
 // with its heading and the hub's two summary figures (C14), then at most ten rows of "Organization" / "Repository" /
-// "Open PRs" in the setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no
+// "Open pull requests" in the setting's order and "Show all {n}" when the setting names more (C3); a dash where the hub holds no
 // count and a zero where it counts none, read again on every live frame `pulls`; a failed read says so with "Reload"
 // and shows no row; the sub-page `/o/:org/pulls/repos` holds every row in the shared shell with its search (C4); the page
 // `/o/:org/settings/pull-overview` lets an admin save the whole list, names the refused lines and is read-only for a
@@ -131,9 +131,9 @@ describe('the page "Open pull requests"', () => {
     const table = await screen.findByTestId('open-pulls.table');
     await waitFor(() => expect(within(table).getAllByTestId('open-pulls.table.row')).toHaveLength(3));
     // C14: the heading, then the summary of the hub's two figures as they are (the page sums nothing)
-    // the compact heading "<org> · Open PRs" (or "Open PRs" while the directory names no org) and the time of the
+    // the compact heading "<org> · Open pull requests" (or "Open pull requests" while the directory names no org) and the time of the
     // newest Agent API answer beside it
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Open PRs$/);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Open pull requests$/);
     expect(screen.getByTestId('open-pulls.read-at')).toHaveTextContent(/^Agent API/);
     expect(screen.getByTestId('open-pulls.read-at.time')).toHaveAttribute('data-variant', 'log');
     expect(screen.getByTestId('open-pulls.read-at.fallback')).toHaveTextContent('every 20 s');
@@ -154,7 +154,7 @@ describe('the page "Open pull requests"', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Organization', 'Repository', 'Open PRs']);
+    ).toEqual(['Organization', 'Repository', 'Open pull requests']);
     // the compact page: no sorting, no search card, no filter tile and no further control on the landing page
     expect(screen.queryByTestId('open-pulls.table.sort')).toBeNull();
     expect(screen.queryByRole('search')).toBeNull();
@@ -298,12 +298,12 @@ describe('the page "Open pull requests"', () => {
     },
   );
 
-  it('names the org in the heading from the verified directory, and only "Open PRs" without a name', async () => {
+  it('names the org in the heading from the verified directory, and only "Open pull requests" without a name', async () => {
     const t = await taskWorld();
     serveCounts(t);
     mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(3));
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Open PRs$/);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Open pull requests$/);
     // the name the store already holds; the page itself fetches no profile
     act(() =>
       putEvents(t.store, t.org, [
@@ -320,7 +320,9 @@ describe('the page "Open pull requests"', () => {
         },
       ]),
     );
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Acme · Open PRs$/));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Acme · Open pull requests$/),
+    );
     expect(t.client.of(`GET /v1/orgs/${t.org}/pulls/open-counts`)).toHaveLength(1);
   });
 
@@ -418,9 +420,11 @@ describe('the page "Open pull requests"', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
       'All repositories with their open pull requests',
     );
-    expect(await screen.findByTestId('open-pulls.all.count')).toHaveAttribute('data-count', '50');
     const shown = () => screen.getAllByTestId('open-pulls.all.row');
     await waitFor(() => expect(shown().length).toBeGreaterThan(10));
+    // the one number of the page is the hub's total of the pull requests; it counts no rows
+    expect(screen.getByTestId('open-pulls.all.total')).toHaveAttribute('data-total', '1225');
+    expect(screen.queryByTestId('open-pulls.all.count')).toBeNull();
     expect(within(shown()[0]!).getByTestId('open-pulls.all.name')).toHaveTextContent(/r0$/);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search a repository' }), { target: { value: 'r49' } });
     await waitFor(() => expect(shown()).toHaveLength(1));
@@ -472,7 +476,10 @@ describe('the page "Open pull requests"', () => {
     expect(count(rows[1]!)).toHaveTextContent(/0$/);
     expect(within(count(rows[2]!)).getByTestId('open-pulls.absent')).toHaveTextContent('–');
     // the phone's labels name each cell for a screen reader where the head row is hidden
-    expect(within(count(rows[0]!)).getByText('Open PRs:', { exact: false })).toHaveClass('sr-only', 'md:hidden');
+    expect(within(count(rows[0]!)).getByText('Open pull requests:', { exact: false })).toHaveClass(
+      'sr-only',
+      'md:hidden',
+    );
     // each repository is the link to its open pull requests inside the Agent, named by its full identifier
     expect(
       within(table)
@@ -492,7 +499,7 @@ describe('the page "Open pull requests"', () => {
     const line = screen.getAllByTestId('open-pulls.all.row')[0]!;
     expect(within(line).getByTestId('open-pulls.all.owner')).toHaveTextContent('Organization: DFXswiss');
     expect(within(line).getByTestId('open-pulls.all.name')).toHaveTextContent('Repository: Agent');
-    expect(within(line).getByTestId('open-pulls.all.open')).toHaveTextContent('Open PRs: 7');
+    expect(within(line).getByTestId('open-pulls.all.open')).toHaveTextContent('Open pull requests: 7');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search a repository' }), {
       target: { value: 'other-org/web' },
     });
@@ -1152,10 +1159,11 @@ describe('one entry "Pull Requests"', () => {
     });
     mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?sort=oldest`);
     expect(await screen.findByTestId('open-pulls.repo.capped')).toHaveTextContent(
-      'Only the newest 1,000 open pull requests are loaded',
+      'Only the newest open pull requests are loaded; the order covers those.',
     );
     expect(reads).toBe(20);
-    // no count of the whole list
+    // the hub's count is the one number: none of the loaded rows
+    expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent(/1,050$/);
     expect(screen.queryByTestId('open-pulls.repo.count')).toBeNull();
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '51');
     // the end of the loaded rows is the end of the list: no page beyond the most is read

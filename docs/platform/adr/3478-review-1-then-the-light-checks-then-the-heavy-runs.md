@@ -72,7 +72,8 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      A check run names no attempt, so the hub reads the jobs of that attempt from GitHub (`GET /repos/{repo}/actions/runs/{run_id}/attempts/{n}/jobs`), and the newest job of the run in the list has to be the one named there.
      A green job of an earlier attempt therefore never speaks for a later one that no list shows yet.
      A latest attempt that ended without the job, such as one cancelled before, proves nothing: what the run judged before counts against a green verdict of another run and never for one.
-     That holds whatever the run's conclusion, as long as GitHub's list of the jobs of that attempt names none, so a new green run ends it.
+     That holds whatever the run's conclusion, as long as GitHub's list of that attempt names other jobs and not this one, so a new green run ends it.
+     An empty list of an attempt that failed, passed or ran out of time proves nothing, because such an attempt always has jobs, and the head counts as not judged.
      A job of that name that names another app than GitHub Actions says nothing about the rows.
      Any other one whose check suite belongs to no run the hub read is looked up by its suite: one of another workflow or another pull request says nothing about the rows, and one of the light workflow holds the head.
      No run at all holds it as well: a job of GitHub Actions always belongs to a workflow run, so an empty answer means that GitHub's list is behind and never that the job is another app's.
@@ -108,6 +109,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      The job stands only while the head waits for these rows alone.
      When a light check runs again or goes red, or the verdict does not read, the hub withdraws a job no session got yet, hands none to a device and offers none again.
      Once the light checks are green again and the rows still open, it comes again in the same round.
+     The hub looks for no earlier heavy work when it offers the job again: the report names only the runs whose row is not in the branch yet, and the text of the job tells the session to start none of them that already runs.
      That job names the hub's own verdict as its reason and sends the session to the whole report of the script, whatever GitHub shows: nobody waits for a commit status, since there is none while a run is open.
      A verdict the hub could not read gives no job, since nobody knows yet that anything is due.
      A head without that Review 1 gets Review 1, or the fix of its findings, first.

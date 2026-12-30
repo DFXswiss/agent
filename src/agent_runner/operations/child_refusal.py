@@ -27,8 +27,8 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 MAX_MODELS = 64
 REVIEW_2 = (
-    "Only a Review 2 runs another program: profile review with the review2_model of github.get_pull_request as"
-    " model_id."
+    "Of the models of another program only the one of a Review 2 may be named: profile review with the review2_model"
+    " of github.get_pull_request as model_id."
 )
 NEUTRAL = (
     "The hub refused the parameter model_id of this subagent.request: the agent program and the model access of the"
@@ -80,8 +80,8 @@ def message(refused: Refused) -> str:
     if refused.reason == IMPLEMENTER:
         text = (
             f"The hub refused this Review 1: it runs the implementer's agent program {refused.program}, and no device"
-            f" of the workgroup opens an access ({refused.kind}) of that program. It never runs another program"
-            " instead. Nothing was done."
+            f" of the workgroup opens an access ({refused.kind}) of that program, or that program runs no subagent."
+            " It never runs another program instead. Nothing was done."
         )
     elif refused.reason == NOT_OFFERED:
         text = (
@@ -90,9 +90,9 @@ def message(refused: Refused) -> str:
         )
     else:
         text = (
-            "The hub refused the parameter model_id of this subagent.request: a subagent runs its task's agent program"
-            f" {refused.program} with the access {refused.kind}, which does not run that model. {REVIEW_2} Nothing was"
-            f" done. Leave model_id out or name one of: {allowed}"
+            "The hub refused the parameter model_id of this subagent.request: a subagent that names a model runs its"
+            f" task's agent program {refused.program} with the access {refused.kind}, which does not run that model."
+            f" {REVIEW_2} Nothing was done. Leave model_id out or name one of: {allowed}"
         )
     return conforming_message(text, CODES[refused.reason])
 

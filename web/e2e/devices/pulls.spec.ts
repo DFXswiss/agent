@@ -2,9 +2,10 @@
 // phones: a person pastes a pull-request address in the workgroup's "Pull requests" view and links it to a task (the
 // hub stores an opaque tag and a sealed body only). The state of a pull request comes from the hub alone (ADR-1137,
 // ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
-// organization, so the row names that the hub does not keep it (`not_kept`). The fix of a conflict, its instruction and
-// "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`. The history of the
-// open pull requests spans its card below 861 px and is drawn by uPlot above it (ADR-3670).
+// organization, so it cannot tie the link to a pull request: the link's state is unknown, and the row says why. The fix
+// of a conflict, its instruction and "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and
+// `ui/pulls`. The history of the open pull requests spans its card below 861 px and is drawn by uPlot above it
+// (ADR-3670).
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
@@ -71,22 +72,35 @@ test('a linked pull request takes its state from the hub, which names a reposito
   await expect(page.getByTestId('pulls.link.created')).toBeVisible();
   await page.getByTestId('pulls.link.close').click();
   await expect(page.getByTestId('pulls.link.sheet')).toHaveCount(0);
-  // the hub keeps no core repository of this organization, so it does not know whether the pull request is open: the
-  // list of the open ones leaves it out
-  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
-  // the hub holds no repository or number in clear
+  // the hub cannot tie the link to a pull request it reads, so it stands in no open list but in the list of the unknown
+  // ones, once the hub's job stored its state (some seconds later): each opening of the page reads the list again
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = (await api.log(user.org)).state.defaultWg;
+  const row = page.getByTestId('pulls.item');
+  await expect(async () => {
+    await navigateInApp(page, `/o/${user.org}/pulls?person=all&age=all`);
+    await expect(page.getByTestId('pulls.screen')).toBeVisible();
+    await navigateInApp(page, `/o/${user.org}/w/${wg}/pulls/all?held=unknown`);
+    await expect(row).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
+  await expect(row).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
+  // the hub holds no repository or number in clear
   const listed = JSON.stringify(await api.request('GET', `/v1/workgroups/${wg}/pr-links?state=unknown`));
   expect(listed).not.toContain('example-repo');
   expect(listed).toContain(task);
+  // the state comes from the hub alone, with its reason: no device is asked
+  await expect(row).toHaveAttribute('data-state', 'unknown');
+  await expect(row.getByTestId('pulls.unknown-reason')).toHaveAttribute('data-reason', 'not_tied');
+  // the row names its task by the handle before the title (work management on in the suite's hub; 06-web.md section
+  // 12.3a: the pull-request rows)
+  await expect(row.getByTestId('pulls.task')).toHaveText('Task: #1 Write the release notes');
   const asked = JSON.stringify(await api.request('GET', `/v1/orgs/${user.org}/pulls/summary`));
   expect(asked).not.toContain('example-repo');
   // the task's own list holds every link: the state comes from the hub alone, no device is asked
   await navigateInApp(page, `/o/${user.org}/t/${task}/pulls/linked`);
-  const row = page.getByTestId('task.pulls.page').getByTestId('pulls.item');
-  await expect(row).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
-  await expect(row).toHaveAttribute('data-state', 'failed');
+  const own = page.getByTestId('task.pulls.page').getByTestId('pulls.item');
+  await expect(own).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
+  await expect(own).toHaveAttribute('data-state', 'unknown');
   expect(await layoutProblems(page)).toEqual([]);
 });
 
@@ -101,7 +115,9 @@ test('a pull request the hub does not keep is named as such in the row', async (
   await panel.getByTestId('pulls.link.submit').click();
   await expect(panel.getByTestId('pulls.link.created')).toBeVisible();
   const row = panel.getByTestId('pulls.item');
-  await expect(row).toHaveAttribute('data-state', 'failed');
+  // the read by hand fails; once the hub's job stored that it cannot tie the link, a new read of the list says so
+  const unread = /^(failed|unknown)$/;
+  await expect(row).toHaveAttribute('data-state', unread);
   // linking the same pull request again shows the task it is linked to, by its handle and title (06-web.md section
   // 12.3a: the link form)
   await panel.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
@@ -110,7 +126,7 @@ test('a pull request the hub does not keep is named as such in the row', async (
   // "Check again" (in the row's menu) reads the hub once more; a person's link can be removed (apart in the same menu)
   await row.getByTestId('pulls.actions.more').click();
   await row.getByTestId('pulls.recheck').click();
-  await expect(row).toHaveAttribute('data-state', 'failed');
+  await expect(row).toHaveAttribute('data-state', unread);
   await row.getByTestId('pulls.actions.more').click();
   await expect(row.getByTestId('pulls.unlink')).toHaveAttribute('data-destructive', 'true');
   await row.getByTestId('pulls.unlink').click();

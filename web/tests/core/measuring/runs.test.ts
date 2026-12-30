@@ -13,8 +13,11 @@ import {
   stopRun,
   taskIn,
 } from '../../../src/core/measuring/runs';
+import { HubError } from '../../../src/core/net/signedFetch';
 import { taskWorld } from '../tasks/world';
 import { nightRow, OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
+
+const OLDEST_FIRST = { sort: 'oldest', text: '', filters: {} } as const;
 
 async function served(answer: unknown) {
   const t = await taskWorld();
@@ -31,7 +34,11 @@ describe('the reads of the measuring runs', () => {
     const { t, asked, read } = await served(runPage([runRow(RUN)], { next_before: RUN }));
     const page = await read();
     expect(page.next).toBe(RUN);
-    expect(page.setting).toEqual({ taskId: TASK, freePercent: 30 });
+    expect(page.setting).toEqual({
+      taskId: TASK,
+      freePercent: 30,
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 },
+    });
     expect(page.repositories.map(nameOf)).toEqual(['dfxswiss/front-api', 'api']);
     expect(page.runs[0]).toMatchObject({ id: RUN, state: 'done', number: 141, rows: { total: 24, failed: 2 } });
     await read(RUN);
@@ -52,6 +59,25 @@ describe('the reads of the measuring runs', () => {
     expect(asked).toEqual([path, `${path}?nights_before=${OLDER}`]);
   });
 
+  it('reads the nights in the order asked for, page by page', async () => {
+    const { t, asked } = await served(runPage([], { nights: [nightRow(OLDER)], next_nights_before: OLDER }));
+    expect(await loadNights(t.context, t.org, null, OLDEST_FIRST)).toMatchObject({ next: OLDER, viewed: true });
+    await loadNights(t.context, t.org, OLDER, OLDEST_FIRST);
+    const path = `/v1/orgs/${t.org}/measuring-runs`;
+    expect(asked).toEqual([`${path}?nights_sort=oldest`, `${path}?nights_before=${OLDER}&nights_sort=oldest`]);
+  });
+
+  it('reads the nights of a hub from before their orders without one', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/measuring-runs`, (_body, target) => {
+      if (target.includes('nights_sort')) throw new HubError('request_invalid', 400);
+      return runPage([], { nights: [nightRow(OLDER)] });
+    });
+    const page = await loadNights(t.context, t.org, null, OLDEST_FIRST);
+    expect(page.nights).toHaveLength(1);
+    expect(page.viewed).toBe(false);
+  });
+
   it('reads an answer of a hub from before the nights', async () => {
     const { read } = await served(runPage([]));
     expect(await read()).toMatchObject({ nights: [], moreNights: false });
@@ -68,6 +94,7 @@ describe('the reads of the measuring runs', () => {
     ['a text that is none', runPage([runRow(RUN, { head: 7 })])],
     ['a repository that is no object', runPage([], { repositories: ['api'] })],
     ['a setting without its task', runPage([], { setting: { task_id: null, free_percent: 30 } })],
+    ['a setting without its bounds', runPage([], { setting: { task_id: TASK, free_percent: 30 } })],
     ['a count below 0', runPage([runRow(RUN, { rows: { total: -1, passed: 0, failed: 0 } })])],
   ])('refuses an answer with %s', async (_name, answer) => {
     const { read } = await served(answer);
@@ -137,14 +164,19 @@ describe('the writes of the measuring runs', () => {
     });
     t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, (body) => {
       sent.push(body);
-      return body;
+      return { free_percent: 30, device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16, ...(body as object) };
     });
     expect(await startRuns(t.context, t.org, 'api')).toEqual([
       { repo: null, alias: 'api', id: RUN, joined: true, reason: null },
     ]);
     await stopRun(t.context, t.org, RUN);
-    await saveSetting(t.context, t.org, { taskId: TASK, freePercent: 40 });
-    expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40 }]);
+    // the hub answers with the whole setting, also with what the request does not name
+    expect(await saveSetting(t.context, t.org, TASK, { free_percent: 40, total_vms: 3 })).toEqual({
+      taskId: TASK,
+      freePercent: 40,
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16 },
+    });
+    expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40, total_vms: 3 }]);
   });
 
   it('refuses the answer of a start that does not say whether the run was joined', async () => {

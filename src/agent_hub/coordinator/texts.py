@@ -894,12 +894,18 @@ def _first_step(order: Order, number: int, classes: bool = False) -> str:
     )
 
 
-def _chosen(order: Order, model: str | None) -> str:
+def _chosen(order: Order, repo: str, number: int, model: str | None) -> str:
     """The model and the profile a review job names for its subagent; `model`: the one the policy names for Review 2."""
     if model is not None:
         return f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
-    if order.run == 1:  # KONZEPT E-104: without a model the hub starts it on the implementer's agent program
-        return f'no model_id (Review 1 runs on the implementer\'s agent program), the profile "{REVIEW2_PROFILE}"'
+    if order.run == 1:
+        # KONZEPT E-104: without a model the hub starts it on the agent program that implemented the pull request it
+        # names; a runner before ADR-4487's `pull_request` refuses the parameter (contracts/changes/REVIEW-1-PULL.md)
+        return (
+            f'no model_id (Review 1 runs on the implementer\'s agent program), the profile "{REVIEW2_PROFILE}", the'
+            f' pull_request {{"repo": "{repo}", "number": {number}}} (only where the platform refuses that parameter:'
+            " without it)"
+        )
     if order.records:  # a record needs no write at GitHub, and the profile tells the hub the review
         return f'an explicit model_id, the profile "{REVIEW2_PROFILE}"'
     return "an explicit model_id"
@@ -939,7 +945,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     # request's task cannot start the preferred one
     # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
-    chosen = _chosen(order, model)
+    chosen = _chosen(order, repo, number, model)
     steps.extend(
         (
             f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'

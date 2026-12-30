@@ -517,17 +517,14 @@ TODOS_OF_TASK: LiteralString = (
 from (`Todo.run`): one probe of the primary key `pull_record_pkey` per to-do with a record, null without one."""
 REVIEW_TEXTS: LiteralString = (
     "SELECT r.id, o.id, r.wg_id, r.task_id FROM hub.pull_record r CROSS JOIN LATERAL (SELECT v.id FROM hub.operation v"
-    " WHERE v.session_id = r.session_id AND v.created_at <= r.at + interval '2 minutes'"
-    " AND v.created_at > r.at - interval '1 day' AND v.type = 'review.verdict' AND v.decided_at = r.at"
-    " ORDER BY v.created_at DESC, v.id DESC LIMIT 1) o"
-    " WHERE r.id = ANY(%s) AND r.org_id = %s"
+    " WHERE v.session_id = r.session_id AND v.decided_at = r.at AND v.type = 'review.verdict' ORDER BY v.id DESC"
+    " LIMIT 1) o WHERE r.id = ANY(%s) AND r.org_id = %s"
 )
 """The `review.verdict` that gave each of the review records (`review_texts`): its registration stored the record and
 wrote its own decision at the same instant of the hub (`decided_at` = `at`), so no column names it. Per record of the
-page one probe of `pull_record_pkey` and the newest operations of the session backwards from the record's time
-(`operation_session`), which begins at the verdict: `created_at` is the time the device asked, at most two minutes
-ahead of the hub (`agent_hub.operations.register.FUTURE_SKEW`). The walk ends a day before the record, so a record
-without its verdict never reads the whole history of its session."""
+page one probe of `pull_record_pkey` and one of `operation_verdict` (hub migration
+`20261230142718_operation_verdict`: the verdicts of a session by their decision), however many operations the session
+has and whenever its device asked for the verdict."""
 TODOS_OF_PULL: LiteralString = (
     "SELECT " + TODO_COLUMNS + " FROM hub.task_todo_item WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND org_id = %(org)s ORDER BY id DESC LIMIT %(limit)s"

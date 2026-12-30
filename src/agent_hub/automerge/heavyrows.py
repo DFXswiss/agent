@@ -180,7 +180,9 @@ async def _attempts(read: Any, repo: str, head: str) -> list[Attempt]:
 
 async def _job_of(read: Any, repo: str, run: Mapping[str, Any]) -> int | None:
     """The ID of the job in the latest attempt of the workflow run `run`, which is the ID of its check run: 0 where that
-    attempt has none, None where GitHub's list of the jobs of exactly this attempt does not say it."""
+    attempt has none, None where GitHub's list of the jobs of exactly this attempt does not say it. Only a list that
+    names other jobs proves that this one is missing: an attempt that ended normally has some, so an empty list is no
+    answer, but where the run ended in a way that may leave it without any (`IDLE`)."""
     try:
         listed = await read.items(
             f"/repos/{repo}/actions/runs/{run['id']}/attempts/{run['attempt']}/jobs", key="jobs", params={}
@@ -193,7 +195,7 @@ async def _job_of(read: Any, repo: str, run: Mapping[str, Any]) -> int | None:
         return None
     named = [job.get("id") for job in listed if job.get("name") == JOB]
     if not named:
-        return 0
+        return 0 if listed or run["conclusion"] in IDLE else None
     return named[0] if len(named) == 1 and type(named[0]) is int else None
 
 
@@ -246,9 +248,9 @@ async def _ran(
     """The attempts of the runs `light`, believed only where they are proven to be all of them (module docstring): the
     list holds every one of `jobs`, which an earlier list named, no unread run of the light workflow (`foreign`: the
     suites known to be none), and as the last job of each run the one of its latest attempt. An attempt lacks no job
-    where its run ended in a way that needs none (`IDLE`) or GitHub's list of its jobs holds none, whatever its
-    conclusion. A run whose latest attempt had none (`Ran.idle`) still says what it judged before, but proves no
-    verdict."""
+    where its run ended in a way that needs none (`IDLE`) or GitHub's list of its jobs names others only,
+    whatever its conclusion. A run whose latest attempt had none (`Ran.idle`) still says what it judged before, but
+    proves no verdict."""
     listed = await _attempts(at.read, at.repo, at.sha)
     suites = {run["suite"] for run in light}
     found = [one for one in listed if one.suite in suites]

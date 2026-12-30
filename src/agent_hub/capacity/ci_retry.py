@@ -16,11 +16,13 @@ running check (`runner_restarted`). Each has a producer in the runner's CI area 
 writes is not listed). `timeout` here is the CI VM's capacity queue (`OperationFailed("timeout")` of the work VMs),
 never the command's own time limit: that ends a check `timed_out`, which is no `error`.
 
-A heavy check has a schedule of its own (`heavy`): one a restart of the runner cut (`HEAVY_REASONS`) runs again by
-itself once (`HEAVY_ATTEMPTS` runs, the first included) on the same head after the same wait. A release of the platform
-restarts the runners and does not wait for a check, whose VM may live longer than a drain may last; the check then
-stayed `error` for good and held the release pull request it ran for (production 2026-12-28, ADR-1929 amendment). Every
-other end of a heavy check waits for a person's command, as before (ADR-902).
+A run that a restart of the runner cut gave no result, so it does not count (`UNCOUNTED`): the check runs again however
+often that happens and is never left `error` by it. The next runner takes a running check over in its VM, so this is the
+case of a check that could not be handed over, for example after a reboot (ADR-1929, amendment of 2026-12-30).
+
+A heavy check has a schedule of its own (`heavy`): only one a restart of the runner cut (`HEAVY_REASONS`) runs again by
+itself, on the same head after the same wait (ADR-1929, amendment of 2026-12-28). Every other end of a heavy check waits
+for a person's command, as before (ADR-902). `HEAVY_ATTEMPTS` bounds a controller from before `uncounted`.
 """
 
 from __future__ import annotations
@@ -42,18 +44,21 @@ REASONS = (
     "start_failed",
     "runner_restarted",
 )
+UNCOUNTED = ("runner_restarted",)
+"""The ends after which a check runs again without using up one of its runs, light or heavy."""
 HEAVY_ATTEMPTS = 2
-"""Runs of one heavy check at most, the first included: once again, never more."""
+"""Runs of one heavy check at most, the first included, that end with a counted reason; none is listed today."""
 HEAVY_REASONS = ("runner_restarted",)
 """The ends after which a heavy check runs again by itself: only the platform's own restart."""
 
 
 def policy() -> dict[str, Any]:
-    """The field `ci_retry` as every device gets it; a runner before `heavy` reads past it."""
+    """The field `ci_retry` as every device gets it; a runner before `heavy` or `uncounted` reads past them."""
     return {
         "api": 1,
         "attempts": ATTEMPTS,
         "backoff_s": list(BACKOFF_S),
         "reasons": list(REASONS),
+        "uncounted": list(UNCOUNTED),
         "heavy": {"attempts": HEAVY_ATTEMPTS, "reasons": list(HEAVY_REASONS)},
     }

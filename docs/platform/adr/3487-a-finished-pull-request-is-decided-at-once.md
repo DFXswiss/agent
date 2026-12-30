@@ -55,7 +55,7 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
    Amended on 2026-12-30 (#4477) after the reviews of #4451: the carry asks the ledger itself for a lost delivery of a check.
    Before, only a mirror that could be loaded named the loss, so a Ready kept the green facts of the draft over a lost failure while a gap was open or the ledger was behind.
    Refusing every carry without a loaded mirror was rejected: a comment another repository misses or a ledger that is behind says nothing of the head, and an ordinary Ready would then pay a whole build.
-   The question is one short read of the database (`mirrored.OLDEST`, `losses.LOST`) and no request.
+   The question is two short reads of the database (`mirrored.OLDEST`, `losses.LOST`), asked twice, and no request.
 
    The facts keep the time of their build, so they age as before.
    A pull request that goes back to draft is always built.

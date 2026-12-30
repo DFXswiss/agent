@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import math
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -152,6 +153,23 @@ def lifetime_for(policy: Policy | None, allocated: float | None, *, now: float, 
         return None
     start = now if allocated is None else min(allocated, now)
     return Lifetime(policy=policy, allocated=start, allocated_at=wall - timedelta(seconds=now - start))
+
+
+def kept(life: Lifetime | None) -> dict[str, Any] | None:
+    """The lifetime as a record keeps it over a restart of the runner (`taken_up`): the hub's policy as it was read and
+    the allocation on the wall clock, since the next process has another monotonic one."""
+    if life is None:
+        return None
+    return {"policy": dataclasses.asdict(life.policy), "allocated_at": life.allocated_at.isoformat()}
+
+
+def taken_up(record: Mapping[str, Any] | None, now: datetime, clock: float) -> Lifetime | None:
+    """The lifetime of a record (`kept`) on this process's clock (`clock` at the moment `now`): the same deadline."""
+    if record is None:
+        return None
+    allocated_at = datetime.fromisoformat(record["allocated_at"])
+    age = max(0.0, (now - allocated_at).total_seconds())
+    return Lifetime(Policy(**record["policy"]), clock - age, allocated_at)
 
 
 async def bounded[T](

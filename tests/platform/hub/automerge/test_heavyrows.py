@@ -82,7 +82,9 @@ def owing(monkeypatch: pytest.MonkeyPatch) -> None:
             kept = latest.get(suite, (1, []))[1]
             if isinstance(kept, Exception):
                 raise kept
-            return [one if isinstance(one, str) else {"id": one, "name": JOB, "run_attempt": number} for one in kept]
+            return [
+                one if isinstance(one, (str, dict)) else {"id": one, "name": JOB, "run_attempt": number} for one in kept
+            ]
         found = await items(self, path, params=params, **more)
         if path == RUNS:
             asked = (params or {}).get("check_suite_id")
@@ -283,6 +285,8 @@ def test_a_copy_proves_nothing_without_the_attempts_of_its_run(monkeypatch: pyte
 
 
 GREEN, RED = [note("notice")], [note("failure")]
+OTHER = {"id": 90, "name": "check", "run_attempt": 2}
+"""Another job of the second attempt of a run."""
 
 
 def two_runs(*listed: tuple[dict[str, Any], Any], second: str | None = "success", **lists: Any) -> Answers:
@@ -570,15 +574,27 @@ def test_an_attempt_without_the_job_lacks_none_whatever_its_conclusion() -> None
     after a new green run, though ADR-3478 names that run as the way out."""
     for notes, found in ((GREEN, "success"), (RED, "failure")):
         read = two_runs((attempt(31, LATER, suite=2), RED), (attempt(41, LAST), notes), second="failure")
-        read.answers["attempts"] = {2: (2, [])}
+        read.answers["attempts"] = {2: (2, [OTHER])}
         assert rows(read) == found
     alone = two_runs((attempt(21), GREEN), (attempt(31, LATER, suite=2), GREEN), second="failure")
-    alone.answers["attempts"] = {2: (2, [])}
+    alone.answers["attempts"] = {2: (2, [OTHER])}
     assert rows(alone) == "pending"  # the last run judged nothing in its latest attempt
-    first = two_runs((attempt(21), GREEN), second="failure", attempts={2: (1, [])})
+    first = two_runs((attempt(21), GREEN), second="failure", attempts={2: (1, [{**OTHER, "run_attempt": 1}])})
     assert rows(first) == "success"  # it never had the job, as GitHub's list of its first attempt says
     first.answers["attempts"] = {2: (1, GitHubAppError("unavailable", 502))}
     assert rows(first) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("number", [1, 2])
+@pytest.mark.parametrize("ended", ["failure", "success", "timed_out", "cancelled"])
+def test_an_empty_list_of_the_jobs_of_an_attempt_proves_nothing(ended: str, number: int) -> None:
+    """Review 1 of #4539: an attempt that ended normally has jobs, so an empty list of them contradicts itself; it was
+    taken for the proof that the job is missing, and an older green run decided."""
+    read = two_runs((attempt(21), GREEN), second=ended, attempts={2: (number, [])})
+    assert rows(read) == ("success" if ended == "cancelled" else "pending")
+    read.answers["attempts"] = {2: (number, [{**OTHER, "run_attempt": number}])}
+    assert rows(read) == "success"  # it names other jobs and not this one
 
 
 @pytest.mark.usefixtures("owing")
