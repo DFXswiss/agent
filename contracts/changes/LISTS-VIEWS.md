@@ -33,6 +33,7 @@ A request without the new parameters gets exactly the answer of before.
   With `sort`, also with `newest`, a cursor of the account audit belongs to its time window (`from`, `to`) as well.
   A request without `sort` keeps the cursor of before; such a cursor does not say of which window it is, so a request with `sort` refuses it.
 - A malformed value is `400` at the name of the parameter.
+  So is an explicit null for `before` or `outcome` in the body of a search: a cursor of null would begin the list again, and an outcome of null would take the filter away.
 - With `q` or `outcome` a page reads at most 250 rows behind its cursor, for no index knows a part of a text.
   So a page may hold fewer rows than `limit`, even none, and `next_before` null alone is the end, as for the audit of a target.
 - With `q` or `outcome` no answer names a `total` and the hub counts nothing: no stored number holds the hits of a search (KONZEPT E-101).
@@ -73,8 +74,8 @@ No parameter reaches a value the answer does not show this reader: the condition
 ## Hub
 
 - `agent_hub.events.views` is the one mechanism of the three lists of one table; `agent_hub.audit.query.account_statement` reads its four indexes backwards for `oldest`.
-- `log_query_wg` and `step_confirmation_open` are read forwards or backwards.
-  The first one lacks the attempt, the last key of the order, so a page sorts the at most four attempts of one operation as it reads them.
+- `log_query_order` (`20261230094238_log_query_order`) and `step_confirmation_open` are read forwards or backwards and hold the whole order, so a page of a search reads its 250 rows and no other.
+  `log_query_wg`, which lacks the attempt, stays for the previous hub code; a later migration drops it.
 - `invite_platform_order` and `invite_platform_by_order` (`20261230061048_invite_platform_order`) hold the whole order of the invitations, the ID included, so a page reads at most its 250 rows also when many were made at one moment.
   `invite_platform` and `invite_platform_by`, which hold the time alone, stay for the previous hub code; a later migration drops them.
 - The write log's row of a search waits in `hub.audit_read_wait` while another transaction holds the audit lock (`20261230061049_audit_wait_list_search`), so no search waits for it.
@@ -86,5 +87,5 @@ No parameter reaches a value the answer does not show this reader: the condition
 - `me-step-confirmations.request`: `valid/view.json`, `invalid/sort-unknown.json`, `invalid/search-in-the-address.json`.
 - `platform-invites-list.request`: `valid/view.json`, `invalid/sort-state.json`, `invalid/search-in-the-address.json`.
 - `me-audit.request`: `valid/oldest.json`, `invalid/sort-action.json`, `invalid/sort-with-credential.json`.
-- The requests of the three searches: `valid/text-alone.json`, `valid/page.json`, `invalid/without-text.json`, `invalid/limit-text.json`, `invalid/limit-over-200.json`, `invalid/search-blank.json`, `invalid/search-control-character.json`.
+- The requests of the three searches: `valid/text-alone.json`, `valid/page.json`, `invalid/without-text.json`, `invalid/limit-text.json`, `invalid/limit-over-200.json`, `invalid/search-blank.json`, `invalid/search-control-character.json`, `invalid/before-null.json`, of the log queries also `invalid/outcome-null.json`.
 - Their responses: `valid/page.json`, `valid/window-without-a-hit.json`, `invalid/total.json`, `invalid/without-next-before.json`.

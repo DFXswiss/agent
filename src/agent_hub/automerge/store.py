@@ -521,8 +521,8 @@ PULL_OFF = (
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
     + ")"
 )
-"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`,
-`WAITING_SQL`): the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
+"""Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
+the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
 `merging.requests.PULL_OFF`); false for a link the hub keeps no core pull request of. An opt-out
@@ -686,38 +686,10 @@ def view(link: Link) -> dict[str, Any]:
 
 
 def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> dict[tuple[int, str], Any]:
-    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists."""
+    """The `auto_merge` of each link `(epoch, tag)` of the workgroup that exists. The job `contexts.link_states`
+    (`agent_hub.contexts.linkstates`) stores it for the lists and counts by it which open links wait."""
     found = links(connection, ((str(wg_id), epoch, tag) for epoch, tag in keys))
     return {(epoch, tag): view(link) for (_wg, epoch, tag), link in found.items()}
-
-
-WAITING_JOINS = (
-    " JOIN hub.task wt ON wt.id = {link}.task_id"
-    " LEFT JOIN LATERAL (SELECT ws.setting FROM hub.pr_link_auto_merge ws"
-    " WHERE ws.wg_id = {link}.wg_id AND ws.epoch = {link}.epoch AND ws.tag = {link}.tag LIMIT 1) ws ON true"
-    " LEFT JOIN LATERAL (SELECT wa.state FROM hub.auto_merge_state wa"
-    " WHERE wa.wg_id = {link}.wg_id AND wa.epoch = {link}.epoch AND wa.tag = {link}.tag LIMIT 1) wa ON true"
-)
-"""The rows `WAITING_SQL` decides by, joined to the link `hub.pr_link {link}` as `_LINKS` joins them: its task `wt`, its
-setting `ws` and its stored state `wa`. The setting and the state are each one lookup of their table's primary key
-`(wg_id, epoch, tag)` per link (`LIMIT 1` keeps the planner from flattening the subquery into a join, and changes
-nothing: the key holds at most one row): as plain joins, a planner that expected one link read every stored state of the
-workgroup once per link and filtered `(epoch, tag)` afterwards (ADR-1191; 191,329 rows dropped for 400 open links,
-22-30 ms of the first page of `GET .../pr-links?state=open`)."""
-WAITING_SQL = (
-    f"(wt.state <> 'closed' AND COALESCE(ws.setting, '{INHERIT}') <> '{OFF}'"
-    f" AND (wa.state IS NULL OR wa.state = '{WAITING}') AND NOT {PULL_OFF})"
-)
-"""SQL that holds exactly when `view` shows `waiting` for an open link of `hub.pr_link {link}` (no outcome and no kept
-watch state `merged`, so not `ended`) with `WAITING_JOINS`: the task open and the setting not `off`, neither the link's
-own nor that of any other link of its pull request (`PULL_OFF`) (else `gone`: the
-setting `on`, or `inherit` with or without the task's mode - `Link.wanted` or `Link.by_class`), and no stored state
-(a candidate shows `waiting`/`unread`, a link the workgroup holds `waiting` with its `blocker`) or a stored `waiting`;
-a stored `merging` (`outcome_pending`), `merged` or `stopped` (`done`) shows itself. Neither the workgroup's switch
-nor its merge account nor the task's mode changes whether it shows `waiting`, only its reason.
-`agent_hub.contexts.store.open_counts` counts the counted open links of a workgroup (one per pull request,
-`agent_hub.contexts.same.counted_link`) by it in one aggregate (ADR-1191 section 6), so the figure never reads `view` of
-every open link; a test compares it with `view` link by link."""
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
@@ -2284,7 +2256,11 @@ def _merge_account(connection: Connection, identity_id: UUID, org: UUID, wg: UUI
 def set_release(
     connection: Connection, user: UUID, wg: UUID, *, enabled: bool, identity_id: UUID | None, now: datetime
 ) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup)."""
+    """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup). What the lists
+    show of the workgroup's links and the figures change in this transaction
+    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
+
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")
@@ -2306,6 +2282,8 @@ def set_release(
         " identity_id = EXCLUDED.identity_id, set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
         (wg, org, enabled, identity_id, user, now),
     )
+    linkstates.hold(connection, wg)
+    linkstates.renew_auto(connection, wg)
     append_audit(
         connection,
         AuditRow(
@@ -2374,6 +2352,7 @@ def set_link(
     conditions: Conditions | None,
     now: datetime,
     session: bool = False,
+    touched: list[tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write` or an active admin of the
     organization, `agent_hub.merging.grants.may_ask`, as for a merge request). The setting replaces the previous one;
@@ -2390,7 +2369,9 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
-    the setting stays as it is."""
+    the setting stays as it is. The changed links go into `touched`: the caller stores what the lists show of them and
+    the figures after the commit, when the audit lock is not held any more
+    (`agent_hub.contexts.linkstates.store_later`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -2442,6 +2423,8 @@ def set_link(
     if not changed and not restart and not taken_back and not woken:
         unchanged()
         return view(link)
+    if touched is not None:
+        touched += [(epoch, tag), *((other[0], other[1]) for other in taken_back)]
     for other_epoch, other_tag, other_task, other_conditions in taken_back:
         # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
         found = conditions_of(other_conditions)

@@ -16,9 +16,13 @@ pass at a time. A pass:
    evenly over it (the first one at once), and after a throttled time every repository is due at once and read
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
-   listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
-   it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the
-   repository, no derived field reads it, ADR-1153); it puts every pull request
+   listed branches, the default branch's tip compared with the tip the hub kept and the heads the merge owner's proofs
+   rest on (ADR-695, addendum of 2026-12-30: `heads.wanted` before it asks, `heads.answered` with the answer; what the
+   page leaves unanswered, the kept tip first, GitHub's REST compare in the same read, at most `heads.REST_MAX`; every
+   pass first sets the sign of `heads.expire` on a repository whose newest kept read is too old) and (every 10
+   minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors` it writes to
+   `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the repository, no
+   derived field reads it, ADR-1153); it puts every pull request
    whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
    differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
    branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
@@ -90,6 +94,7 @@ from agent_hub.pulls.graphql import (
     Listed,
     Page,
     Pull,
+    compared_rest,
     lists_query,
     parse_lists,
     parse_page,
@@ -140,6 +145,14 @@ def _owner_name(repo: store.Repo) -> tuple[str, str]:
     return owner, name
 
 
+def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
+    """The variables of the listed branches and list files the first page reads (`reconcile_query`)."""
+    branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
+    branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
+    branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+    return branches
+
+
 @dataclass
 class Reader:
     """The reader of one hub process (module docstring)."""
@@ -161,6 +174,9 @@ class Reader:
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
     outside: GitHubApp | None = None
     """The client of the read outside the core repositories (`_outside`), None until a pass needs it."""
+    compare_rest: bool = False
+    """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`_ancestry`): from then on,
+    for the life of the process, the first page asks no comparison and the REST compare answers them alone."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -173,9 +189,13 @@ class Reader:
         now = context.clock()
         if self.scope is not None:
             self.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
         with transaction(context.pool) as connection:
             if self.scope is not None:
                 self.scope.refresh(connection)
+            # before any hold: reads that fail, confirm nothing or do not run hold the proofs after a bounded time
+            heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -343,10 +363,36 @@ class Reader:
             store.set_read_failure(connection, repo, failure, now)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
-    async def reconcile(self, context: Any, repo: store.Repo) -> bool:
-        """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
+    def _stored(
+        self, context: Any, repo: store.Repo, now: datetime, *, records: bool
+    ) -> tuple[dict[int, store.Stored], Any]:
+        """The stored rows of the repository's pull requests, and what the first page asks GitHub about the default
+        branch: the kept tip and the heads the merge owner's proofs rest on whose time has come at `now`
+        (`heads.wanted`, ADR-695 addendum of 2026-12-30), read before the reconciliation asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
+        with transaction(context.pool) as connection:
+            return store.stored_pulls(connection, repo, records=records), heads.wanted(connection, repo.id, now=now)
+
+    async def _page(
+        self, repo: store.Repo, request: Any, *, first: bool, bases: tuple[str, ...]
+    ) -> tuple[Any, tuple[str, ...]]:
+        """GitHub's answer of one page of `request` (`first` with the comparisons of `bases`), and the commits it
+        compared. The comparisons are not measured at GitHub: a first page that fails as a whole with them is asked
+        once more without them; the REST compare then asks what it can of them in the same read (`_ancestry`, ADR-695
+        addendum of 2026-12-30)."""
+        try:
+            return await request(first, bases), bases
+        except GitHubAppError as failure:
+            if not first or not bases or failure.code in HOLDING:
+                raise
+            LOG.warning(
+                "pulls.read repo=%s first page failed with %d comparisons: %s", repo.id, len(bases), failure.code
+            )
+        return await request(first, ()), ()
+
+    async def reconcile(self, context: Any, repo: store.Repo) -> bool:
+        """Read every page of a repository's open pull requests (module docstring); True when an answer changed."""
         assert self.app is not None
         owner, name = _owner_name(repo)
         now = context.clock()
@@ -356,15 +402,10 @@ class Reader:
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
-        with transaction(context.pool) as connection:
-            stored = store.stored_pulls(connection, repo, records=records)
-            # the newest row of the default branch's line before GitHub answers (`heads.confirm_default`, ADR-695)
-            kept = heads.newest(connection, repo.id)
-        mark = None if kept is None else kept.id
-        branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
+        stored, ask = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
+        bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
-        branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
-        branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+        branches = _listed(repo, files)
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -378,10 +419,11 @@ class Reader:
                 known[base] = store.review2_model(repo.full_name, base)
             return known[base]
 
-        while True:
-            first = cursor is None
-            answer = await self.app.graphql(
-                reconcile_query(len(repo.branches), len(files)),
+        app = self.app
+
+        async def ask_page(first: bool, compared: tuple[str, ...]) -> Any:
+            return await app.graphql(
+                reconcile_query(len(repo.branches), len(files), len(compared) if first else 0),
                 variables(
                     owner,
                     name,
@@ -390,15 +432,23 @@ class Reader:
                     guard=guard and first,
                     guardPath=f"HEAD:{GUARD_FILE}",
                     **branches,
+                    **({f"base{index}": base for index, base in enumerate(compared)} if first else {}),
                 ),
             )
+
+        while True:
+            first = cursor is None
+            answer, bases = await self._page(repo, ask_page, first=first, bases=bases)
             error = repository_error(answer)
             if error is not None:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
-            page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files))
+            page = parse_page(
+                answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
+            )
             if first:
-                changed = self._write_first(context, repo, page, now, mark) or changed
+                answers = await self._ancestry(repo, ask, page, compared=bool(bases))
+                changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -419,15 +469,76 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime, mark: int | None) -> bool:
-        """Write the repository and its listed branches from the first page; `mark` is the ID of the newest row of the
-        default branch's line before the read asked GitHub (`heads.confirm_default`), `now` the time before that."""
+    async def _ancestry(self, repo: store.Repo, ask: Any, page: Page, *, compared: bool) -> dict[str, bool | None]:
+        """GitHub's answers of the default branch's ancestry for `ask` (`heads.Ask`, ADR-695 addendum of 2026-12-30):
+        the comparisons of the first page (`compared`: it asked them), and in the same read GitHub's REST compare
+        `/repos/{repo}/compare/{tip}...{commit}` for what they left unanswered, the kept tip first when the tip moved,
+        then the bases, at most `heads.REST_MAX` requests; a failed one leaves its commit unanswered and the next is
+        asked all the same. When the page shows that GitHub takes no commit as `headRef` (the kept tip's comparison is
+        null while it is the tip, or while the REST compare answers it), the first page asks no comparison any more for
+        the life of the process, logged once. The executor never asks."""
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
+        assert self.app is not None
+        found: dict[str, bool | None] = dict(page.compared) if compared else {}
+        tip = page.default_tip
+        if tip is None:
+            return found
+        moved = ask.tip is not None and ask.tip != tip
+        wanted = [ask.tip] if moved and found.get(ask.tip) is None else []
+        wanted += [base for base in ask.bases if base != tip and found.get(base) is None]
+        for commit in wanted[: heads.REST_MAX]:
+            try:
+                answer = await self.app.rest(
+                    f"/repos/{repo.full_name}/compare/{tip}...{commit}", {"per_page": 1}, keep=False
+                )
+            except GitHubAppError as error:
+                if error.code in HOLDING:
+                    raise
+                found[commit] = None  # no answer; it is asked again later (`heads.answered`), the others now
+                continue
+            found[commit] = compared_rest(answer.data, tip, commit)
+        unanswered = compared and ask.tip is not None and page.compared.get(ask.tip) is None
+        if unanswered and not self.compare_rest and (not moved or found.get(ask.tip) is not None):
+            self.compare_rest = True
+            LOG.warning(
+                "pulls.read repo=%s GitHub compared no commit as headRef: the ancestry is asked over REST from now on,"
+                " at most %d requests a read",
+                repo.id,
+                heads.REST_MAX,
+            )
+        return found
+
+    def _write_first(
+        self,
+        context: Any,
+        repo: store.Repo,
+        page: Page,
+        now: datetime,
+        *,
+        ask: Any,
+        answers: Mapping[str, bool | None],
+    ) -> bool:
+        """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
+        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         with transaction(context.pool) as connection:
-            heads.lock(connection, repo.id)  # before the rows of the repository and its branches (`heads.lock`)
+            # first, before the rows of the repository's branches, as the hand-off of a push takes them
+            # (`heads.doubted`, then `hub.core_branch`), so neither waits for the other in a circle
+            began = heads.answered(
+                connection,
+                repo.id,
+                ask=ask,
+                github_id=page.github_id,
+                branch=page.default_branch,
+                tip=page.default_tip,
+                answers=answers,
+                began=now,
+                now=context.clock(),
+            )
             changed = store.write_repo(
                 connection,
                 repo,
@@ -440,10 +551,6 @@ class Reader:
             )
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
-            tip = next((found.head_sha for found in page.branches if found.name == page.default_branch), None)
-            began = heads.confirm_default(
-                connection, repo.id, branch=page.default_branch, tip=tip, mark=mark, started=now, pushed=page.pushed
-            )
             files = lists.specs(repo.full_name, repo.branches)
             objects = {
                 files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
@@ -451,7 +558,7 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
-        if began:  # a head the read found joined the line: proofs measured against it count (ADR-695, 2026-12-29)
+        if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
         for file in files:
             if file not in named:

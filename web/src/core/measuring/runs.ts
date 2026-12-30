@@ -4,7 +4,8 @@
 //
 // - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
-//   started for and the setting, without which no run starts.
+//   started for, the setting, without which no run starts, and the newest nights without a run.
+// - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
 // - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
 //
@@ -12,6 +13,7 @@
 import { isUuid7 } from '../encoding/ids';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { isDay } from '../work/days';
 
 export const RUN_STATES = ['listing', 'measuring', 'entering', 'publishing', 'done', 'failed', 'stopped'] as const;
 export type RunState = (typeof RUN_STATES)[number];
@@ -54,6 +56,19 @@ export interface Run extends Measured {
   readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
 }
 
+/** A night (the calendar day in Zurich) that passed without a run of a measured repository, and the hub's reason. */
+export interface Night extends Measured {
+  readonly id: string;
+  readonly night: string;
+  readonly reason: string;
+}
+
+export interface NightPage {
+  readonly nights: readonly Night[];
+  readonly next: string | null;
+  readonly repositories: readonly Measured[];
+}
+
 export interface Setting {
   readonly taskId: string;
   readonly freePercent: number;
@@ -65,6 +80,10 @@ export interface RunPage {
   readonly next: string | null;
   readonly repositories: readonly Measured[];
   readonly setting: Setting | null;
+  /** The newest nights without a run. */
+  readonly nights: readonly Night[];
+  /** Whether the hub has more of them. */
+  readonly moreNights: boolean;
 }
 
 /** What a start gave for one repository: the run that began, the one under way (`joined`), or why there is none. */
@@ -92,6 +111,7 @@ const record = (value: unknown): Json => (isRecord(value) ? value : invalid());
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : invalid());
 const str = (value: unknown): string => (typeof value === 'string' ? value : invalid());
 const uuid = (value: unknown): string => (isUuid7(value) ? (value as string) : invalid());
+const day = (value: unknown): string => (isDay(value) ? value : invalid());
 const flag = (value: unknown): boolean => (typeof value === 'boolean' ? value : invalid());
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : invalid();
@@ -137,16 +157,37 @@ export const nameOf = (found: Measured): string => (found.repo ?? found.alias)!;
 
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/measuring-runs`;
 
+/** The nights of an answer and the place of the next page; a hub from before them names none. */
+function nightsOf(body: Json): NightPage {
+  return {
+    nights: list(body.nights ?? []).map((value) => {
+      const found = record(value);
+      return { ...measured(found), id: uuid(found.id), night: day(found.night), reason: str(found.reason) };
+    }),
+    next: orNull(body.next_nights_before ?? null, uuid),
+    repositories: list(body.repositories).map((item) => measured(record(item))),
+  };
+}
+
 /** One page of runs; `before` is the `next` of the page before. */
 export async function loadRuns(context: TasksContext, org: string, before?: string): Promise<RunPage> {
   const query = before === undefined ? '' : `?${new URLSearchParams({ before }).toString()}`;
   const body = record(await context.client.request('GET', `${path(org)}${query}`));
+  const { nights, next, repositories } = nightsOf(body);
   return {
     runs: list(body.runs).map(run),
     next: orNull(body.next_before, uuid),
-    repositories: list(body.repositories).map((item) => measured(record(item))),
+    repositories,
     setting: orNull(body.setting, setting),
+    nights,
+    moreNights: next !== null,
   };
+}
+
+/** One page of the nights without a run, the newest first; `before` is the `next` of the page before. */
+export async function loadNights(context: TasksContext, org: string, before: string | null): Promise<NightPage> {
+  const query = before === null ? '' : `?${new URLSearchParams({ nights_before: before }).toString()}`;
+  return nightsOf(record(await context.client.request('GET', `${path(org)}${query}`)));
 }
 
 /** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:

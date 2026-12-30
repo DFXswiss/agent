@@ -161,7 +161,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
     "auto-release-pr.yaml": "0e76bd7b7517b42f8dca3bf59a1d43b757e1031fd6da71cbb8f1fa77473f8641",
-    "platform-release-source.yml": "34e01827838debcfc69b66daaabcc6fa8eaa6298e86e252ec5536cde6afd9bd2",
+    "platform-release-source.yml": "5da63f57777d6dc87c4991d73187d9afab3799adc7b421fed8b10593a04b5108",
     RELEASE_GATE_FILE: "8f2e83f712b43f73e2b082d7f859f2dc2fc99b31f623cc2b5b6f2903b34884ec",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
@@ -204,7 +204,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
-    f"{WF}platform-release-source.yml": "77898d66da2418732660c5fc5a4d1ebb915f5e294814ac6c140c067f0133e899",
+    f"{WF}platform-release-source.yml": "c4366135712ad60192a854ecaf78e2286f862afdf3d8d9595d4137d09537fd27",
     f"{WF}{RELEASE_GATE_FILE}": "c558e94640e2395d47ebe46f4317b97204727a49f41942065b493230f66e149d",
     f"{WF}{HEAVY_CHECK_FILE}": "88506157aae811b50d21df538667e1c225c66d42d94796d3ded7e1d2cfbb28b9",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -4857,6 +4857,8 @@ cat "$FAKE_FACTS"
 """
 SOURCE_HEAD = "a" * 40
 SOURCE_AUTOMATION = "github-actions[bot]"
+MERGED = {"state": "closed", "merged": "true"}
+"""The facts of a pull request that is merged."""
 
 
 def _source(tmp: Path, facts: dict[str, str] | None = None, raw: str | None = None, **env: str) -> tuple[int, str, str]:
@@ -4871,6 +4873,7 @@ def _source(tmp: Path, facts: dict[str, str] | None = None, raw: str | None = No
         "head_ref": "develop",
         "head_sha": SOURCE_HEAD,
         "author": SOURCE_AUTOMATION,
+        "merged": "false",
     } | (facts or {})
     answer = "".join(f"{value}\n" for value in known.values()) if raw is None else raw
     (tmp / "facts").write_text(answer, encoding="utf-8")
@@ -4915,7 +4918,21 @@ def test_the_release_source_check_fails_a_case_variant(tmp_path: Path, env: dict
     [
         ({"author": "someone"}, {}, "only the release automation (github-actions[bot]) opens develop -> staging"),
         ({"author": "GitHub-Actions[bot]"}, {}, "not GitHub-Actions[bot]"),
-        ({"state": "closed"}, {}, "pull request #7 is closed, not open"),
+        ({"state": "closed"}, {}, "pull request #7 is closed without a merge, not open"),
+        (
+            {"state": "closed"},
+            {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"},
+            "pull request #7 is closed without a merge, not open",
+        ),
+        # only GitHub's `true` says merged
+        ({"state": "closed", "merged": "null"}, {}, "pull request #7 is closed without a merge, not open"),
+        # a merge excuses no other refusal
+        ({**MERGED, "author": "someone"}, {}, "only the release automation"),
+        ({**MERGED, "head_ref": "feature"}, {}, "not from feature of o/r"),
+        ({**MERGED, "head_repo": "x/r"}, {}, "not from develop of x/r"),
+        ({**MERGED, "base": "develop"}, {}, "develop is no release branch"),
+        ({**MERGED, "head_sha": "b" * 40}, {"FAKE_RELATION": "diverged"}, "which does not replace it (diverged)"),
+        (MERGED, {"EVENT": "workflow_dispatch", "REF": "refs/heads/feature"}, "runs on develop, not on"),
         ({"base": "develop"}, {}, "develop is no release branch"),
         ({"head_repo": ""}, {}, "not from develop of "),
         # another head without the commit of the run did not replace it, and an unread relation proves nothing
@@ -4945,34 +4962,67 @@ def test_the_release_source_check_reads_the_pull_request_fresh_and_fails_closed(
 ) -> None:
     """The first step judges the facts GitHub has now, not the event's: the author, the state, the base, the head
     repository and branch, and the head commit, which must still be the one this run checks; a dispatch must run on the
-    head branch. Each case fails before anything is checked out, and writes no base for the next steps."""
+    head branch. Each case fails before anything is checked out, and writes nothing for the next steps."""
     code, out, output = _source(tmp_path, facts, **env)
     assert code != 0, out
     assert message in out, out
     assert output == ""
 
 
-@pytest.mark.parametrize("state", ["open", "closed"])
+@pytest.mark.parametrize("state", [{}, {"state": "closed"}, MERGED], ids=["open", "closed", "merged"])
 @pytest.mark.parametrize(
     "env", [{}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}], ids=["pull-request", "dispatch"]
 )
-def test_a_run_for_a_replaced_head_is_outdated_and_not_failed(tmp_path: Path, state: str, env: dict[str, str]) -> None:
-    """Owner, 2026-12-28 (ADR-943, addendum of 2026-12-29): a newer merge replaced the head before its run started, so
-    the first step ends without a failure, also when the pull request is merged by then. It hands on no base, only that
-    the head is outdated, so nothing judges it."""
-    facts = {"head_sha": "b" * 40, "state": state}
+def test_a_run_for_a_replaced_head_is_outdated_and_not_failed(
+    tmp_path: Path, state: dict[str, str], env: dict[str, str]
+) -> None:
+    """ADR-943, addendum of 2026-12-29: a newer merge replaced the head before its run started, so the first step ends
+    without a failure, also when the pull request is merged by then. It hands on no base, only that the head is
+    outdated, so nothing judges it."""
+    facts = {"head_sha": "b" * 40, **state}
     code, out, output = _source(tmp_path, facts, FAKE_RELATION="ahead", **env)
     assert code == 0, out
     assert f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now; the run of that head decides" in out
     assert output == "outdated=yes\n"
 
 
+@pytest.mark.parametrize(
+    ("facts", "env"),
+    [
+        ({}, {}),
+        ({"base": "main", "head_ref": "staging"}, {}),
+        ({}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}),
+        ({"base": "main", "head_ref": "staging"}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/staging"}),
+    ],
+)
+def test_a_run_for_a_merged_pull_request_judges_nothing_and_is_not_failed(
+    tmp_path: Path, facts: dict[str, str], env: dict[str, str]
+) -> None:
+    """ADR-943, addendum of 2026-12-30: the release pull request was merged at the head of the run before the run read
+    its facts, so the first step ends without a failure on either event. It hands on no base, only that the pull
+    request is merged, so nothing judges the head."""
+    code, out, output = _source(tmp_path, {**MERGED, **facts}, **env)
+    assert code == 0, out
+    assert f"pull request #7 is merged at {SOURCE_HEAD} already; this run judges nothing" in out
+    assert output == "merged=yes\n"
+
+
 @pytest.mark.parametrize("fails", [False, True])
-def test_a_replaced_head_shows_pending_under_the_required_name(tmp_path: Path, fails: bool) -> None:
-    """The green end of an outdated run is no result: the required name stands `pending` on the older head, never
+@pytest.mark.parametrize(
+    ("merged", "description"),
+    [
+        ("", "outdated: a newer head replaced this one"),
+        ("yes", "not judged: the pull request was merged already"),
+    ],
+    ids=["replaced", "merged"],
+)
+def test_a_head_that_is_not_judged_shows_pending_under_the_required_name(
+    tmp_path: Path, merged: str, description: str, fails: bool
+) -> None:
+    """The green end of a run that judged nothing is no result: the required name stands `pending` on its head, never
     `success`, and a post that fails three times fails the job."""
     step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][1]
-    assert step == dispatch_status.release_source_outdated()
+    assert step == dispatch_status.release_source_not_judged()
     tools = tmp_path / "bin"
     tools.mkdir()
     (tools / "gh").write_text(f'#!/usr/bin/env bash\necho "$*" >> "$LOG"\nexit {int(fails)}\n', encoding="utf-8")
@@ -4987,17 +5037,26 @@ def test_a_replaced_head_shows_pending_under_the_required_name(tmp_path: Path, f
         "GITHUB_RUN_ID": "42",
         "CONTEXT": step["env"]["CONTEXT"],
         "COMMIT": SOURCE_HEAD,
+        "MERGED": merged,
     }
     done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
     call = (
         f"api -X POST repos/o/r/statuses/{SOURCE_HEAD} -f state=pending -f context=release source branch "
-        "-f description=outdated: a newer head replaced this one -f target_url=https://github.com/o/r/actions/runs/42"
+        f"-f description={description} -f target_url=https://github.com/o/r/actions/runs/42"
     )
     assert (tmp_path / "log").read_text(encoding="utf-8").splitlines() == [call] * (3 if fails else 1)
     assert (done.returncode != 0) is fails, done.stdout + done.stderr
 
 
-@pytest.mark.parametrize("raw", ["open\nstaging\n", "", "open\nstaging\no/r\ndevelop\nsha\nbot\nextra\n"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "open\nstaging\n",
+        "",
+        "closed\nstaging\no/r\ndevelop\nsha\nbot\n",
+        "open\nstaging\no/r\ndevelop\nsha\nbot\nfalse\nextra\n",
+    ],
+)
 def test_an_incomplete_answer_of_github_fails_the_release_source_check(tmp_path: Path, raw: str) -> None:
     code, out, output = _source(tmp_path, raw=raw)
     assert code != 0, out
@@ -5033,9 +5092,9 @@ def test_the_release_source_check_runs_on_the_dispatched_head_and_not_on_ready()
     assert "ready_for_review" not in on["pull_request"]["types"]
     assert on["workflow_dispatch"]["inputs"]["pr"]["required"] is True
     assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
-    first, outdated, checkout, ancestry, status = data["jobs"]["source"]["steps"]
-    # a head a newer one replaced is shown as not judged, on the commit the run checks, and nothing after it judges it
-    assert outdated == dispatch_status.release_source_outdated()
+    first, not_judged, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    # a replaced or merged head is shown as not judged, on the commit the run checks, and nothing after it judges it
+    assert not_judged == dispatch_status.release_source_not_judged()
     assert checkout["if"] == ancestry["if"] == dispatch_status.RELEASE_SOURCE_JUDGED
     # a dispatched run reports as the required status, since GitHub does not evaluate its check run for a required check
     assert status == dispatch_status.release_source_final()
@@ -5806,8 +5865,9 @@ RELEASE_SOURCE_RULE = (
     "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
     "a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source "
     "branch` as `pending` on its older head and ends without a red result, and only the run of the current head "
-    "decides. GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run "
-    "posts its result last as "
+    "decides; a run whose pull request is merged at the head it checks judges nothing and ends the same way, with "
+    "`pending` on that head, while a pull request closed without a merge fails. GitHub does not evaluate the check "
+    "run of a dispatched run for a required check, so the dispatched run posts its result last as "
     "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
     "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
     "stands already."

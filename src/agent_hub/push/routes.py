@@ -28,6 +28,7 @@ from pydantic import Field
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
+from agent_hub.events import views
 from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -73,19 +74,26 @@ async def get_key(context: Context, principal: CurrentPrincipal) -> dict[str, An
 
 @router.get("/v1/me/push-subscriptions", auth="browser", right="user", read_resource="me.push_subscriptions")
 async def get_subscriptions(
-    context: Context, principal: CurrentPrincipal, *, limit: str | None = None, endpoint_sha256: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    limit: str | None = None,
+    endpoint_sha256: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """Without a parameter every subscription, oldest first; with one of them the newest `limit` (default and at most
-    `store.PER_USER`), newest first, the total and the caller browser's own row (`store.short_for`)."""
-    user = user_id(principal)
-    if limit is not None or endpoint_sha256 is not None:
+    `store.PER_USER`), newest first, or with `sort=oldest` the oldest ones, oldest first (`agent_hub.events.views`), the
+    total and the caller browser's own row (`store.short_for`)."""
+    user, order = user_id(principal), views.order(sort)
+    if limit is not None or endpoint_sha256 is not None or sort is not None:
         if endpoint_sha256 is not None and DIGEST.fullmatch(endpoint_sha256) is None:
             raise HubError("request_invalid", detail={"pointers": ["/endpoint_sha256"]})
         if limit is not None and len(limit) > len(str(store.PER_USER)):
             # before the conversion, which does not convert a text of thousands of digits
             raise HubError("request_invalid")
         count = parse_count(limit, store.PER_USER, 1, store.PER_USER)
-        return await _in_transaction(context, lambda c: store.short_for(c, user, count, endpoint_sha256))
+        oldest = order == views.OLDEST
+        return await _in_transaction(context, lambda c: store.short_for(c, user, count, endpoint_sha256, oldest=oldest))
     return {"subscriptions": await _in_transaction(context, lambda c: store.rows_for(c, user))}
 
 

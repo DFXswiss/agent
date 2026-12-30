@@ -29,7 +29,7 @@ from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import contracts_registry
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error, link_pass
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_watch import NOTICE, item, links, report, scene, state, watched
@@ -496,6 +496,8 @@ def test_a_malformed_name_is_refused(checkpoints: Checkpoints) -> None:
 
 
 def open_list(checkpoints: Checkpoints) -> dict[str, Any]:
+    """The open list after a pass of the job that stores the links' states."""
+    link_pass(checkpoints)
     path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"
     status, body = error(checkpoints.scene.reader.browser.get(path, params={"state": "open"}))
     assert status == 200, body
@@ -549,11 +551,11 @@ def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
     task's link - so merged and closed pull requests counted as open (and older than 24 h) on the "Pull requests" page.
     The job `contexts.pr_watch_outcomes` now stores the end the hub's reader keeps of such a link
     (`watch.reader_ended`), without a device and without a read at GitHub (KONZEPT E-88, E-93): the link leaves the
-    open list and every figure. A link whose pull request the reader does not keep current, or the hub's records do
-    not tie to the task, stays open. The write clears the conflict and the reason and sets `checked_at` and
-    `polled_at` to the job's time, nothing else of the row; each settled link sends exactly one `pr_watch` frame with
-    its new `watch` and `untold` null, a pass that settles nothing sends none (Review 2 of #2047). Red on the old
-    state: nothing ever settled a closed task's link."""
+    open list and every figure. This job leaves the row of a link whose pull request the reader does not keep
+    current, or the hub's records do not tie to the task, as it is. The write clears the conflict and the reason and
+    sets `checked_at` and `polled_at` to the job's time, nothing else of the row; each settled link sends exactly one
+    `pr_watch` frame with its new `watch` and `untold` null, a pass that settles nothing sends none (Review 2 of #2047).
+    Red on the old state: nothing ever settled a closed task's link."""
     core_org(str(checkpoints.scene.org))
     repo_id = core_repo(checkpoints)
     core_pull(checkpoints, repo_id)
@@ -567,17 +569,20 @@ def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
     published.clear()
     jobs.pr_watch_outcomes(context)
-    assert open_list(checkpoints)["counts"]["open"] == 1  # still open at GitHub: nothing changes
+    assert watch_row(checkpoints) == seeded  # still open at GitHub: nothing changes
     column = "merged_at" if ended == "merged" else "closed_at"
     desk.execute(f"UPDATE hub.core_pull SET state = %s, {column} = read_at WHERE repo_id = %s", ended, repo_id)
-    # a pull request the hub's records do not tie to the task is no source: the link stays open
+    # a pull request the hub's records do not tie to the task is no source: the row stays
     jobs.pr_watch_outcomes(context)
-    assert open_list(checkpoints)["counts"]["open"] == 1
+    assert watch_row(checkpoints) == seeded
+    # nor does it say the link's stored state: the hub knows no state of it, and no list shows it as open
+    assert open_list(checkpoints)["counts"]["open"] == 0
+    assert desk.rows("SELECT state, reason FROM hub.pr_link_state") == [("unknown", "not_tied")]
+    assert watch_row(checkpoints) == seeded
     tied(checkpoints, repo_id, task)
     # nor is a reader that does not keep the repository current
     desk.execute("UPDATE hub.core_repo SET read_error = 'not_installed' WHERE id = %s", repo_id)
     jobs.pr_watch_outcomes(context)
-    assert open_list(checkpoints)["counts"]["open"] == 1
     assert watch_row(checkpoints) == seeded  # no pass so far changed the row or sent a frame
     assert watch_frames(checkpoints, published) == []
     desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
@@ -585,7 +590,7 @@ def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
     jobs.pr_watch_outcomes(context)
     found = open_list(checkpoints)
     assert found["items"] == []
-    assert found["counts"] == {"open": 0, "conflict": 0, "untold": 0, "waiting": 0, "stale": 0}
+    assert [found["counts"][name] for name in ("open", "conflict", "untold", "waiting", "stale", "unknown")] == [0] * 6
     stored = settled_row(checkpoints, seeded, ended, hub.clock())
     [frame] = watch_frames(checkpoints, published)
     assert (frame["wg_id"], frame["epoch"], frame["tag"], frame["untold"]) == (str(desk.wg), 1, TAG, None)

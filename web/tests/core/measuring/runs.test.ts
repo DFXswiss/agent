@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extended,
+  loadNights,
   loadRuns,
   nameOf,
   refreshed,
@@ -13,7 +14,7 @@ import {
   taskIn,
 } from '../../../src/core/measuring/runs';
 import { taskWorld } from '../tasks/world';
-import { OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
+import { nightRow, OLDER, OLDEST, RUN, runPage, runRow, TASK } from './answers';
 
 async function served(answer: unknown) {
   const t = await taskWorld();
@@ -41,8 +42,29 @@ describe('the reads of the measuring runs', () => {
     expect(asked).toEqual([`/v1/orgs/${t.org}/measuring-runs`, `/v1/orgs/${t.org}/measuring-runs?before=${RUN}`]);
   });
 
+  it('reads the nights without a run, with the page after them', async () => {
+    const nights = { nights: [nightRow(OLDER, { repo: null, alias: 'api' })], next_nights_before: OLDER };
+    const { t, asked, read } = await served(runPage([], nights));
+    const night = { id: OLDER, repo: null, alias: 'api', night: '2026-12-26', reason: 'no_pass' };
+    expect(await read()).toMatchObject({ nights: [night], moreNights: true });
+    asked.length = 0;
+    const page = await loadNights(t.context, t.org, null);
+    expect(page).toMatchObject({ nights: [night], next: OLDER });
+    expect(page.repositories.map(nameOf)).toEqual(['dfxswiss/front-api', 'api']);
+    await loadNights(t.context, t.org, page.next);
+    const path = `/v1/orgs/${t.org}/measuring-runs`;
+    expect(asked).toEqual([path, `${path}?nights_before=${OLDER}`]);
+  });
+
+  it('reads an answer of a hub from before the nights', async () => {
+    const { read } = await served(runPage([]));
+    expect(await read()).toMatchObject({ nights: [], moreNights: false });
+  });
+
   it.each([
     ['no object', null],
+    ['a night that is no day', runPage([], { nights: [nightRow(RUN, { night: '2026-02-31' })] })],
+    ['a night without a reason', runPage([], { nights: [nightRow(RUN, { reason: null })] })],
     ['no runs', { ...runPage([]), runs: null }],
     ['an unknown state', runPage([runRow(RUN, { state: 'odd' })])],
     ['no name at all', runPage([runRow(RUN, { repo: null })])],

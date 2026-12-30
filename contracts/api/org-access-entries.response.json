@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-access-entries.response.json",
   "title": "GET /v1/orgs/{org}/access/{user}/entries response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/access/{user}/entries (03-api.md section 4.3, admins, LISTS-ADMIN): one page of the member's sign-in passkeys, active agent pairings or valid browser sessions. Passkeys and agents come in the order of their `number`, sessions newest first. No key, credential, session or pairing ID; for every member but the reader the times are null and `restricted` names `times`. A disabled account has no entries.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/access/{user}/entries (03-api.md section 4.3, admins, LISTS-ADMIN): one page of the member's sign-in passkeys, active agent pairings or valid browser sessions. Without `sort` passkeys and agents come in the order of their `number`, sessions newest first. No key, credential, session or pairing ID; for every member but the reader the times are null and `restricted` names `times`. A disabled account has no entries.",
   "type": "object",
   "properties": {
     "user_id": {

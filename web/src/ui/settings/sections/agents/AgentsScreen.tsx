@@ -1,9 +1,9 @@
 // Every agent ever connected to the account, the list page `/settings/agents` below the page "Account" (06-web.md
-// section 8.3): newest first, read page by page as the list is scrolled; `?state=live|ended` shows the orchestrators or
-// the earlier agents alone, which the hub filters. The order by name and the search over the name and the computer
-// are made here, because the hub holds both only sealed (E-58, E-101). Both are of the whole list: until its last page is
-// read the rows keep the hub's order, a search shows no result, and the page says so. A live agent has "Disconnect" in
-// its row menu, as in the section.
+// section 8.3): newest first or, by the hub, oldest first (`useHubView`), read page by page as the list is scrolled;
+// `?state=live|ended` shows the orchestrators or the earlier agents alone, which the hub filters. The order by name and
+// the search over the name and the computer are made here, because the hub holds both only sealed (E-58, E-101). Both are
+// of the whole list: until its last page is read the rows keep the hub's order, a search shows no result, and the page
+// says so. A live agent has "Disconnect" in its row menu, as in the section.
 import { useCallback, useMemo, useState } from 'react';
 import { SEARCH_KEY, SORT_KEY } from '../../../../core/calm/query';
 import { AGENT_HALVES } from '../../../../core/agents/list';
@@ -12,6 +12,7 @@ import { type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agen
 import type { FilterDef } from '../../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
 import { asGiven, byText, useWholeList } from '../../../calm/orders';
+import { useHubView } from '../../../calm/useHubView';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useI18n } from '../../../i18n';
@@ -37,6 +38,8 @@ interface Item {
 
 /** The order by name in the address. */
 const NAME = 'name';
+
+const NO_SORTS: readonly SortDef<Item>[] = [];
 
 const keyOf = (item: Item): string => item.entry.agentId;
 const attributesOf = (item: Item) => agentAttributes(item.entry);
@@ -73,7 +76,8 @@ export function AgentsScreen() {
   const [state] = useQueryParam('state');
   const [turn, setTurn] = useState(0);
   const [target, setTarget] = useState<AgentEntry | null>(null);
-  const list = useAgentPages(AGENT_HALVES.find((half) => half === state) ?? null, turn);
+  const asked = useHubView<Item>();
+  const list = useAgentPages(AGENT_HALVES.find((half) => half === state) ?? null, turn, undefined, asked);
   const load = useCallback(() => setTurn((value) => value + 1), []);
   useFreshReload(app.store, load, PRESENCE_REFRESH_MS);
   const { rows } = list;
@@ -83,14 +87,17 @@ export function AgentsScreen() {
   const named = useQueryParam(SORT_KEY)[0] === NAME;
   /** The order by name or the search waits for the rest of the list. */
   const unread = hasMore && (searching || named);
+  const byHub = asked.controls.sorts;
   const sorts = useMemo(
     (): readonly SortDef<Item>[] => [
-      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      // a hub that knows no order gives the newest first
+      ...(byHub ?? [{ id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven }]),
       { id: NAME, label: t('calm.list.sort.name'), compare: hasMore ? asGiven : byText(nameOf, locale) },
     ],
-    [t, locale, hasMore],
+    [byHub, t, locale, hasMore],
   );
-  useWholeList(sorts, list.paging, searching);
+  // the order by name is made here, of the whole list; the hub makes the others, page by page
+  useWholeList(NO_SORTS, list.paging, searching || named);
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -136,6 +143,7 @@ export function AgentsScreen() {
         searchPlaceholder={t('agents.all.search')}
         text={textOf}
         sorts={sorts}
+        sortStays
         items={items}
         getKey={keyOf}
         Row={AgentRow}

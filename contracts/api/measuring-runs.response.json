@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs.response.json",
   "title": "GET /v1/orgs/{org}/measuring-runs response",
-  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for",
+  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for; the nights in which a measured repository got no run, with the reason, the newest first",
   "type": "object",
   "properties": {
     "runs": {
@@ -154,6 +154,53 @@
       "maxItems": 10
     },
     "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "nights": {
+      "description": "the nights that passed without a run of a measured repository; absent from a hub before this field",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "$ref": "#/$defs/repo"
+          },
+          "alias": {
+            "$ref": "#/$defs/alias"
+          },
+          "night": {
+            "description": "the calendar day in Europe/Zurich",
+            "type": "string",
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+          },
+          "reason": {
+            "description": "no_task, run_under_way, not_read, lists_not_read, lists_moved, start_failed or no_pass",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "alias",
+          "night",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 10
+    },
+    "next_nights_before": {
       "anyOf": [
         {
           "$ref": "../common.json#/$defs/uuid"

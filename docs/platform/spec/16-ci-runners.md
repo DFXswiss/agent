@@ -2220,11 +2220,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
 4. **Archive.**
    The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
    redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
-   runner's account, mode 0640); archives left by a restart go
+   runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
-   It fetches the archive once for every followed head whose light checks may start and whose definition names a check, and keeps it while it follows the head.
-   Of the heads whose checks all ended the oldest archives go first once these take more than 8 GiB (`KEPT_ARCHIVES_MAX`).
-   Any other followed head gets its archive when a check of it is queued, and loses it when every check has ended.
    4a.
    **CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10).
    Every check of
@@ -2287,12 +2284,14 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Before the start of that run goes to the runner the ledger, its file and its directory on the disk, says that the release is spent on its key (`Controller._spend`); while the ledger cannot be written the check waits (`ledger`) and nothing starts.
    While the runner's answer is missing the controller asks for the check under that key alone (op `joined`), also after a restart, and never sends `check` for it again; the answer ends the release.
    Where the runner knows none, it closes the key and the release is lost (`ci.release_lost`): the check ends `error` `runner_restarted`.
+   A head that left and came back may use the closed key again; the runner refuses it (`key_closed`), and the check takes the next one (`Controller._reopen`).
    Every new key of the check has none: the hub's own retry, a rerun and any later start need Review 1 or a new start of an admin; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
    A start past the review rule whose pull request closed, or got another head, before the hub's confirmation came releases nothing any more (`Controller._leave_starts`): one not taken ends `pull_request_left`.
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
-   No start of the lists `past_review` and `poll_only` causes a read at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it and its archive not fetched.
-   While the regular poll has not brought one of them the start stays open, and the hub shows `head_not_synced` or `archive_not_synced` (`Controller._start_lacks`; the table of every read is in ADR-4463).
+   No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.
+   While the poll does not follow the head by itself the start stays open, and the hub shows `head_not_synced` (`Controller._start_lacks`).
+   On a followed head its check causes the fetch of the archive that every queued check causes, and no other (the table of every call is in ADR-4463).
    The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.
    A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
 5. **Run** (`area.py`, op `check`).
@@ -2585,6 +2584,7 @@ An administrator names the task and the share of every device's VM memory that s
 The same setting bounds the measuring VMs that are placed at the same time (point 1); a bound nobody names has its default.
 An administrator starts a run by hand; the hub of production also starts one per repository and night with its job `measuring.night` (every 60 s, `agent_hub.measuring.night`), between 02:00 and 05:00 in Europe/Zurich, once it holds the lists of the newest head of develop.
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
+The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.

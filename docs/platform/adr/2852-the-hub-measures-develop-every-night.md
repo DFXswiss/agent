@@ -26,10 +26,15 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
    It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 the night gets its run all the same, which ends with its reason on the page.
-   A repository whose develop the hub never read has no commit to name, so its night is named in the hub's log alone.
+   A repository whose develop the hub never read has no commit to name, so its night has no run and is kept as a night without one.
    A run by hand that is under way holds the night back; when it is still going at 05:00, that night has no run of its own.
    A hub that restarts at that hour, as during a release, starts the run when it is back, and a change of the clocks gives neither two runs nor none.
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
+   Every night that passes without a run of a measured repository is kept with one reason of a fixed list and shown on the page and by `measure list` (`agent_hub.measuring.nights`), also for an organization that has not set the task of its runs.
+   The reasons are `no_task` (no task is set), `run_under_way` (another run of the repository had not ended), `not_read` (the hub did not know develop, its lists or a repository beside it), `lists_not_read` and `lists_moved` (the hub did not hold the lists of the newest head at the last pass), `start_failed` (an error of the hub) and `no_pass` (the hub did not look within the window).
+   The job opens the row of the coming night of each measured repository beforehand, so the first pass after an outage also names the nights the hub was down, the last 30 at most.
+   A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
+   A night whose run failed or was stopped has a run and is no night without one; an environment without a night keeps none.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
    One VM renews or enters at most 200 rows, so that its report stays below 100 ms ([E-87](../KONZEPT.md#e-87)).

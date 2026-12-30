@@ -35,7 +35,7 @@ calls GitHub and decides nothing (KONZEPT E-58).
 - **Refusals.** The hub's refusal comes with its `reason` (`REASONS`, `FORBIDDEN`, and for a code without one
   `ci_start_session` and `ci_start_unknown`), and `next` says what to do about it: the text of
   `errors.NEXT_FOR_REASON` for `ci_start_<reason>`, because the same reason means something else to another command. A
-  start the controller refused, that no controller may serve, or that waits for the controller's regular poll
+  start the controller refused, that no controller may serve, or whose head the controller does not follow yet
   (`waiting`, ADR-4463) shows its reason and what to do in `pr ci-starts` (`TOLD`).
 """
 
@@ -81,10 +81,6 @@ GITHUB = (
     "start the repository's own GitHub workflows on the pull request's page or at GitHub, or run one again with"
     " workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account"
 )
-FOLLOWED = (
-    "the label ci, Ready for review or a clean Review 1 record of the head makes the regular poll of a draft bring it;"
-    " until then nothing starts, and within an hour the start expires"
-)
 TOLD = {
     "unknown_check": "a name is no check of .agent/ci.json on the base branch, or --rerun named a heavy check that"
     " never ran on this head: take the names from `checks` of that file, and start a heavy check for the first time"
@@ -95,10 +91,9 @@ TOLD = {
     "pull_request_left": "the pull request closed or got another head before the CI controller took the start, which"
     " ends what it passed over also when that head is back: start it again with pr ci-start {pull} --head <sha>"
     " --past-review, or without it once the head has its Review 1",
-    "head_not_synced": "the CI controller reads nothing at GitHub for this start and does not follow the head yet:"
-    f" {FOLLOWED}",
-    "archive_not_synced": "the CI controller reads nothing at GitHub for this start, and its regular poll has not"
-    f" brought the head's code yet, usually with the next one: {FOLLOWED}",
+    "head_not_synced": "the CI controller does not follow this draft, and a start does not make it: the label ci, Ready"
+    " for review or a clean Review 1 record of the head does, and the start then goes on by itself; without one of them"
+    " it expires within an hour",
     "unserved": f"a CI controller of the workgroup does not serve this repository; unless another one does, nothing"
     f" starts and the start expires within an hour: {GITHUB}",
 }

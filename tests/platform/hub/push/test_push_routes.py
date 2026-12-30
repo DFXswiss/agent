@@ -233,6 +233,14 @@ def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, 
     assert short(limit="2", endpoint_sha256=oldest) == {"subscriptions": [rows[3], rows[2]], "total": 4, "own": rows[0]}
     assert short(endpoint_sha256=oldest) == {"subscriptions": rows[::-1], "total": 4, "own": rows[0]}
     assert short(limit="2") == {"subscriptions": [rows[3], rows[2]], "total": 4, "own": None}
+    # the other way round (LISTS-VIEWS-ACCOUNT); an order alone asks for this answer too
+    assert short(sort="oldest", limit="2", endpoint_sha256=oldest) == {
+        "subscriptions": rows[:2],
+        "total": 4,
+        "own": rows[0],
+    }
+    assert short(sort="oldest") == {"subscriptions": rows, "total": 4, "own": None}
+    assert short(sort="newest") == {"subscriptions": rows[::-1], "total": 4, "own": None}
     # the browser of another user is nobody's own row here
     assert short(limit="1", endpoint_sha256=webpush.endpoint_digest(foreign))["own"] is None
 
@@ -244,6 +252,8 @@ def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, 
         ({"limit": "0"}, None),
         ({"limit": "21"}, None),
         ({"limit": "9" * 5000}, None),
+        ({"sort": ""}, "/sort"),
+        ({"sort": "service"}, "/sort"),
         ({"endpoint_sha256": ""}, "/endpoint_sha256"),
         ({"endpoint_sha256": "ab"}, "/endpoint_sha256"),
         ({"endpoint_sha256": "A" * 64}, "/endpoint_sha256"),

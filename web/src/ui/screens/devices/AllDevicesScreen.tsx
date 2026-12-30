@@ -62,8 +62,8 @@ const PRESENCES: readonly Presence[] = ['online', 'limited', 'offline', 'unknown
 const byPresence = (a: Entry, b: Entry): number =>
   PRESENCES.indexOf(devicePresence(a.row.hub)) - PRESENCES.indexOf(devicePresence(b.row.hub));
 /** The highest memory use first, a device the hub does not name last. */
-const byCapacity = (a: Entry, b: Entry): number =>
-  (b.row.hub?.memory_use.used_mib ?? -1) - (a.row.hub?.memory_use.used_mib ?? -1);
+const usedMib = ({ row }: Entry): number => row.hub?.memory_use.used_mib ?? -1;
+const byCapacity = (a: Entry, b: Entry): number => usedMib(b) - usedMib(a);
 /** The device seen last first, one never seen last. */
 const seenAt = ({ row }: Entry): number => Date.parse(row.hub?.last_seen_at ?? '') || 0;
 const bySeen = (a: Entry, b: Entry): number => seenAt(b) - seenAt(a);

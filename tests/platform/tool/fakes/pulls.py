@@ -84,6 +84,8 @@ class Index:
     """A hub before PR-LIST-OPEN: the task rows of `GET /v1/me/pr-involvement` carry no `assignee_id` and `opened`."""
     older_list: bool = False
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
+    older_states: bool = False
+    """A hub before PULLS-LINK-STATES: the list refuses `state=unknown` with its pointer."""
     list_queries: list[Json] = field(default_factory=list)
     """The query of every answered list read, in order."""
     pulls: dict[str, Json] = field(default_factory=dict)
@@ -211,11 +213,14 @@ def listed(row: Json) -> Json:
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
     owed = {"obligation": row["obligation"]} if "obligation" in row else {}
-    return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed}
+    # the stored state once a test set it (PULLS-LINK-STATES; absent like from a hub before it)
+    kept: Json = {key: row[key] for key in ("state", "state_reason", "age") if key in row}
+    return {**public(row), "watch": row.get("watch"), **untold, **merge, **owed, **kept}
 
 
 def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:
     """The rows of a list read newest first (`state=open`: the links the hub keeps as open, PR-LIST-OPEN;
+    `state=unknown`: those a test gave that state, PULLS-LINK-STATES;
     `state=obligation`: the links whose merge obligation is open, ADR-1153 - as the hub, never a link without an
     outcome), or the refusal of a malformed query (`Index.older_list`: `state` is unknown, as to a hub before
     PR-LIST-OPEN)."""
@@ -224,13 +229,16 @@ def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple
     if not 1 <= limit <= 200 or set(query) - known:
         return 400, {"error": "request_invalid"}
     state = query.get("state")
-    if state not in (None, "open", "obligation"):
+    if state not in (None, "open", "obligation") and (state != "unknown" or found.older_states):
         return 400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}}
     task = query.get("task")
     rows = [r for r in reversed(found.rows) if r["wg"] == wg and (task is None or r["task_id"] == task)]
     if state == "open":
         ended = ("merged", "closed")
         rows = [r for r in rows if r["outcome"] is None and (r.get("watch") or {}).get("state") not in ended]
+        rows = [r for r in rows if r.get("state") != "unknown"]
+    if state == "unknown":
+        rows = [r for r in rows if r.get("state") == "unknown"]
     if state == "obligation":
         rows = [r for r in rows if (r.get("obligation") or {}).get("state") in ("review", "fix")]
     return rows

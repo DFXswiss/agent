@@ -552,6 +552,34 @@ def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User)
     assert tool.run("pr", "list", "--wg", wg, "--all")[1]["links"] == []
 
 
+def test_a_link_the_hub_knows_no_state_of_is_listed_apart_with_its_reason(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """PULLS-LINK-STATES: plain `pr list` holds the open links alone, `--unknown` those without a known state, each
+    with the hub's reason; every link carries the stored state and age, null from a hub before them, whose refusal of
+    `state=unknown` lists none."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    device_link(hub, account, task, "Octo/Open", 6).update(state="open", state_reason=None, age="3d")
+    device_link(hub, account, task, "Octo/Repo", 5).update(state="unknown", state_reason="not_tied", age=None)
+    device_link(hub, account, task, "Octo/Older", 7)
+
+    def states(*options: str) -> list[tuple[int, str | None, str | None, str | None]]:
+        links = tool.run("pr", "list", "--wg", wg, "--no-status", *options)[1]["links"]
+        return [(i["number"], i["link_state"], i["link_state_reason"], i["link_age"]) for i in links]
+
+    opened, unknown, older = (6, "open", None, "3d"), (5, "unknown", "not_tied", None), (7, None, None, None)
+    assert states() == [older, opened]
+    assert states("--unknown") == [unknown]
+    assert states("--all") == [older, unknown, opened]
+    assert tool.run("pr", "list", "--wg", wg, "--unknown", "--all")[0] != 0  # one list at a time
+    assert "unknown" not in tool.run("pr", "list", "--wg", wg, "--unknown")[1]
+    index(hub).older_states = True
+    # an older hub: nothing is listed, and the answer says why
+    empty = tool.run("pr", "list", "--wg", wg, "--unknown")[1]
+    assert (empty["links"], empty["unknown"]) == ([], pulls.NO_STATES_NOTE)
+    assert "unknown" not in tool.run("pr", "list", "--wg", wg)[1]
+
+
 STALE_PEOPLE = FIXTURES / "workgroup-pr-links.response" / "valid" / "stale-people.json"
 """The first page of an open list with `stale_people` (contracts/changes/PR-STALE-BY-PERSON.md)."""
 

@@ -18,12 +18,14 @@
 # `pull_request` run fails it where GitHub starts one (a check run and a status of one name must both pass).
 #
 # The first step reads the facts of the pull request fresh from GitHub (`gh api`), not from the event: its state, base,
-# head repository, head branch, head commit and author. It fails unless the pull request is open, its head is develop
-# or staging of this repository before the base on the release path, the automation opened it, and its head is still
-# the commit this run checks (`HEAD_SHA`: the event's head, or the dispatched commit); a dispatch must also run on the
-# head branch itself. A run whose head a newer one replaced (the current head contains it) is outdated, not failed
-# (owner, 2026-12-28; addendum of ADR-943): it judges nothing, posts the commit status `release source branch` as
+# head repository, head branch, head commit, author and whether it is merged. It fails unless the pull request is open,
+# its head is develop or staging of this repository before the base on the release path, the automation opened it, and
+# its head is still the commit this run checks (`HEAD_SHA`: the event's head, or the dispatched commit); a dispatch must
+# also run on the head branch itself. A run whose head a newer one replaced (the current head contains it) is outdated,
+# not failed (addendum of ADR-943 of 2026-12-29): it judges nothing, posts the commit status `release source branch` as
 # `pending` on its own, older head, on either event, and ends without a red result; the run of the newer head decides.
+# A run whose pull request is merged at exactly the head it checks, with every other fact passed, ends the same way
+# (addendum of ADR-943 of 2026-12-30): nothing is left to judge. A pull request closed without a merge fails.
 # Only after the first step passed does the job check out that head without credentials and run the release ancestry
 # check of scripts/release-ancestry.sh from it: GitHub judges a pull request against one merge base, and with two (a
 # criss-cross, for example after staging was recreated from main while releases still went develop -> main) it may
@@ -74,7 +76,7 @@ permissions:
 jobs:
   source:
     name: release source branch
-    # statuses: write for the commit status of a dispatched run (its last step) and of a replaced head
+    # statuses: write for the commit status of a dispatched run (its last step) and of a head that is not judged
     permissions:
       contents: read
       pull-requests: read
@@ -100,14 +102,14 @@ jobs:
           esac
           # the facts of the pull request as GitHub has them now, one per line; a branch name holds no newline
           facts=$(gh api "repos/$REPO/pulls/$PR" \
-            --jq '.state, .base.ref, (.head.repo.full_name // ""), .head.ref, .head.sha, .user.login')
+            --jq '.state, .base.ref, (.head.repo.full_name // ""), .head.ref, .head.sha, .user.login, .merged')
           mapfile -t fact <<< "$facts"
-          if [ "${#fact[@]}" -ne 6 ]; then
+          if [ "${#fact[@]}" -ne 7 ]; then
             echo "release source: GitHub answered no complete pull request #$PR"
             exit 1
           fi
           STATE="${fact[0]}" BASE_REF="${fact[1]}" HEAD_REPO="${fact[2]}" HEAD_REF="${fact[3]}"
-          CURRENT_SHA="${fact[4]}" AUTHOR="${fact[5]}"
+          CURRENT_SHA="${fact[4]}" AUTHOR="${fact[5]}" MERGED="${fact[6]}"
           case "$BASE_REF" in
             staging) want=develop ;;
             main) want=staging ;;
@@ -137,25 +139,34 @@ jobs:
             exit 0
           fi
           if [ "$STATE" != open ]; then
-            echo "release source: pull request #$PR is $STATE, not open"
+            if [ "$MERGED" = true ]; then
+              echo "merged=yes" >> "$GITHUB_OUTPUT"
+              echo "release source: pull request #$PR is merged at $HEAD_SHA already; this run judges nothing"
+              exit 0
+            fi
+            echo "release source: pull request #$PR is $STATE without a merge, not open"
             exit 1
           fi
           echo "base=$BASE_REF" >> "$GITHUB_OUTPUT"
           echo "release source: $want -> $BASE_REF of $REPO at $HEAD_SHA, opened by $AUTOMATION"
 
-      # A replaced head is outdated, not failed: `pending` under the required name on that commit, so the green end of
-      # this job never passes for a result, also when the commit becomes a head again. A post that fails fails the job.
-      - name: Show the replaced head as not judged
-        if: steps.source.outputs.outdated == 'yes'
+      # A replaced head is outdated and a merged one needs no judgment, neither is failed: `pending` under the required
+      # name on that commit, so the green end of this job never passes for a result, also when the commit becomes a head
+      # again. A post that fails fails the job.
+      - name: Show the replaced or merged head as not judged
+        if: steps.source.outputs.outdated == 'yes' || steps.source.outputs.merged == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: release source branch
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          MERGED: ${{ steps.source.outputs.merged }}
         run: |
+          description="outdated: a newer head replaced this one"
+          if [ "$MERGED" = yes ]; then description="not judged: the pull request was merged already"; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           for try in 1 2 3; do
             if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=pending -f context="$CONTEXT" \
-              -f description="outdated: a newer head replaced this one" -f target_url="$url" > /dev/null; then
+              -f description="$description" -f target_url="$url" > /dev/null; then
               exit 0
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
@@ -164,7 +175,7 @@ jobs:
           exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.source.outputs.outdated != 'yes'
+        if: steps.source.outputs.outdated != 'yes' && steps.source.outputs.merged != 'yes'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -176,7 +187,7 @@ jobs:
           persist-credentials: false
 
       - name: The head has one merge base with the base branch
-        if: steps.source.outputs.outdated != 'yes'
+        if: steps.source.outputs.outdated != 'yes' && steps.source.outputs.merged != 'yes'
         env:
           BASE_REF: ${{ steps.source.outputs.base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -190,7 +201,7 @@ jobs:
       # a commit status of the workflow token. Pinned whole by tests/platform/dispatch_status.py; it runs no code of the
       # head, and a failed post fails the job.
       - name: Report the result of the dispatched run as a commit status
-        if: always() && steps.source.outputs.outdated != 'yes' && github.event_name == 'workflow_dispatch'
+        if: always() && steps.source.outputs.outdated != 'yes' && steps.source.outputs.merged != 'yes' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: release source branch

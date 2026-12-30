@@ -7,7 +7,7 @@ two hub calls ADR-1153 adds to or changes answer every single request within 100
   device asks again for a task that stays open). Each page reports every pull request of its tasks, so each task is
   judged to the end of the rule (its obligations, `obligations.holds`).
 - `GET /v1/workgroups/{wg}/pr-links` (`agent_hub.contexts.store.list_links` with `obligations.views`): every page of
-  the whole list and every page of `?state=obligation` (`obligations.OPEN_LINKS`).
+  the whole list and every page of `?state=obligation` (the rows the job `contexts.link_states` stored).
 - `POST /v1/device/pr-outcomes` whose tasks complete: a page of `MAX_ITEMS` merged items over 5, 25 and 50 tasks
   (`COMPLETING`), with and without `reviews`, each of which the system books as completed - its close, the stop of its
   session, their transitions, frames, signals and audit rows (`completion.complete_all`) - in a workgroup with the
@@ -55,7 +55,7 @@ from agent_hub.http import timing
 from agent_hub.tasks import completion
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, link_pass
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -577,6 +577,7 @@ def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_1
 ) -> None:
     scene = checkpoints.scene
     seed(checkpoints, owner, [])
+    link_pass(checkpoints)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
     warm(checkpoints)
     path = f"/v1/workgroups/{scene.wg}/pr-links"

@@ -1345,20 +1345,18 @@ def _proves_a_run(check: object, known: git_act.Known) -> bool:
     """Whether a passed entry of the rollup is evidence of its own beside the inventory of the runs.
 
     A display only repeats a run, so an entry that may be one proves nothing (ADR-3794 point 4): a check
-    run without a workflow counts only when every check of its name the hub keeps itself ended so. The
-    hub's own statuses prove nothing either: ``agent/hub`` always passes, and ``agent/light-checks`` is the
-    display of an old head.
+    run without a workflow counts only when the hub keeps a check run of its name itself and every check
+    it keeps under that name, a commit status included, ended so. The hub's own statuses prove nothing
+    either: ``agent/hub`` always passes, and ``agent/light-checks`` is the display of an old head.
     """
     if not isinstance(check, dict) or _check_name(check) in HUB_STATUSES:
         return False
     if check.get("workflowName") or git_act.kind_of(check) == "status":
         return True
-    kept = {
-        (status, conclusion)
-        for kind, name, status, conclusion in known.checks
-        if (kind, name) == ("check_run", _check_name(check))
-    }
-    return kept == {("completed", _rollup_state(check))}
+    kept = [entry for entry in known.checks if entry[1] == _check_name(check)]
+    return any(entry[0] == "check_run" for entry in kept) and all(
+        entry[2:] == ("completed", _rollup_state(check)) for entry in kept
+    )
 
 
 def _classify_rollup_and_inventory(

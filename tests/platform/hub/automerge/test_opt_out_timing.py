@@ -11,11 +11,10 @@ without task links (Review 2 of #2085 at 982bf3ce: the case the set of every hel
 of other workgroups lie in `OTHER_WORKGROUPS` workgroups and `MARKED` open links are marked with the other open link of
 their pull request, as in production: the planner's estimate of a workgroup's links rests on both.
 
-Measured, each call asserted below 100 ms (ADR-1191 section 1): the facts of the workgroup's open list
-(`contexts.store._open_facts_of`, `WAITING_SQL` over every open link - the statement of `GET
-/v1/workgroups/{wg}/pr-links?state=open` this change adds to; the route as a whole is measured by
-`tests/platform/hub/contexts/test_pr_links_timing.py`, and at this volume of involvement rows it is slower than
-100 ms on develop already, hub-call-inventory V36), the links of a report of 50 links (`store.links`, `_LINKS`
+Measured, each call asserted below 100 ms (ADR-1191 section 1): the facts of a batch of open links
+(`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
+stores) and what the rows show of their auto-merge (`store.views`), the links of a report of 50 links (`store.links`,
+`_LINKS`
 with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
 (`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK`, rolled back
 after each call), and a new involvement row with its task link of a link with a setting row, whose trigger
@@ -28,12 +27,13 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.automerge import store
-from agent_hub.contexts import store as contexts_store
+from agent_hub.contexts import linkstates
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
@@ -227,9 +227,18 @@ def test_holding_an_off_for_the_pull_request_stays_below_100_ms(
     numbers = [int(row[0]) for row in desk.rows("SELECT DISTINCT number FROM hub.core_pull_task LIMIT 20")]
     measured: dict[str, list[float]] = {}
     with desk.hub.pool.connection() as connection:
-        of_open = (scene.wg, [epoch for _wg, epoch, _tag in every_open], [tag for _wg, _epoch, tag in every_open])
-        measured["the open facts (WAITING_SQL over every open link)"] = timed(
-            lambda: connection.execute(contexts_store._open_facts_of(), of_open).fetchall()
+        batch = every_open[: linkstates.BATCH]
+        of_open = {
+            "wg": scene.wg,
+            "epochs": [epoch for _wg, epoch, _tag in batch],
+            "tags": [tag for _wg, _epoch, tag in batch],
+        }
+        measured["the facts of a batch of open links"] = timed(
+            lambda: connection.execute(linkstates._facts_sql(), of_open, prepare=False).fetchall()
+        )
+        shown = [(epoch, tag) for _wg, epoch, tag in batch]
+        measured["the auto-merge of a batch of open links"] = timed(
+            lambda: store.views(connection, UUID(str(scene.wg)), shown)
         )
         measured["the links of a report of 50"] = timed(lambda: store.links(connection, keys))
         found = iter(range(10**6))

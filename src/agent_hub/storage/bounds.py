@@ -471,6 +471,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
         ),
+        "pr_link_state": (
+            "latest",
+            "one row per link of a pull request: state, reason, person and age class (20261229143000_pr_link_state)",
+        ),
+        "pr_link_figure": (
+            "latest",
+            "one row per workgroup, person with a link, age bound and figure; the job contexts.link_states deletes"
+            " those of a workgroup that is gone (20261229143000_pr_link_state)",
+        ),
+        "pr_link_task_total": (
+            "latest",
+            "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
+        ),
         "list_total": (
             "latest",
             "at most two rows per workgroup and one per organization: the newest totals of their device lists"
@@ -803,6 +816,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per delivered push to a listed core repository's default branch, and one per read that added a head"
             " or found the line in doubt, append-only (ADR-695); a second copy of the newest push adds none",
         ),
+        "core_default_answer": (
+            "entity",
+            "at most heads.ANSWERS_MAX (4,000) per listed core repository at every commit: GitHub's answer per head of"
+            " its default branch a merge owner's proof rests on; every read and every push that adds one removes all"
+            " beyond (ADR-695)",
+        ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -1097,6 +1116,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
         "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "measuring_night": ("record", "one per measured repository and night (ADR-2852)"),
         "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_review_run": ("entity", "at most one per task: the review of a release a person started"),

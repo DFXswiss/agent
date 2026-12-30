@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner reads child_refused and announces child.refusal, so a session whose subagent.request the hub refuses learns the parameter, the reason and the allowed models; an older runner names the code alone"}
