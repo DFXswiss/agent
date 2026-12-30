@@ -480,8 +480,9 @@ export async function loadLinks(
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
-/** The first page, the next one (`next`), or as many pages again as the list holds (`again`). */
-export type QueryRead = 'first' | 'next' | 'again';
+/** The first page, the next one (`next`), as many pages again as the list holds (`again`), or the first page again
+ *  without being asked for by a person (`fresh`): a failure shown before stays until the answer. */
+export type QueryRead = 'first' | 'next' | 'again' | 'fresh';
 
 /** A read of the list of `wg` the hub answers for `search` (`core/pulls/queries.ts` `linkSearch`), under `queryKey`:
  *  the rows, the total and the figures as the hub sent them. A list that is loading or has no further page is not read
@@ -511,7 +512,7 @@ export async function loadQuery(
   };
   const limit = Number(new URLSearchParams(search).get('limit'));
   const pages = mode === 'again' && known !== undefined ? Math.ceil(known.ids.length / limit) : 1;
-  listLoading(store, key);
+  listLoading(store, key, mode === 'fresh');
   const items: PullLink[] = [];
   let figures: ListFigures;
   let next: string | null;

@@ -84,14 +84,15 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   return { list, items, more, reload };
 }
 
-/** The load error with "Try again" (also above rows loaded before, when a further page or a new read failed). */
+/** The load error with "Try again" (also above rows loaded before, when a further page or a new read failed). It stays
+ *  while the figures are read again by themselves (`loadQuery` `fresh`) and goes with their answer. */
 export function LinkError({ links }: { readonly links: Links }) {
   const { t, error } = useI18n();
   const { list } = links;
-  if (list.status !== 'error') return null;
+  if (list.code === null) return null;
   return (
-    <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code!}>
-      <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code!).title })}</p>
+    <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code}>
+      <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code).title })}</p>
       <button type="button" className={BUTTON} onClick={links.reload} data-testid="pulls.reload">
         {t('pulls.reload')}
       </button>

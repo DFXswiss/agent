@@ -84,8 +84,14 @@ interface HistoryRead {
 }
 
 /** The history of `org` for the window and the person (in the workgroup of the address), one read at a time; an older
- *  answer is dropped. */
-export function useOpenHistory(org: string, days: HistoryDays, person: string | null, age: string | null): HistoryRead {
+ *  answer is dropped. With `ready` false (the page does not know yet whether the workgroup exists) nothing is read. */
+export function useOpenHistory(
+  org: string,
+  days: HistoryDays,
+  person: string | null,
+  age: string | null,
+  ready = true,
+): HistoryRead {
   const { app } = useAppEnv();
   const chosen = useWgChoice();
   const wg = person === null ? null : chosen;
@@ -99,6 +105,7 @@ export function useOpenHistory(org: string, days: HistoryDays, person: string | 
   const seq = useRef(0);
   const alive = useRef(true);
   const read = useCallback(() => {
+    if (!ready) return;
     seq.current += 1;
     const mine = seq.current;
     loadOpenHistory(app.tasks, org, days, person, age, wg).then(
@@ -110,7 +117,7 @@ export function useOpenHistory(org: string, days: HistoryDays, person: string | 
           setState({ key, answer: null, readAt: null, error: sendErrorCode(failure) });
       },
     );
-  }, [app, org, days, person, age, wg, key]);
+  }, [app, org, days, person, age, wg, key, ready]);
   useEffect(() => {
     alive.current = true;
     read();
@@ -145,15 +152,15 @@ function useScopeWords(org: string): (counts: HistoryScope | undefined) => reado
   };
 }
 
-/** The chart with its states (module comment). */
-export function OpenPullHistory({ org }: { readonly org: string }) {
+/** The chart with its states (module comment); `ready` as of `useOpenHistory`. */
+export function OpenPullHistory({ org, ready = true }: { readonly org: string; readonly ready?: boolean }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const [range, setRange] = useQueryParam(HISTORY_KEY);
   const days = daysOf(range);
   const person = personOf(usePersonChoice().choice);
   const { age } = useAgeChoice();
-  const read = useOpenHistory(org, days, person, age);
+  const read = useOpenHistory(org, days, person, age, ready);
   const answer = read.answer;
   const data = useMemo(() => (answer === null ? null : historyChartData(answer)), [answer]);
   const readAt = read.readAt ?? 0;

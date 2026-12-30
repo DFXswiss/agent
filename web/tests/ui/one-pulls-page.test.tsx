@@ -6,14 +6,16 @@
 // pull request stands on it. An address of the former page with a filter, an order or a search of a list leads to that
 // list, and the landing page of a workgroup leads here. Off, every address shows what it showed before.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { loadLinks, loadQuery, setAssignee } from '../../src/core/pulls/links';
 import { linkSearch, queryKey, rereadQueries, watchQuery } from '../../src/core/pulls/queries';
 import { linkList, listKey } from '../../src/core/pulls/state';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { frames } from '../../src/core/store/slices/repos';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
+import { FALLBACK_MS } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
@@ -32,7 +34,10 @@ const B = { repo: 'Org/Lib', number: 8 };
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const COUNTED_AT = '2026-12-29T10:00:00.000Z';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 /** The hub's switches as a test sets them: `pulls_one_page`, the breakdown per person and, with `aged`, the age filter. */
 function switches(t: TaskWorld, on: boolean, aged = false) {
@@ -618,6 +623,36 @@ describe('the states of the overview', () => {
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`);
   });
 
+  it('sends no workgroup the log does not confirm with a person, neither for the figures nor for the chart', async () => {
+    const t = await taskWorld();
+    const one = await second(t);
+    await scene(t);
+    switches(t, true, true);
+    const sent = (wg: string) => t.client.calls.map((call) => call.target).filter((target) => target.includes(wg));
+    for (const wg of ['malformed-id', '0190f000-0000-7000-8000-0000000000ff']) {
+      const before = t.client.calls.length;
+      mount(t, ROUTES, `/o/${t.org}/pulls?person=mine&wg=${wg}`);
+      expect(await screen.findByTestId('pulls.not-found'), wg).toBeInTheDocument();
+      expect(screen.queryByTestId('open-pulls.history'), wg).toBeNull();
+      // neither a live frame nor a return to the window reads it
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      act(() => void window.dispatchEvent(new Event('focus')));
+      expect(sent(wg)).toEqual([]);
+      // and no other workgroup takes its place
+      const asked = t.client.calls.slice(before).map((call) => call.target);
+      expect(asked.filter((target) => /open-counts|open-history|pr-links/.test(target))).toEqual([]);
+      cleanup();
+    }
+    // while the page does not know yet whether it exists nothing goes out either; then it is read
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=mine&wg=${one}`);
+    expect(await screen.findByTestId('pulls.screen.loading')).toBeInTheDocument();
+    expect(sent(one)).toEqual([]);
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    await waitFor(() => expect(reads(t, '/open-history').at(-1)?.target).toContain(`wg=${one}`));
+    await waitFor(() => expect(countReads(t).at(-1)).toMatchObject({ person: t.me.id, wg: one }));
+  });
+
   it('shows a dash for each figure after a failed read, and reads again on "Reload"', async () => {
     const t = await taskWorld();
     await scene(t);
@@ -760,6 +795,80 @@ describe('the reads of the linked lists', () => {
     await act(() => rereadQueries(t.store, t.wg));
     expect(screen.getByTestId('pulls.summary.link.open')).toHaveTextContent('21');
     expect(linkReads(t)).toHaveLength(2);
+  });
+
+  /** Lets every read that started answer and every follow-up start, so a count after it is exact. */
+  const settle = () =>
+    act(async () => {
+      for (let round = 0; round < 5; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+  it('follows the hub while the overview stays open, and shows the total of the list it leads to', async () => {
+    const intervals = vi.spyOn(window, 'setInterval');
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    const link = () => screen.getByTestId('pulls.summary.link.open');
+    await waitFor(() => expect(link()).toHaveAttribute('data-count', '22'));
+    await settle();
+    expect(linkReads(t)).toHaveLength(1);
+    let open = 30;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      ...NONE,
+      total: open,
+      counts: { ...NONE.counts, open },
+    }));
+    // the live frame of the organization
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(link()).toHaveAttribute('data-count', '30'));
+    // the page's interval, taken from the shared hook instead of waiting for it
+    open = 31;
+    const ticks = intervals.mock.calls.filter(([, ms]) => ms === FALLBACK_MS).map(([tick]) => tick as () => void);
+    act(() => ticks.forEach((tick) => tick()));
+    await waitFor(() => expect(link()).toHaveAttribute('data-count', '31'));
+    // back to the window
+    open = 32;
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(link()).toHaveAttribute('data-count', '32'));
+    await settle();
+    expect(linkReads(t)).toHaveLength(4);
+    fireEvent.click(link());
+    expect(await screen.findByTestId('pulls.all.total')).toHaveAttribute('data-total', '32');
+  });
+
+  it('reads the linked figures one at a time with one follow-up, and keeps a failure until the next answer', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const answers: { readonly resolve: (value: unknown) => void; readonly reject: (error: Error) => void }[] = [];
+    t.client.on(
+      `GET /v1/workgroups/${t.wg}/pr-links`,
+      () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+    );
+    const open = (count: number) => ({ ...NONE, total: count, counts: { ...NONE.counts, open: count } });
+    const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    // three asks while the first read runs: one follow-up
+    for (let ask = 0; ask < 3; ask += 1) frame();
+    await settle();
+    expect(answers).toHaveLength(1);
+    answers[0]!.resolve(open(5));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    // the figure stays while it is read again, also after a failure
+    expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('data-count', '5');
+    answers[1]!.reject(new HubError('unavailable', 503));
+    expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
+    await settle();
+    expect(answers).toHaveLength(2);
+    frame();
+    expect(answers).toHaveLength(3);
+    expect(screen.getByTestId('pulls.error.list')).toBeInTheDocument();
+    expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('data-count', '5');
+    answers[2]!.resolve(open(6));
+    await waitFor(() => expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('data-count', '6'));
+    expect(screen.queryByTestId('pulls.error.list')).toBeNull();
   });
 
   it('reads the lists on the screen again after a change of a link person', async () => {
