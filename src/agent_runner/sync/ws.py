@@ -358,9 +358,10 @@ PLACED_CHECK = "ci.placed_check"
 MEASURING = "ci.measuring"
 """It hosts the VMs of the measuring runs the hub places on it (ADR-2852, `agent_runner.ci.measuring.FEATURE`)."""
 DEVICE_WORK = (CENTRAL_BUILD, PLACED_CHECK, MEASURING)
-"""The CI VMs a device hosts for the hub. Every runner device of the release announces them: each needs its work VMs and
-the hub's order alone, no CI area, no key and no setting (ADR-1316 P11b, KONZEPT E-78). The hub chooses the device by
-its room. Only the central executor's Linux host leaves them out (`features`): it runs no VM."""
+"""The CI VMs a device hosts for the hub. Every runner device of the release announces them: none needs a CI area or a
+setting of its own (ADR-1316 P11b, KONZEPT E-78). The hub chooses the device by its room; one without work VMs, or
+without the workgroup key a placed check is sealed under, refuses the check and the hub takes the next. Only the central
+executor's Linux host leaves them out (`features`): it runs no VM."""
 CENTRAL_FEATURES = (
     "central.requests",
     "central.measurement",
