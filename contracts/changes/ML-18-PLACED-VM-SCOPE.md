@@ -70,6 +70,7 @@ A test VM of a `test.run` (scope `run`) is never stopped and resumed: it ends wi
 ### New hub, new source runner, fresh device state
 
 - First start, ready: the scope is named; a test VM of a running `test.run` keeps its cores, an ordinary one is held to the cap at the hub, and the start is granted on its own device or placed.
+  Since #4569 a start of the scope `run` is placed only while `placed_test_runs` is on as well (`agent_hub.capacity.starts._held_test_vm`); with it off, ready or unready, it is judged for its own device alone.
 - First start, unready: the scope is named; the judgement leaves the source's own device out and places the start elsewhere, or waits, or closes it where no other device could ever take it.
 - Waiting: the source holds the start to the cap of its scope before each poll; a cap that comes ends it with `vm_size_invalid` and closes the ticket.
 - Placed, not started, target new: the target checks the order's scope before the admission, at each try and last directly before `limactl start`; a cap that comes during the clone ends the start before the VM boots, and the source ends the placement (`take` with `held`).

@@ -6,6 +6,7 @@ Spec: `docs/platform/spec/13-work-vm.md` sections 12.0a and 12.2d, `docs/platfor
 - With `work_vm_anywhere` on and `placed_test_runs` off, the test VM of a `test.run` asks the hub for a start of the kind `work`.
   The hub exempts it from the one-core rule while the session's `test.run` runs (`agent_hub.capacity.starts`, `_test_running`) and places it with its cores, also on the caller itself.
   Since contracts/changes/ML-18-PLACED-VM-SCOPE.md only a start its source names the test VM is exempt, and only while that `test.run` runs.
+  Since #4569 the hub places such a start only while `placed_test_runs` is on as well (`agent_hub.capacity.starts._held_test_vm`); with it off the test VM starts on its session's device, with its cores.
 - The target of a placement no longer judges the one-core rule a second time: the size is the hub's decision (rule E-76, ADR-820).
   The session's device holds an ordinary work VM to the cap before it asks (`WorkVms.obtain`, `within_cap`), and the hub's admission caps the start (`agent_hub.sessions.work_cap.start_cap`).
   Before this change the target took every placement for a session's ordinary work VM and refused it `vm_size_invalid` above one core while `work_vm_one_core` was on, on every device.

@@ -592,7 +592,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
       - the runner that takes part in placements came with the release after 14:22, which is inferred from the times: neither the runner version of each device nor the number of streams open at once was read
       - a run holds its place of the twelve for its whole duration, and the call that finds none gave up after 10 s per attempt, reported as an encrypted volume that could not be opened
       - one workspace of 320 to 450 MB did not arrive within the 600 s of a mirror, so more places alone do not repair it: the rate through the hub has to rise first
-      - what ML-19 needs before `placed_test_runs` goes on in `stg` and `prd`: the same stream carries its workspaces, so its acceptance run has to measure the rate with as many runs at once as a workgroup has
+      - what ML-19 needs before `placed_test_runs` goes on in a further environment (`src/agent_hub/features.json`): the hub carries its workspaces as well, so its acceptance run has to measure the rate with as many runs at once as a workgroup has
     - the acceptance run on `dev` with three devices (#2236 names it): no record of it is found, so it is not evidenced and stays left
       - in `dev` the switch went on first, as the means of that run, by the owner's order of 2026-12-26
       - the run was named as the condition for `stg` and `prd`; by the owner's decision of 2026-12-29 the switch went on there without it, with #4319 (`develop` fda60518, after its repair #4329, `develop` b5c565ce), so it is no condition of the switch any more
