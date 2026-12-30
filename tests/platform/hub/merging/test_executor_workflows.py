@@ -529,9 +529,9 @@ def test_a_stop_of_the_hub_while_it_settles_a_wait_keeps_the_wait(checkpoints: C
 def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoints: Checkpoints) -> None:
     """Review 2 of #4332 at ac68ad7f, finding 2, and the scope end of the same class (the table of ADR-1660 section 4,
     first row): the write timed out, GitHub merged it, and the synchronizer recorded the merge before the retry, whose
-    read of GitHub still says open. The check right before the write finds the pull request `not_open` - its own
-    merge -, and the hub's facts already prove it: the request ends `merged` with their commit at once, without a
-    second write and without a wait a cancel could end (Review 2 of #4418 at fb803c50, finding 1). A retry whose read is
+    read of GitHub still says open. The hub's facts already prove the merge: the request ends `merged` with their
+    commit at once, without a second write, without a read of GitHub (`_settle_tried`, follow-up of #4452) and without
+    a wait a cancel could end (Review 2 of #4418 at fb803c50, finding 1). A retry whose read is
     refused outside the known scope (`not_found`) waits for the facts and ends `failed` after the wait, never `refused`.
     Red at ac68ad7f: both ended `refused` (`not_open`, `not_found`)."""
     engine, writer = Engine(), Counted(answer="unclear")
@@ -541,7 +541,8 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
     merged_in_facts(checkpoints, 121, commit="e" * 40)  # the synchronizer's facts; GitHub's read says not yet
     run(checkpoints, engine, writer)
     assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 1), "e" * 40)
-    assert (writer.reads, len(writer.calls)) == ([ident], 1)  # the retry's read alone, one write
+    # the facts settle the tried request before any claim reads GitHub (`_settle_tried`, follow-up of #4452): one write
+    assert (writer.reads, len(writer.calls)) == ([], 1)
     # outside the known scope after an unclear write
     outside = Counted(answer="unclear")
     scoped_out = queued(checkpoints, 122, engine)
