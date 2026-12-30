@@ -1937,7 +1937,10 @@ describe('Who worked on it (ADR-650)', () => {
       throw new HubError('not_found', 404);
     });
     mount(t, routes, address);
-    expect(await screen.findByTestId('pulls.involved.all.empty')).toHaveTextContent('does not record yet');
+    // while it is read the same place says that it loads
+    await waitFor(() =>
+      expect(screen.getByTestId('pulls.involved.all.empty')).toHaveTextContent('does not record yet'),
+    );
   });
 
   it('shows the loading state and a failure', async () => {
