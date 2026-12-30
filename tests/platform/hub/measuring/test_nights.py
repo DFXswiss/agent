@@ -134,7 +134,7 @@ def test_every_night_the_hub_was_down_is_named_when_it_is_back(desk: Desk, seed:
     assert kept(desk)[-1] == (date(2027, 1, 17), None, None, True)
 
 
-def every(desk: Desk, **order: str) -> list[tuple[str, str]]:
+def every(desk: Desk, **order: Any) -> list[tuple[str, str]]:
     """Every night of the answer with its reason, page by page."""
     found: list[tuple[str, str]] = []
     page = listed(desk, **order)
