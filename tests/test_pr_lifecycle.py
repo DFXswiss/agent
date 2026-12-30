@@ -1050,12 +1050,14 @@ def test_a_check_run_that_only_shows_a_run_is_no_check(name, status, conclusion)
     fake = LifecycleAPI()
     fake.pull["draft"] = True
     fake.own_authorization()
-    shown = dict(id=11, name=name, check_suite={"id": 300}, status=status, conclusion=conclusion,
-                 app={"id": 6080269, "slug": "dfx-agent"})
+    own = {"id": 6080269, "slug": "dfx-agent"}
+    shown = dict(id=11, name=name, check_suite={"id": 300, "app": own}, status=status, conclusion=conclusion, app=own)
     fake.checks = [shown]
     reconcile_pull(fake.api(), REPO, 1)
     assert fake.transitions == [False]
-    for check in ({"name": "agent/approval"}, {"app": {"id": 6080269, "slug": "other-ci"}}):
+    other = {"id": 6080269, "slug": "other-ci"}
+    for check in ({"name": "agent/approval"}, {"app": other}, {"check_suite": {"id": 300, "app": other}},
+                  {"check_suite": {"id": 300, "app": {"id": 777}}}):
         fake = LifecycleAPI()
         fake.checks = [{**shown, **check}]
         reconcile_pull(fake.api(), REPO, 1)

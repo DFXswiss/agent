@@ -409,6 +409,7 @@ Older gaps, not changed by it:
 - A refusal with `403` (`owner`) is no loss for `losses.lost`, also where GitHub names this repository or none.
 - The hub, the device and the coordinator tell a display by the App's ID alone in some places and by its slug alone in others, and a status in one of the hub's two names is left out whoever posted it.
   Since #4535 a check run is no display where it or its check suite also names another ID or slug.
+  Two readers cannot see such a contradiction, since they ask GitHub only for the ID of the check suite's App: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).
 - The reader's rollup itself knows no App; it would need the App stored in `hub.core_check`, so a migration.
 
 ## 10. Open decisions of the owner

@@ -1097,10 +1097,14 @@ HUB_STATUSES = frozenset({"agent/hub", LIGHT_STATUS})
 
 def _display(check: Mapping) -> bool:
     """A check run of the App that only shows a run or the light checks (ADR-3794): what it shows is judged by the
-    workflow runs, so it is no check. The App's verdicts are named `agent/<name>`."""
-    app = check.get("app")
+    workflow runs, so it is no check; never where its suite names another App. The App's verdicts are named
+    `agent/<name>`."""
+    app, suite = check.get("app"), check.get("check_suite")
+    of_suite = suite.get("app") if isinstance(suite, Mapping) else None
     name = str(check.get("name")).strip().lower()
     own = isinstance(app, Mapping) and app.get("id") == DISPLAY_APP and app.get("slug") in (None, DISPLAY_SLUG)
+    if isinstance(of_suite, Mapping):
+        own = own and of_suite.get("id") in (None, DISPLAY_APP) and of_suite.get("slug") in (None, DISPLAY_SLUG)
     return own and (name == LIGHT_STATUS or not name.startswith("agent/"))
 
 
