@@ -16,14 +16,13 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
-from agent_hub.pulls import every, history, shown, states
+from agent_hub.pulls import every, history, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
@@ -134,21 +133,6 @@ def read(desk: Desk, route: str, times: dict[str, list[float]], **query: str) ->
         after = str(after)
 
 
-def stored_states(desk: Desk, times: dict[str, list[float]]) -> list[Any]:
-    """Every page of `agent_hub.pulls.states`, each one's time in ms as `states`; the answers."""
-    pages: list[Any] = []
-    after: UUID | None = None
-    org, user = UUID(str(desk.scene.org)), UUID(str(desk.scene.reader.id))
-    while True:
-        started = time.perf_counter()
-        with desk.hub.pool.connection() as connection, connection.transaction():
-            pages.append(states.states(connection, org, user, after=after, records=False, names=False))
-        times.setdefault("states", []).append((time.perf_counter() - started) * 1000)
-        if pages[-1]["next"] is None:
-            return pages
-        after = UUID(pages[-1]["next"])
-
-
 def questions(desk: Desk) -> list[tuple[str, dict[str, str]]]:
     """Every read the test measures (module docstring)."""
     form = {"form": every.FORM}
@@ -159,7 +143,7 @@ def questions(desk: Desk) -> list[tuple[str, dict[str, str]]]:
     found += [("open-all", {"repo": f"example-org/other-{COVERED // 2}", **form})]
     found += [("open-counts", {}), ("open-counts", {"limit": "10"}), ("open-counts", scope)]
     found += [("open-list", {"repo": repo}) for repo in ("example-org/core-1", "example-org/other-1")]
-    found += [("open-history", {"days": "30"}), ("open-history", {"days": "30", **scope})]
+    found += [("open-history", {"days": "30"}), ("open-history", {"days": "30", **scope}), ("states", {})]
     return found
 
 
@@ -186,14 +170,13 @@ def test_the_page_of_150_repositories_and_1000_open_pull_requests_stays_below_10
     assert (len(counts["repos"]), counts["total"], counts["uncounted"]) == (CORE + COVERED, total, 0)
     pages = read(desk, "open-all", warm, kind="all", form=every.FORM)
     assert {page["total"] for page in pages} == {total} == {sum(len(page["pulls"]) for page in pages)}
-    stored = stored_states(desk, warm)
+    stored = read(desk, "states", warm)
     assert (sum(len(page["pulls"]) for page in stored), len(stored)) == (total, total // 100)
     drawn = read(desk, "open-history", warm, days="30")[0]
     assert (drawn["points"][-1]["open"], drawn["coverage"][-1]["repos"]) == (total, CORE + COVERED)
     for _ in range(ROUNDS):
         for route, query in questions(desk):
             read(desk, route, times, **query)
-        stored_states(desk, times)
     snapshot = figures.snapshot()
     maxima = {route: round(max(taken), 1) for route, taken in times.items()}
     print(f"per request at the client, the maximum in ms: {maxima} of {sum(map(len, times.values()))} requests")

@@ -13,13 +13,11 @@ from __future__ import annotations
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
 
 import pytest
 
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
-from agent_hub.errors import HubError
 from agent_hub.pulls import every, history, shown, states
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -44,16 +42,6 @@ def ask(desk: Desk, route: str, actor: Any = None, status: int = 200, **params: 
     response = (actor or desk.scene.reader).browser.get(pulls_path(desk, route), params=params, extensions=extensions)
     assert response.status_code == status, response.text
     return dict(response.json())
-
-
-def stored(desk: Desk, after: str | None = None, *, admin: bool = False) -> Json:
-    """The answer of `GET /v1/orgs/{org}/pulls/states` as its route takes it from `agent_hub.pulls.states`."""
-    user = desk.scene.admin.id if admin else desk.scene.reader.id
-    place = None if after is None else UUID(after)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        return states.states(
-            connection, UUID(str(desk.scene.org)), UUID(str(user)), after=place, records=False, names=admin
-        )
 
 
 def every_row(desk: Desk, **params: str) -> tuple[list[Json], int]:
@@ -191,30 +179,45 @@ def test_a_pull_request_of_a_task_belongs_to_its_workgroup_and_person(desk: Desk
     assert ask(desk, "open-counts", None, 200, form=every.FORM, **scope)["total"] == 1
     whole = {row["number"]: (row["task"], row["task_hidden"]) for row in every_row(desk)[0]}
     assert (whole[1][0]["id"], whole[2], whole[3]) == (task, (None, True), (None, False))
-    hidden_ones = {row["number"]: row["task_hidden"] for row in stored(desk)["pulls"]}
-    assert hidden_ones == {1: False, 2: True, 3: False}
+    stored = {row["number"]: row["task_hidden"] for row in ask(desk, "states")["pulls"]}
+    assert stored == {1: False, 2: True, 3: False}
 
 
 def test_a_repository_that_becomes_a_core_one_counts_once(desk: Desk, seed: CoveredSeed) -> None:
+    """From the moment it is listed, also while the job `pulls.covered_repos` has not retired its covered row yet: every
+    read holds it from one of the two tables, never from both."""
     tool = seed.covered("example-org/tool")
-    seed.covered_pull(tool, 1)
-    seed.covered_pull(tool, 2)
+    lost = seed.covered("example-org/lost", state="not_installed")
+    for number in (1, 2):
+        seed.covered_pull(tool, number)
+
+    def shows(open_ones: int) -> None:
+        found = get(desk, counts_path(desk))
+        assert (found["repos"], found["total"]) == ([{"repo": "example-org/tool", "open": open_ones}], open_ones)
+        rows, total = every_row(desk)
+        expected = [("example-org/tool", number) for number in range(1, open_ones + 1)]
+        assert (sorted(names(rows)), total) == (expected, open_ones)
+
     count(desk)
-    assert every_row(desk)[1] == 2
-    # listed as a core repository while its covered row is not retired yet, then retired
+    shows(2)
     core = seed.repo("example-org/tool", read_at=seed.now, reconciled_at=seed.now)
-    seed.pull(core, 1)
-    seed.pull(core, 2)
-    seed.pull(core, 3)
+    seed.repo("example-org/lost", read_at=seed.now, reconciled_at=seed.now, read_error="not_installed")
+    for number in (1, 2, 3):
+        seed.pull(core, number)
+    # the counts are what the last pass stored: until the next one, within seconds, the covered rows alone
+    shows(2)
     for state in ("covered", "retired"):
         seed.run("UPDATE hub.covered_repo SET state = %(state)s WHERE id = %(id)s", {"state": state, "id": tool})
+        for actor in (desk.scene.reader, desk.scene.admin):
+            answer = ask(desk, "states", actor)
+            pulls = [(row["number"], row["display_only"]) for row in answer["pulls"]]
+            assert pulls == [(1, False), (2, False), (3, False)], state
+            assert [one["repo"] for one in answer["repos"]] == ["example-org/lost", "example-org/tool"], state
         count(desk)
-        found = get(desk, counts_path(desk))
-        assert (found["repos"], found["total"]) == ([{"repo": "example-org/tool", "open": 3}], 3), state
-        rows, total = every_row(desk)
-        assert (sorted(names(rows)), total) == ([("example-org/tool", number) for number in (1, 2, 3)], 3), state
-    pulls = stored(desk)["pulls"]
-    assert [(row["number"], row["display_only"]) for row in pulls] == [(1, False), (2, False), (3, False)]
+        shows(3)
+        unreadable = get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable"]
+        assert unreadable == [{"name": "example-org/lost", "reason": "not_installed"}], state
+        seed.run("UPDATE hub.covered_repo SET state = 'retired' WHERE id = %(id)s", {"id": lost})
 
 
 def test_the_setting_places_a_covered_repository(desk: Desk, seed: CoveredSeed) -> None:
@@ -327,9 +330,9 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
     assert every_row(desk)[1] == 1
     # a member reads the core repositories in the summary, too
     core = {"example-org/refused": "forbidden", "example-org/starting": None}
-    found = {one["repo"]: one["read_error"] for one in stored(desk)["repos"]}
+    found = {one["repo"]: one["read_error"] for one in ask(desk, "states")["repos"]}
     assert found == {**core, "example-org/tool": None}
-    found = {one["repo"]: one["read_error"] for one in stored(desk, admin=True)["repos"]}
+    found = {one["repo"]: one["read_error"] for one in ask(desk, "states", actor=desk.scene.admin)["repos"]}
     assert found == {
         **core,
         "example-org/tool": None,
@@ -436,7 +439,7 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     seed.pull(extra, 1)
     gone = seed.repo("example-org/gone", unlisted_at=seed.now)
     seed.pull(gone, 1)
-    whole = stored(desk)
+    whole = ask(desk, "states")
     assert (whole["more"], whole["next"]) == (False, None)
     assert set(names(whole["pulls"])) == {*EVERY, ("example-org/extra", 1)}
     # only a core repository's pull request is one the platform works on
@@ -453,7 +456,7 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     rows: list[Json] = []
     after: str | None = None
     while True:
-        page = stored(desk, after)
+        page = ask(desk, "states", None, 200, **({} if after is None else {"after": after}))
         assert page["repos"] == (whole["repos"] if after is None else [])
         assert len(page["pulls"]) <= 3
         rows += page["pulls"]
@@ -466,8 +469,10 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
     assert rows == whole["pulls"]
 
 
-def test_the_states_refuse_an_unknown_place(desk: Desk, seed: CoveredSeed) -> None:
-    assert stored(desk) == {"pulls": [], "repos": [], "next": None, "more": False}
-    with pytest.raises(HubError) as refused:
-        stored(desk, seed.id())
-    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/after"]})
+def test_the_states_refuse_an_unknown_place_and_a_stranger(desk: Desk, seed: CoveredSeed) -> None:
+    assert ask(desk, "states") == {"pulls": [], "repos": [], "next": None, "more": False}
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/after"]}}
+    for after in (seed.id(), "x"):
+        assert ask(desk, "states", status=400, after=after) == refused
+    response = desk.scene.stranger.browser.get(pulls_path(desk, "states"), extensions=NOT_CONTRACT)
+    assert response.status_code == 404

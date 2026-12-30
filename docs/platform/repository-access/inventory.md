@@ -967,6 +967,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/pulls/open-list` | `pulls/routes.py:431` | number, title, author, base | Row, Count |
 | `GET /orgs/{org}/pulls/open-all` | `pulls/routes.py:462` | every open pull request with task and workgroup ID | Row, Task |
 | `GET /orgs/{org}/pulls/open-history` | `pulls/routes.py:510` | daily counts of the organization | Count |
+| `GET /orgs/{org}/pulls/states` | `pulls/routes.py:561` | titles, authors, branches, checks, reviews, task of a readable workgroup | Row, Task |
 | `GET /orgs/{org}/pull-overview` | `pulls/routes.py:543` | list of repositories in the setting | Row |
 | `GET /orgs/{org}/github/{owner}` | `pulls/routes.py:579` | repositories of an owner, counts, lists of tests | Row, Count |
 | `GET /orgs/{org}/github/{owner}/entries` | `pulls/routes.py:599` | rows per repository and branch, number of the task | Row, Task |

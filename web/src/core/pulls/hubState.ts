@@ -102,8 +102,11 @@ interface StatesPage {
 
 /** One page of the hub's states, after the pull request `after` (null: the first page). */
 async function statesPage(context: TasksContext, org: string, after: string | null): Promise<StatesPage> {
-  const query = after === null ? '' : `?after=${encodeURIComponent(after)}`;
-  const answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/pulls/states${query}`);
+  const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/states`;
+  const answer = await context.client.request(
+    'GET',
+    after === null ? route : `${route}?after=${encodeURIComponent(after)}`,
+  );
   if (
     !isRecord(answer) ||
     !Array.isArray(answer.pulls) ||

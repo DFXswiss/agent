@@ -7,6 +7,9 @@ of the repository's ID and the number. A repository that is archived or closed t
 since nobody keeps its rows current. An ended pull request has none either, though the hub keeps its row: the links that
 name one without an outcome only grow in number, so a read of them had no bound (ADR-1191).
 
+A repository stands here once: from the moment it is a listed core repository its rows are the core ones, also while
+the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pulls.covered.repos.UNLISTED`).
+
 - `pulls`: at most `STATES_MAX` per page; `after` is the ID of the last pull request of the page before, which may have
   ended meanwhile: its place stays. The review of a core repository is the one its pages show (`review_source.SHOWN`).
 - `display_only`: the pull request is of no core repository (`hub.core_repo.coordinated`), so the platform shows it and
@@ -28,6 +31,7 @@ import psycopg
 
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview, review_source, shown
+from agent_hub.pulls.covered.repos import UNLISTED
 
 Connection = psycopg.Connection[Any]
 STATES_MAX = 100
@@ -67,7 +71,9 @@ STATES: LiteralString = (
     + ", true, p.review1_result, p.review1_on_head, p.review2_result, p.review2_on_head FROM (SELECT p.*"
     " FROM hub.covered_pull"
     + _ROWS
-    + " AND EXISTS (SELECT 1 FROM hub.covered_repo l WHERE l.id = p.repo_id AND l.state = 'covered')"
+    + " AND EXISTS (SELECT 1 FROM hub.covered_repo c WHERE c.id = p.repo_id AND c.state = 'covered' AND "
+    + UNLISTED
+    + ")"
     + _PAGE
     + " JOIN hub.covered_repo r ON r.id = p.repo_id)) s LEFT JOIN hub.task t ON t.id = s.responsible_task"
     " ORDER BY s.repo_id, s.number LIMIT %(limit)s"
@@ -80,10 +86,10 @@ PLACE: LiteralString = " UNION ALL ".join(
 )
 REPOS: LiteralString = (
     "SELECT r.full_name, r.reader, r.read_error, r.read_at FROM hub.core_repo r WHERE r.org_id = %(org)s"
-    " AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL UNION ALL SELECT r.full_name,"
-    " CASE WHEN r.read_failure = ANY(%(held)s) THEN 'throttled' ELSE 'ok' END,"
-    " CASE WHEN r.state = 'covered' THEN NULL ELSE r.state END, r.read_at FROM hub.covered_repo r"
-    " WHERE r.org_id = %(org)s AND r.state = ANY(%(states)s) ORDER BY full_name"
+    " AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL UNION ALL SELECT c.full_name,"
+    " CASE WHEN c.read_failure = ANY(%(held)s) THEN 'throttled' ELSE 'ok' END,"
+    " CASE WHEN c.state = 'covered' THEN NULL ELSE c.state END, c.read_at FROM hub.covered_repo c"
+    " WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s) AND " + UNLISTED + " ORDER BY full_name"
 )
 """The repositories of an organization with the state of their read; a covered one that lost its App has that as its
 state."""
