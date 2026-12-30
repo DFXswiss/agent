@@ -2127,15 +2127,16 @@ The backup exports none of them: a restored hub projects its audit again.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
 - Table: `core_default_answer`
-  - Columns: PK (`repo_id` → `core_repo` ON DELETE CASCADE, `base` text (40 or 64 hex)), `org_id`, `wanted_at` timestamptz, `number` integer NULL (positive), `cycle` integer (default 0, not negative), `asked_at` timestamptz NULL, `contained_at` timestamptz NULL (at most `asked_at`), `due_at` timestamptz NULL
-  - Indexes: (`repo_id`, `number` NULLS FIRST, `due_at` NULLS FIRST, `base`) INCLUDE (`contained_at`) (`core_default_answer_due`)
+  - Columns: PK (`repo_id` → `core_repo` ON DELETE CASCADE, `base` text (40 or 64 hex)), `org_id`, `wanted_at` timestamptz, `number` integer NULL (positive), `cycle` integer (default 0, not negative), `asked_at` timestamptz NULL, `contained_at` timestamptz NULL (at most `asked_at`), `due_at` timestamptz NULL, `named_at` timestamptz NULL (hub migration `20261230180001_core_default_one_window`)
+  - Indexes: (`repo_id`, `number` NULLS FIRST, `due_at` NULLS FIRST, `base`) INCLUDE (`contained_at`) (`core_default_answer_due`), (`repo_id`, COALESCE(`due_at`, `named_at`) NULLS FIRST, `base`) INCLUDE (`contained_at`, `due_at`, `cycle`, `number`) (`core_default_answer_waited`)
   - Notes: GitHub's answer per head of the default branch a proof rests on (ADR-695 addendum of 2026-12-30, hub migration `20261230100000_core_default_ancestry`, `agent_hub.automerge.heads`).
     `wanted_at` is the hub's time a push of a merge owner's task (`heads.pushed`) or the walk of the open pull requests (`heads.wanted`) last named the base, `number` the number of the lowest open pull request whose walk named it (null for a push alone), `cycle` the walk's round over the open pull requests that named it last.
     `asked_at` is the start of the newest confirming read that asked it, `contained_at` the start of the newest confirming read whose answer named it contained (null after an answer outside; an answer GitHub could not give leaves it), `due_at` when it may be asked again (an answer of none or outside doubles the wait, at most `heads.BACKOFF_MAX_S`).
     A row counts in `core_head_chain` only while `contained_at` is later than `core_default_since(repo)`; a valid answer is never asked again.
     At most `heads.ANSWERS_MAX` = 4000 rows per repository stay after every trim: every read and every push that names a base remove all beyond the ones that rank first (a walk of the last two rounds, then the lowest `number`, a push's last).
     A trim sees no row of a transaction that has not committed, so at a commit there are at most 4000 + `heads.FOUND_MAX` = 1005 (one read) + one per push transaction open beside it; the next trim removes them.
-    A read asks the bases of the lowest `number` first and those of a push alone (`number` null) last, two ranges of `core_default_answer_due`.
+    `named_at` is the hub's time a walk or a push named the base first, never changed after (null for a row the hub of before named).
+    A read asks in three turns (`heads.LANES`, three ranges): the base of a push alone (`number` null) that waited longest and the bases of the lowest `number` by `core_default_answer_due`, and the base that waited longest of all, by `due_at` or, never asked, `named_at`, by `core_default_answer_waited` (follow-up of #4526, point R1).
     Not in the backup (`agent_hub.backup.tables.EXCLUDED`): the next reads ask GitHub again.
 - Table: `core_default_head`
   - Columns: PK `id` bigint (identity), `org_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex), `line` bigint NULL (at most `id`), `at` timestamptz, `read` boolean (default false), `stamp` bigint NULL, `checked` bigint NULL (at most `id`), `clean` boolean (default false)

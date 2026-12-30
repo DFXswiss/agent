@@ -125,7 +125,7 @@ from agent_hub.automerge import owners, release_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
-from agent_hub.merging.policy import Assessment, Assessor, Pinned, Writer, Written
+from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
 from agent_hub.orgs import rights
 from agent_hub.release import exception as release_exception
 from agent_hub.release import gate as release_gate
@@ -1302,12 +1302,47 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, assessment, assessed=assessed)
     if stopped is not None:
         return _proven(pool, clock, row, stopped)
+    return _write(pool, clock, row, assessment, writer)
+
+
+def _write(
+    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessment: Assessment, writer: Writer
+) -> str:
+    """The merge write of an assessed request and the record of its answer (`_run`)."""
+    # the kept fact of exactly the pinned head decides the permissions of the write (`scoped`, ADR-1759), and a write on
+    # a merge owner's exemption checks it again right before every send (`_proof`)
+    check = _proof(pool, clock, row) if assessment.owned else None
     try:
-        # the kept fact of exactly the pinned head decides the permissions of the write (`scoped`, ADR-1759)
-        written = writer.merge(scoped(pool, row), cast(str, assessment.method))
+        written = writer.merge(replace(scoped(pool, row), check=check), cast(str, assessment.method))
+    except ProofLost:  # nothing was sent: assessed again under the rules of everybody else
+        return _proven(pool, clock, row, _owner_changed(pool, clock, row))
     except WriterError:  # the writer could not begin (its token did not come): nothing was written
         written = Written(UNWRITTEN)
     return _record(pool, clock, row, written)
+
+
+def _proof(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> Callable[[], None]:
+    """The check of the merge owner's exemption a write rests on, which the writer calls right before every send of the
+    merge write (`Pinned.check`, follow-up of #4526, point S4): `_owner_gone` (`owners.holds`, with the age of the
+    newest kept read of the default branch, `heads.expire`) in a transaction of its own, committed before the send, so
+    no lock and no transaction is held across the network call and GitHub is not read (E-93); `ProofLost` when it holds
+    no more."""
+
+    def check() -> None:
+        with pool.connection() as connection, connection.transaction():
+            gone = _owner_gone(connection, row, True, clock())
+        if gone:
+            raise ProofLost(OWNER_CHANGED)
+
+    return check
+
+
+def _owner_changed(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> str:
+    """Settle a request whose exemption the check right before the send found gone (`_proof`): back to `queued` without
+    an attempt and without the exemption, as `_cleared` does (`_settle`, `OWNER_CHANGED`)."""
+    with pool.connection() as connection, connection.transaction():
+        fresh = _fresh(connection, row)
+        return "lost" if fresh is None else _settle(connection, fresh, OWNER_CHANGED, clock())
 
 
 def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], written: Written) -> str:
