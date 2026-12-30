@@ -10,6 +10,7 @@
 // another account's credentials and sessions; `registered_at`: the registration of an account this organization did not
 // invite): the page shows it as private, never as a zero. A malformed answer is `unavailable`. Twin of
 // `agent-platform member access`.
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -242,26 +243,34 @@ export function overview(
   return { orgId: first.orgId, asOf: first.asOf, totals: first.totals, counting: first.counting, members, truncated };
 }
 
-/** One page of a member's passkeys, agents or valid sessions, with the hub's number of them. */
+/** One page of a member's passkeys, agents or valid sessions, with the hub's number of them, in the order of the kind or
+ *  of the `view` asked for. */
 export async function readEntries(
   context: RequestsContext,
   list: { readonly org: string; readonly user: string; readonly kind: EntryKind },
   before: string | null,
   limit: number,
+  view?: HubView,
 ): Promise<ListPage<AccessEntry>> {
-  const query = new URLSearchParams({ kind: list.kind, limit: String(limit) });
-  if (before !== null) query.set('before', before);
-  const path = `${accessPath(list.org)}/${encodeURIComponent(list.user)}/entries?${query.toString()}`;
-  const body = await context.client.request('GET', path);
-  if (!isRecord(body) || body.kind !== list.kind || !isRestricted(body.restricted) || !Array.isArray(body.entries)) {
-    throw new HubError('unavailable', 200);
-  }
-  if (body.next_before !== null && !text(body.next_before)) throw new HubError('unavailable', 200);
-  const withheld = body.restricted.includes('times');
-  const rows = body.entries.map((value, index): AccessEntry => {
-    const found = entry(list.kind, value);
-    if (found === null) throw new HubError('unavailable', 200);
-    return { ...found, withheld, place: `${before ?? ''}:${index}` };
+  const path = `${accessPath(list.org)}/${encodeURIComponent(list.user)}/entries`;
+  return readViewed(context.client, path, view, before, async (asked) => {
+    const query = new URLSearchParams({
+      kind: list.kind,
+      limit: String(limit),
+      ...(asked !== null && { sort: asked.sort }),
+      ...(before !== null && { before }),
+    });
+    const body = await context.client.request('GET', `${path}?${query.toString()}`);
+    if (!isRecord(body) || body.kind !== list.kind || !isRestricted(body.restricted) || !Array.isArray(body.entries)) {
+      throw new HubError('unavailable', 200);
+    }
+    if (body.next_before !== null && !text(body.next_before)) throw new HubError('unavailable', 200);
+    const withheld = body.restricted.includes('times');
+    const rows = body.entries.map((value, index): AccessEntry => {
+      const found = entry(list.kind, value);
+      if (found === null) throw new HubError('unavailable', 200);
+      return { ...found, withheld, place: `${before ?? ''}:${index}` };
+    });
+    return { rows, nextBefore: body.next_before, truncated: false, ...pageTotal(body) };
   });
-  return { rows, nextBefore: body.next_before, truncated: false, ...pageTotal(body) };
 }

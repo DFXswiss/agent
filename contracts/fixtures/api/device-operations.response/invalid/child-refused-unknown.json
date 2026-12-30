@@ -1,0 +1,10 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "child_refused": {
+    "reason": "other",
+    "agent_program": null,
+    "access_kind": null,
+    "models": []
+  }
+}

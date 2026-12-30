@@ -1794,7 +1794,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The commit is kept as soon as it exists, so a run that is `publishing` or `failed` may have one without a `number`.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
-    Never deleted (E-66); every overwrite of the five tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
+    Never deleted (E-66); every overwrite of the six tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
@@ -1810,6 +1810,13 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
+- Table: `measuring_night` (migration `20261230102058_measuring_nights`)
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL
+  - Keys: UNIQUE (`repo_id`, `night`); index (`repo_id`) WHERE `closed_at` IS NULL; index (`org_id`, `night` DESC, `id` DESC) WHERE `reason` IS NOT NULL
+  - Notes: one row per measured repository and night, kept by the job `measuring.night` in production alone (`agent_hub.measuring.nights`).
+    The row of the coming night is open; it closes once its window has passed, with a `reason` only when the night had no run.
+    `waits` is what the last pass within the window found: `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved` or `start_failed`; without any pass the reason is `no_pass`.
+    After an outage of the hub at most the last 30 nights are named.
 - Table: `measuring_row` (migration `20261226105500_measuring_runs`; the last four columns since `20261227030000_measuring_changes`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none), `enter_job_id` NULL → `measuring_job`, `was` NULL, `becomes` NULL (both or none), `milliseconds` NULL
   - Keys: index (`job_id`); index (`enter_job_id`) WHERE `enter_job_id` IS NOT NULL
@@ -1971,7 +1978,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `past_review` boolean (default false; true: the Review 1 of the head was missing and an admin passed over it, always with an `actor_id` and never with `rerun`, hub migration `20261230054312_ci_start_past_review`),
     `unserved_by` uuid NULL (the first device whose CI controller reported that it does not serve the repository; the start stays open, the same migration),
     `by_admin` boolean (default false; true: only the role of an admin of the organization let the member ask, the same migration),
-    `waiting` text NULL (`head_not_synced` or `archive_not_synced`: what an open start waits for of the controller's regular poll, the same migration),
+    `waiting` text NULL (`head_not_synced`: an open start waits until the controller's poll follows the head, the same migration; its `archive_not_synced` is written no more and reads null),
     `actor_id` uuid NULL (the member who asked; null when the hub ordered the start itself, hub migration `20261227174500_ci_start_by_hub`),
     `state` (`open`, `taken`, `refused`, and since hub migration `20261228104500_ci_start_ended` `not_open`, `not_the_head`, `expired`), `reason` text NULL (`unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`; exactly when `refused`), `created_at`,
     `ended_at` NULL (exactly when no longer `open`), `device_id` uuid NULL (exactly when `taken` or `refused`: the device whose CI controller ended it);
@@ -2119,7 +2126,7 @@ The backup exports none of them: a restored hub projects its audit again.
     One row per workgroup, overwritten by the next publication, never deleted (rule E-66), every update kept in `row_history`
 - Table: `log_query`
   - Columns: (`operation_id`, `attempt` 1–4) PK, `org_id`, `wg_id`, `task_id`, `session_id`, `owner_id`, `triggered_by` NULL, `device_id`, `logql` (1–2048), `range_start`, `range_end`, `row_limit` (1–1000), `direction` (`backward`/`forward`), `outcome` NULL (`ok`, `params_invalid`, `upstream_error`, `timeout`), `entries` NULL, `started_at`, `finished_at` NULL;
-    indexes (`wg_id`, `started_at` DESC, `operation_id` DESC), (`owner_id`, `started_at` DESC), (`task_id`, `started_at` DESC), (`started_at`) WHERE unfinished
+    indexes (`wg_id`, `started_at` DESC, `operation_id` DESC), the same with `attempt` DESC (`log_query_order`, migration `20261230094238_log_query_order`: the whole order of the list), (`owner_id`, `started_at` DESC), (`task_id`, `started_at` DESC), (`started_at`) WHERE unfinished
   - Notes: the hub's record of every attempt of a `loki.query` it ran (ADR-775 §5, hub migration `0106_production_logs`): the query text and metadata, never a line of the result; it counts the bounds (an attempt unfinished after 120 s no longer counts as open); the writer inserts and updates, never deletes
 - Table: `github_app`
   - Columns: `identity_id` PK → `credential.id` ON DELETE CASCADE, `app_id` bigint (> 0), `slug` text (`^[a-z0-9][a-z0-9-]{0,33}$`), `set_by`, `set_at`, `installation_id` bigint NULL (> 0), `account_id` bigint NULL (> 0), both or neither (`github_app_installation_pair`),

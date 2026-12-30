@@ -388,7 +388,7 @@ async def get_access(
 
 
 def access_entries_page(
-    context: HubContext, org_id: UUID, viewer: UUID, user: UUID, *, kind: str, after: int | None, limit: int
+    context: HubContext, org_id: UUID, viewer: UUID, user: UUID, *, kind: str, sort: str, after: int | None, limit: int
 ) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/access/{user}/entries` (`agent_hub.orgs.access_entries`): the right and every
     read from one snapshot, as `access_page`."""
@@ -396,7 +396,9 @@ def access_entries_page(
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, viewer, rights.ORG_ADMIN, org_id=org_id)
-        return access_entries.page(connection, org_id, viewer, user, now, kind=kind, after=after, limit=limit)
+        return access_entries.page(
+            connection, org_id, viewer, user, now, kind=kind, sort=sort, after=after, limit=limit
+        )
 
     return snapshot.read(context.pool, work)
 
@@ -413,17 +415,21 @@ async def get_access_entries(
     kind: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """One kind of the member's access (`kind`: `passkey`, `agent` or `session`), page by page."""
     org_id, member = _org_id(org), _org_id(user)
+    listed = access_entries.kind_of(kind)
+    order = access_entries.order_of(sort, listed)
     return await asyncio.to_thread(
         access_entries_page,
         context,
         org_id,
         user_id(principal),
         member,
-        kind=access_entries.kind_of(kind),
-        after=access_entries.place_of(before),
+        kind=listed,
+        sort=order,
+        after=access_entries.place_of(before, listed, order),
         limit=ordered.size(limit),
     )
 

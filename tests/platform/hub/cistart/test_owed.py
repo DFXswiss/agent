@@ -410,6 +410,23 @@ def test_a_member_may_ask_beside_the_hub_s_own_start(checkpoints: Checkpoints) -
     assert [start["id"] == own["id"] for start in page["starts"]] == [False, True]  # the member's comes first
 
 
+@pytest.mark.parametrize("mark", ["past_review", "by_admin"])
+@pytest.mark.parametrize("state", ["open", "taken", "refused"])
+def test_a_start_the_hub_refused_before_holds_no_order_up(checkpoints: Checkpoints, mark: str, state: str) -> None:
+    """It may wait for an hour, or end for what it alone passed over, while the light checks of the reviewed head are
+    owed (ADR-4463). Red at `c7e3b180`: no order beside it."""
+    repo = _scene(checkpoints)
+    _member_asked(checkpoints, repo)
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    desk.execute(f"UPDATE hub.ci_start SET {mark} = true")
+    if state != "open":
+        desk.execute(
+            "UPDATE hub.ci_start SET state = %s, reason = %s, ended_at = %s, device_id = gen_random_uuid()",
+            *(state, "unknown_check" if state == "refused" else None, now),
+        )
+    assert (_pass(checkpoints), _pass(checkpoints)) == (1, 0)
+
+
 def test_the_failure_of_one_head_does_not_stop_the_next(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -290,6 +290,7 @@
     "mailbox.provider": "state",
     "mailbox.release.none": "empty",
     "mailbox.remove.confirm": "warning",
+    "mailbox.sort.reading": "state",
     "mailbox.unverifiable": "error",
     "members.accounts.disabled": "state",
     "members.accounts.private.why": "state",

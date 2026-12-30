@@ -24,6 +24,16 @@ export const runRow = (id: string, over: Json = {}): Json => ({
   ...over,
 });
 
+/** A night without a run of a measured repository. */
+export const nightRow = (id: string, over: Json = {}): Json => ({
+  id,
+  repo: 'dfxswiss/front-api',
+  alias: null,
+  night: '2026-12-26',
+  reason: 'no_pass',
+  ...over,
+});
+
 export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
   runs,
   next_before: null,
