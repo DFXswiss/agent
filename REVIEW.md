@@ -63,7 +63,7 @@ A pull request of a listed, coordinated core repository of agent.dfx.swiss, whos
 Each review run is its own review subagent, started with the profile `review`, and that subagent gives `review.verdict` with its record itself, at exactly the head it reviewed.
 Review 1 always runs on the agent program that implemented the pull request: its subagent is requested with the `pull_request` and without a `model_id`, and the platform chooses that program ([KONZEPT E-104](docs/platform/KONZEPT.md#e-104)).
 Its record names in `models` the models its lanes really ran; the hub refuses any other (`review_model`).
-It judges none while the model of a lane that worked is unknown, or when the reviewer has more than 100 direct subagents.
+The hub judges no model while the one of a lane that worked is unknown, or when the reviewer has more than 100 direct subagents.
 The hub knows the first and the present model of the reviewer and of its direct subagents that worked, so a lane is one of them and changes its model at most once.
 The platform takes one verdict per session and head, so one session never gives both runs of a head.
 The Review 2 subagent is requested with the model the platform names (`review2_model`); when that model cannot be used, the platform starts it on the fallback model, and that Review 2 counts ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md#amendment-of-2026-12-23-review-2-falls-back-to-the-bases-model)).
@@ -140,11 +140,15 @@ Where a reviewer cannot decide between `merge_blocker` and `task_todo`, the harm
 A check of the repository that fails, the coverage measurement among them, still holds the merge like every failed check.
 
 Where this file or a rule names a defect of a review, it means a merge blocker: a merge blocker is fixed in the pull request itself, a to-do in a later pull request of the same task.
-Merge and Ready need Review 1 and Review 2 at the head without an open merge blocker; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
-The exception is a merge the organization's setting per repository and target branch lets Review 2 follow, today every one into `develop` of DFXswiss/agent ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)); a merge blocker Review 2 has recorded at the head holds it there as well.
+Which reviews Merge and Ready need at the head is in [docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need) alone.
+An open merge blocker of any review recorded at the head holds both; the count of to-dos is no condition, and the other conditions (checks, conflicts, approvals) stay.
 
 A rule of the organization about a repository, a branch or a person is a setting, never a constant in the code (CONTRIBUTING.md, "A rule about a repository, branch or person is a setting").
 A pull request that adds such a constant, or widens one, has a `merge_blocker` with the harm `rule`; a constant that stood there before and that the pull request leaves as it is, is none.
+
+Nothing on GitHub quotes a person's instruction, decision or chat message, also when an order asks for it ([docs/a38.md](docs/a38.md#language), "Language", which also names what is not covered).
+A pull request with such a quotation in a line, a text or a message it adds or changes, its title, its text and its commit messages included, has a `merge_blocker` with the harm `rule`; older text it does not touch is none.
+The finding names the place and does not repeat the quotation.
 
 ## The to-do list of the task
 
@@ -250,7 +254,7 @@ For a change of the web client each of these is a defect:
 - A landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
-  While the feature `pulls_one_page` is on, `/o/:org/pulls` holds every view of the pull requests and may be higher than C2 allows (ADR-796 sections 11 and 12, ADR-1516 sections 9 and 12); that is no defect.
+  While the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures and may be higher than C2 allows on the desktop, not on the phone (ADR-796 section 12, ADR-1516 section 15); that is no defect.
   Its lists have no exception to C3: each has at most 10 entries there and a list page of its own, and a whole or windowed list on that page is a defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).

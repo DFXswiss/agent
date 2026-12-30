@@ -387,31 +387,39 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
-  - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one page with every view of the pull requests instead (ADR-1516 sections 9 and 12, ADR-796 sections 11 and 12, `OnePullsPage.tsx`)
-    - each of its lists has at most ten entries and reads no more (§12.3c C3); with more, one link "Show all {n}" with the hub's total leads to its list page, which keeps the chosen workgroup, person, age and filters
+  - Overview: while the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures without a single pull request instead (ADR-1516 section 15, `OnePullsPage.tsx`)
+    - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=feature` or `?kind=release` for one kind), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
-    - top to bottom: the heading; the filter "Responsible person" of the whole page, what it filters behind the i symbol beside it (C15); directly below it the chart; while no person is chosen each person's open and old pull requests (`#people`); the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
+    - heading: "Pull Requests" with what "open" means behind the i symbol (C15), and the time of the hub's count (`counted_at` of the answer)
+    - filters and chart: the filters "Responsible person" and "Age" of the whole page, what they filter behind the i symbol beside them, and directly below them the chart, whose title and legend name the person, the workgroup and the age of the hub's answer (`counts`), with the hub's `gaps`, `slots` and `stale`
+    - workgroup: with a person chosen the tabs stand above every figure, since the hub counts a person within one workgroup (`?wg=`, the default without it); without one they stand at the linked ones, which alone depend on it
+    - figures of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
+    - below the cards the number of the setting's repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure
+    - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
+    - then "Who worked on a pull request?", closed until asked for (C6); "Link a pull request" stands on the list of the open linked ones and the entry of the production release on the list of the release pull requests
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
-    - nothing matches: one sentence with "Show all" directly below the chart, from the hub's answers alone, which sets both filters to `all` in one entry of the history
-    - then the first ten repositories of the setting with "Open on GitHub, repositories of the setting", and behind the i symbol beside it why it may differ from the workgroup's "Open, linked to tasks" (C15)
-    - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
+    - nothing matches: one sentence with "Show all" directly below the chart while the hub's stored total of the chosen filters is zero, which sets both filters to `all` in one entry of the history
+    - why the figures of the setting's repositories and those of the linked ones differ stands behind the i symbol beside the heading of the linked ones (C15)
+  - `/o/:org/pulls/open` (ADR-1516 sections 10 and 15, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenScreen.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`)
     - each row has the four columns of ADR-1516 section 15: the pull request (repository and number as the link to GitHub, title, author, responsible task and person or "No task"), "State and what blocks it", "What happens next" and "Opened"
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
-    - filters repository, state, age and "No task" (while no person is chosen), on the list page also "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `osort`); "Show all {n}" takes them to the list page
-    - the list page shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
+    - filters repository, state, age, "No task" (while no person is chosen), "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `sort`)
+    - it shows the total the hub stored for exactly its filters, and no number where the hub stores none (`total` null); with a person chosen it names the workgroup its pull requests come from and leads to the others
     - every read of a person's pull requests names that workgroup (`wg`) and the form of the answer (`form=2`), and `?ostate=review` of a kept link holds both states of a review with the hub's one figure
-    - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with filters, orders and its first ten rows with their actions, and the link "Search pull requests" to its list page, however few there are
-    - an address with a search text (`#q=`, `#list&q=`) goes on to the list page of the linked pull requests, and `#obligations&q=` to that of the merged ones; one that names another section stays
-    - then the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
+    - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
+  - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`), a filter or an order other than the first (`sort`) of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`
+    - with choices of both lists the section of the address (`#list`, `#open`) decides; without one a filter of the linked list goes first, then the list of every open pull request, then the order of the linked list
+    - `#people` and `#obligations` show the figures of the linked ones
+  - Both, the overview and the list pages:
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
     - without the feature `pulls_one_page` the hub answers no list of every open pull request, and `/o/:org/pulls/open` leads to the landing page
-    - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
+    - volume: the overview holds no pull request, and the list pages keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`, `all`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
-    - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
-    - with it the figure "Older than 24 h", the old pull requests per person and the list's own filter "Age" are gone; the chart shows the slots before the figures by age as a gap with one sentence since when they exist
+    - the list of every open pull request takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
+    - the chart shows the slots before the figures by age as a gap with one sentence since when they exist
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
   - One page: while the feature `pulls_one_page` is on, this address leads to `/o/:org/pulls/open?orepo=<owner>/<name>` with its person, age, workgroup, order and search text kept, and every link to a repository leads there directly (ADR-1516 section 15); without it, as follows
@@ -1273,7 +1281,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
   The list `/subscriptions/all` ("All subscriptions", `SubscriptionsAllScreen`) is the one place of the single subscriptions.
-  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (with a search or a filter "x of y entries").
+  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (none under a search or a filter, C4 of §12.3c).
   It holds nothing beside its one list: the totals of level 1 stand on the overview alone, and the organizations' waiting subscriptions with their notices on `/subscriptions/orgs`.
   An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
@@ -1295,12 +1303,14 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
+  Its number of rows is the hub's stored `owner_requests.count` of the newest answer, never the number of rows the browser holds.
   Without a choice it orders the rows as the hub's order "least free first".
   It says "No subscription is waiting for your login or check." when the hub's newest answer names none, and "No entry matches this selection." when a search or a filter finds none of them.
   While the newest read of the list or of the figures failed, and without a row to show also with an older hub or while the hub names one the list does not hold, it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows; the rows of an earlier read stay.
-  That sentence and the number stand in one live region, so a screen reader hears each change.
+  That sentence and the number stand in one status region, so a screen reader hears when the one takes the place of the other.
+  A search, a filter and an order are said by the live region of every full list (C4 of §12.3c), without a number.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
-  With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
+  With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`), and the page states no number of them.
   ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
   It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization or a chosen one, the filter of it (`?org=`).
   A chosen organization of which the reader is no admin any more stays chosen as "Not available" / "Nicht verfügbar", never as its ID; no row matches it, and "Reset" leads back to the others.
@@ -4058,8 +4068,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   commits.
   Read from the same operation events as the feedback, no further hub request.
 - **Where.**
-  While the feature `pulls_one_page` is on, the workgroup's landing page leads to the one page `/o/:org/pulls` with its workgroup tabs (ADR-1516 section 9).
-  Each list has at most ten entries there, and the sub-pages named here are their list pages (ADR-1516 section 12).
+  While the feature `pulls_one_page` is on, the workgroup's landing page leads to the overview `/o/:org/pulls` with its workgroup tabs (ADR-1516 section 9).
+  The overview shows figures alone, and the sub-pages named here are the lists they lead to (ADR-1516 section 15).
   The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
@@ -4170,7 +4180,6 @@ The page states no number of the nights, because the hub names none ([E-101](../
   The rows of the list pages are windowed lists (lists `pulls` and `task.pulls`, rows added per move; only rendered rows read their state) over the hub's cursor pages, read while scrolling.
   A list page renders at most 100 rows (`.../pulls/all` for the workgroup's), since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
   The task's tab "Pull requests" has the same window, moved by 25 rows (`PULLS_STEP`): 200 of its rows measured 7 436 elements.
-  On the one page `/o/:org/pulls` this list and every other one has at most ten rows (§12.3c C3).
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
@@ -4433,6 +4442,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   On the overview the last page of the organization stays in the same way, with a notice that names the organization directly above its figures; the notice of an organization without a page stands above all.
   When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
+  Under a filter the number above the rows is the hub's `total`, also once every row is read, for the list itself names none there (C4).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories that keep no list, those the hub holds no row of in any list asked for, and those with a list that is not up to date.
   A row shows its result or time beside the reason it does not pass; the rows of another filter never stand under a new one while that is read.
@@ -7905,7 +7915,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
     The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
-    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher as well, because it holds every view of the pull requests (ADR-1516 section 12); C3 holds for each of its lists.
+    While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher on the desktop, because it holds the chart, the figures of the setting's repositories and those of the linked pull requests: up to 1 430 px with the card of the reasons of an unknown state, 1 157 px without it (ADR-1516 section 15); on the phone it keeps the bound.
     The platform overview `/platform/fleet` and the cost overview `/o/:org/costs` may be higher on the desktop, because their charts stand one below the other in the full width (ADR-3757 point 9, 2026-12-28).
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
@@ -7921,7 +7931,16 @@ A **list page** is a sub-page whose single purpose is one list.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
     A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`): the log queries of a workgroup, the confirmations and the platform invitations.
     By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
-    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
+    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
+    A `total` the hub counts up to its bound reads "more than 10,000" above it; the passkeys and the access of a member are counted to their end, so their number is shown as it is.
+    Under a search or a filter no full list states a number of its entries, neither of the hits nor "x of y", whoever searches it: not on the page, not in a notice, and not to a screen reader (`aria-setsize` is -1 and the spoken range names no total).
+    A filter that stands outside the shell, such as the age of the pull requests, counts as one (`narrowedBy` of `FullListPage`).
+    The browser counts none of its own, also not of a list only the browser can search because its text is sealed: E-58 lets it search and order such a list, not make up a figure of it (KONZEPT E-101).
+    A limit of the page itself ("at most 2,000 pull requests") is no number of its entries either.
+    A number the hub stores and delivers is no such count: a total in the introduction of a page stays under a filter, and "Waiting for your login or check" of the subscriptions (`?waiting=1`) shows the number the hub stores for that set, or none when the hub sends none.
+    The progress of reading (§12.4), for example how many tasks a search has looked through so far, is no number of entries and stays.
+    One polite live region of the page (`ListChange`) says each change of the search, the filters or the order, also when its words are the same as before: "The list was updated." / "Die Liste wurde aktualisiert.", or that no entry matches.
+    Of a list the hub searches it says the answer to what the hub was asked, once, and nothing while a typed text waits, while the hub is asked or when the read fails.
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".

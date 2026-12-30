@@ -437,6 +437,27 @@ describe('accounts and access', () => {
     );
   });
 
+  it('names the total of the hub, also above the bound of the searched lists', async () => {
+    const w = await accessWorld();
+    w.client.on(ROUTE(w), () => answer(w));
+    w.client.on(`GET /v1/orgs/${w.org}/access/${w.others.bob.id}/entries`, (_body, target) => ({
+      user_id: w.others.bob.id,
+      kind: new URL(`https://hub.invalid${target}`).searchParams.get('kind'),
+      restricted: ['times'],
+      entries: target.includes('kind=passkey')
+        ? Array.from({ length: 10 }, (_, at) => ({ number: at + 1, created_at: null, last_used_at: null, sessions: 0 }))
+        : [],
+      next_before: target.includes('kind=passkey') ? 'next' : null,
+      total: target.includes('kind=passkey') ? 10_001 : 0,
+    }));
+    mount(w, at, `/o/${w.org}/members`);
+    await screen.findAllByTestId('members.item.permanent');
+    const all = await within(openAccess(row(w, 'bob'))).findByTestId('members.accounts.passkeys.show-all');
+    expect(all).toHaveTextContent(/^Show all 10,001$/);
+    fireEvent.click(all);
+    expect(await screen.findByTestId('members.access-list.count')).toHaveTextContent(/^10,001 entries$/);
+  });
+
   it('says above every member why the figures did not load, and reads them again', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => {

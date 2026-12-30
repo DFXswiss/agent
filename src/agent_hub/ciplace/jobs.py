@@ -1,7 +1,8 @@
 """The job of a CI check placed on any device with room (ML-20, `agent_hub.ciplace.store`; ADR-027 section 4
 `<area>/jobs.py:JOBS`): `ciplace.place`, every `INTERVAL_SECONDS` in every hub process. It places only while the switch
 `ci_check_anywhere` is on; while it is off it still ends the open rows (`store` "The switch": every `requested` row
-`gone` `unplaced` at once, a lost target's rows as before), so no placement is stranded.
+`gone` `unplaced` at once, a lost target's rows as before), so no placement is stranded. The checks of the hub's own
+queue are placed whatever the switch says (`store`, "The hub's own checks").
 
 The routes only store a request and read or write their own row (`store.place`, `poll`, `cancel`, `report`); every
 decision is this job's, outside the request path (ADR-1191, the owner's rule that every request answers within its
@@ -67,7 +68,8 @@ def step(
     unplaced_after: timedelta = timedelta(0),
 ) -> list[str] | None:
     """`store.decide` of one row in a transaction of its own, again while the audit lock is held until `until`
-    (`time.monotonic`); the devices to tell, or None for a step skipped. A step that places nothing (`place` false)
+    (`time.monotonic`); the devices to tell, or None for a step skipped or a check of the hub's own queue that found no
+    room. A step that places nothing (`place` false)
     takes no placement lock and is never skipped."""
     while True:
         try:
@@ -90,10 +92,15 @@ def run(context: Any) -> int:
     with transaction(context.pool) as connection:
         found = store.due(connection, context.clock(), online)
     deadline = time.monotonic() + ROUND_RETRY_SECONDS
-    decided = 0
+    decided, held = 0, False
     for item in found:
+        if held and item.hub and item.state == store.REQUESTED:
+            continue  # an earlier check of the hub's queue waits for room (`store`, "The hub's own checks")
         until = min(time.monotonic() + STEP_RETRY_SECONDS, deadline)
-        told = step(context.pool, item.id, context.clock, online, until, place=anywhere)
+        told = step(context.pool, item.id, context.clock, online, until, place=anywhere or item.hub)
+        if told is None and item.hub:
+            held = held or item.holds
+            continue
         if told is None and item.state == store.REQUESTED:
             # the lock stayed held: the hub's own bound ends a request it cannot place (`store.UNPLACED_AFTER`); a
             # request within the bound stays as it is and counts as not decided

@@ -287,8 +287,10 @@ def test_the_step_reads_the_jobs_of_the_desired_state_and_audits_each(monkeypatc
     async def main() -> None:
         await reconcile(None)
         await reconcile({})
-        await reconcile({"measuring": [{"job_id": KEY[0], "placement": 1}]}, SimpleNamespace(workvms=None))
         assert hub.calls == []
+        await reconcile({"measuring": [{"job_id": KEY[0], "placement": 1}]}, SimpleNamespace(workvms=None))
+        assert hub.calls == [("end", {"placement": 1, "outcome": "refused", "reason": measuring.NO_WORK_VMS})]
+        hub.calls.clear()
         await reconcile({"measuring": [{"job_id": KEY[0], "placement": 1}]})
         await reconcile({"measuring": []})
 

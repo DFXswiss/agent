@@ -1030,6 +1030,7 @@ A required workflow or job without a run for the head is missing, and a skipped,
 The hub dispatches both for every ordinary pull request, and a release pull request takes both from the push run of its head on every commit.
 A draft gets no run of `platform-pr-check` until the hub dispatches it, which needs the defect-free Review 1 record of its head and no label, so its author marks it ready only after both.
 The flow of a pull request into `develop` of this repository: defect-free Review 1 record, green light checks, the heavy runs the change owes, one push that changes nothing but the CSV files with their rows, light checks and a green `heavy test rows` at that head, Ready ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+This flow names the checks; whether Ready also waits for Review 2 is in `docs/a38.md`, "Which reviews Ready and a merge need".
 Such a push keeps Review 1; a change that owes no heavy run needs no push, and its verdict is green at once.
 A light check that does run for a head and is not green keeps
 `agent/approval` red, since every check of the head must be green; the gate does not require that the light checks ran

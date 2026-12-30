@@ -488,14 +488,18 @@ describe('the reads of the runs', () => {
     const { result } = renderHook(() => useRuns(t.org, true), {
       wrapper: ({ children }) => <AppEnvProvider value={value}>{children}</AppEnvProvider>,
     });
-    // before the first answer there is no further page to read
+    // before the first answer there is no further page to read, and no page that could show a setting
     act(() => result.current.loadMore());
+    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 };
+    act(() => result.current.showSetting({ taskId: TASK, freePercent: 50, bounds }));
+    expect(result.current.page).toBeNull();
     await waitFor(() => expect(reads).toHaveLength(1));
     act(() => result.current.reload());
     await waitFor(() => expect(reads).toHaveLength(2));
     await act(async () => reads[1]!.answer(runPage([runRow(RUN)], { next_before: RUN })));
     await act(async () => reads[0]!.answer(runPage([runRow(OLDEST)])));
     expect(result.current.page?.runs.map((run) => run.id)).toEqual([RUN]);
+    expect(result.current.page?.setting?.freePercent).toBe(30);
     act(() => result.current.reload());
     act(() => result.current.reload());
     await waitFor(() => expect(reads).toHaveLength(4));

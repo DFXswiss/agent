@@ -5,10 +5,10 @@
 // `/o/:org/open-pulls` and `/o/:org/open-pulls/all`, are replaced by their addresses here, query and fragment kept. The
 // pages of a workgroup (`/o/:org/w/:wg/pulls` and the default workgroup's sub-pages) stay in `../pulls/routes.tsx`.
 //
-// While the hub has the feature `pulls_one_page` on (the owner's order of 2026-12-21, ADR-1516 sections 9 and 12),
-// `/o/:org/pulls` is the one page of every view of the pull requests (`OnePullsPage.tsx`), each list with its first ten
-// entries, and `/o/:org/pulls/open` the list page of every open pull request (`EveryOpenScreen.tsx`), the release ones
-// with `?kind=release`. Without the feature the hub answers no such list, so that address leads to the landing page.
+// While the hub has the feature `pulls_one_page` on (the owner's orders of 2026-12-21 and 2026-12-29, ADR-1516 sections
+// 9 and 15), `/o/:org/pulls` is the overview of the figures of all pull requests (`OnePullsPage.tsx`), and
+// `/o/:org/pulls/open` the list page of every open pull request (`EveryOpenScreen.tsx`), the release ones with
+// `?kind=release`. Without the feature the hub answers no such list, so that address leads to the landing page.
 import { Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { pullsOnePageOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';

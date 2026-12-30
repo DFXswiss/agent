@@ -392,6 +392,23 @@ def test_the_last_limit_ends_what_still_waits_whatever_else_starts(writer: psyco
     assert state(writer, run_id) == ("failed", "enter_unfinished")
 
 
+@pytest.mark.parametrize(("enters", "limit"), [(False, rules.MEASURED_WITHIN), (True, rules.ENTERED_WITHIN)])
+def test_a_job_read_before_the_last_limit_is_not_placed_after_it(
+    writer: psycopg.Connection[Any], repo: UUID, enters: bool, limit: timedelta
+) -> None:
+    """The statement that places it asks itself, however old the list of the caller is."""
+    if enters:
+        entering(writer, repo)
+    else:
+        assert plan(writer, begin(writer, repo).run_id)
+    found = store.waiting(writer, 5)[0]
+    assert (found.kind == rules.ENTER) is enters
+    assert store.place(writer, found.id, DEVICE, NOW + limit, SESSION) is None
+    assert job(writer, found.id, "state, attempts, placed_at") == ("waiting", 0, None)
+    last = store.place(writer, found.id, DEVICE, NOW + limit - timedelta(seconds=1), SESSION)
+    assert last == store.Placement(found.id, DEVICE, 1)
+
+
 def test_results_are_entered_before_the_tests_of_another_run(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id = entering(writer, repo)
     other = begin(writer, listed(writer, "invented-org/other")).run_id

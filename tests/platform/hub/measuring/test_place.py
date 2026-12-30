@@ -16,7 +16,7 @@ import psycopg
 import pytest
 
 from agent_hub import vm_size
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld
 from agent_hub.capacity import disk
 from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.ciplace import store as ciplace
@@ -431,6 +431,80 @@ def test_a_run_past_its_last_limit_places_nothing_and_ends(scene: Moves) -> None
         ("test", "unfinished", rules.TOO_LATE),
     ]
     assert scene.desk.rows("SELECT state, reason FROM hub.measuring_run") == [("failed", "enter_unfinished")]
+
+
+def until_the_limit(scene: Moves, left: timedelta = timedelta(seconds=1)) -> None:
+    """The run began so long ago that this is left until its last limit; both devices are online, and its VM waits since
+    now, so that the shorter limit without a device (`rules.NO_ROOM`) is far."""
+    later(scene, rules.MEASURED_WITHIN - left)
+    online(scene)
+    scene.desk.execute("UPDATE hub.measuring_job SET waits_since = %s", scene.now())
+
+
+def test_a_run_that_passes_its_last_limit_while_the_placements_are_watched_ends_in_the_same_pass(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_of(scene, vm(4, UNIT))
+    until_the_limit(scene)
+    watch = place._watch
+
+    def slow(*said: Any) -> set[UUID]:
+        told = watch(*said)
+        later(scene, timedelta(seconds=1))
+        return told
+
+    monkeypatch.setattr(place, "_watch", slow)
+    assert placed(scene) == 0
+    assert jobs(scene) == [("test", "unfinished", rules.TOO_LATE)]
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_a_run_that_passes_its_last_limit_while_a_lock_is_held_gets_no_vm(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    run_of(scene, vm(4, UNIT))
+    until_the_limit(scene, timedelta(seconds=1 if late else 2))
+    tried, tries = occupancy.tried, []
+
+    def held_once(connection: store.Connection) -> None:
+        tries.append(scene.now())
+        if len(tries) == 1:
+            later(scene, timedelta(seconds=1))
+            raise AuditHeld
+        tried(connection)
+
+    monkeypatch.setattr(occupancy, "tried", held_once)
+    assert placed(scene) == (0 if late else 1)
+    assert len(tries) == 2
+    if late:
+        assert jobs(scene) == [("test", "waiting", None)]
+        assert placed(scene) == 0
+        assert jobs(scene) == [("test", "unfinished", rules.TOO_LATE)]
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_a_vm_given_back_after_the_last_limit_is_not_placed_again(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    """The device refuses it after the pass ended what was late and before it reads what waits."""
+    run_of(scene, vm(4, UNIT))
+    until_the_limit(scene, timedelta(seconds=1 if late else 2))
+    assert placed(scene) == 1
+    device, job = host(scene)
+    later(scene, timedelta(seconds=1))
+    read = store.waiting
+
+    def refused_first(*said: Any) -> list[store.Job]:
+        assert end(scene, device, job, "refused", reason="no_capacity")
+        return read(*said)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "waiting", refused_first)
+        assert placed(scene) == (0 if late else 1)
+    if late:
+        assert jobs(scene) == [("test", "waiting", "no_capacity")]
+        assert placed(scene) == 0
+        assert jobs(scene) == [("test", "unfinished", rules.TOO_LATE)]
 
 
 def serves(scene: Moves, *devices: Actor) -> None:

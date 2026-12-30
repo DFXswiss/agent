@@ -185,8 +185,17 @@ The inventory lists them with their items:
 - P9: the branch keeper and the moved-target check run on the hub (D-4, D-5); P9a, the branch keeper, is done (#1965), except its migration notice to a session, which no hub code replaces yet and stays open (status lines above).
   Status of 2026-12-23 (P9b, pull request #1970): the moved-target check runs as D-5 decided - the guest applies the hub's text rule and names only its version, and the hub decides from its own state and answers through its notices (kind `moved_target`, contracts/changes/ADR-1316-P9b.md); the runner's `github/moved_target.py` is gone, and the task `github_pr_watch` runs only the conflict watch.
 - P10: the approval gate runs as a job of the hub (its check run `agent/approval` with the write credential of D-1; it moves into the hub process as D-3 says); it waits for the owner's decision D-1.
-- P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); it waits for the owner's decision D-1.
+- P11a: the coordination part of the CI controller moves to the hub (its statuses, check runs and gate dispatches with the write credential of D-1); the owner decided D-1 for it on 2026-12-30.
+  Built on that day (#4534).
+  `agent_hub.cicontrol` runs in the hub: it reads the open pull requests from the hub's own records, orders the checks, writes `agent/<check>`, `agent/ci` and `agent/migrations`, and opens the release pull requests.
+  It leads only once no device's CI controller has asked for its starts for 5 minutes (`cicontrol.lead`), and time in which the hub was down itself does not count, so no switch is needed: uninstalling the service of the device, or the loss of the device, hands over by itself.
+  It runs light checks only: the owner forbade heavy checks in the CI on 2026-12-30.
+  The dispatches of the light checks and their check runs already ran on the hub (`agent_hub.prflow`).
+  `agent/migrations` is written only as `success`: the merge judges the migrations on the hub, also beside a green status, and never lifts another state of this status.
 - P11b: the CI job queue lives on the hub (WP-20 of ADR-820, E-78); a CI job gets its code as D-6 says.
+  Built on 2026-12-30 (#4534): `hub.ci_head` and `hub.ci_check` are the queue, `hub.ci_placement` puts each check on any platform device with room, and the device runs it in a fresh VM (`agent_runner.ci.hub_checks`, device feature `ci.hub_check`).
+  D-6 holds: the device downloads the code by GitHub's short-lived link, and the hub never holds it.
+  The queue does keep the command of each check, a text of the definition `.agent/ci.json` on the base branch: it says which checks run and holds nothing of a head, so E-67 stays kept.
 - P12: the rest: the alarms of the App webhooks, the trimmed event feed, the operator audit, WP-12 (the mode drivers) and WP-34 (the Telegram bridge).
 
 ### 9. Decisions
@@ -195,10 +204,10 @@ The owner did not answer these questions.
 D-2 to D-6 and the new D-7 were decided by the orchestrator on 2026-12-15 (22:15 CET, the recommended option for each) under the owner's mandate of 2026-12-15 (finish every open pull request, decide alone); the owner may reverse each of them.
 D-1 was left open by that mandate (it touches a secret); the owner decided it on 2026-12-18 for the merge (header).
 
-- **D-1 A write credential on the hub (decided by the owner on 2026-12-18 for the merge; open for P10 and P11a).**
+- **D-1 A write credential on the hub (decided by the owner on 2026-12-18 for the merge and on 2026-12-30 for P11a; open for P10).**
   Decided on 2026-12-18: the hub merges with a GitHub App of its own (contents and pull requests write), separate from the read-only App of ADR-1137.
   Settled by the owner on 2026-12-19: no separate merge App is created; the hub merges with the one existing App of DFX Agent (6080269) through its shared credential provider, with a key of that App made for the hub alone and delivered through the per-device age/YubiKey process ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7).
-  Checks write, commit statuses write and actions write (P10, P11a) are not part of it and still wait for the owner.
+  Checks write, commit statuses write and actions write (P10, P11a) are not part of it; for P11a the owner decided them on 2026-12-30 (below), and P10 still waits for the owner.
   Extended by the owner on 2026-12-21 to the process writes of the working mode `coordinator`, in the owner's words: "D-1 of ADR-1316 is extended from merges to these process writes: review comments, label `ci`, closing comment, Ready."
   (David May, 21.12.2026).
   The hub makes them with DFX Agent's App on the merge writer's credential path, only for what a job of the coordinator's state machine produces, only on the pull request of a task with the mode; it never writes code, never pushes and never deletes, and `merge_base` and the resolution of a conflict stay with the session because they write code.
@@ -208,6 +217,10 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   It never writes through the merge executor, which sends only the merge ([E-93](../KONZEPT.md#e-93) point 7).
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it; P10 and P11a wait for the owner's decision on their permissions, and no code, App or key is built for them until then.
+  Decided for P11a and P11b by the owner's order of 2026-12-30 to take the CI roles off the pool device: the hub writes commit statuses and release pull requests and starts workflows with the one App of DFX Agent and the role `coordinator`.
+  Confirmed by the owner on 2026-12-30 (14:24 UTC) for the three write permissions of the App (checks, commit statuses, actions), with the order to finish the whole move.
+  A permission the installation lacks at GitHub is refused (`permission_missing`), never worked around.
+  The key of the App on the pool device is retired, never copied or moved.
   Superseded by the owner's decision of 2026-12-19 (one App of DFX Agent through the hub's shared credential provider, no second App); kept as the record of 2026-12-15.
   Recommendation of 2026-12-15: a second GitHub App held only by the hub, beside the read-only App of ADR-1137, as a further exception to [E-62](../KONZEPT.md#e-62) and KM-36.
   It would have exactly the write permissions needed: contents and pull requests write for the merge and the ready marking, actions write for the gate dispatch, checks write and commit statuses write.

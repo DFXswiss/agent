@@ -79,8 +79,7 @@ FINDINGS = 50
 OPERATIONS = 2_000
 """Further verdicts of the session that gave the records (#4476)."""
 VERDICTS = 20
-"""The records whose verdict the hub finds; for each of the others the search walks a whole day of the session's
-operations, its worst case."""
+"""The records whose verdict the hub finds; for each of the others the index holds none."""
 LATER = 400
 """The position after which the measured later page of the task's list starts."""
 SEEDED = ("hub.task", "hub.task_todo_item", "hub.pull_record", "hub.operation")

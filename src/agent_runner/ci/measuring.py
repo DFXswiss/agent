@@ -11,8 +11,8 @@ The device decides nothing about them (rule E-76): the hub names in the desired 
    itself. Then the platform's program (`measuring_program`) renews the rows with the repository's own commands. The VM
    gets no credential;
 3. reports the end with the rows the program wrote: `done`, `lost` when the platform failed the VM, or `refused` when
-   the device refused the VM before it existed (`central_build.refused_before_start`), so nothing ran. An end is
-   reported again on every pass until the hub lists the job no more.
+   the device refused the VM before it existed (`central_build.refused_before_start`) or has no work VMs at all
+   (`NO_WORK_VMS`), so nothing ran. An end is reported again on every pass until the hub lists the job no more.
 
 A job the hub lists no more, or with another placement, is cancelled and its VM deleted. The rows are what the
 repository's scripts printed: content, which the device passes on and never reads.
@@ -51,6 +51,7 @@ MAX_ROWS = 200
 LISTS = {"test-results", "response-times"}
 REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
 """The form of a reason the hub takes (`POST /v1/device/measuring-jobs/{id}/end`)."""
+NO_WORK_VMS = "no_work_vms"
 Key = tuple[str, int]
 """A job and its placement."""
 Record = Callable[[Mapping[str, Any]], Awaitable[None]]
@@ -214,15 +215,19 @@ async def device_step(run: Run) -> None:
     listed = desired.get("measuring")
     jobs = [(str(job["job_id"]), int(job["placement"])) for job in listed] if isinstance(listed, list) else []
     kept = state_of(context)
-    workvms = workvms_for(context)
-    if workvms is None or not (jobs or kept.tasks or kept.ends):
+    if not (jobs or kept.tasks or kept.ends):
+        return
+    workvms, client = workvms_for(context), cache._sync(context).client
+    if workvms is None:  # every device announces the feature: refused at once, so the hub takes the next one
+        for key in jobs:
+            await _end(client, key, {"placement": key[1], "outcome": "refused", "reason": NO_WORK_VMS})
         return
     area = Area(workvms, central_build._no_audit, lambda text: central_build._line(context, text))
 
     async def record(item: Mapping[str, Any]) -> None:
         await central_build.audit(context, item)
 
-    await step(area, cache._sync(context).client, jobs, kept, record)
+    await step(area, client, jobs, kept, record)
 
 
 def job_item(

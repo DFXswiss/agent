@@ -41,6 +41,8 @@ _LEFT = (
 """What an update sets when the hub gives up a VM its device started and may still run: it stays counted until the
 device has ended it (`agent_hub.measuring.place`). It joins those the job gave up before, the newest first: the first
 may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
+_LATE = "(r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END)"
+"""Whether the run `r` of the job `j` is past its last limit (`_limits`): such a job is ended and never placed."""
 
 
 @dataclass(frozen=True)
@@ -213,14 +215,29 @@ def waiting(connection: Connection, limit: int, held_since: datetime | None = No
     return [Job(row[0], row[1], row[2], row[3], row[4], tuple(row[5]), row[6]) for row in rows]
 
 
+def _limits(now: datetime) -> dict[str, Any]:
+    """The values `_LATE` asks for."""
+    return {"enter": rules.ENTER, "entered": now - rules.ENTERED_WITHIN, "measured": now - rules.MEASURED_WITHIN}
+
+
 def place(connection: Connection, job_id: UUID, device_id: UUID, now: datetime, session_id: UUID) -> Placement | None:
     """Place a waiting job on a device, for the session its VM belongs to and is billed to; None when it does not wait
-    any more, or while another transaction holds it: a stop may wait for the placement lock the caller holds."""
+    any more, when its run is past its last limit `now`, however long ago the caller read the job (`give_up` ends it),
+    or while another transaction holds it: a stop may wait for the placement lock the caller holds."""
     placed = connection.execute(
-        "UPDATE hub.measuring_job SET state = %s, device_id = %s, placed_at = %s, session_id = %s,"
-        " attempts = attempts + 1, reason = NULL WHERE id = (SELECT id FROM hub.measuring_job WHERE id = %s"
-        " AND state = 'waiting' FOR UPDATE SKIP LOCKED) RETURNING attempts",
-        (rules.PLACED, device_id, now, session_id, job_id),
+        "UPDATE hub.measuring_job SET state = %(placed)s, device_id = %(device)s, placed_at = %(now)s,"
+        " session_id = %(session)s, attempts = attempts + 1, reason = NULL"
+        " WHERE id = (SELECT j.id FROM hub.measuring_job j JOIN hub.measuring_run r ON r.id = j.run_id"
+        f" WHERE j.id = %(job)s AND j.state = 'waiting' AND NOT {_LATE} FOR UPDATE OF j SKIP LOCKED)"
+        " RETURNING attempts",
+        {
+            **_limits(now),
+            "placed": rules.PLACED,
+            "device": device_id,
+            "now": now,
+            "session": session_id,
+            "job": job_id,
+        },
     ).fetchone()
     return None if placed is None else Placement(job_id, device_id, placed[0])
 
@@ -335,20 +352,17 @@ def give_up(connection: Connection, now: datetime) -> int:
     those that waited `rules.NO_ROOM` without a VM of their organization started meanwhile; their number. A VM the
     platform lost afterwards is such a VM, a placement nobody started, or a device refused, is none. A job another
     transaction holds is left to the next pass."""
-    late = "r.created_at <= CASE WHEN j.kind = %(enter)s THEN %(entered)s ELSE %(measured)s END"
     done = connection.execute(
-        f"WITH given_up AS (SELECT j.id, CASE WHEN {late} THEN %(too_late)s ELSE %(no_device)s END AS reason"
+        f"WITH given_up AS (SELECT j.id, CASE WHEN {_LATE} THEN %(too_late)s ELSE %(no_device)s END AS reason"
         " FROM hub.measuring_job j JOIN hub.measuring_run r ON r.id = j.run_id"
-        f" WHERE j.state = 'waiting' AND ({late} OR (j.waits_since <= %(since)s AND NOT EXISTS"
+        f" WHERE j.state = 'waiting' AND ({_LATE} OR (j.waits_since <= %(since)s AND NOT EXISTS"
         " (SELECT FROM hub.measuring_job p WHERE p.org_id = j.org_id AND p.started_at > %(since)s) AND NOT EXISTS"
         " (SELECT FROM hub.measuring_job l WHERE l.org_id = j.org_id AND l.lost_started_at > %(since)s)))"
         " FOR UPDATE OF j SKIP LOCKED)"
         " UPDATE hub.measuring_job j SET state = %(state)s, reason = g.reason, ended_at = %(now)s"
         " FROM given_up g WHERE j.id = g.id",
         {
-            "enter": rules.ENTER,
-            "entered": now - rules.ENTERED_WITHIN,
-            "measured": now - rules.MEASURED_WITHIN,
+            **_limits(now),
             "too_late": rules.TOO_LATE,
             "no_device": rules.NO_DEVICE,
             "since": now - rules.NO_ROOM,

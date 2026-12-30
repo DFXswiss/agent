@@ -82,7 +82,7 @@ class Volume:
     rollup_flows: int
     """The workflow runs of each commit of `ROLLUP`, the first of them that of its check runs' suite."""
     other_flows: int
-    """The workflow runs of other commits of repository 1, ten of each. Without them the worst commit and those of
+    """The workflow runs of other commits of repository 1, about ten of each. Without them the worst commit and those of
     `ROLLUP` are most of the table, and the server walks all runs by the primary key instead of the commit's index."""
 
 

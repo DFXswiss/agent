@@ -105,7 +105,6 @@ export function MergeManagersAllScreen() {
       searchPlaceholder={t('merge.managers.person.search')}
       filters={filters}
       sorts={sorts}
-      filteredByHub
       {...(failed !== null && { intro: <ChangeFailed failure={failed} testId="merge.managers.all.action_failed" /> })}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}

@@ -36,6 +36,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import buildrule
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import kept
 from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
@@ -54,6 +55,8 @@ NEWEST = (
     "SELECT DISTINCT ON (id) id, version, label, removed, rule, created_at, sig FROM hub.build_rule"
     " ORDER BY id, version DESC"
 )
+NEWEST_READ = kept.Read(NEWEST, ())
+"""The read of `listing`, which the device state counts with its other lists (`agent_hub.central.device_state`)."""
 ROW = "SELECT label, removed, rule, sig FROM hub.build_rule WHERE id = %s AND version = %s"
 INSERT = (
     "INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)"
@@ -79,7 +82,7 @@ def signed_item(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def _newest(connection: Connection) -> list[dict[str, Any]]:
-    return [signed_item(row) for row in connection.execute(NEWEST).fetchall()]
+    return [signed_item(row) for row in kept.rows(connection, NEWEST_READ)]
 
 
 def _audit(connection: Connection, now: datetime, result: str, version: int) -> None:

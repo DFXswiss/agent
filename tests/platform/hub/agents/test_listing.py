@@ -125,6 +125,27 @@ def test_the_pages_come_oldest_first_when_asked(hub: HubHarness) -> None:
     assert _ids(_get(hub, user, before=cursors["newest"], limit="1")) == [made["confirmed"]]
 
 
+def test_a_cursor_of_the_oldest_first_belongs_to_its_state(hub: HubHarness) -> None:
+    """A cursor of one half used for the other, or for every agent, would skip agents without a word; the cursor of the
+    newest first names no half, as before `sort` (LISTS-VIEWS-ACCOUNT)."""
+    user, made = _scene(hub)
+    halves: dict[str, dict[str, str]] = {"all": {}, "live": {"state": "live"}, "ended": {"state": "ended"}}
+    second = {"all": "expired", "live": "confirmed", "ended": "revoked"}
+    client = hub.client(hub.keys.session(user))
+    for name, half in halves.items():
+        first = _get(hub, user, sort="oldest", limit="1", **half)
+        for other, asked in halves.items():
+            params = {"sort": "oldest", "limit": "1", "before": first["next_before"], **asked}
+            if other == name:
+                assert _ids(_get(hub, user, **params)) == [made[second[name]]]
+                continue
+            response = client.get(PATH, params=params)
+            assert (response.status_code, response.json().get("detail")) == (400, {"pointers": ["/before"]}), other
+    newest = _get(hub, user, limit="1", state="ended")
+    for asked, found in (({"state": "live"}, "confirmed"), ({}, "confirmed"), ({"state": "ended"}, "expired")):
+        assert _ids(_get(hub, user, limit="1", before=newest["next_before"], **asked)) == [made[found]]
+
+
 def test_a_live_agent_with_the_identity_is_named_on_every_page(hub: HubHarness) -> None:
     user, made = _scene(hub)
 

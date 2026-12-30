@@ -65,6 +65,7 @@
     "central_images": "credential",
     "central_minted": "credential",
     "central_operations": "credential",
+    "ci_hub_checks": "execution:CI",
     "ci_measuring": "execution:CI",
     "ci_placed_checks": "execution:CI",
     "credentials": "credential",

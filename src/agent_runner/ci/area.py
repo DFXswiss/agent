@@ -944,15 +944,19 @@ class Area:
             found.kept = False
             await self.keep.forget(found.owner.task_id, found.check_id, runkeep.CHECK)
 
-    async def take_up(self, *, placed: bool = False) -> list[Check]:
+    async def take_up(self, *, placed: bool = False, queued: bool = False) -> list[Check]:
         """The checks the runner before this one kept, under their IDs and keys (module docstring, **A restart of the
-        runner**): those of this device's controller, or with `placed` those the hub placed here. Called once, before
-        the area answers anything. A record that cannot be read is forgotten: its check is `not_found`."""
+        runner**): those of this device's controller, with `placed` those of other controllers the hub placed here, or
+        with `queued` those of the hub's own queue. Called once, before the area answers anything. A record that cannot
+        be read is forgotten: its check is `not_found`."""
+        wanted = (placed, queued)
         taken: list[Check] = []
         for task_id, check_id in [] if self.keep is None else await self.keep.checks():
             assert self.keep is not None
             kept = await self.keep.get(runkeep.CHECK, task_id, check_id)
-            if kept is not None and (kept.get("order") is not None) != placed:
+            order = None if kept is None else kept.get("order")
+            own = str(order).startswith(ci_keep.QUEUED)
+            if kept is not None and (order is not None and not own, own) != wanted:
                 continue
             try:
                 if kept is None:
