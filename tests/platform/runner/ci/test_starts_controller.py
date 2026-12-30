@@ -1795,9 +1795,10 @@ def test_the_ledger_keeps_a_rerun_and_drops_one_that_does_not_fit() -> None:
 
 
 def past_start(ident: str = OTHER, *, checks: tuple[str, ...] = ("lint",), wg: str = WG) -> dict[str, Any]:
-    """An admin's start past the review rule, as the runner relays it (ADR-4463): with its workgroup and the time the
-    hub took it, by the wall clock of `_controller` the moment the controller reads it."""
-    return {**start(ident, checks=checks), "wg_id": wg, "created_at": "1970-01-12T13:46:40.000Z"}
+    """An admin's start past the review rule, as the runner relays it (ADR-4463): with its workgroup, its age, which is
+    none whenever the controller reads it, and for a controller from before the age the time the hub took it, by the
+    wall clock of `_controller` the same moment."""
+    return {**start(ident, checks=checks), "wg_id": wg, "created_at": "1970-01-12T13:46:40.000Z", "age_ms": 0}
 
 
 def _unreviewed(

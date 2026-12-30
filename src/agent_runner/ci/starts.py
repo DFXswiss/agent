@@ -18,7 +18,8 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
   check for the first time does not read (`Controller._known_run`). An admin's starts past the review rule (ADR-4463)
   come in a fifth one (`past_review`), with their workgroup as the reruns and in no other list, so a controller from
-  before it never takes one and then holds its checks; each names when the hub took it (`created_at`).
+  before it never takes one and then holds its checks; each says how old it was when the hub answered (`age_ms`), by the
+  hub's clock alone.
   The other starts the hub refused before ADR-4463 come in a sixth one (`poll_only`) of the same form and in no other
   list: those of pull requests outside the core repositories, whose workgroup the controller compares with the one that
   bears the head's run (`outside`, whoever gave them), and those an admin gave for a core repository in a workgroup they
@@ -73,8 +74,9 @@ STARTS_MAX = 20
 `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
 `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
-quotes and the comma) = 1110 bytes of values, 36 more for the workgroup of a start that names it, 24 for the time of one
-past the review rule, plus about 100 bytes of keys and punctuation, so 20 starts are at most 26000 bytes and the
+quotes and the comma) = 1110 bytes of values, 36 more for the workgroup of a start that names it, 34 for the time and
+the age of one past the review rule, plus about 110 bytes of keys and punctuation, so 20 starts are at most 26000 bytes
+and the
 envelope
 (`{"starts":[...],"id":...,"ok":true}`) adds less than 100 - well within the line. A start that does not fit these
 bounds is dropped (`_start`), and starts beyond `STARTS_MAX` wait for a later read."""
@@ -87,6 +89,9 @@ NAME_MAX = 40
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The time the hub took a start, as its API writes every time."""
+AGE_MAX = 10**9
+"""An age in milliseconds the relay takes at most, far above the hour the hub keeps a start open: ten characters of the
+line (`STARTS_MAX`)."""
 
 
 class Hub(Protocol):
@@ -140,16 +145,18 @@ def _of_wg(found: object) -> list[dict[str, Any]]:
 
 
 def _past(found: object) -> list[dict[str, Any]]:
-    """The starts of the list `past_review` that fit (`_scoped`), each with the time the hub took it (`created_at`, None
+    """The starts of the list `past_review` that fit (`_scoped`), each with its age when the hub answered (`age_ms`, None
     from a hub that does not say one): the controller compares it with when the pull request last left its head
-    (`Controller._stands`); none for an answer without the list."""
+    (`Controller._stands`). `created_at`, the time the hub took the start, is for a controller from before the age; none
+    for an answer without the list."""
     kept: list[dict[str, Any]] = []
     for item in found if isinstance(found, list) else []:
         start = _scoped(item)
         if start is not None:
-            created = item.get("created_at")
+            created, age = item.get("created_at"), item.get("age_ms")
             fits = isinstance(created, str) and CREATED_AT.fullmatch(created) is not None
-            kept.append({**start, "created_at": created if fits else None})
+            aged = isinstance(age, int) and not isinstance(age, bool) and 0 <= age <= AGE_MAX
+            kept.append({**start, "created_at": created if fits else None, "age_ms": age if aged else None})
     return kept
 
 

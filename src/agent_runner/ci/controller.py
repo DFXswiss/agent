@@ -552,12 +552,9 @@ BYPASS_KEEP_S = 2 * 3600.0
 confirmed (`StartIntent.since`), by the monotonic clock: longer than the hub keeps a start open
 (`agent_hub.cistart.store.OPEN_FOR_S`, one hour), so a start that is forgotten can never be taken again. One the hub
 still lists is never forgotten, nor is any while its list cannot be read."""
-CLOCK_BEHIND_S = 120.0
-"""How far this device's clock may be behind the hub's (`agent_hub.auth.gate`, `401 time_skew`): a start created further
-in the device's future shows a clock that says nothing about the start's age (`Controller._stands`)."""
-BEGAN_SLACK_S = 1.0
-"""A start the hub took this short before the controller's first poll counts as taken after it: the hub names times in
-whole milliseconds, by its own clock (`Controller._stands`)."""
+CLOCK_DRIFT = 1.001
+"""How much faster this device's monotonic clock may run than the hub's clock says time passes (`_given`): twice the
+most a clock is slewed while it is set right (500 ppm), so an age is never taken for too short."""
 (HEAD_NOT_SYNCED,) = WAITING
 """What a start of ADR-4463 waits for of the poll (`Controller._start_lacks`): it does not follow the head by itself.
 Reported to the hub, which shows it and keeps the start open."""
@@ -1342,12 +1339,14 @@ class StartIntent:
         return found
 
 
-def _created(value: object) -> float | None:
-    """The hub's `created_at` of a start as a wall-clock time, None when it does not say one."""
-    try:
-        return datetime.fromisoformat(str(value)).timestamp()
-    except ValueError:
+def _given(age: object, asked: float) -> float | None:
+    """The earliest moment, by this controller's monotonic clock, at which the hub can have taken a start that was `age`
+    milliseconds old when the hub answered: the controller asked at `asked`, and the hub answered no earlier. No wall
+    clock of this device is read, and a device that slept counts the start as older, never as younger. None when the
+    answer says no age: an older hub or runner, or a hub whose clock was set back."""
+    if not isinstance(age, int) or isinstance(age, bool) or age < 0:
         return None
+    return asked - age / 1000.0 * CLOCK_DRIFT
 
 
 def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
@@ -3204,11 +3203,14 @@ class Controller:
 
         The read also sets `comments_end`: True while the runner relays that the hub offers the start as an action (the
         answer's `action`, the hub's switch `ci_start_action`), None while the read failed, else False. `fresh` asks
-        the runner to read the hub also while its read rests (`comments_fresh`)."""
+        the runner to read the hub also while its read rests (`comments_fresh`). An admin's start past the review rule
+        gets the moment it was given at the earliest (`given`, `_given`), from its age and the moment this read was
+        asked for."""
         self.comments_end = False
         self.comments_fresh = fresh
         if not self.starts_on:
             return None
+        asked = self.clock()
         try:
             answer = await (self._call("starts", fresh=True) if fresh else self._call("starts"))
         except LinkRefused as refused:
@@ -3246,7 +3248,10 @@ class Controller:
             ),
             *({**start, "automatic": True} for start in own),
             *({**start, "automatic": False, "rerun": True} for start in again),
-            *({**start, "automatic": False, "past_review": True} for start in over),
+            *(
+                {**start, "automatic": False, "past_review": True, "given": _given(start.get("age_ms"), asked)}
+                for start in over
+            ),
             *({**start, "automatic": False, "poll_only": True} for start in polled),
         ]
 
@@ -3321,7 +3326,9 @@ class Controller:
     def _note_heads(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Keep since when this controller sees each open pull request at its head without a break (`stood`)."""
         now = self.clock()
-        came, known = self.stood.get(repository.key, ((now if self.began is None else self.began) - BEGAN_SLACK_S, {}))
+        began = now if self.began is None else self.began
+        # a start of the very moment of the first poll stands, one of the moment of a list without its head does not
+        came, known = self.stood.get(repository.key, (math.nextafter(began, -math.inf), {}))
         heads: dict[int, tuple[str, float]] = {}
         for pull in pulls:
             sha, gone = known.get(pull.number, ("", came))
@@ -3331,16 +3338,16 @@ class Controller:
     def _stands(self, start: Mapping[str, Any]) -> bool:
         """Whether this controller saw the pull request at the start's head without a break since the hub took the
         start (`stood`). It may read a start late - it was not running, its read failed, or a full page did not show the
-        start - and by then the pull request may have left and come back. The hub's time of the start (`created_at`)
-        tells the two apart; where it is missing (an older runner), or this device's clock is behind the hub's, nothing
-        does. Another head is `_revoke_left`'s to see."""
+        start - and by then the pull request may have left and come back. The age the hub says the start has (`given`,
+        `_given`) tells the two apart; without one nothing does, and the start is over. That an earlier list of the
+        hub's starts did not show the start proves nothing: the hub leaves one out while its own records show another
+        head. Another head is `_revoke_left`'s to see."""
         _came, heads = self.stood.get(str(start.get("repo")), (0.0, {}))
         sha, gone = heads.get(cast(int, start.get("number")), ("", 0.0))
         if sha != start.get("head_sha"):
             return True
-        created = _created(start.get("created_at"))
-        age = math.inf if created is None else self.wall() - created
-        return age >= -CLOCK_BEHIND_S and self.clock() - max(age, 0.0) > gone
+        given = start.get("given")
+        return isinstance(given, float) and given > gone
 
     def _revoke(self, intent: StartIntent) -> None:
         """The one revocation of an admin's start past the review rule (`StartIntent`): from here on no answer of the
@@ -3615,11 +3622,17 @@ class Controller:
         )
 
     def _say_cut(self, head: Head, run: Run) -> None:
-        """The check comes back after a restart that ended the release it waited with (`cut`): its status says so."""
+        """The check comes back after a restart that ended the release it waited with (`cut`): its status says so, once
+        per check. A start without names ordered the heavy checks the head's definition names."""
         sha, names = self.cut.get((head.repository.key, head.number), ("", set[str]()))
-        if sha == head.sha and (run.check.name in names or (run.check.heavy and ALL_HEAVY in names)):
+        if sha != head.sha:
+            return
+        if ALL_HEAVY in names:
+            names.remove(ALL_HEAVY)
+            names.update(check.name for check in head.checks if check.heavy)
+        if run.check.name in names:
             run.unreleased = RESTARTED
-            names.discard(run.check.name)
+            names.remove(run.check.name)
 
     def _exempt(self, head: Head) -> Exemption | None:
         """What an admin's starts released of exactly this head under its definition for the workgroup that bears its

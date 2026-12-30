@@ -111,6 +111,11 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner or controller does not read them, so such a start waits for a newer one or expires after an hour.
   `outside` (required, since the follow-up #4503) is true for a pull request outside the core repositories, and `by_admin` is false for each of those, whoever gave the start.
   The controller compares the workgroup of every start of the list but one with `outside` false and `by_admin` true; without the field, from an older hub or runner, it compares that one too.
+- `api/device-ci-starts.response.json`: each start of `past_review` has the new required field `age_ms` (integer or null, since #4562): how long before the answer the hub took it, by the hub's clock alone.
+  The controller tells by it whether the pull request left the head after the start was given, and reads no clock of its device for that.
+  An older runner does not relay the field and an older hub does not say it; the controller then ends every start past the review rule `pull_request_left`.
+  An older controller does not read it and keeps judging by `created_at`.
+  Rollout order of this field: the hub, then the runner with or before its CI controller.
 - `POST /v1/workgroups/{wg}/ci-starts`: `duplicate` counts no open start this change admits (past the review rule, or by the admin role alone) against a start or rerun with write rights in the workgroup.
 - `api/device-ci-start-post.request.json`, `audit/pr.ci_start.json`: the new reasons `other_workgroup`, `not_from_session` and `repository_not_served`; the last one ends nothing.
   `pull_request_left` ends an admin's start past the review rule whose pull request the controller saw closed or with another head, or which it cannot prove to stand, as after its restart.

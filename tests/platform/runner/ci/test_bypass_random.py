@@ -7,8 +7,8 @@ their own clock, mirror of the pull requests, page and minute job. The courses a
 red one is red again. The world judges by its own truth and never by what the controller noticed or noted: GitHub's
 answers say which head was open when, and a start whose head one of them did not show after the hub took it is over
 (`saw`), whether or not anybody read the start, and also where that answer reached a controller that died without a
-write. A pull request that left and came back between two answers was never shown away. After every step the world
-asserts:
+write. A pull request that left and came back between two answers was never shown away. The clock of the device may be
+behind or ahead of the world's, or be set in between, and the world never asks it. After every step the world asserts:
 
 - a check of an unreviewed head began only by a start past the review rule that the hub recorded `taken`, that no check
   spent before and whose head every answer of GitHub showed since the hub took it;
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import random
 import tempfile
 from collections import Counter
@@ -105,7 +106,10 @@ class Rows(Hub):
         added = [row for row in rows if row["id"] in self.world.link.past | self.world.link.beyond]
         added.sort(key=lambda row: (row["id"] in told, self.created[row["id"]]))
         members = [row for row in rows if row not in added]
-        return [*members, *added[: max(PAGE - self.crowd - len(members), 0)]]
+        page = [*members, *added[: max(PAGE - self.crowd - len(members), 0)]]
+        # by the hub's own clock alone, as `store.age_ms`: never too low
+        ages = {ident: math.ceil((self.world.now - at) * 1000) for ident, at in self.created.items()}
+        return [row | ({"age_ms": ages[row["id"]]} if row["id"] in self.world.link.past else {}) for row in page]
 
     def end(self, device: str, ident: str, outcome: str, reason: str | None) -> str:
         outdated = self.expired(ident) or (
@@ -145,6 +149,8 @@ class WorldLink(AreaLink):
         if way == "unreached":
             raise LinkUnreached("ConnectionRefusedError")
         answer = await super().call(op, **body)
+        if op == "starts":
+            world.now, world.lag = world.now + world.lag, 0.0
         world.dies(op, "after")
         if way == "deaf":
             raise LinkDown("ConnectionResetError")
@@ -201,7 +207,9 @@ class World:
         self.over: set[str] = set()
         """The starts whose head an answer of GitHub did not show after the hub took them."""
         self.skew = 0.0
-        """How far the controller's wall clock is off."""
+        """How far the controller's wall clock is off the hub's."""
+        self.lag = 0.0
+        """How long the hub's next answer to `starts` takes to arrive."""
         self.jumped = self.adopted = self.follows = False
         self.link = WorldLink(self, tmp_path / "spool")
         reasons = ["runner_restarted"]
@@ -461,8 +469,25 @@ class World:
     def do_jump(self, share: float) -> None:
         self.skew, self.jumped = CLOCK_JUMP_S if share < 0.7 else -CLOCK_JUMP_S, True
 
+    def do_behind(self, share: float) -> None:
+        """The device's clock is behind the hub's by less than the hub refuses a device for (120 s)."""
+        self.skew = -(5.0 + 114.0 * share)
+
+    def do_nearly(self, share: float) -> None:
+        self.skew = -(1.0 + 4.0 * share)
+
+    def do_ahead(self, share: float) -> None:
+        self.skew = 1.0 + 118.0 * share
+
+    def do_set(self, share: float) -> None:
+        """The clock jumps a little, either way."""
+        self.skew = 238.0 * share - 119.0
+
     def do_clock(self, _share: float) -> None:
         self.skew = 0.0
+
+    def do_lag(self, share: float) -> None:
+        self.lag = 1.0 + 59.0 * share
 
     def do_runner(self, _share: float) -> None:
         self.link.restart()
@@ -543,6 +568,8 @@ class Theme:
 
 EVERYTHING = tuple(sorted(name.removeprefix("do_") for name in vars(World) if name.startswith("do_")))
 QUIET = ("tick", "member", "finish", "rerun")
+MISSED = ("late", "tick", "open", "tick", "finish", "unread", "past", "unread", "close", "open", "tick", "finish")
+"""A start no poll reads before its pull request closes and opens again: only its age tells it from a new one."""
 THEMES = {
     "displaced from the page": Theme(
         ("unlabel", "past", "crowd", "close", "open", "uncrowd", "label", "finish"), QUIET
@@ -560,6 +587,11 @@ THEMES = {
         (*QUIET, "restart"),
     ),
     "the clock jumps": Theme(("mute", "past", "close", "jump", "open", "hear", "clock", "finish"), QUIET),
+    "the clock is behind": Theme(("behind", *MISSED), QUIET),
+    "the clock is a little behind": Theme(("nearly", *MISSED), QUIET),
+    "the clock is ahead": Theme(("ahead", *MISSED), QUIET),
+    "the clock is set": Theme(("set", *MISSED[:4], "set", *MISSED[4:]), (*QUIET, "set")),
+    "the answer is slow": Theme(("unread", "past", "unread", "close", "open", "lag", "tick", "finish"), QUIET),
     "another workgroup bears the checks": Theme(
         ("noroom", "member", "bearer", "elsewhere", "tick", "room", "finish"), ("tick", "admin"), True, True, True
     ),

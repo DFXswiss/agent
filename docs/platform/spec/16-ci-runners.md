@@ -2292,7 +2292,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A revoked start releases nothing any more and is ended `pull_request_left` at the hub, also by a restarted controller.
    It stays noted while the hub lists it or its list cannot be read, and for two hours after it was noted (`BYPASS_KEEP_S`, the monotonic clock).
    One list of the open pull requests without the start's head revokes it, whether or not a poll saw that head before.
-   A start older than what this controller itself saw of the head without a break, by the hub's time of it, is revoked too (`controller.Controller._stands`).
+   A start older than what this controller itself saw of the head without a break is revoked too (`controller.Controller._stands`).
+   Its age is the one the hub says (`age_ms`), counted back by the monotonic clock from the moment the controller asked (`controller._given`); no wall clock of the device counts, and a start without an age is revoked.
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.

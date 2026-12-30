@@ -146,9 +146,11 @@ async def post_ci_start(context: Context, principal: CurrentPrincipal, wg: str, 
 async def get_device_ci_starts(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import the features
 
-    now = context.clock()
     return await _device_work(
-        context, principal, lambda connection, view, _device: store.open_starts(connection, view, now), read=True
+        context,
+        principal,
+        lambda connection, view, _device: store.open_starts(connection, view, context.clock),
+        read=True,
     )
 
 
