@@ -441,6 +441,8 @@ smallest ID, so mostly on the device it had just failed on.
   Up to 10 s a report is on time; the delay counts 30 min at most (`LAG_CAP_SECONDS`) and only from a report the hub received within the last 20 min (`LAG_FRESH_SECONDS`).
 - The delay moves the age of `requested` and `vm_ready`, which the hub counts from a moment the device acts on at once, and of a state an operation moved; a state between two reports of the device is late at both ends alike and keeps its age.
 - Both hold for the early placement on another device (`PLACE_SECONDS`) and for the maximum (`MAX_SECONDS`) alike.
+- The delay moves the time a prompt may wait undelivered for a waiting main session too (`PROMPT_SECONDS`, `watchdog.lost_prompt`): the report of `working` that shows the delivery is a transition of the device.
+  A `stopping` the hub begins itself is not corrected: it ends `stopped`, and nothing is started again after it.
 
 ### Consequences
 - A start that really hangs on a device whose reports are late is placed again or ended later by the delay, 30 min at most; on a device that reports on time or not at all, nothing changes.
