@@ -215,7 +215,7 @@ _SLICE = (
 _DUE = (
     "SELECT '{lane}', a.base, a.number, a.due_at FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s"
     " AND (a.contained_at IS NULL OR a.contained_at <= COALESCE(%(void)s::timestamptz, '-infinity'))"
-    " AND (a.due_at IS NULL OR a.due_at <= COALESCE(%(now)s::timestamptz, now())) AND a.cycle >= %(fresh)s"
+    " AND (a.due_at IS NULL OR a.due_at <= COALESCE(%(now)s::timestamptz, now()))"
 )
 LANES = ("pushed", "waited", "lowest")
 """The three turns of a read (`wanted`, `_OPEN`): the base a push named that waited longest, the base of all that waited
@@ -226,19 +226,18 @@ _OPEN = (
     " LIMIT %(n)s) UNION ALL (" + _DUE.format(lane="lowest") + " AND a.number IS NOT NULL"
     " ORDER BY a.number, a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
 )
-"""The bases without a valid answer whose time has come and that a walk or a push named in the current or the round
-before (`cycle`, as `_TRIM` keeps them first; a base of a pull request closed long ago is asked no more), in the three
-turns of `LANES`: those only a push named by the oldest wait (`core_default_answer_due`), all of them by the time each
+"""The bases without a valid answer whose time has come (as before the follow-up of #4526; `_TRIM` bounds them), in the
+three turns of `LANES`: those only a push named by the oldest wait (`core_default_answer_due`), all of them by the time each
 became due - its `due_at`, or its first naming (`named_at`) while it was never asked (`core_default_answer_waited`, hub
 migration `20261230180001_core_default_one_window`) - and those an open pull request needs by the lowest one, never
 asked and asked longest ago first within each (`core_default_answer_due`). Three ranges (follow-up of #4526, point R1:
 however many bases of lower or closed pull requests wait or stay unanswered, the base that waited longest is asked at
 every read)."""
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
-"""JIT off for the rest of the read's transaction (`wanted`), as `hubdecide.NO_JIT` for its probes: the estimates of the
-recursive walk (`_WALK`, a `LATERAL` per head and boundary) pass PostgreSQL's `jit_above_cost`, and compiling the plan
-cost about 120 ms of a walk that runs in 4 ms (follow-up of #4526, point R5: 124.8 ms in one run, 3.8 ms in the
-next)."""
+"""JIT off for the rest of the read's transaction (`wanted`), as `hubdecide.NO_JIT` for its probes, a guard only: the
+measured plan of the walk (`_WALK`) costs about 16,500, below PostgreSQL's default `jit_above_cost` of 100,000, and
+runs in about 5 ms with JIT on or off; so JIT does not explain the 124.8 ms of one run against 3.8 ms of the next
+(follow-up of #4526, point R5), a cold cache does."""
 _KNOWN = "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.base = ANY (%(bases)s)"
 """Which of the bases a walk found have a row, by the primary key."""
 _WRITE = (
@@ -442,7 +441,6 @@ def _wanted(connection: Connection, repo: UUID, now: datetime | None) -> Ask:
         return Ask(None)
     tip = None if kept[0] is None else str(kept[0])
     after, void, cycle = int(kept[1] or 0), kept[2], int(kept[3] or 0)
-    fresh = cycle - 1  # the rounds `_TRIM` keeps first, before this read may begin a new one
     slice_ = {"repo": repo, "after": after, "until": 2**31 - 1, "n": PULLS_PER_READ}
     pulls = connection.execute(_SLICE, slice_).fetchall()
     wrapped = after == 0
@@ -457,7 +455,7 @@ def _wanted(connection: Connection, repo: UUID, now: datetime | None) -> Ask:
         walk = {"repo": repo, "heads": [head for head, _ in pairs], "numbers": [number for _, number in pairs]}
         walk |= {"depth": DEPTH + 1, "n": FOUND_MAX}
         found = [(str(base), int(number)) for base, number in connection.execute(_WALK, walk).fetchall()]
-    values = {"repo": repo, "void": void, "now": now, "fresh": fresh, "n": BASES_PER_READ + 1}
+    values = {"repo": repo, "void": void, "now": now, "n": BASES_PER_READ + 1}
     rows = connection.execute(_OPEN, values).fetchall()
     have: set[str] = set()
     if found:
