@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.merging import executor, requests
 from agent_hub.personacts import offers, settle, store
@@ -713,7 +714,7 @@ def _stopped_in_place(release: Release, ident: str) -> None:
     release.desk.execute(
         "UPDATE hub.merge_request SET person_act = NULL, grant_id = %s, reason = 'merge_unconfirmed',"
         " cancel_requested = true, unconfirmed_at = now() WHERE id = %s",
-        str(uuid4()),
+        uuid7(),
         ident,
     )
 
