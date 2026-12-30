@@ -468,6 +468,23 @@ def test_an_entry_a_call_changes_while_it_is_read_is_the_one_of_its_commit(
     assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
 
 
+def test_a_value_of_production_the_base_holds_in_a_row_that_came_back_is_no_measurement(listed: Listed) -> None:
+    """The base is read with its own values of production, like the checkout: else the row would look renewed."""
+    times, (root, file, enter, commit) = touched.times, listed
+    for name, until in (("20261224T100000Z", "gone"), ("20261224T110000Z", "new")):
+        entry = times.entries.folder(file) / f"{name}-0011aabb.csv"
+        entry.write_text(f"0011aabb,{OLD if until == 'gone' else '0'},0,{until},GET /one\n", "utf-8")
+    file.with_name(times.PRODUCTION).write_text(f"{HEADER}GET /one,1.0,{OLD}\n", "utf-8")
+    commit()
+    git(root, "checkout", "-q", "-b", "own")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    commit()
+    assert times.held_in(file)["GET /one"].duration_ms == "1.0"
+    assert touched.main(["--base", "base"], root) == 1
+    enter("2026-12-24T12:00:00.000Z", "2.0")
+    assert touched.main(["--base", "base"], root) == 0
+
+
 @pytest.mark.parametrize("name", ["20261224T100000Z-0011aabb.csv", "results.csv"])
 def test_a_wrong_file_of_the_base_holds_the_branch_only_until_it_is_removed(listed: Listed, name: str) -> None:
     """One that is no text, also in the list the branch is compared with."""

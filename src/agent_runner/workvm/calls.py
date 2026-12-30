@@ -64,7 +64,7 @@ from agent_runner.crypto.keys import ed25519_sign, ed25519_verify_b64u
 from agent_runner.runplace import stream
 from agent_runner.runplace.seal import digest
 from agent_runner.runplace.source import Keys
-from agent_runner.workvm import jobs, remote
+from agent_runner.workvm import jobs, pieces, remote
 
 PHASE = remote.PHASE
 KEY = b"K"
@@ -214,6 +214,7 @@ class _Placed:
     hold: remote.Hold = contextlib.nullcontext
     now: Callable[[], datetime] = jobs.utc_now
     moved: Callable[[], None] = lambda: None
+    contents: pieces.Task | None = None
     server: remote.RemoteServer | None = None
     task: asyncio.Task[None] | None = None
     again: bool = False
@@ -254,15 +255,18 @@ class Calls:
         hold: remote.Hold = contextlib.nullcontext,
         now: Callable[[], datetime] = jobs.utc_now,
         moved: Callable[[], None] = lambda: None,
+        contents: pieces.Task | None = None,
     ) -> None:
         """The target holds the VM of `placement` and serves its calls from now on (once; a repetition changes
         nothing). `spawn` starts its long-lived processes (`remote.PROCESSES`: `browser_live.spawn_process` of the same
         shell); without it each of them is refused. `hold` surrounds each while it lives. `now` is the clock `shell`
-        measures the age of a call with (`jobs.CAME`). `moved` is called at every piece of a call's input or output."""
+        measures the age of a call with (`jobs.CAME`). `moved` is called at every piece of a call's input or output.
+        `contents` is what this device keeps of the workspace of the placement's task (`pieces.Store.open`); without it
+        each push comes whole."""
         found = _checked(placement)
         name = str(found["placement_id"])
         if name not in self.placed:
-            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now, moved)
+            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now, moved, contents)
 
     def server(self, placement: str) -> remote.RemoteServer | None:
         """The placement's server once a stream brought its key (its `served` is the time of the last call)."""
@@ -325,6 +329,7 @@ class Calls:
                         spawn=found.spawn,
                         hold=found.hold,
                         moved=found.moved,
+                        contents=found.contents,
                     )
                 elif not hmac.compare_digest(found.server.seal.key, key):
                     raise stream.StreamBroken("key_changed")

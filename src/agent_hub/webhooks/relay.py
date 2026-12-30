@@ -10,7 +10,10 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
 - a delivery that came through an `app` hook (the hook's kind, read with the row, `store.NEXT_RAW`) is fed like any
   other but never handed to the pull reader while `APP_HOOK_HANDOFF` is off (ADR-2032 S2, until S5): that is counted
   (`store.HANDOFF_SKIPPED`, reason `app_hook`) and the position moves on as for every delivery;
-- every other event is stored and handed to no reader of today (ADR-1937 section 4.2; using it is step 2);
+- every other event is stored and handed to no reader of today (ADR-1937 section 4.2; using it is step 2); only its
+  signs of the default branch's ancestry are kept, as for an event of `deliveries.EVENTS` (`_signs`, `handoff.signs`:
+  a `repository` delivery of a repository created again names another GitHub ID), except for an `app` hook while
+  `APP_HOOK_HANDOFF` is off (ADR-695 addendum of 2026-12-30, follow-up of #4526, point S3);
 - after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
   end of a pass;
@@ -133,6 +136,8 @@ def _hand_on(
     not. `count_contained`: the switch `task_todos` (`handoff.write_pull`)."""
     standing.said(stored.event, stored.body)  # before the feed's own events, which these are not (ADR-2939)
     if stored.event not in deliveries.EVENTS:
+        if stored.kind != store.APP or APP_HOOK_HANDOFF:  # its signs all the same (`_signs`)
+            _signs(connection, stored, now)
         return False, [], None
     payload = _payload(stored.body)
     if payload is None:  # the request stored only a JSON object; a row of another writer is handed to nobody
@@ -148,6 +153,20 @@ def _hand_on(
     _note(stored, payload, now)
     reads = handoff.hand_off_safely(connection, stored.event, payload, seq, now, count_contained=count_contained)
     return True, reads, arrival
+
+
+def _signs(connection: Any, stored: store.Stored, now: datetime) -> None:
+    """The signs of the default branch's ancestry a delivery of an event outside `deliveries.EVENTS` gives (ADR-695
+    addendum of 2026-12-30, `handoff.signs`; follow-up of #4526, point S3): a `repository` delivery, or any other, that
+    names a listed core repository with another GitHub ID than the hub keeps suspends the merge owners' proofs there,
+    as one of `deliveries.EVENTS` does in its hand-off. In a savepoint of its own; an error of it fails the step, which
+    the next pass relays again, so no sign is lost. A delivery of an `app` hook keeps none while `APP_HOOK_HANDOFF` is
+    off, as it is handed to no reader: its installation is bound by an unverified choice (the constant's reason)."""
+    payload = _payload(stored.body)
+    if payload is None:
+        return
+    with connection.transaction():
+        handoff.signs(connection, stored.event, payload, now)
 
 
 def _page_switch(context: Any) -> None:

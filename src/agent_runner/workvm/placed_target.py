@@ -41,7 +41,8 @@ state - for sessions of other devices and of this one, by the same path -, and t
    attempt begins was never stopped, so it stops first, and nothing from before goes on in it (`_again`).
 5. **The end**: a placement the list no longer names, one a report finds ended, and one whose VM is gone end the same
    way: the calls and the stream end, the VM is deleted, its scratch directory removed, and `ended` reported with the
-   reason. Nothing of it stays.
+   reason. Nothing of it stays but the contents of its workspace, sealed with the task's key, for the next VM of the
+   task (`pieces.Store`).
 
 **One rule for every disk**: once the hub may have counted the VM of a placement as running, its disk is deleted only
 after the hub confirmed the end of the placement, or once the last time the hub named for it (`kept_until`) is over.
@@ -155,7 +156,7 @@ from agent_runner.runplace import wiring
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import REPORT_SECONDS, REPORT_TRIES, UNTIL_ANSWERED, _reason, _stop
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm import jobs, records, remote, work_cap
+from agent_runner.workvm import jobs, pieces, records, remote, work_cap
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.calls import Calls, call_fields
 from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
@@ -223,6 +224,8 @@ class PlacedTarget:
     """The listed placements that did not end here: no pass deletes a VM of theirs (`_clear`)."""
     clearing: asyncio.Task[None] | None = None
     """The deletion of the VMs without an owner the last pass began (`_pass`), one at a time."""
+    contents: pieces.Store | None = None
+    """What this device keeps of the workspaces of the tasks it served (`_store`), from the first placement on."""
 
     # -- the reconcile pass ----------------------------------------------------------------------------------------
 
@@ -698,10 +701,13 @@ class PlacedTarget:
             placement_id=placement, session_id=holder.id, source=str(order["source"]), target=self.device
         )
         scratch = await bulkio.run(bulkio.make_scratch, self.workvms.deps.scratch, holder.task_id)
+        contents: pieces.Task | None = None
         try:
             shell, spawn = self._shell(vm, holder)
             held = functools.partial(self._held, vm)
             moved = functools.partial(self._moved, vm)
+            if holder.task_id is not None:
+                contents = await self._store().open(holder.task_id)
             self.calls.add(
                 fields,
                 org=holder.org_id,
@@ -711,6 +717,7 @@ class PlacedTarget:
                 hold=held,
                 now=self.workvms.deps.now,
                 moved=moved,
+                contents=contents,
             )
             # both before it is sent: a lost answer leaves it running at the hub, where no time of its disk counts
             if not await records.starts(self.workvms.deps.db, vm.id, self.attempts.get(placement) or ""):
@@ -724,7 +731,14 @@ class PlacedTarget:
             await self._hold(placement, vm, resumed=KEPT in order)
         finally:
             await self._leave(placement)
+            if contents is not None:
+                self._store().close(contents.task_id)
             await bulkio.run(bulkio.remove_scratch, scratch)
+
+    def _store(self) -> pieces.Store:
+        if self.contents is None:
+            self.contents = pieces.Store(self.workvms.deps.scratch)
+        return self.contents
 
     async def _hold(self, placement: str, vm: WorkVm, *, resumed: bool) -> None:
         """Wait until the placement, which the hub counts as running from here on (`_counted`), is to end; a VM that is
