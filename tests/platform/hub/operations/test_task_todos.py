@@ -730,7 +730,7 @@ def _actions(ops: Ops, task: str) -> list[str]:
     return [str(action) for action, _actor, _detail in _audits(ops, task)]
 
 
-def _state(ops: Ops, repo: str, state: str) -> None:
+def _pull_state(ops: Ops, repo: str, state: str) -> None:
     """The pull requests of `repo` in the state `state`, as the hub's reader keeps it."""
     ops.desk.execute(
         "UPDATE hub.core_pull SET state = %s, merged_at = CASE WHEN %s = 'merged' THEN updated_at END,"
@@ -774,11 +774,11 @@ def test_a_merged_pull_request_of_another_task_does_a_todo(ops: Ops) -> None:
     assert ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": person}).status_code == 200
     fields = {"todo_id": todo, "repo": REPO, "number": NUMBER, "head_sha": HEAD}
     for unmerged in ("open", "closed"):
-        _state(ops, repo, unmerged)
+        _pull_state(ops, repo, unmerged)
         body, refused = _register(ops, session, "task.todo_done", task_todo=fields)
         assert refused["todo"] == {"error": "not_found", "reason": "pull"}
         assert ops.register(body).json()["todo"] == {"error": "not_found", "reason": "pull"}
-    _state(ops, repo, "merged")
+    _pull_state(ops, repo, "merged")
     assert ops.register(body).json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
     assert _done(ops, session, todo, head_sha=OTHER_HEAD) == {"error": "params_invalid", "reason": "head"}
     assert _done(ops, session, todo, number=NUMBER + 1) == {"error": "not_found", "reason": "pull"}
@@ -794,7 +794,7 @@ def test_a_merged_pull_request_of_another_task_does_a_todo(ops: Ops) -> None:
 def test_a_merged_pull_request_of_another_task_does_a_reviews_todo_only_in_its_repository(ops: Ops) -> None:
     task, session = ops.session()
     repo = _repo(ops)
-    _state(ops, repo, "merged")  # no task is responsible for it
+    _pull_state(ops, repo, "merged")  # no task is responsible for it
     todo, elsewhere = _left(ops, task, session, repo), new_id()
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'example-org/another-repo', %s)",
