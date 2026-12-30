@@ -41,8 +41,7 @@ then is still in it now, that is while `base_sha` is an ancestor of the default 
 exactly that, in the request its reader makes anyway (`agent_hub.pulls.reader`, the first page of a reconciliation),
 and keeps the answer per base (`hub.core_default_answer`, `answered`). Each read asks (`wanted`, `Ask`) the tip of the
 default branch the newest kept read found (`hub.core_repo.ancestry_tip`) and at most `BASES_PER_READ` bases without a
-valid answer whose time has come (`due_at`) and that a walk or a push named in the current round or the one before
-(`cycle`): first the base only a push named that waited longest, then the base of all that waited longest (by the time
+valid answer whose time has come (`due_at`): first the base only a push named that waited longest, then the base of all that waited longest (by the time
 it became due: `due_at`, or its first naming `named_at` while never asked), then those of the lowest open pull request
 (`number`), never asked and asked longest ago first (`LANES`, `_OPEN`; follow-up of #4526, point R1). A base is named by
 a push of a merge owner's task (`published`) or by the walk of `PULLS_PER_READ` open pull requests after
@@ -54,7 +53,7 @@ requests wait or stay unanswered: its walk names its bases within one round, cei
 `PULLS_PER_READ`) reads; each of them is then asked by the second turn of a read once every base that became due before
 it was asked, and one is asked at every read, also where GitHub's REST compare answers only `REST_MAX` a read (the
 moved tip first); a base that was due before it and stays unanswered waits longer each time (`BACKOFF_MAX_S`), so it
-goes behind. The bases due before it are at most the fresh rows of the repository (`ANSWERS_MAX`); a base a push names
+goes behind. The bases due before it are at most the rows of the repository (`ANSWERS_MAX`); a base a push names
 is asked by the first turn of the next read unless a base another push named waited longer.
 
 A base is contained when GitHub's `defaultBranchRef.compare` with it as the head is `BEHIND` or `IDENTICAL`, nothing

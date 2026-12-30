@@ -1031,7 +1031,7 @@ Git ancestry does not change: when a read found the base contained in its tip, a
 
 1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }` (`heads.wanted`, `heads.Ask`) for
    (a) the tip the newest kept read found (`hub.core_repo.ancestry_tip`), and
-   (b) at most `heads.BASES_PER_READ` = 16 bases without a valid answer whose time has come (`due_at`) and that a walk or a push named in the current round or the one before (`cycle`), in three turns (`heads.LANES`, follow-up of #4526, point R1):
+   (b) at most `heads.BASES_PER_READ` = 16 bases without a valid answer whose time has come (`due_at`), in three turns (`heads.LANES`, follow-up of #4526, point R1):
    first the base only a push named that waited longest, then the base that waited longest of all (by the time it became due, `due_at`, or its first naming `named_at` while never asked), then the bases of the lowest open pull request, never asked and asked longest ago first;
    so bases of pushes alone never hold the proof of an open pull request (Review 2 of #4457, point 4), and bases of a lower or closed pull request that GitHub never answers never hold a higher one; a valid answer is never asked again;
    a base is wanted when a push of a merge owner's task names it (`heads.pushed`, by the same check of the task as the walk; a push of anybody else names none)
@@ -1068,7 +1068,7 @@ Nothing is derived from earlier rows, and only the clocks of the hub's processes
 A proof of more bases than one read asks is answered over several reads and keeps every answer through signs: the lowest open pull request gets at least 14 of the 16 turns of a read, so a proof of 200 bases has all its answers after at most ceil(200 / 14) = 15 confirming reads, 13 while no other base waits.
 Where GitHub takes no commit as `headRef` only the at most 4 REST compares a read answer (the moved tip first, then the bases in the order of the turns), at least two of them for that pull request: after at most ceil(200 / 2) = 100 reads, 50 while no other base waits.
 Every open pull request gets its turn after a bounded number of reads (follow-up of #4526, point R1): its walk names its bases within one round, ceil(open pull requests / 5) reads;
-each of them is then asked by the second turn of a read once every base that became due before it was asked - at most the fresh rows of the repository, 4000, and at least one a read, also where only the REST compares answer -, and a base that stays unanswered waits longer each time, so it goes behind;
+each of them is then asked by the second turn of a read once every base that became due before it was asked - at most the rows of the repository, 4000, and at least one a read, also where only the REST compares answer -, and a base that stays unanswered waits longer each time, so it goes behind;
 a base a push names is asked by the first turn of the next read unless a base another push named waited longer.
 25 open pull requests with ways back of 200 heads on distinct bases need 5000 answers, more than 4000: the pull requests are completed one after the other, the lowest first.
 The ones whose bases do not fit beside those of the lower ones wait until a lower one is merged or closed, and their bases asked meanwhile are removed again by the same read; the bounds only delay an exemption, never give one.
