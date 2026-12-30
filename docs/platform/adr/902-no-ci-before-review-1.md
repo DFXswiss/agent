@@ -34,15 +34,13 @@ A light job posts `pending` only over an earlier result of the same head, when a
 Amended by [ADR-2559, amendment "both lists are judged early"](2559-releases-need-fresh-results-of-the-heavy-tests.md): the step of the two lists in `platform tests` runs after a failed consistency test too, only when the static checks passed, which never run after a failed head check.
 Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
 Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a heavy run of a pull request starts only once every light check of its current head is green, and no start by hand goes around that order.
-Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md): no heavy suite runs in the CI, neither by itself nor on an order, and the canceller holds the two light workflows alone.
-Every sentence below that lets a person start a heavy suite on GitHub Actions, or says what cancels such a run, has no case left.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check, no control or signal workflow, no check of the platform CI controller.
   The label `ci` does not lift that gate, and a new commit voids it.
-  Then only the light checks start automatically (a draft only with the label `ci`); no heavy suite runs in the CI, neither by itself nor on an order (ADR-4554); a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
-  the deploy workflows keep their serialization.
+  Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
+  a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   On feature branches `ci-cancel.yml` cancels older checks immediately; on `develop`, `staging` and `main` the newer light run cancels the older one itself.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).
   A pull request no task leads gets them from the hub without a review as well ([ADR-1921, amendment](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 7).
@@ -249,7 +247,7 @@ and the pull request through the API, check out no code of it and build or test 
    person started there runs to its end and reports on the commit it started on.
    New pushes to `develop`, `staging` and `main` cancel the older light runs of their branch, queued or running, through the light workflow's own group.
    Only the release head's own results count, and a cancelled run is no success.
-   Since [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) no heavy suite runs on GitHub Actions, so the canceller has a job for each of the two light workflows alone.
+   A manual heavy run still replaces the older run of the same suite on the same branch.
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
@@ -328,12 +326,12 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: no pull request event
 - Workflow: `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`
   - Before: by hand
-  - Now: removed ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md))
-  - Reason: no heavy suite runs in the CI
+  - Now: by hand; a newer commit of a feature branch cancels them, a newer commit of develop, staging or main does not
+  - Reason: point 3
 - Workflow: `platform-guest-linux.yml`
   - Before: `workflow_call` of `platform-runner`, by hand
-  - Now: removed ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md))
-  - Reason: no heavy suite runs in the CI
+  - Now: unchanged
+  - Reason: deviation 2
 - Workflow: `agent-core-dev.yaml`, `agent-core-prd.yaml`
   - Before: push to develop / main
   - Now: unchanged
@@ -524,7 +522,6 @@ Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default C
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release of `DFXswiss/agent` needs a heavy run on its head; the release into `main` needs fresh results of the heavy tests.
 So the rule "heavy suites only by hand" of the summary and the Decision holds for that head again; no pull request into `develop` gets a heavy suite without a person's start.
 It also overrides section 1 point 3 and the summary ("a heavy suite a person started by hand on develop, staging or main runs to its end") for staging: a run of a suite a person started on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
-Changed by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md): no heavy suite runs in the CI, on a staging head neither, and nobody starts one there; the points above have no case left.
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.
 
 ## Addendum: light checks on push for tasks in the working mode coordinator
@@ -545,7 +542,7 @@ The decision text, one sentence per line:
 - The hub admits such a dispatch only for a task in the mode and only on the head branch of an open pull request of the task in the repository itself (check H4c), so no pull request from a fork gets one, and every other session's light dispatch is refused.
 - The light workflows' fail-closed first step stays: a dispatch runs only for the head that is the branch's tip.
 - After the Review 1 comment the pinned gate script reuses matching dispatches, including running or finished coordinator checks, and dispatches only missing light workflows as described in section 1.
-- Heavy runs happen outside the CI ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md)), after Review 1 and once every light check of the head is green (ADR-655, [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+- Heavy suites start only by hand, after Review 1 and once every light check of the head is green (ADR-655, ADR-863, [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - A task outside coordinator mode still waits for Review 1 before its light checks start.
 
 ## Addendum: the CI controller dispatches the light checks of repositories without the gate
@@ -568,7 +565,7 @@ The A38 guard was retired in `DFXswiss/app`, `DFXswiss/backend`, `DFXswiss/front
   Right before each dispatch the controller reads the pull request's head again (`AppGitHub.head_of`); when it moved, nothing more is started and nothing is marked (`ci.light_moved`).
 - Failures: a read or dispatch GitHub does not answer (`5xx`, a rate limit, no answer) starts nothing else, marks nothing done and is asked again on a later poll.
   A file the guard's schema refuses starts nothing either and never falls back to the gate.
-- Unchanged: a repository without the key, this one included, keeps its gate and ADR-1145's start of it; the label rule, the heavy suites (none in the CI, ADR-4554), the release pull requests and ADR-1478 stay as they are.
+- Unchanged: a repository without the key, this one included, keeps its gate and ADR-1145's start of it; the label rule, the heavy suites (only by hand), the release pull requests and ADR-1478 stay as they are.
   The controller works in its background poll on the pool device; no request of the Agent API waits for it.
 - Precondition outside this repository: the controller serves only the repositories of its configuration (`agent_runner.ci.repos`), so each of these repositories needs an entry there.
   That configuration lives on the pool device, not in this repository.

@@ -524,8 +524,8 @@ def test_every_slow_statement_names_the_collections_that_stopped_its_process(
 def test_the_line_of_an_executemany_says_so(
     slow_statements: statement_budget.SlowStatements, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The hub times the whole batch, the server's log names each row's statement: who reads both must not compare the
-    two."""
+    """The hub times the whole batch, the server's log names each row's statement: `scripts/slow_statements.py` must not
+    compare the two."""
     monkeypatch.setattr(timing, "BUDGET_SECONDS", -1.0)  # every statement is over it
     cursor = object.__new__(timing.TimedCursor)
     monkeypatch.setattr(cursor, "_conn", None, raising=False)  # no connection: only the hub's own timing runs

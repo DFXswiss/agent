@@ -1,7 +1,8 @@
 // The gates of a whole run of the Playwright suite (07-testing.md sections 3 and 8): the volume gate (every id a volume
 // spec covers measured in both volume projects, when the data set was seeded; ADR-086 §4, KOR-35), the calm-page guard
 // (an allow-listed route that passes now fails the run, ADR-796) and the merged coverage gate (Vitest + Playwright,
-// 100 % lines and branches over src/). The global teardown runs them after a run of the whole suite.
+// 100 % lines and branches over src/). The global teardown runs them after a run of the whole suite; the job `merge`
+// of the CI shards (`e2e/shards/merge.ts`) runs the same function over the merged data of every shard.
 import { calmTable, readCalm, stalePasses } from '../volume/calm-allow.ts';
 import { runtimeGaps, unseedable } from '../volume/completeness.ts';
 import { UNSEEDABLE } from '../volume/gaps.ts';

@@ -2212,7 +2212,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Linux-Gast-Tests, `platform-web-e2e`) laufen nur noch, wenn sie jemand ausdrücklich von Hand startet
   (`workflow_dispatch`); kein Pull-Request-Ereignis, kein Label (auch nicht `CI`), weder „Ready for review“ noch der
   Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten.
-  Überholt seit 2026-12-30 (ADR-4554, unten): In der CI startet sie auch niemand von Hand.
   Das Label `CI`
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu.
   Ein Pull Request
@@ -2228,7 +2227,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
-  Der Start von Hand auf GitHub Actions ist seit 2026-12-30 entfallen (ADR-4554, unten).
   Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
   Für `DFXswiss/agent` gilt diese Ausnahme seit 2026-12-24 nicht (ADR-2559, unten).
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
@@ -2254,7 +2252,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar.
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
-  Seit 2026-12-30 läuft auf GitHub Actions keine aufwendige Suite mehr, auch nicht von Hand (ADR-4554, unten).
   Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
   Für `DFXswiss/agent` gilt sie nicht (ADR-2559, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
@@ -2304,7 +2301,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   protocol“) gilt für jedes Kern-Repository.
   Ein Feature-Pull-Request geht nach `develop`; die leichten Prüfungen nach
   dem Review-1-Kommentar seines Heads führen jeden leichten Test aus, den die Änderung berührt (Auswahl fail-closed);
-  ein berührter aufwendiger Test startet weiter nur von Hand (seit 2026-12-30 nur ausserhalb der CI, ADR-4554, unten).
+  ein berührter aufwendiger Test startet weiter nur von Hand.
   Der Release-Pull-Request `develop` → `staging` hat nur
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
@@ -2351,10 +2348,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there; it shows a result only once every due run has its row.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
-- **Since 2026-12-30 [ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)** (owner order of the same day): no heavy suite runs as a workflow of the CI, neither by itself nor on an order, and no start of the hub runs one.
-  A check of the CI only judges the rows of the heavy runs.
-  The runs themselves happen in test VMs: the hub's measuring run and `python3 scripts/due_tests.py run`.
-  The sentences above that let a person start a heavy suite on GitHub Actions hold no more.
 
 <a id="e-60"></a>
 

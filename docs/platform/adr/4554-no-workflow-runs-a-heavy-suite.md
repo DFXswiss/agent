@@ -4,7 +4,6 @@ Status: Accepted (2026-12-30), on the owner's order of that day.
 It amends [ADR-863](863-heavy-suites-only-by-manual-start.md), [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) and [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): a heavy suite starts in the CI on nobody's order any more, and the run of every heavy suite on GitHub is gone.
 It supersedes the workflow of [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md); the command `scripts/due_tests.py` stays.
 It ends point 9 of [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) and the statuses of the heavy suites in [ADR-2111](2111-dispatched-runs-report-a-commit-status.md), whose runs exist no more.
-It amends [ADR-902](902-no-ci-before-review-1.md): after Review 1 only the light checks start in the CI, and no person starts a heavy suite there.
 It amends [ADR-957](957-fewer-ci-runs-per-head.md): the chain of the canceller holds the two light workflows alone.
 It amends [ADR-2663](2663-one-row-per-heavy-test-run.md): no row comes from the report of a GitHub run.
 It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's list of the core repositories names no heavy suites.
@@ -33,7 +32,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    The eight workflows above are removed, with the four links of the canceller that served only them.
    A heavy suite is every test suite, coverage, projection, flow, full-stack or visual run beyond the light checks that CONTRIBUTING.md names.
 2. **No start of the hub runs one.**
-   The list of the workflow starts names the light workflows and two workflows of the app repositories that make files on a branch and check nothing: `visual-update.yml` and `golden-regenerate.yaml`.
+   The list of the workflow starts names light workflows and the check of the rows only.
    A stored request for a removed workflow stays readable and starts nothing.
 3. **A check of the CI judges the documentation alone.**
    `heavy test rows`, `heavy results check`, `response times check` and the release gate read the rows and stay as they are.
@@ -61,7 +60,7 @@ The checks the platform runs from `.agent/ci.json` follow the same order in a pu
 - A broken launcher, a broken guest test or a broken page shows in the nightly measuring run or in the renewal of a touched row, never as a check of the CI.
 - Three gates over a whole suite ran in the workflows and have no row: the coverage floor of the legacy suite, the 100 % coverage gate of the platform, and the merged browser coverage with the complete test inventory of the Playwright suite.
   No merge and no release ever asked for them, and no command of a row runs them; a person runs them outside the CI, for example with `make platform-ci`.
-- What only the removed workflows used is removed as well: the comparison of two storages for the test database (`storage_comparison` in `scripts/ci_plan.py`) with `scripts/slow_statements.py`, and `web/e2e/shards/run.ts` and `web/e2e/shards/merge.ts`, which ran one shard of the Playwright suite and merged the shards.
+- The comparison of two storages for the test database (`storage_comparison`) has no workflow any more; `scripts/ci_plan.py` still plans it.
 - `scripts/last_test_results.py` reads the reports of pytest, Vitest and Playwright only, no list of jobs of a GitHub run.
 - A branch from before this decision still holds the old files, but GitHub offers a start by hand only for a workflow of the default branch.
   `staging` and `main` lose the files with the next releases.

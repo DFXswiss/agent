@@ -49,7 +49,7 @@ Built in this step:
 - the headers of section 10.1 on every HTML answer of the hub, and the move of the inline scripts
   and styles of the existing pages `/`, `/session` and `/pair` into files under `/static/`
   (section 10.1, decision 57)
-- the tests of section 13, including an end-to-end test in headless Chromium in a test VM (section 14)
+- the tests of section 13, including an end-to-end test in headless Chromium in CI (section 14)
 
 Not built in this step:
 
@@ -2088,43 +2088,68 @@ production code, the website tests of 13.7 run the text and fingerprint vectors,
 repository copies the file unchanged and runs every vector through its own implementation (13.9).
 A change of the steps changes the file in the same pull request.
 
-## 14. The end-to-end run
+## 14. CI
 
-The end-to-end tests are a heavy run: they run in a test VM and never in the CI, neither by themselves nor on a
-person's order ([ADR-4554](docs/platform/adr/4554-no-workflow-runs-a-heavy-suite.md)).
-No workflow gets a job for them, so they are no required check and have no entry in `.github/a38.json` or
-`.github/pr-guard.json`.
-Their result is a row of `docs/platform/test-results.csv`, which the check of the rows judges like every other one.
+`.github/workflows/test.yml` gets a second job beside `pytest`:
 
-- `tests/platform/heavy-suites.json` gets a kind and a run:
+```yaml
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[test,e2e]"
+      - run: python -m playwright install --with-deps chromium
+      - run: pytest -m e2e tests/e2e
+        env:
+          AGENT_CORE_E2E_REQUIRED: "1"
+```
 
-  ```json
-  {"name": "legacy e2e", "suite": "test", "discovery": "pytest", "job": null, "directory": "",
-   "commands": [
-     "AGENT_CORE_E2E_REQUIRED=1 python -m pytest -m e2e --junitxml={out}/results.xml {paths}"],
-   "needs": ["AGENT_CORE_TEST_POSTGRES"], "alone": null}
-  ```
-
-  ```json
-  {"name": "legacy/passkeys in the browser", "kind": "legacy e2e", "paths": ["tests/e2e/"]}
-  ```
-
-- `scripts/measuring_setup.sh`, which prepares the VM, installs the extra `e2e` beside the others
-  (`pip install -e '.[test,e2e,…]'`).
-  It installs Playwright's own Chromium already; no browser service and no other external service is called by the
-  tests.
-- `docs/platform/test-results.csv` gets the row of the run with the result of its first run in a test VM, in the same
-  pull request.
+- The browser comes from Playwright's own download during the job; no browser service and no
+  other external service is called by the tests.
 - `pyproject.toml` registers the marker and deselects it by default:
   `markers = ["e2e: end-to-end tests in headless Chromium"]` and `addopts = "-m 'not e2e'"` under
   `[tool.pytest.ini_options]`.
-  The `-m e2e` of the run comes later on the command line and
+  The `-m e2e` of the CI job comes later on the command line and
   replaces it.
   A plain `pytest` therefore runs the unit tests only and needs no browser.
-- `CONTRIBUTING.md`: the sentence "Run `pytest` before you push." becomes "Run `pytest` and,
-  with the `e2e` extra and Chromium installed (`pip install -e ".[test,e2e]"` and
-  `python -m playwright install chromium`), `AGENT_CORE_E2E_REQUIRED=1 pytest -m e2e tests/e2e`
-  before you push."
+- `e2e` is a required check exactly like `pytest`.
+  The same change edits, in this repository:
+  - `.github/workflows/test.yml`: the job above.
+  - `.github/a38.json`: a second entry in `jobs`, beside `pytest` and in its form, so that every
+    workflow job has its policy entry (each job of every workflow is in `jobs` or in
+    `exclusions`) and the A38 local CI report runs this job:
+
+    ```json
+    {"id": "e2e", "name": "e2e", "timeout_s": 1800,
+     "workflow": ".github/workflows/test.yml", "job": "e2e",
+     "executor": {"adapter": "commands", "config": {
+       "env": {"CI": "true", "AGENT_CORE_E2E_REQUIRED": "1"},
+       "steps": [
+         ["python3", "-m", "pip", "install", "-q", "-e", ".[test,e2e]"],
+         ["python3", "-m", "playwright", "install", "chromium"],
+         ["python3", "-m", "pytest", "-m", "e2e", "tests/e2e"]]}}}
+    ```
+
+    The local step installs Chromium without `--with-deps`, which needs administrator rights;
+    the machine that measures the report has Chromium's system libraries installed.
+    With
+    `AGENT_CORE_E2E_REQUIRED` set to `1` a missing library fails the job, it never skips it.
+  - `.github/pr-guard.json`: `"e2e"` added to `lifecycle.required_checks[".github/workflows/test.yml"]`,
+    after `"pytest"`, so that the guard sets Ready only while both jobs are green.
+    `.github/workflows/test.yml` is already in `workflow_approval.workflows` and in
+    `lifecycle.required_workflows`; nothing else in that file changes.
+  - `CONTRIBUTING.md`: the sentence "Run `pytest` before you push." becomes "Run `pytest` and,
+    with the `e2e` extra and Chromium installed (`pip install -e ".[test,e2e]"` and
+    `python -m playwright install chromium`), `AGENT_CORE_E2E_REQUIRED=1 pytest -m e2e tests/e2e`
+    before you push."
+- The guard reads its policy as described in CONTRIBUTING.md.
+  Where it reads
+  `.github/pr-guard.json` from the default branch, the new required check applies to the pull
+  requests after this change reached that branch; for the pull request of this change itself, its
+  reviewers confirm that the `e2e` job is green before they approve.
 - No module in `tests/e2e` imports Playwright at module level directly.
   The first statement after
   the standard imports is: when `AGENT_CORE_E2E_REQUIRED` is `1`, `import playwright.sync_api`,
@@ -2133,7 +2158,9 @@ Their result is a row of `docs/platform/test-results.csv`, which the check of th
   extra skips the module instead of failing.
   With `AGENT_CORE_E2E_REQUIRED=1` a missing Chromium
   also fails the run instead of skipping it.
-- The release into `main` needs a fresh result of the run as of every heavy run (ADR-2559).
+- The job runs like `pytest`: on a manual run (`workflow_dispatch`, ADR-863) and in the run of `heavy-results.yml` a
+  person orders on a commit of `develop`, whose results the release into `main` needs (ADR-2559); no
+  pull request event, no label and no push starts it.
 
 ## 15. Dependencies and configuration
 
@@ -2188,8 +2215,8 @@ Their result is a row of `docs/platform/test-results.csv`, which the check of th
   application in `src/agent_core/app.py` with `docs_url=None`, `redoc_url=None` and
   `openapi_url=None` is merged before this step.
 - `pyproject.toml`: the dependencies above and the pytest settings of section 14.
-- The files of the end-to-end run of section 14: `tests/platform/heavy-suites.json`,
-  `scripts/measuring_setup.sh`, `docs/platform/test-results.csv` and the sentence in `CONTRIBUTING.md`.
+- The CI files and CONTRIBUTING.md of section 14: `.github/workflows/test.yml`,
+  `.github/a38.json`, `.github/pr-guard.json` and the sentence in `CONTRIBUTING.md`.
 - `tests/vectors/passkey.json`: the shared test vectors of section 13.10.
 - The deployment forwards `POST /auth/passkey/*` and `POST /auth/invite/*` bodies unchanged.
   The
@@ -2219,10 +2246,10 @@ Their result is a row of `docs/platform/test-results.csv`, which the check of th
    `tests/test_session_page_js.py`, `tests/test_assignments.py`, `tests/test_prs.py`,
    `tests/test_usage_and_timeline.py`, `tests/test_newest_first.py`, `tests/test_brand.py`,
    `tests/test_usage_dashboard.py`, the new
-   `tests/test_page_policy.py`, `tests/e2e/test_passkey_e2e.py`, `pyproject.toml`, `tests/vectors/passkey.json`, and the files of the end-to-end run and
-   the sentence of `CONTRIBUTING.md` of section 14: `tests/platform/heavy-suites.json`,
-   `scripts/measuring_setup.sh`, `docs/platform/test-results.csv`).
-   The rows of the heavy runs it touches, the end-to-end run among them, are passed.
+   `tests/test_page_policy.py`, `tests/e2e/test_passkey_e2e.py`, `pyproject.toml`, `tests/vectors/passkey.json`, and the CI files and the sentence of
+   `CONTRIBUTING.md` of section 14: `.github/workflows/test.yml`, `.github/a38.json`,
+   `.github/pr-guard.json`).
+   Both CI jobs, `pytest` and `e2e`, are green.
    The tables are created
    at start.
 4. The operator runs `invite-bootstrap` for the administrator.
@@ -2429,11 +2456,11 @@ website has an unrevoked passkey entry in the deployed keys file (decision 36).
     (Section
     5.1, 5.3)
 26. End-to-end tests are deselected by default through a registered marker, are skipped at
-    collection without the `e2e` extra, and are required in the heavy run
-    `legacy/passkeys in the browser`.
-    That run happens in a test VM and never in the CI (ADR-4554): its result is a row of
-    `docs/platform/test-results.csv`, and it is no required check; CONTRIBUTING.md asks to run the
-    tests before a push.
+    collection without the `e2e` extra, and are required in the CI job `e2e`.
+    That job is a
+    required check like `pytest`: it is in `jobs` of `.github/a38.json`, so the A38 local CI report
+    runs it, and in `required_checks` of `.github/pr-guard.json`; CONTRIBUTING.md asks to run it
+    before a push.
     (Section 14, 15, 16)
 27. The ceremony limit for sign-in and registration is 300 seconds; at most 1000 pending sign-ins,
     an availability limit that the edge's per-address rate limit protects; anonymous bodies at
