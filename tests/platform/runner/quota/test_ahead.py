@@ -416,6 +416,18 @@ def test_a_round_that_makes_up_waits_for_nothing_that_is_no_longer_due() -> None
     assert took == [False, True]
 
 
+def test_rounds_that_keep_failing_wait_for_nothing_that_is_no_longer_due() -> None:
+    """Review 1 of #4467: a round that fails drops nothing from the queue, so its front held every other one up."""
+    context, taken = SimpleNamespace(), list[str]()
+    found = ahead.of(context)
+    found.running, found.rounds, found.queue = True, ahead.MOST_ROUNDS, ["gone", "a", "b"]
+    for _round in range(8):
+        ahead.begin_round(context)
+        taken += [name for name in ("a", "b") if ahead.takes(context, name)]
+        ahead.end_round(context, done=False)
+    assert {"a", "b"} <= {*taken}
+
+
 def test_the_rounds_that_make_up_take_turns() -> None:
     """Each of three that are always due is taken before one is taken again."""
     context, taken = SimpleNamespace(), list[str]()

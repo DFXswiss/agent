@@ -8,9 +8,10 @@ due (one after a `401` does). Their times stay as they are, so the next regular 
 
 Notices that follow each other without a pause cannot hold the other logins up for good: after `MOST_ROUNDS` rounds in a
 row that passed something over, counted from the last one that also made something, the next one (`begin_round`,
-`end_round`) makes one read or renewal that is due (`takes`) and passes over the others. The round after it
-makes none of them, so a login noticed during that one read is the next to be read; one whose own round makes up waits
-for that one read as well.
+`end_round`) makes one read or renewal that is due (`takes`) and passes over the others; it makes none when what waited
+longest is no longer due, and the next round makes one instead. The round after one that made something makes none of
+them, so a login noticed during that one read is the next to be read; one whose own round makes up waits for that one
+read as well.
 
 What is due stands in a queue (`Pass.queue`), filled by the round before the one that makes up and by that one, and the
 one that waits longest goes first, also when no new login waits as the round begins: neither a renewal that fails again
@@ -126,13 +127,16 @@ def begin_round(context: Any) -> None:
 def end_round(context: Any, *, done: bool) -> None:
     """The round ended. After one that made a read or renewal and passed something over, whichever round it was, a login
     noticed meanwhile goes first in the next one. One that failed (not `done`) and passed nothing over makes up for
-    nothing, but its one read or renewal counts."""
+    nothing, but its one read or renewal counts. When it made nothing because what waited longest did not ask, that goes
+    to the end of the queue: it may be due no more, and rounds that keep failing would wait for it."""
     found = of(context)
     if found.made and (found.passed or (found.whole and not done)):
         found.rounds = 1
     elif found.passed:
         if found.lists and done:  # it asked for everything that is due
             found.queue = [name for name in found.queue if name in found.asked]
+        elif found.whole and found.queue[0] not in found.asked:
+            found.queue.append(found.queue.pop(0))
         found.rounds += 1
     elif done:
         found.rounds = 0
