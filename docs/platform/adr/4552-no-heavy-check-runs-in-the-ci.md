@@ -31,6 +31,7 @@ In English: heavy checks are completely and strictly forbidden in the CI; the on
    A heavy check an earlier controller started, queued or left waiting for its retry ends with the first poll of the new one: it is cancelled, and its status says "stopped: heavy checks never run in the CI".
 4. **The merge gate counts none.**
    A status of a heavy check is neither required nor counted, whether it is green, red, pending or absent, in the gate of the devices and in the one of the hub.
+   The hub's facts of a pull request leave it out as well where the platform runs the light checks, so a status an earlier controller left on a release head does not hold the release.
    What a merge needs of a heavy test is the repository's check of its rows: the check `heavy test rows` where a pull request owes rows, and the release gate, which reads both lists (topic `tests`).
 5. **The file still knows the kind.**
    `.agent/ci.json` may name a check `heavy`, so that a file from before this decision stays valid; it then describes a check that never runs.

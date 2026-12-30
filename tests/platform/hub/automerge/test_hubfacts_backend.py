@@ -311,6 +311,53 @@ def test_the_aggregate_under_the_bases_current_definition_counts(rules: JudgedRu
     assert build(listing(read, [posted("success", digest=digest)]))["checks"] == "success"
 
 
+WITH_HEAVY = json.dumps(
+    {
+        "checks": [
+            {"name": "format", "command": "true", "kind": "light"},
+            {"name": "checks", "command": "true", "kind": "light"},
+            {"name": "coverage", "command": "true", "kind": "heavy"},
+        ]
+    }
+)
+"""A definition on the base that still names a heavy check, which never runs (ADR-4552)."""
+
+
+def left_behind(state: str, context: str = "agent/coverage") -> Answers:
+    """The read of a finished head under `WITH_HEAVY` with a status `context` in `state` beside the green ones."""
+    read = with_statuses(finished(), ((context, state), *((name, "success") for name in GREEN)))
+    read.files[gate.PATH] = WITH_HEAVY
+    digest = gate.version_of(WITH_HEAVY.encode("utf-8"))
+    return listing(read, [posted("success", digest=digest)])
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+@pytest.mark.parametrize("state", ["error", "failure", "pending", "success"])
+def test_a_status_of_a_heavy_check_neither_passes_nor_holds_a_head(rules: JudgedRules, state: str, word: str) -> None:
+    """ADR-4552: no heavy check runs in the CI, so what an earlier controller left there does not count, neither in the
+    state of the checks nor through GitHub's word `unstable`, which counts every status."""
+    read = left_behind(state)
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    facts = build(read)
+    assert checks_of(facts) == ("success", False, False, False)
+    assert facts["mergeable"] is True
+
+
+@pytest.mark.parametrize("state", ["failure", "pending"])
+def test_a_status_of_a_light_check_still_holds_a_head(rules: JudgedRules, state: str) -> None:
+    read = left_behind(state, "agent/other")
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == (state, False)
+
+
+def test_a_heavy_status_counts_where_the_definition_does_not_read(rules: JudgedRules) -> None:
+    """Which checks are heavy is then unknown, so nothing is left out."""
+    read = left_behind("failure")
+    read.files[gate.PATH] = "{"
+    assert build(read)["checks"] == "failure"
+
+
 DEFINITIONS = (
     '{"checks": [{"name": "Prüfung", "command": "echo ✓ 検査"}]}\n',
     '\ufeff{"checks": []}\r\n',
