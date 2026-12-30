@@ -417,8 +417,27 @@ def core_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any) ->
 
 
 STATE_KEYS = frozenset(
-    ("id", "repo", "number", "title", "author", "state", "draft", "base", "head", "head_sha", "mergeable")
-    + ("mergeable_current", "ci", "review1", "review2", "read_at", "task", "task_hidden", "display_only")
+    {
+        "id",
+        "repo",
+        "number",
+        "title",
+        "author",
+        "state",
+        "draft",
+        "base",
+        "head",
+        "head_sha",
+        "mergeable",
+        "mergeable_current",
+        "ci",
+        "review1",
+        "review2",
+        "read_at",
+        "task",
+        "task_hidden",
+        "display_only",
+    }
 )
 """The keys of a pull request of the states route (contracts/api/pulls-states.response.json)."""
 

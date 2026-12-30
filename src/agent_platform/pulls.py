@@ -49,8 +49,9 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   the link (`pr show` without a link: of its tasks, of `--wg`, else of every organization of the user, the first that
   keeps the repository). `pr list --org` adds `without_task`, the open pull requests the hub keeps that no task links,
   and `unread`, the repositories the hub could not read (`_without_task`). Each state names `state_source: hub`, the
-  hub's reader (`hub`) and one `state_line`; a read the hub cannot answer fully is `status_error` with its reason - a repository the hub does not keep (`not_kept`), no
-  row (`no_row`), GitHub's error of the repository, a reader that is `throttled` (until when) or `not_configured`
+  hub's reader (`hub`) and one `state_line`; a read the hub cannot answer fully is `status_error` with its reason - a
+  repository the hub does not keep (`not_kept`), no row (`no_row`), GitHub's error of the
+  repository, a reader that is `throttled` (until when) or `not_configured`
   (`pullstate` module docstring). The kept state of ADR-608 (`watch`, `untold`) is printed as the hub serves it and
   decides no state. `--fresh` reads nothing more: the hub has no read on request, its answer is the current row with
   its read time and the note `fresh` (`pullstate.FRESH_NOTE`). `--no-status` skips the read. A link the hub knows as
@@ -60,8 +61,9 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict in the hub's row
   of a core repository (`pullstate.fixable`; `pr_no_conflict` with the `reason` otherwise, `pr_state_unavailable`
-  with the `status_error` and `state_line` when the hub holds no row; for a link the hub knows as merged or closed that outcome, without a
-  read) unless `--anyway`, and a linked task (`pr_not_linked`) unless `--task` names one; a pull request linked to
+  with the `status_error` and `state_line` when the hub holds no row; for a link the hub knows as merged or closed
+  that outcome, without a read) unless `--anyway`, and a linked task (`pr_not_linked`) unless `--task`
+  names one; a pull request linked to
   several tasks needs `--task`.
 - The auto-fix of ADR-1088 (`agent_platform.autofix`, while the hub has `auto_fix_conflicts` on): `pr list` and `pr
   show` read the `auto_fix` of the pull requests of the opened links by repository and number (`autofix.read`, per
