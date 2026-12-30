@@ -55,8 +55,9 @@ In the run before it on a slow VM (tr-0420ca844438) one registration took 100.4 
 
 The lookup of the implementer reads one row from the end of each of two partial indexes, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither read grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
 For a push without a report it also reads the links of the task (`pr_link_task`), at most 66: one more than the tags one pull request can have.
-Measured at the hub in a test VM of 4 cores, with 70,000 operations of the task, 20,000 pushes to the named pull request, 66 links and 65 tags (run tr-21c9773a52bb): the slowest of 240 registrations of a Review 1 took 58.3 ms, the slowest of 240 of another subagent beside them 78.8 ms, and the slowest lookup 1.2 ms.
-One registration of an earlier run of the same scene (tr-6aef9f13cca5, 80 requests) took 122.1 ms with a lookup of at most 0.94 ms; its cause is not known, and it did not come again.
+Measured at the hub in a test VM of 4 cores, with 70,000 operations of the task, 20,000 pushes to the named pull request, 66 links and 65 tags (run tr-774544492eaf): the slowest of 240 registrations of a Review 1 took 93.7 ms and the slowest lookup 1.6 ms.
+Of 240 registrations of another subagent beside them, whose path this decision does not change, several were over the limit of 100 ms, the slowest with 111.9 ms; on a faster VM (tr-21c9773a52bb) the slowest of the two kinds took 58.3 and 78.8 ms.
+Two registrations of earlier runs of the scene were over the limit as well: one of 122.1 ms with a lookup of at most 0.94 ms (tr-6aef9f13cca5), whose cause is not known, and one whose `COMMIT` alone took 222.4 ms on the disk of the VM (tr-98ad6d8b2249).
 
 ### What a refusal says
 
