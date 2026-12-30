@@ -138,7 +138,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `device_id` PK, `hub_instance` text, `connected_at`, `last_heartbeat_at`, `inbox_drained` uuid[] NULL (the scopes the device's last pull with cursors and without `kinds` drained; NULL after a connect until the next pull; migration 0063_device_pull_epochs), `disconnected_at` timestamptz NULL (when the connection of the row ended by disconnect or expiry; NULL while it lasts;
     the trigger `device_presence_kept` clears it on every write that changes `connected_at`, skips a heartbeat of an ended connection and never lets the row of an ended connection be deleted and writes a deleted row back as ended, also against the previous hub code, whose reads count an ended row as online during a rollout until its heartbeat leaves the online window;
     migration 0095_device_presence_kept),
-    `runner_reported` boolean NOT NULL DEFAULT false (the live channel of a hub with KONZEPT E-89 judged this connection's runner version; false for a connection made before migration `20261215141500_device_runner_version`, whose device the failover sweep does not take for its version, ADR-1299)
+    `runner_reported` boolean NOT NULL DEFAULT false (the live channel of a hub with KONZEPT E-89 judged this connection's runner version; false for a connection made before migration `20261215141500_device_runner_version`, whose device the failover sweep does not take for its version, ADR-1299),
+    `reported_states` jsonb NULL (session ID → state, as the newest heartbeat frame names the device's open sessions; NULL after a connect until the first heartbeat; read by the watchdog alone, ADR-371; migration `20261230235500_device_reported_states`)
   - Notes: online ⇔ `disconnected_at` NULL and heartbeat < 30 s ago; the row is never deleted: `last_heartbeat_at` is the device's last contact time (`last_seen_at` of the device lists, also while offline;
     for a device offline when migration 0095_device_presence_kept ran, the migration carries over the last contact the hub recorded in its audit as an ended row: the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last heartbeat; only a device without an audited contact has no row);
     a connect rewrites it for the new connection; `inbox_drained` is written only by a pull without `kinds` (an older runner's; the present one always names its kinds) and kept (E-66), and the scheduler does not read it (ADR-819 §4, 03-api.md §4.6.2)
@@ -4006,9 +4007,9 @@ And by [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): `session.hook` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:
 its pairing's user or session, the org of its invitation, a platform invitation's hub-wide, else no export) without its
 secrets (zero challenge, zero placeholder `hub_value`, `expires_at` at most the export time); `device_presence` ended at the export at the latest and without
-`inbox_drained` (NULL; a platform device's drained workgroups belong to several orgs, its row is in each of their
-exports, the restore compares them, and the column is read only while a connection lasts), its kept rows without that
-key in `old_values`.
+`inbox_drained` and `reported_states` (NULL; a platform device's drained workgroups and its sessions belong to several orgs, its row is in each of their
+exports, the restore compares them, and the columns are read only while a connection lasts), its kept rows without these
+keys in `old_values`.
 A `row_history` row
 takes its owner from the old row, else from the new one (a confirmed pairing belongs to its new user); `hub` only
 where the trigger names a hub-wide table; a row without any owner is stored with kind `none` and goes into no export

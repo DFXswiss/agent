@@ -10,8 +10,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.failover import jobs as failover_jobs
@@ -446,6 +448,153 @@ def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> 
         assert watchdog.judged_since(state, since, since, lag) == since
     assert watchdog.judged_since("agent_starting", since, worked, lag) == worked + lag
     assert watchdog.judged_since("idle", since, worked, lag) == since  # no transitional state
+
+
+def heartbeat_names(desk: Desk, session: str, state: str) -> None:
+    """The newest heartbeat of the session's device names it in `state`; it does not pass the device's outbox."""
+    desk.execute(
+        "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, %s::text) WHERE device_id = %s",
+        session,
+        state,
+        desk.session(session)["device_id"],
+    )
+
+
+@pytest.mark.parametrize("state", ["requested", *START_CHAIN, "resuming"])
+def test_a_session_its_device_names_at_work_is_not_ended_for_late_reports(desk: Desk, state: str) -> None:
+    """2026-12-30: the reports of a device ran further and further behind, so no delay of a report that arrived showed
+    how late the next one was. The session worked all the time and requested no operation; the hub still read a state
+    of its start and ended it `stalled`. The heartbeat names it `working`: it is not ended, however late the report."""
+    task, first = desk.started()
+    if state == "resuming":
+        desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended")
+        desk.hub.clock.advance(1)
+        desk.prompt(desk.scene.writer, task)
+    if state != "requested":
+        desk.transition(first, state)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS[state] + 2 * watchdog.LAG_CAP_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, "working")
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == state
+    assert audit_rows(desk, "session.failed") == []
+    assert [row[0] for row in mains(desk, task)] == [first]  # no further session was started
+    # a device that names the session in the very state the hub reads: it really hangs there
+    heartbeat_names(desk, first, state)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_start_that_moved_on_is_held_back_up_to_the_bound(desk: Desk) -> None:
+    """The heartbeat names a later state of the start than the hub reads: the reports are late, and the hub waits for
+    them, but not without a limit - an outbox that never empties again keeps no start that does not work."""
+    task, first = desk.started()
+    desk.transition(first, "vm_assigning")
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["vm_assigning"] + watchdog.LAG_CAP_SECONDS - 1)
+    keep_online(desk)
+    heartbeat_names(desk, first, "agent_starting")
+    assert run(desk) == 0
+    assert desk.session(first)["state"] == "vm_assigning"
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+@pytest.mark.parametrize("state", ["idle", "suspended"])
+def test_a_follow_up_prompt_reported_late_does_not_end_the_session_that_works_on_it(desk: Desk, state: str) -> None:
+    """The hub learns the delivery of a follow-up prompt only from the transition `working`, which was more than
+    `PROMPT_SECONDS` late: it ended the session that worked on the prompt and gave the prompt to a new one."""
+    task, first, _follow = waiting_with_a_prompt(desk, state)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
+    keep_online(desk)
+    heartbeat_names(desk, first, "working")
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    heartbeat_names(desk, first, "prompt_delivering")  # on its way, held back up to the bound
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
+    heartbeat_names(desk, first, state)  # it waits, and its prompt was lost
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_an_undelivered_prompt_is_judged_only_as_far_as_the_reports_reach(desk: Desk) -> None:
+    """A short turn may have begun and ended while its reports were on their way: the device names the session waiting
+    again, and the hub knows of the turn only once it holds the reports."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(400)
+    late = context(desk).clock() - timedelta(seconds=400)
+    desk.transition(first, "suspended", device=placed_on(desk, first), at=late)
+    heartbeat_names(desk, first, "suspended")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 399)
+    keep_online(desk)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_what_the_heartbeat_names_does_not_hold_a_stop_back(desk: Desk) -> None:
+    task, first = desk.started()
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "stopping")
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["stopping"])
+    keep_online(desk)
+    heartbeat_names(desk, first, "working")
+    assert run(desk) == 1
+    assert mains(desk, task) == [(first, "stopped", "stalled", None)]
+
+
+def test_moved_on() -> None:
+    assert watchdog.moved_on("requested", "vm_assigning")
+    assert watchdog.moved_on("resuming", "idle")
+    assert watchdog.moved_on("idle", "resuming")
+    assert not watchdog.moved_on("vm_ready", None)  # the heartbeat names nothing: the other rules judge
+    assert not watchdog.moved_on("vm_ready", "vm_ready")
+    assert not watchdog.moved_on("idle", "suspended")  # the idle timer delivers no prompt
+    assert not watchdog.moved_on("suspended", "stopping")
+    assert not watchdog.moved_on("stopping", "working")
+
+
+def test_the_watchdog_does_not_wait_for_a_held_audit_lock(desk: Desk) -> None:
+    """The end of a session writes audit rows and needs the global lock. While another transaction holds it, the pass
+    ends after a short wait without a change, and the next one ends the session."""
+    task, first = desk.started()
+    desk.transition(first, "agent_starting")
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"])
+    keep_online(desk)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert run(desk) == 0
+    assert mains(desk, task) == [(first, "agent_starting", None, None)]
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_session_whose_lock_is_held_does_not_hold_the_others_up(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A later lock of the transaction is bounded as well: the session is passed over and the pass goes on."""
+    started = [desk.started() for _ in range(2)]
+    for _task, session in started:
+        desk.transition(session, "agent_starting", device=placed_on(desk, session))
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"])
+    keep_online(desk)
+    held, locked = started[0][1], watchdog._locked
+
+    def busy(connection: Any, task_id: UUID, session_id: UUID) -> Any:
+        if str(session_id) == held:
+            raise psycopg.errors.LockNotAvailable
+        return locked(connection, task_id, session_id)
+
+    monkeypatch.setattr(watchdog, "_locked", busy)
+    assert run(desk) == 1
+    assert desk.session(held)["state"] == "agent_starting"
+    assert mains(desk, started[1][0])[0][1:3] == ("failed", "stalled")
 
 
 def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_nothing(desk: Desk) -> None:
