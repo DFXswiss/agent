@@ -47,8 +47,8 @@ NEVER = "0"
 UNSAID_MS = "500"
 """The maximum in ms of a row that says none, as `scripts/response_times.py` reads and writes it (`DEFAULT_MAX_MS` of
 `scripts/list_entries.py`). A runner has neither the scripts nor the hub's code, and merges the lists of repositories
-without maxima too, so it names the number itself; `tests/platform/runner/github/test_merge_lists.py` holds it to that
-one."""
+without maxima too, so it names the number itself; `tests/platform/test_maximum.py` holds it to that one. The order of a
+measuring VM takes it from here (`agent_runner.ci.measuring`)."""
 
 Row = tuple[str, ...]
 """The values of a row after its name: those a run decides with `ignored_until` last, then those of `Form.fixed`."""

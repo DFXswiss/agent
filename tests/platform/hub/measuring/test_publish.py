@@ -187,13 +187,22 @@ def test_a_value_over_its_maximum_that_is_faster_than_production_is_named_as_kep
 
 
 def test_a_value_is_judged_by_the_maximum_of_its_own_row() -> None:
-    """Of the row's text where it names one, else of the hub's build for its endpoint, else the default."""
-    waiting = "POST /v1/me/host/poll"
+    """Of a row that names none by the default, also for an endpoint this hub has another maximum for."""
     row = lists.Row("GET /a", lists.RUN, duration=700.0)
     assert not publish._good(row)
     assert publish._good(replace(row, maximum=900.0))
-    assert publish._good(replace(row, entry=waiting))
-    assert not publish._good(replace(row, entry=waiting, duration=maximum.of_ms(waiting) + 0.1))
+    assert not publish._good(replace(row, maximum=699.9))
+    assert not publish._good(replace(row, entry="POST /v1/me/host/poll"))
+    assert publish._good(replace(row, duration=maximum.DEFAULT_MS))
+
+
+def test_a_value_within_the_maximum_of_develops_row_is_no_kept_value_of_production(scene: Scene) -> None:
+    """Develop's row of 664 ms names a maximum of 700 ms, so production was not slow and the row is not finished."""
+    scene.connection.execute("UPDATE hub.core_list_row SET maximum = 700 WHERE entry = 'GET /p'")
+    scene.run(result("red", "fail", "pass"), SLOW)
+    assert scene.publish() == 1
+    assert "**Not finished: 1**" in scene.body()
+    assert not [line for line in scene.body() if line.startswith("**Production value kept")]
 
 
 def test_a_value_slower_than_production_that_was_not_entered_is_not_finished(scene: Scene) -> None:

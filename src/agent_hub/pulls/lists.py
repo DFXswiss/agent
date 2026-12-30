@@ -311,11 +311,15 @@ def reserve(connection: Any, repo: Any, now: datetime, wait: timedelta) -> bool:
     return bool(kept.rowcount)
 
 
-_VALUES = ("state", "at", "duration", "cores", "result", "ignored_until", "ignored_unreadable", "gone_at")
+_VALUES = (
+    *("state", "at", "duration", "cores", "result"),
+    *("ignored_until", "ignored_unreadable", "maximum", "gone_at"),
+)
 _WRITE = (
     "INSERT INTO hub.core_list_row AS r (org_id, repo_id, branch, list, entry, state, at, duration, cores, result,"
-    " ignored_until, ignored_unreadable) SELECT %s, %s, %s, %s, n.* FROM unnest(%s::text[], %s::text[],"
-    " %s::timestamptz[], %s::double precision[], %s::integer[], %s::text[], %s::timestamptz[], %s::boolean[]) AS n"
+    " ignored_until, ignored_unreadable, maximum) SELECT %s, %s, %s, %s, n.* FROM unnest(%s::text[], %s::text[],"
+    " %s::timestamptz[], %s::double precision[], %s::integer[], %s::text[], %s::timestamptz[], %s::boolean[],"
+    " %s::double precision[]) AS n"
     " ON CONFLICT (repo_id, branch, list, entry) DO UPDATE SET "
     + ", ".join(f"{column} = EXCLUDED.{column}" for column in _VALUES)
     + " WHERE ("
@@ -367,6 +371,7 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
                 [row.result for row in part],
                 [row.ignored_until for row in part],
                 [row.ignored_unreadable for row in part],
+                [row.maximum for row in part],
             ),
         )
     held = connection.execute(

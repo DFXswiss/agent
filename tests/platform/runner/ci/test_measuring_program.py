@@ -50,7 +50,8 @@ def repository(root: Path, setup: str = "echo prepared > ran", **runs: str) -> P
 
 def order(kind: str, *rows: str, name: str = "test-results", **more: Any) -> dict[str, Any]:
     entries = [{"list": name, "entry": entry} for entry in rows]
-    return {"kind": kind, "timeout_seconds": 5280, "head": "a" * 40, "rows": entries, "results": []} | more
+    work = {"kind": kind, "timeout_seconds": 5280, "head": "a" * 40, "rows": entries, "results": []}
+    return {**work, "maximum_ms": 500.0, **more}
 
 
 def start(tmp_path: Path, root: Path, given: dict[str, Any]) -> dict[str, Any]:
@@ -81,14 +82,40 @@ def test_every_row_is_run_once_and_its_last_line_is_its_result(tmp_path: Path) -
     assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\ntest silent\n"
 
 
-def test_a_duration_over_the_bound_is_bad(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    runs = {"fast": "echo '1 took ms=100.0'", "slow": "echo '1 took ms=100.1'", "odd": "echo '1 took x'"}
+def test_a_duration_over_the_default_is_bad_whatever_the_definition_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list names no maxima, and its definition still has the one bound of 100 ms (`over`)."""
+    runs = {"fast": "echo '1 took ms=500.0'", "slow": "echo '1 took ms=500.1'", "odd": "echo '1 took x'"}
     root = repository(tmp_path / "repo", **runs)
     monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
     found = program.work(order("time", "fast", "slow", "odd", name="response-times"), root)
     read = [(row["entry"], row["verdict"], row["milliseconds"]) for row in found["rows"]]
-    assert read == [("fast", "pass", 100.0), ("slow", "fail", 100.1)]
+    assert read == [("fast", "pass", 500.0), ("slow", "fail", 500.1)]
     assert found["outcome"] == "done"
+
+
+def test_an_endpoint_is_judged_by_the_maximum_its_row_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of a repository whose lines name none; a row without a readable one has the default."""
+    limits = {"waits": "900,It waits.", "strict": "50,", "plain": "500,", "none": ",", "text": "fast,"}
+    root = repository(tmp_path / "repo", **dict.fromkeys((*limits, "short"), "echo '1 took ms=700.0'"))
+    rows = [f"{name},1,2026-12-20T00:00:00.000Z,,{limit}\n" for name, limit in limits.items()]
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
+    (root / "times.csv").write_text(header + "".join(rows) + "\nshort,0,0\n", encoding="utf-8")
+    monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
+    found = program.work(order("time", *limits, "short", name="response-times"), root)
+    verdicts = {row["entry"]: row["verdict"] for row in found["rows"]}
+    assert verdicts == {**dict.fromkeys((*limits, "short"), "fail"), "waits": "pass"}
+    assert program.maxima(root / "times.csv") == {"waits": 900.0, "strict": 50.0, "plain": 500.0}
+    assert program.maxima(root / "results.csv") == {}
+
+
+def test_the_row_goes_before_the_line_and_the_line_before_the_default() -> None:
+    part = {"line": "took ", "milliseconds": " ms=([0-9.]+)", "maximum": " max=([0-9.]+)"}
+    for own, line, verdict in ((900.0, " max=600", "pass"), (None, " max=600", "fail"), (None, "", "fail")):
+        found = program.result(part, f"took ms=700.0{line}", 500.0, own)
+        assert found == {"line": f"took ms=700.0{line}", "verdict": verdict, "milliseconds": 700.0}
+    assert program.verdict(part, "took ms=550.0 max=600", 500.0) == {"verdict": "pass", "milliseconds": 550.0}
 
 
 def test_a_value_beside_a_disturbance_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,8 +239,8 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
 
 def test_an_oversized_line_is_no_result() -> None:
     part = {"line": "ran ", "fail": "red"}
-    assert program.result(part, "ran " + "x" * program.LINE_MAX) is None
-    assert program.result(part, "ran red") == {"line": "ran red", "verdict": "fail"}
+    assert program.result(part, "ran " + "x" * program.LINE_MAX, 500.0) is None
+    assert program.result(part, "ran red", 500.0) == {"line": "ran red", "verdict": "fail"}
 
 
 def script(name: str) -> ModuleType:
@@ -233,7 +260,7 @@ def test_agents_own_definition_reads_the_line_of_a_measured_endpoint(tmp_path: P
     script("response_times_recorder").Recorder(str(log)).emit(logging.makeLogRecord({"msg": text}))
     line = log.read_text(encoding="utf-8").strip()
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
-    assert program.result(part, f"GET /v1/a: {ms} ms\n{line}\n") == {
+    assert program.result(part, f"GET /v1/a: {ms} ms\n{line}\n", 500.0) == {
         "line": line,
         "verdict": verdict,
         "milliseconds": float(ms),
@@ -245,11 +272,11 @@ def test_agents_own_definition_reads_the_line_of_a_measured_endpoint(tmp_path: P
     [("499.9", "500", "pass"), ("700.0", "20500", "pass"), ("20500.1", "20500", "fail"), ("60.0", "50", "fail")],
 )
 def test_agents_own_definition_judges_a_line_by_the_maximum_it_names(ms: str, limit: str, verdict: str) -> None:
-    """`max_ms=` of the line goes before `over`, which holds for a line without it and is the default maximum."""
+    """`max_ms=` of the line holds; `over` is the default, for a runner from before the maxima."""
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["response-times"]
     assert part["over"] == script("list_entries").DEFAULT_MAX_MS
     line = "2026-12-30T00:00:00.000Z hub.request method=GET route=/v1/a kind=plain status=200 ms={} max_ms={} budget=ok"
-    found = program.result(part, line.format(ms, limit))
+    found = program.result(part, line.format(ms, limit), 500.0)
     assert found is not None
     assert (found["milliseconds"], found["verdict"]) == (float(ms), verdict)
 
@@ -260,4 +287,4 @@ def test_agents_own_definition_reads_the_line_of_a_test_run(verdict: str) -> Non
     values = (due.SCHEMA, "hub/tasks", "2026-12-27T00:00:00Z", "1.0", "4", verdict, "a" * 64)
     line = json.dumps(dict(zip(due.FIELDS, values, strict=True)))
     part = json.loads((ROOT / ".agent/measuring.json").read_text(encoding="utf-8"))["lists"]["test-results"]
-    assert program.result(part, f"some output\n{line}\n") == {"line": line, "verdict": verdict}
+    assert program.result(part, f"some output\n{line}\n", 500.0) == {"line": line, "verdict": verdict}

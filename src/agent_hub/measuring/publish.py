@@ -49,7 +49,7 @@ _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
-_HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable"
+_HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable, l.maximum"
 _DEVELOP = (
     " LEFT JOIN hub.core_list_row l ON l.repo_id = %s AND l.branch = %s AND l.list = r.list AND l.entry = r.entry"
     " AND l.gone_at IS NULL"
@@ -99,9 +99,8 @@ def parsed(name: str, line: str) -> lists.Row | None:
 
 
 def _limit(row: lists.Row) -> float:
-    """The maximum in ms the row is judged by: its own, or for a row that names none the one the hub's build has for its
-    endpoint, which is the default for every other one (the hub keeps no maximum of develop's rows)."""
-    return maximum.of_ms(row.entry) if row.maximum is None else row.maximum
+    """The maximum in ms the row is judged by, in every repository: its own, or the default for one that names none."""
+    return maximum.DEFAULT_MS if row.maximum is None else row.maximum
 
 
 def _good(row: lists.Row | None) -> bool:
@@ -112,10 +111,10 @@ def _good(row: lists.Row | None) -> bool:
 
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
     """The row of develop's list from the columns `_HELD`, None when the hub has none."""
-    state, at, duration, result, until, unreadable = held
+    state, at, duration, result, until, unreadable, limit = held
     if state is None:
         return None
-    return lists.Row(entry, state, at, duration, None, result, until, unreadable)
+    return lists.Row(entry, state, at, duration, None, result, until, unreadable, limit)
 
 
 def _before(row: lists.Row, now: lists.Row | None) -> bool:

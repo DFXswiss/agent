@@ -339,6 +339,42 @@ def test_the_first_pass_reads_every_list_with_one_query(held: Scene) -> None:
     assert held.one(heads) == (2,)  # the commits these files belong to
 
 
+def _limits(scene: Scene) -> list[tuple[Any, ...]]:  # noqa: F811
+    return scene.writer.execute(
+        "SELECT entry, duration, maximum FROM hub.core_list_row WHERE branch = 'develop' AND list = %s ORDER BY entry",
+        (TIMES,),
+    ).fetchall()
+
+
+def test_a_list_of_another_repository_with_its_maxima_is_taken_over(held: Scene) -> None:
+    """With the six columns the hub keeps the maximum of each row, also one that changes alone; with the four from
+    before, none."""
+    files, header = held.github.repos[NAME].files, ",".join(lists.HEADERS[TIMES]) + "\n"
+    held.run()
+    assert _limits(held) == [("GET /a", 12.0, None)]
+    rows = 'GET /a,12,2026-11-20T10:00:00Z,,500,\nGET /b,700,2026-11-20T10:00:00Z,,{},"It waits, by its nature."\n'
+    for limit in ("900", "800"):
+        files["develop", TIME_PATH] = header + rows.format(limit)
+        held.run(300)
+        assert _limits(held) == [("GET /a", 12.0, 500.0), ("GET /b", 700.0, float(limit))]
+    seen, _, written, _, refused, _ = _files(held)["develop", TIMES]
+    assert (written, refused) == (seen, None)
+
+
+def test_the_migration_has_a_list_the_hub_before_refused_read_again(held: Scene) -> None:
+    files = held.github.repos[NAME].files
+    files["develop", TIME_PATH], files["develop", TEST_PATH] = "no list\n", "no list\n"
+    held.run()
+    assert [_files(held)["develop", kind][5] for kind in (TIMES, TESTS)] == ["unreadable"] * 2
+    text = (ROOT / "src/agent_hub/db/migrations/20261230141308_core_list_maximum.sql").read_text(encoding="utf-8")
+    [statement] = re.findall(r"^UPDATE .*;$", text, re.MULTILINE)
+    held.writer.execute(statement)
+    assert [_files(held)["develop", kind][5] for kind in (TIMES, TESTS)] == [None, "unreadable"]
+    held.run(300)
+    assert held.operations().count("lists") == 2
+    assert _files(held)["develop", TIMES][5] == "unreadable"  # it is no list for this hub either
+
+
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:
     held.run()
     before = _files(held)

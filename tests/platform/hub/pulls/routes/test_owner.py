@@ -4,7 +4,6 @@ what holds a release, how absent and old data is named, and the lists behind the
 from __future__ import annotations
 
 import importlib
-import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import maximum, maximum_table
+from agent_hub.http import maximum
 from agent_hub.pulls import lists, metrics, owner, read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -327,22 +326,26 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
     assert heavy_tests.load(SCRIPTS.parent).max_age_hours * HOUR == owner.MAX_AGE
     assert response_times_check.MAX_AGE_HOURS * HOUR == owner.MAX_AGE
     assert response_times.IGNORE_DAYS * DAY == owner.IGNORE_AHEAD
-    named = {f"{method} {route}": ms for (method, route), ms in maximum_table.MAXIMA.items()}
-    assert json.loads(owner.MAXIMA) == named
 
 
-@pytest.mark.parametrize(("more", "slow"), [(0.0, False), (0.1, True)])
-def test_a_row_is_slow_over_the_maximum_of_its_endpoint(desk: Desk, seed: Seed, more: float, slow: bool) -> None:
-    """One the hub waits in (`POST /v1/me/host/poll`) is slow only over its own maximum, any other over the default."""
-    one = repo(seed)
+def test_a_row_is_slow_over_the_maximum_it_names_and_one_that_names_none_over_the_default(
+    desk: Desk, seed: Seed
+) -> None:
+    """Also an endpoint this hub has another maximum for: the row is that of another repository."""
+    one, default = repo(seed), maximum.DEFAULT_MS
     held(seed, one, lists.TIMES)
-    waiting = "POST /v1/me/host/poll"
-    ms = maximum.of_ms(waiting)
-    assert ms > maximum.DEFAULT_MS
-    entry(seed, one, waiting, lists.TIMES, duration=ms + more)
-    entry(seed, one, "GET /other", lists.TIMES, duration=maximum.DEFAULT_MS + 0.1)
+    cases = {
+        "GET /waits": (900.0, 900.0, False),
+        "GET /waits longer": (900.0, 900.1, True),
+        "GET /strict": (50.0, 50.1, True),
+        "GET /none": (None, default, False),
+        "GET /none slow": (None, default + 0.1, True),
+        "POST /v1/me/host/poll": (None, default + 0.1, True),
+    }
+    for name, (limit, duration, _slow) in cases.items():
+        entry(seed, one, name, lists.TIMES, duration=duration, maximum=limit)
     rows = {row["entry"]: row["slow"] for row in get(desk, "/entries")["entries"]}
-    assert rows == {waiting: slow, "GET /other": True}
+    assert rows == {name: slow for name, (_limit, _duration, slow) in cases.items()}
 
 
 @pytest.mark.parametrize(

@@ -21,8 +21,9 @@ one. A release pull request (`hub.core_pull.release`) is none of them, it stands
 before everything else, then `never`, `unreadable`, `future` and `too_old` (`MAX_AGE`: a run once it is that old, a
 response time once it is older, as each check judges it). Its `state` is `ignored` while its `ignored_until` lies ahead
 by at most `IGNORE_AHEAD`, whatever its run says, else `red`, `due` or `fresh`. Such a row counts nowhere else. Beside
-its state a row may be `slow` (a response time over the maximum of its endpoint, `MAXIMA`), `never`, `expiring` (fresh
-or ignored now and no longer in `SOON`) or `invalid` (its `ignored_until` is no time or too far ahead).
+its state a row may be `slow` (a response time over the maximum the row names, else over the default), `never`,
+`expiring` (fresh or ignored now and no longer in `SOON`) or `invalid` (its `ignored_until` is no time or too far
+ahead).
 
 **The state of a list** (`_list_state`): `none` (the branch keeps no such file), `unread` (the hub has not asked for it
 yet), `current`, `failed` (GitHub does not answer for this file), `waiting` (GitHub names a newer file than the rows are
@@ -50,7 +51,6 @@ Every statement of an answer reads the same state of the database: the caller op
 
 from __future__ import annotations
 
-import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -61,7 +61,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.http import maximum, maximum_table
+from agent_hub.http import maximum
 from agent_hub.pulls import overview as pull_overview
 from agent_hub.pulls import review_source, skips
 from agent_hub.pulls.lists import BRANCHES, LISTS, TESTS, TIMES
@@ -73,9 +73,6 @@ MAX_AGE = timedelta(hours=72)
 IGNORE_AHEAD = timedelta(days=30)
 """How far ahead an `ignored_until` may lie (ADR-2777 point 2)."""
 SOON = timedelta(hours=12)
-MAXIMA = json.dumps({f"{method} {route}": ms for (method, route), ms in maximum_table.MAXIMA.items()})
-"""The endpoints with another maximum response time than the default (ADR-1191), as the list names them. The hub keeps
-no maximum of a row (`hub.core_list_row`): these are of its build, and every other row is judged by the default."""
 IGNORED_MAX = 10
 PAGE = 100
 """The rows of one page of `entries`."""
@@ -135,10 +132,10 @@ JUDGED: LiteralString = (
     "judged AS MATERIALIZED (SELECT j.*, CASE WHEN j.ignored THEN 'ignored' WHEN j.reason = 'failed' THEN 'red'"
     " WHEN j.reason IS NOT NULL THEN 'due' ELSE 'fresh' END AS verdict,"
     " NOT j.ignored AND j.reason = 'never' AS never,"
-    " NOT j.ignored AND j.list = '" + TIMES + "' AND coalesce(j.duration >"
-    " coalesce((%(maxima)s::jsonb ->> j.entry)::double precision, %(maximum)s), false) AS slow,"
+    " NOT j.ignored AND j.list = '" + TIMES + "' AND coalesce(j.duration > coalesce(j.maximum, %(maximum)s), false)"
+    " AS slow,"
     " CASE WHEN j.ignored THEN j.ignored_until WHEN j.reason IS NULL THEN j.at + %(age)s END AS due_at"
-    " FROM (SELECT r.full_name, e.repo_id, e.branch, e.list, e.entry, e.at, e.duration, e.cores, e.result,"
+    " FROM (SELECT r.full_name, e.repo_id, e.branch, e.list, e.entry, e.at, e.duration, e.maximum, e.cores, e.result,"
     " NULL::integer AS line, NULL::text AS kind,"
     " e.ignored_until, e.ignored_unreadable OR coalesce(e.ignored_until > %(now)s + %(ahead)s, false) AS invalid,"
     " coalesce(e.ignored_until > %(now)s AND e.ignored_until <= %(now)s + %(ahead)s, false) AS ignored,"
@@ -227,7 +224,6 @@ def _params(org: UUID, owner: str, now: datetime) -> dict[str, Any]:
         "ahead": IGNORE_AHEAD,
         "soon": SOON,
         "maximum": maximum.DEFAULT_MS,
-        "maxima": MAXIMA,
     }
 
 
