@@ -20,8 +20,8 @@ A run that a restart of the runner cut gave no result, so it does not count (`UN
 often that happens and is never left `error` by it. The next runner takes a running check over in its VM, so this is the
 case of a check that could not be handed over, for example after a reboot (ADR-1929, amendment of 2026-12-30).
 
-There is no schedule of a heavy check: none runs in the CI (ADR-4552). The contract's optional `heavy` is no longer sent,
-so a controller from before that rule repeats none either.
+There is no schedule of a heavy check: none runs in the CI (ADR-4552). The contract's optional `heavy` is no longer
+sent, so a controller from before that rule repeats none either.
 """
 
 from __future__ import annotations

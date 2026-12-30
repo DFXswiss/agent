@@ -82,9 +82,9 @@ GITHUB = (
     " workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account"
 )
 TOLD = {
-    "unknown_check": "a name is no light check of .agent/ci.json on the base branch; a heavy check never runs in the CI,"
-    " its result comes from a row of the recorded heavy runs: take the names of kind light from `checks` of that file:"
-    " pr ci-start {pull} --head <sha> --check <check>",
+    "unknown_check": "a name is no light check of .agent/ci.json on the base branch; a heavy check never runs in the"
+    " CI, its result comes from a row of the recorded heavy runs: take the names of kind light from `checks` of that"
+    " file: pr ci-start {pull} --head <sha> --check <check>",
     ELSEWHERE: "the checks are borne by the workgroup whose session created the pull request: pr ci-start {pull}"
     " --head <sha> --wg <wg_id>",
     "not_from_session": f"no session of the platform created the pull request, so nobody bears its checks: {GITHUB}",

@@ -102,10 +102,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    member's start names none (`ci.start_ended number=<n> reason=unknown_check`). A start the hub ordered itself for
    light checks this controller owes (ADR-3419, the runner's list `automatic`) names none and orders every light check
    of that definition (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time:
-   only the next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's answer to an
-   end says the latter again (`automatic`), for a start an older controller saved with names. A name no check
-   holds refuses a start only once it is known to be a member's: the hub's own, listed with names by an older hub, may
-   name a check the base renamed since. Only a `taken` the hub confirmed becomes a pending command exactly as a
+   only the next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's
+   answer to an end says the latter again (`automatic`), for a start an older controller saved with names. A name no
+   check holds refuses a start only once it is known to be a member's: the hub's own, listed with names by an older hub,
+   may name a check the base renamed since. Only a `taken` the hub confirmed becomes a pending command exactly as a
    comment's, from where it starts like a comment (`_take_orders`, `_grow`); an unknown outcome keeps the intent and
    asks the same end again, also after a restart, and the hub answers the repeat of its own end with the same
    state. The hub's end is conditional, so a start applies at most once, also across restarts and
@@ -1123,8 +1123,8 @@ def _named(name: object) -> bool:
 
 
 def _without_heavy(names: object) -> object:
-    """The names of a pending order of the ledger without those an earlier controller kept for heavy checks
-    (`FORMER_HEAVY`), so the light ones beside them still count."""
+    """The names of an order of the ledger (`pending`, `bearers`, `past_review`, `poll_only`) without those an earlier
+    controller kept for heavy checks (`FORMER_HEAVY`), so the light ones beside them still count."""
     if not isinstance(names, list):
         return names
     return [name for name in names if not (isinstance(name, str) and name.startswith(FORMER_HEAVY))]
@@ -1306,7 +1306,8 @@ def poll_only_of(value: object) -> tuple[tuple[str, int], PollOnly] | None:
     """An entry of the ledger's `poll_only`, None when it does not fit."""
     if not isinstance(value, dict):
         return None
-    orders, runs = command_of({**value, "names": value.get("orders")}), _names_of(value.get("runs"))
+    orders = command_of({**value, "names": _without_heavy(value.get("orders"))})
+    runs = _names_of(value.get("runs"))
     return None if orders is None or runs is None else (orders[:2], PollOnly(orders[2], set(orders[3]), set(runs)))
 
 
@@ -1364,7 +1365,8 @@ def exemption_of(value: object) -> tuple[tuple[str, int], Exemption] | None:
     """An entry of the ledger's `past_review`, None when it does not fit."""
     if not isinstance(value, dict):
         return None
-    given, runs, sent = command_of({**value, "names": value.get("given")}), value.get("runs"), value.get("sent")
+    given = command_of({**value, "names": _without_heavy(value.get("given"))})
+    runs, sent = value.get("runs"), value.get("sent")
     wg, version = value.get("wg"), value.get("version")
     if given is None or not isinstance(runs, dict) or not isinstance(sent, dict):
         return None
@@ -3925,11 +3927,12 @@ class Controller:
     async def _grow_runs(self, head: Head) -> bool:
         """Queue what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
         the label `ci` (`Head.light`) and those a person's manual command ordered (`Head.orders`); each of them held
-        until the head's Review 1 comment (ADR-902, `Head.held`). A check already in `runs` is not added again. The head's archive is fetched when a check is added, or a check queued
-        again after a restart (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when
-        that failed (asked again on the next poll). The head's first run audits it `accepted`. A command that names a
-        check with an open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label
-        `ci` - queued, or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
+        until the head's Review 1 comment (ADR-902, `Head.held`). A check already in `runs` is not added again. The
+        head's archive is fetched when a check is added, or a check queued again after a restart
+        (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when that failed
+        (asked again on the next poll). The head's first run audits it `accepted`. A command that names a check with an
+        open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label `ci` - queued,
+        or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
         except one whose status is `error` (a fault of the platform, or `cancelled`): a new command that orders it runs
         it again (`_order_again`), also one whose retry decision still
         waits for the hub's schedule (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a
@@ -4751,7 +4754,8 @@ class Controller:
         reports the context on the same commit. That one posts its status there once more on the next tick (`_post`),
         since the last one GitHub took may be of `number`; an old last word would replace it, and nothing would post it
         again. Beside a `failure` GitHub took (`settled`) `item` gives way to it as well while that is the newest
-        status, but for a newer `success` that nothing of another pull request followed, also no result that gave way since (`fallen`)."""
+        status, but for a newer `success` that nothing of another pull request followed, also no result that gave way
+        since (`fallen`)."""
         failed = self.settled.get(item.place)
         newest = max(failed[0] if failed is not None else 0, self._fell(item.place))
         if failed is not None and item.state == "success" and item.order > newest:
