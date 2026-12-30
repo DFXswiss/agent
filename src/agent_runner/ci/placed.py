@@ -307,6 +307,8 @@ class TargetState:
     """The area's record of each check that ended: its file goes once the hub no longer lists the order (`_drop`)."""
     resumed: dict[str, Any] = field(default_factory=dict)
     """The checks the runner before this one began and the area took up (`Area.take_up`), until the next `step`."""
+    left: set[str] = field(default_factory=set)
+    """The checks this runner leaves to the next one because it stops: never reported here (`_attend`)."""
     area: Any = None
     """The CI area the checks run in (`Area`); None until the first pass with work VMs (`device_step`)."""
     keys: Any = None
@@ -468,6 +470,7 @@ async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetStat
 async def _attend(hub: Hub, keys: Keys, order: Mapping[str, Any], found: Any, kept: TargetState) -> None:
     """Wait for the end of a check of this device's area and report it: one just started (`carry`), or one the runner
     before this one began and the area took up (`step`)."""
+    from agent_runner.ci.area import FINAL  # noqa: PLC0415 - the area imports this module
     from agent_runner.ci.central_build import refused_before_start  # noqa: PLC0415 - it imports the area
 
     area, ident = kept.area, str(order["id"])
@@ -476,6 +479,10 @@ async def _attend(hub: Hub, keys: Keys, order: Mapping[str, Any], found: Any, ke
     if ident in kept.dropped:  # the hub no longer lists it: stopped in the area, nothing to report (`step`)
         area.log(f"runner.ci placed_dropped placement={ident} state={found.state}")
         await area.forget(found)
+        return
+    if found.state not in FINAL:  # this runner stops and leaves the check to the next one, which reports its end
+        area.log(f"runner.ci placed_left placement={ident}")
+        kept.left.add(ident)
         return
     kept.done[ident] = found
     if refused_before_start(found):  # no VM, no command: the hub places it on the next device (ADR-1774 section 1.4)
@@ -585,7 +592,7 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
         if ident in kept.outcomes:
             # again, until the hub no longer lists it
             await _report(hub, kept.outcomes[ident], None if kept.area is None else kept.area.log)
-        elif ident in kept.tasks:
+        elif ident in kept.tasks or ident in kept.left:
             continue
         elif order.get("state") == "placed":
             # never claimed, so it never ran (**The claim**): also after a restart its claim may start it

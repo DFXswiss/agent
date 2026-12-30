@@ -12,7 +12,7 @@ by the task and the check's ID, so the task's wipe removes it. `record` writes i
 - a check on another device (`agent_runner.ci.placed`) keeps its placement at the hub, which the next runner follows.
 
 The short-lived download link of a head is never kept: `check_of` marks a check that was handed to the hub with an empty
-one (`HANDED`), and one whose placement was not known yet ends `runner_restarted`."""
+one (`HANDED`), and the area asks the hub again for a placement that was not known yet (`Area._asked_again`)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from agent_runner.crypto.encoding import format_time
 from agent_runner.workvm import lifetime
+from agent_runner.workvm.checkkeep import moment
 from agent_runner.workvm.testrun import LOST_SECONDS
 
 if TYPE_CHECKING:
@@ -113,9 +114,11 @@ def check_of(kept: Mapping[str, Any], spool: Path | None, now: datetime, clock: 
         **{name: kept[name] for name in SCALARS},
     )
     if begun is not None:
+        if not isinstance(begun["workvm_id"], str) or begun["workvm_id"] != kept["workvm_id"]:
+            raise ValueError("workvm_id")
         found.begun = Begun(
             str(begun["job_id"]),
-            datetime.fromisoformat(begun["at"]),
+            moment(begun["at"]),
             int(begun["seconds"]),
             bool(begun["by_life"]),
             lifetime.taken_up(begun["life"], now, clock),

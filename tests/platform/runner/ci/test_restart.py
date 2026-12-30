@@ -6,12 +6,14 @@ PostgreSQL, fake Lima and job helper; a runner is an area and work VMs of its ow
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_runner.admission import CI
@@ -28,6 +30,7 @@ from .kit import PR_TASK
 from .test_area import ARCHIVE, PASSING, TAIL, _ended, request, spool, world
 from .test_placed_area import (
     PLACED,
+    REQUESTED,
     RESULT,
     SEALED,
     URL,
@@ -536,17 +539,213 @@ def test_a_spared_vm_that_is_gone_already_is_looked_at_no_more(world: World) -> 
     world.run(body)
 
 
+def test_a_spared_vm_whose_deletion_failed_is_deleted_again(world: World, spool: Path) -> None:
+    async def body(vms: WorkVms) -> None:
+        old = _runner(world, vms.deps.db, spool)
+        await _running(world, old)
+        await old.close()
+        new = _runner(world, vms.deps.db, spool).workvms
+        (vm,) = await records.live(vms.deps.db)
+        new.kept_checks[vm.id] = world.now
+
+        async def failing(*_args: Any, **_kwargs: Any) -> bool:
+            return False
+
+        new.delete = failing  # type: ignore[method-assign]
+        await checkkeep.untaken_pass(new)
+        assert list(new.kept_checks) == [vm.id]
+
+    world.run(body)
+
+
 def test_only_a_check_whose_job_began_and_did_not_end_spares_a_vm() -> None:
     begun = {"workvm_id": "wvm-1", "until": "2026-12-30T12:00:00+00:00"}
-    assert checkkeep._spared({"begun": begun, "ended": None}) is not None
+    whole = {"check_id": "ck-1", "owner": {"task_id": "t"}, "begun": begun, "ended": None}
+    assert checkkeep._spared(whole, "t", "ck-1") is not None
     for record in (
         None,
-        {"begun": None, "ended": None},
-        {"begun": begun, "ended": {"state": "passed"}},
-        {"begun": {"workvm_id": "wvm-1"}, "ended": None},
-        {"begun": {**begun, "until": "soon"}, "ended": None},
+        {**whole, "begun": None},
+        {**whole, "ended": {"state": "passed"}},
+        {**whole, "begun": {"workvm_id": "wvm-1"}},
+        {**whole, "begun": {**begun, "until": "soon"}},
+        {**whole, "begun": {**begun, "until": "2026-12-30T12:00:00"}},  # without a time zone
+        {**whole, "check_id": "ck-2"},
+        {**whole, "owner": {"task_id": "another"}},
+        {**whole, "owner": None},
     ):
-        assert checkkeep._spared(record) is None
+        assert checkkeep._spared(record, "t", "ck-1") is None
+
+
+# -- the findings of Review 2 of #4528 -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("field", ["at", "life", "workvm_id"])
+def test_a_record_whose_job_does_not_fit_is_forgotten(world: World, spool: Path, field: str) -> None:
+    """A moment without a time zone, or a job in another VM than the check's."""
+    _bounded(world)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        assert old.keep is not None
+        record = await old.keep.get(runkeep.CHECK, PR_TASK, check_id)
+        assert record is not None
+        begun = record["begun"]
+        wrong = {
+            "at": "2026-12-30T12:00:00",
+            "life": {**begun["life"], "allocated_at": "2026-12-30T12:00:00"},
+            "workvm_id": "wvm-ffffffff",
+        }[field]
+        await _changed(old, check_id, begun={**begun, field: wrong})
+        new = _runner(world, vms.deps.db, spool)
+        assert await new.take_up() == []
+        return await _records(new)
+
+    assert world.run(body) == []
+
+
+@pytest.mark.parametrize("renamed", [True, False])
+def test_two_records_never_follow_the_same_vm(world: World, spool: Path, renamed: bool) -> None:
+    """A copy of a record under another name: refused when it still names the first check, and as a second one of the
+    same VM when it names itself."""
+    copy = "ck-000000000000"
+
+    async def body(vms: WorkVms) -> tuple[list[str], str]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        assert old.keep is not None
+        record = await old.keep.get(runkeep.CHECK, PR_TASK, check_id)
+        assert record is not None
+        assert await old.keep.put(
+            runkeep.CHECK, PR_TASK, copy, {**record, "check_id": copy if renamed else record["check_id"]}
+        )
+        new = _runner(world, vms.deps.db, spool)
+        taken = await new.take_up()
+        _ends(world)
+        for found in taken:
+            assert (await _ended(new, found.check_id))["state"] == "passed"
+        return [found.check_id for found in taken], check_id
+
+    taken, check_id = world.run(body)
+    assert taken == [copy if renamed else check_id]
+    assert len(world.started) == 1
+    assert any(line.startswith("runner.ci check_unreadable") for line in world.logs)
+
+
+def test_the_vm_of_another_task_is_neither_spared_nor_followed_nor_deleted(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], int]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        real = records.get
+
+        async def another(db: Any, workvm_id: str) -> Any:
+            vm = await real(db, workvm_id)
+            return None if vm is None else dataclasses.replace(vm, task_id="another")
+
+        monkeypatch.setattr(records, "get", another)
+        new = _runner(world, vms.deps.db, spool)
+        await checkkeep.spare(new.workvms, new.keep)
+        assert (new.workvms.kept_runs, new.workvms.kept_checks) == (set(), {})
+        await new.take_up()
+        answer = await _ended(new, check_id)
+        monkeypatch.setattr(records, "get", real)
+        return answer, len(await records.live(vms.deps.db))
+
+    answer, live = world.run(body)
+    assert (answer["state"], answer["reason"]) == LOST
+    assert live == 1
+
+
+@pytest.mark.parametrize("back", [True, False])
+def test_a_store_that_does_not_answer_at_the_take_up_leaves_no_check_running(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch, back: bool
+) -> None:
+    """A passing failure is asked again; one that stays ends the check for the hub's schedule."""
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        _ends(world)
+        real, failures = records.get, [2]
+
+        async def failing(db: Any, workvm_id: str) -> Any:
+            if back and not failures[0]:
+                return await real(db, workvm_id)
+            failures[0] -= 1
+            raise psycopg.OperationalError("away")
+
+        monkeypatch.setattr(records, "get", failing)
+        new = _runner(world, vms.deps.db, spool, **({} if back else {"lost_s": 0.0}))
+        await new.take_up()
+        answer = await _ended(new, check_id)
+        monkeypatch.setattr(records, "get", real)
+        return answer
+
+    answer = world.run(body)
+    assert (answer["state"], answer["reason"]) == (("passed", None) if back else LOST)
+    assert any(line.startswith("runner.ci check_vm_unread") for line in world.logs)
+    assert any(line.startswith("runner.ci check_take_up_failed") for line in world.logs) is not back
+
+
+def test_a_failure_after_the_end_of_a_taken_up_check_keeps_its_end(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+
+        async def ended(_area: Area, found: Any) -> None:
+            found.end("passed", exit_code=0)
+            raise RuntimeError("after its end")
+
+        monkeypatch.setattr(Area, "_go_on", ended)
+        new = _runner(world, vms.deps.db, spool)
+        await new.take_up()
+        return await _ended(new, check_id)
+
+    assert world.run(body)["state"] == "passed"
+
+
+@pytest.mark.parametrize("how", ["gone", "hangs"])
+def test_a_cancelled_check_stays_cancelled_when_its_vm_did_not_outlive_the_restart(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """`runner_restarted` would make the hub's schedule run a check again that its controller cancelled."""
+    _bounded(world)
+    clock = [1000.0]
+
+    async def tick(seconds: float) -> None:
+        clock[0] += seconds
+        await asyncio.sleep(0)
+
+    async def hang(*_args: Any, **_kwargs: Any) -> None:
+        await asyncio.Event().wait()
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        await _changed(old, check_id, cancel="closed")
+        if how == "gone":
+            for name in world.instances:
+                world.instances[name] = "Stopped"
+            return await _ended(await _next(world, old), check_id)
+        world.now += timedelta(hours=3)
+        monkeypatch.setattr(Area, "_job", hang)
+        new = _runner(world, vms.deps.db, spool, clock=lambda: clock[0], tick=tick)
+        await new.take_up()
+        return await _ended(new, check_id)
+
+    answer = world.run(body)
+    assert (answer["state"], answer["reason"]) == ("cancelled", "closed")
+    assert len(world.started) == 1
 
 
 def test_a_folder_that_cannot_be_listed_names_no_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -603,6 +802,62 @@ def test_a_check_on_another_device_is_followed_at_the_hub_again(world: World, sp
     assert not any(URL in line for line in world.logs)
 
 
+RUNNING = {**PLACED, "state": "running"}
+ENDED = {"state": "ended", "result_sealed": SEALED}
+
+
+@pytest.mark.parametrize(
+    ("answer", "poll", "changes", "end", "cancels", "ran"),
+    [
+        # the hub had placed it: followed, never run a second time
+        (RUNNING, ENDED, {}, ("passed", None), [], 0),
+        (RUNNING, {"state": "gone", "reason": "refused"}, {}, ("passed", None), [], 1),
+        # the row may be the one of this question, without a link to the head: withdrawn, then run here
+        (REQUESTED, {"state": "ended"}, {}, ("passed", None), [("p1", "stopped")], 1),
+        (REQUESTED, {"state": "ended"}, {"archive": None}, LOST, [("p1", "stopped")], 0),
+        # the hub holds none
+        ({"state": placed.NO_ROOM}, None, {}, ("passed", None), [], 1),
+        # cancelled: its placement is cancelled too, and nothing runs again
+        (RUNNING, {"state": "ended"}, {"cancel": "closed"}, ("cancelled", "closed"), [("p1", "closed")], 0),
+        ({"state": placed.NO_ROOM}, None, {"cancel": "closed"}, ("cancelled", "closed"), [], 0),
+    ],
+)
+def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
+    world: World,
+    spool: Path,
+    *,
+    answer: dict[str, Any],
+    poll: dict[str, Any] | None,
+    changes: dict[str, Any],
+    end: tuple[str, str | None],
+    cancels: list[tuple[str, str]],
+    ran: int,
+) -> None:
+    """The runner stopped after the hub took the check and before its placement was kept: the next one asks with the
+    same ticket, so no second attempt starts while the first may still run on the other device."""
+    placer = Placer(places=(None,), polls=(poll,))
+    placer.results[SEALED] = RESULT
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        settings = _source(world, vms.deps.db, spool, placer)
+        world.scripts[PASSING] = (TAIL, "exited", 0)
+        old = _runner(world, vms.deps.db, spool, **settings)
+        _full(old)
+        check_id = str((await old.handle("check", {**request(), "fetch": {"url": URL}}))["check_id"])
+        await _until(lambda: placer.placed)
+        await old.close()
+        if changes:
+            await _changed(old, check_id, **changes)
+        placer.places = [answer]
+        return await _ended(await _next(world, old, **settings), check_id)
+
+    found = world.run(body)
+    assert (found["state"], found["reason"]) == end
+    assert placer.cancels == cancels
+    assert len({order["nonce"] for order in placer.placed}) == 1  # the same ticket
+    assert len(world.started) == ran
+
+
 Step = Callable[[Area, placed.TargetState], Awaitable[Any]]
 
 
@@ -620,6 +875,9 @@ def test_the_target_of_a_placed_check_goes_on_with_it(world: World, listed: bool
         await _until(lambda: any(command == "wait" for _vm, command in world.shell_calls))
         await old.close()
         await asyncio.gather(*kept.tasks.values(), return_exceptions=True)
+        await placed.step(hub, _keys, [{**order(command=WAITING), "state": "running"}], kept)
+        assert _states(hub.reports) == ["running"]  # the claim alone: the runner that stops reports no end
+        assert (kept.left, kept.outcomes, kept.done) == ({"p1"}, {}, {})
         reported = len(hub.reports)
         new = _runner(world, vms.deps.db, None)
         await checkkeep.spare(new.workvms, new.keep)

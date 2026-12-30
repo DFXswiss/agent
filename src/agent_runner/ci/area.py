@@ -179,6 +179,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
 
+import psycopg
 from psycopg.rows import dict_row
 
 from agent_runner import bulkio, vm_size
@@ -947,8 +948,10 @@ class Area:
     async def take_up(self, *, placed: bool = False) -> list[Check]:
         """The checks the runner before this one kept, under their IDs and keys (module docstring, **A restart of the
         runner**): those of this device's controller, or with `placed` those the hub placed here. Called once, before
-        the area answers anything. A record that cannot be read is forgotten: its check is `not_found`."""
+        the area answers anything. A record that cannot be read, that names another check or task than its file, or that
+        shares its VM or its placement with one taken up already is forgotten: its check is `not_found`."""
         taken: list[Check] = []
+        held: set[str] = set()
         for task_id, check_id in [] if self.keep is None else await self.keep.checks():
             assert self.keep is not None
             kept = await self.keep.get(runkeep.CHECK, task_id, check_id)
@@ -958,6 +961,12 @@ class Area:
                 if kept is None:
                     raise ValueError("unreadable")
                 found = ci_keep.check_of(kept, self.spool, self.workvms.deps.now(), self.clock())
+                if (found.owner.task_id, found.check_id) != (task_id, check_id):
+                    raise ValueError("name")
+                own = {it for it in (found.workvm_id, found.placement, found.order) if it is not None}
+                if held & own:
+                    raise ValueError("duplicate")
+                held |= own
             except (KeyError, TypeError, ValueError, LinkRefused) as error:
                 self.log(f"runner.ci check_unreadable check_id={check_id} error={type(error).__name__}")
                 await self.keep.forget(task_id, check_id, runkeep.CHECK)
@@ -967,9 +976,18 @@ class Area:
             if found.state in FINAL:
                 found.ended_at = self.clock()  # its result stays readable for `KEEP_S` from now on
             else:
-                self._carry(found, functools.partial(self._go_on, found))
+                self._carry(found, functools.partial(self._resumed, found))
             self.log(f"runner.ci check_taken_up check_id={found.check_id} state={found.state}")
         return taken
+
+    async def _resumed(self, found: Check) -> None:
+        """`_go_on`, and an end for a check it failed for: never one that stays `running` with nobody behind it."""
+        try:
+            await self._go_on(found)
+        except Exception as error:
+            self.log(f"runner.ci check_take_up_failed check_id={found.check_id} error={type(error).__name__}")
+            if found.state not in FINAL:
+                self._cut(found)
 
     async def _go_on(self, found: Check) -> None:
         """A check of the runner before this one, not ended: followed at the hub or in its VM, started when nothing of
@@ -980,14 +998,42 @@ class Area:
             await self._remote(found, None)
         elif found.begun is not None:
             await self._follow_on(found, found.begun)
-        elif found.cancel is not None:
-            found.end("cancelled", reason=found.cancel)
-            self._closed(found)
-        elif found.url is not None or found.archive is None or not await bulkio.run(found.archive.is_file):
-            self._cut(found)  # its placement is not known, or the head is gone
+        elif found.url is not None:
+            await self._asked_again(found)
         else:
-            found.workvm_id = found.ready_ms = found.started = None
-            await self._run(found)
+            await self._here(found)
+
+    async def _here(self, found: Check) -> None:
+        """A check of which nothing ran anywhere, on this device: ended when it was cancelled or its head is gone."""
+        if found.cancel is None and (found.archive is None or not await bulkio.run(found.archive.is_file)):
+            self._cut(found)
+            return
+        found.workvm_id = found.ready_ms = found.started = None
+        await self._local(found)
+
+    async def _asked_again(self, found: Check) -> None:
+        """A check handed to the hub whose placement the runner before this one did not keep: the hub may hold one, so
+        it is asked again with the same ticket, which answers the row as it stands, before anything is repeated or
+        cancelled. A row still `requested` may be the one this question made, whose order has no link to the head
+        (`ci.keep.HANDED`): it is withdrawn. The check runs here only once its placement ended without having run it."""
+        from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
+
+        if self.placer is None:
+            self._cut(found)
+            return
+        answer = await self._ask(found, None)
+        ident = answer.get("id")
+        if isinstance(ident, str):
+            self.log(f"runner.ci placement_found check_id={found.check_id} placement={ident}")
+            found.placement = ident
+            await self._remote(found, None, stop=STOPPED if answer.get("state") == placed.REQUESTED else None)
+            unrun = found.state == "cancelled" or found.reason == placed.ERROR_RESULT["reason"]
+            if found.placement is None or found.cancel is not None or not unrun:
+                return  # it came back and ran here, or this is its end
+            found.placement, found.ended_at, found.finished, found.job_id = None, None, None, None
+            found.summary, found.log, found.tail = None, None, None
+            found.end("queued")
+        await self._here(found)
 
     async def _ready(self) -> None:
         """Wait until a runner that just started may obtain a new VM: once the VMs left over are listed and judged
@@ -997,14 +1043,37 @@ class Area:
         while self.env is not None and getattr(self.env, "desired", None) is None:
             await self.tick(self.poll_s)
 
+    def _lost(self, found: Check) -> None:
+        """The end of a check that did not outlive the restart: for the hub's schedule, or as its controller cancelled
+        it, which nothing runs again."""
+        if found.cancel is not None:
+            found.end("cancelled", reason=found.cancel)
+        else:
+            found.end("error", reason=RESTARTED)
+
     def _cut(self, found: Check) -> None:
-        found.end("error", reason=RESTARTED)
+        self._lost(found)
         self._closed(found)
         self.log(f"runner.ci check_cut check_id={found.check_id}")
 
+    async def _left_vm(self, found: Check) -> WorkVm | None:
+        """The VM a check was left in, None when it is gone or is not the check's own; asked again while the store does
+        not answer, for as long as a VM may be silent (`lost_s`)."""
+        since = self.clock()
+        while True:
+            try:
+                vm = await records.get(self.db, str(found.workvm_id))
+                break
+            except psycopg.Error as error:
+                self.log(f"runner.ci check_vm_unread check_id={found.check_id} error={type(error).__name__}")
+                if self.clock() - since >= self.lost_s:
+                    raise
+            await self.workvms.deps.sleep(self.poll_s)
+        return vm if vm is not None and (vm.scope, vm.task_id) == (CI_SCOPE, found.owner.task_id) else None
+
     async def _follow_on(self, found: Check, begun: ci_keep.Begun) -> None:
         """Follow the job of the check in the VM it was left in, to the deadline fixed when it began."""
-        vm = await records.get(self.db, str(found.workvm_id))
+        vm = await self._left_vm(found)
         if vm is None or vm.state != "running":
             self._cut(found)
             return
@@ -1285,7 +1354,7 @@ class Area:
         self.log(f"runner.ci placed_check_started check_id={found.check_id} task_id={owner.task_id}")
         return found
 
-    async def _remote(self, found: Check, head: dict[str, Any] | None) -> None:
+    async def _remote(self, found: Check, head: dict[str, Any] | None, *, stop: str | None = None) -> None:
         """A check on another device (ML-20, `agent_runner.ci.placed`): handed to the hub and followed there; its record
         takes the placement's states and the opened result, so `result`, `cancel` and `report` answer as for a check of
         this device. The hub stores the request (`requested`) and its job places it; the area polls until the hub
@@ -1295,7 +1364,8 @@ class Area:
         archive the controller holds - only on that answer of the hub. A request whose answer was lost is asked again
         with the same order (the same run nonce, so the same ticket) every `poll_s` until the hub answers definitely
         (`placed.Placer.place` None): the check never runs here while a placement of it may exist. A check taken up
-        after a restart has its placement already and is only followed."""
+        after a restart has its placement already and is only followed; `stop` withdraws that placement, without a
+        cancel of the check (`_asked_again`)."""
         from agent_runner.ci import placed  # noqa: PLC0415 - the placement module imports this one
 
         ident = found.placement or await self._hand_over(found, head)
@@ -1303,8 +1373,9 @@ class Area:
             return
         asked, heard = False, self.clock()
         while True:
-            if found.cancel is not None and not asked:
-                asked = await self.placer.cancel(ident, found.cancel)
+            reason = found.cancel or stop
+            if reason is not None and not asked:
+                asked = await self.placer.cancel(ident, reason)
             current = await self.placer.poll(ident)
             if current is not None and current.get("state") == placed.REQUESTED and found.state == "running":
                 found.state = "queued"  # claimed there, its VM refused before it existed: nothing ran
@@ -1322,6 +1393,19 @@ class Area:
 
     async def _hand_over(self, found: Check, head: dict[str, Any] | None) -> str | None:
         """Hand the check to the hub (`_remote`) and answer its placement; None when it ran here instead."""
+        answer = await self._ask(found, head)
+        ident = answer.get("id")
+        if not isinstance(ident, str):
+            self.log(f"runner.ci placement_none check_id={found.check_id} state={answer.get('state')}")
+            await self._local(found)
+            return None
+        found.placement = ident
+        self.log(f"runner.ci placed check_id={found.check_id} placement={ident}")
+        await self._save(found)
+        return ident
+
+    async def _ask(self, found: Check, head: dict[str, Any] | None) -> Mapping[str, Any]:
+        """The hub's definite answer to the request of a placement, asked again while an answer is lost."""
         order = {
             "key": found.key,
             "nonce": found.nonce,
@@ -1338,21 +1422,14 @@ class Area:
         }
         owner = found.owner
         while True:
-            answer = await self.placer.place(owner.wg_id, owner.session_id, found.key, found.spec.cpus, order)
+            answer: Mapping[str, Any] | None = await self.placer.place(
+                owner.wg_id, owner.session_id, found.key, found.spec.cpus, order
+            )
             if answer is not None:
-                break
+                return answer
             # the answer was lost: a placement may exist, so the same ticket is asked again (the hub answers its row)
             self.log(f"runner.ci placement_unsure check_id={found.check_id}")
             await self.workvms.deps.sleep(self.poll_s)
-        ident = answer.get("id")
-        if not isinstance(ident, str):
-            self.log(f"runner.ci placement_none check_id={found.check_id} state={answer.get('state')}")
-            await self._local(found)
-            return None
-        found.placement = ident
-        self.log(f"runner.ci placed check_id={found.check_id} placement={ident}")
-        await self._save(found)
-        return ident
 
     async def _followed(self, found: Check, current: Mapping[str, Any]) -> bool:
         """The placement's state at the hub on the check's record (`_remote`); True once the check ended or runs here
@@ -1509,7 +1586,7 @@ class Area:
                 if not done:
                     self.log(f"runner.ci lifetime_reached check_id={found.check_id} workvm_id={vm.id}")
                     if found.taken:  # it never answered this runner: lost with the restart, not out of time
-                        found.end("error", reason=RESTARTED)
+                        self._lost(found)
                     elif found.state not in FINAL or (found.image_max is not None and found.image is None):
                         found.end("timed_out", reason=lifetime.REASON)
         except asyncio.CancelledError:
