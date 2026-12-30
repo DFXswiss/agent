@@ -44,8 +44,10 @@ _SOURCE = views.Source(
     at="started_at",
     keys=("operation_id", "attempt"),
     searched=("logql",),
+    tied=True,
 )
-"""The record of a workgroup; every reader of the workgroup sees each of these columns of every row."""
+"""The record of a workgroup; every reader of the workgroup sees each of these columns of every row. Its index
+`log_query_wg` ends with the operation: only the at most four attempts of one operation can tie in it."""
 OUTCOMES = {
     "running": "outcome IS NULL",
     **{name: f"outcome = '{name}'" for name in ("ok", "params_invalid", "upstream_error", "timeout")},

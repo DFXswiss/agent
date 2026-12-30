@@ -8,21 +8,31 @@ A request without the new parameters gets exactly the answer of before.
 
 ## Changed
 
-- `api/workgroup-logs.request.json` (`GET /v1/workgroups/{wg}/logs`): optional `sort`, `q` (in the LogQL text) and `outcome` (`running`, `ok`, `params_invalid`, `upstream_error`, `timeout`).
-- `api/me-step-confirmations.request.json` (`GET /v1/me/step-confirmations`): optional `sort` and `q` (in the method, the route and the target).
-- `api/platform-invites-list.request.json` (`GET /v1/platform/invites`): optional `sort` and `q` (in the ID).
+- `api/workgroup-logs.request.json` (`GET /v1/workgroups/{wg}/logs`): optional `sort` and `outcome` (`running`, `ok`, `params_invalid`, `upstream_error`, `timeout`).
+- `api/me-step-confirmations.request.json` (`GET /v1/me/step-confirmations`): optional `sort`.
+- `api/platform-invites-list.request.json` (`GET /v1/platform/invites`): optional `sort`.
 - `api/me-audit.request.json` (`GET /v1/me/audit`): optional `sort`, not together with `credential`.
-- No response gets a new field; the descriptions of `total` name the answers that hold it.
+- No response of these gets a new field; the descriptions of `total` name the answers that hold it.
+  The row of a log query and of an invitation has a name (`$defs/query`, `$defs/invite`), for the searches answer the same one.
+
+## New
+
+- `POST /v1/workgroups/{wg}/logs/search` (`workgroup-logs-search`, `wg:read`): the log queries whose LogQL text holds `q`, with `outcome` only those of it.
+- `POST /v1/me/step-confirmations/search` (`me-step-confirmations-search`, `user`): the open confirmations whose method, route or target holds `q`.
+- `POST /v1/platform/invites/search` (`platform-invites-search`, `platform:inviter`): the invitations whose ID holds `q`.
+- Each takes `{q, sort?, before?, limit?}` and answers one page of the `GET` beside it, `next_before` included and without a `total`.
+  It reads only: it stores nothing but the write log's row of its key.
 
 ## Meaning
 
 - `sort` is `newest`, the order of the list without it, or `oldest`, the same order the other way round.
 - `q` is a text of 1 to 128 characters that is not of spaces alone and holds no control character (U+0000 to U+001F, U+007F to U+009F); the pattern of the contracts and the hub take the same texts.
   A row fits when one of the named columns holds it, whatever its case.
-- Each of them asks for a page: `next_before` is there, and `limit` is 50 without one.
+- `sort` and `outcome` ask for a page: `next_before` is there, and `limit` is 50 without one, as in a search.
 - A cursor belongs to its order, search and filter; with any other it is `400 request_invalid` at `/before`.
-  With `sort`, a cursor of the account audit belongs to its time window (`from`, `to`) as well; a request without `sort` keeps the cursor of before.
-- A malformed value is `400 request_invalid` at the name of the parameter.
+  With `sort`, also with `newest`, a cursor of the account audit belongs to its time window (`from`, `to`) as well.
+  A request without `sort` keeps the cursor of before; such a cursor does not say of which window it is, so a request with `sort` refuses it.
+- A malformed value is `400` at the name of the parameter.
 - With `q` or `outcome` a page reads at most 250 rows behind its cursor, for no index knows a part of a text.
   So a page may hold fewer rows than `limit`, even none, and `next_before` null alone is the end, as for the audit of a target.
 - With `q` or `outcome` no answer names a `total` and the hub counts nothing: no stored number holds the hits of a search (KONZEPT E-101).
@@ -46,28 +56,35 @@ No parameter reaches a value the answer does not show this reader: the condition
 
 ## Search text and logs
 
-- The text travels in the query of a signed `GET`.
-  uvicorn's own line of a request named the whole query, also the search texts of the fleet and the device lists; the hub now cuts it off (`agent_hub.cli.WithoutQuery`).
-- The read log keeps only a fingerprint of the query, as before.
+- A search text may name a person, and a hub of before writes the address of every request, its query included, into the log of its process.
+  So the text of a search travels in the body of a signed request, as the tags of `POST /v1/me/pr-involvement` do: the signature covers the body, and no hub logs it.
+  A header would not do: `agent-request-v1` covers none beside its own.
+- The rows of the write log hold the method and the route, never the body.
+- uvicorn's own line of a request no longer names the query of any request either (`agent_hub.cli.WithoutQuery`), for the search texts of the fleet and the device lists.
 
 ## Compatibility
 
 - An older client works with a newer hub: it sends none of them.
-- An older hub refuses them with `400 request_invalid`; the web client then reads the list as before and shows neither an order nor a search.
-- The log of an older hub holds the whole query, so the web client sends a search text only after an answer of this list has shown that the hub knows the parameters.
-  A page opened with a saved search first asks with `sort` alone and searches after that answer.
+- An older hub refuses `sort` and `outcome` with `400 request_invalid` and a search with `404 not_found`: it runs nothing, and its log names the path alone.
+  So it can neither log the text nor pass its whole list off as the hits of the search.
+- The web client then reads the list as before and shows neither an order nor a search.
+  It never remembers that a hub knows them, so this holds for a hub that is rolled back while the page is open.
 
 ## Hub
 
 - `agent_hub.events.views` is the one mechanism of the three lists of one table; `agent_hub.audit.query.account_statement` reads its four indexes backwards for `oldest`.
 - `log_query_wg` and `step_confirmation_open` are read forwards or backwards.
-- `invite_platform_order` and `invite_platform_by_order` hold the whole order of the invitations, the ID included, so a page reads at most its 250 rows also when many were made at one moment.
-  They replace `invite_platform` and `invite_platform_by`, which hold the time alone (`20261230061048_invite_platform_order`, `20261230061049_invite_platform_replaced`).
-- Tests: `tests/platform/hub/events/test_views.py`, `tests/platform/hub/audit_api/test_list.py`, the timing in `tests/platform/hub/events/test_totals_timing.py`.
+  The first one lacks the attempt, the last key of the order, so a page sorts the at most four attempts of one operation as it reads them.
+- `invite_platform_order` and `invite_platform_by_order` (`20261230061048_invite_platform_order`) hold the whole order of the invitations, the ID included, so a page reads at most its 250 rows also when many were made at one moment.
+  `invite_platform` and `invite_platform_by`, which hold the time alone, stay for the previous hub code; a later migration drops them.
+- The write log's row of a search waits in `hub.audit_read_wait` while another transaction holds the audit lock (`20261230061049_audit_wait_list_search`), so no search waits for it.
+- Tests: `tests/platform/hub/events/test_views.py`, `tests/platform/hub/platform/test_invites.py`, `tests/platform/hub/loki/test_release.py`, `tests/platform/hub/audit_api/test_list.py`, the timing in `tests/platform/hub/events/test_totals_timing.py`.
 
 ## Fixtures
 
-- `workgroup-logs.request`: `valid/view.json`, `invalid/outcome-unknown.json`, `invalid/search-blank.json`, `invalid/search-control-character.json`.
-- `me-step-confirmations.request`: `valid/view.json`, `invalid/sort-unknown.json`, `invalid/search-control-character.json`.
-- `platform-invites-list.request`: `valid/view.json`, `invalid/sort-state.json`, `invalid/search-control-character.json`.
+- `workgroup-logs.request`: `valid/view.json`, `invalid/outcome-unknown.json`, `invalid/search-in-the-address.json`.
+- `me-step-confirmations.request`: `valid/view.json`, `invalid/sort-unknown.json`, `invalid/search-in-the-address.json`.
+- `platform-invites-list.request`: `valid/view.json`, `invalid/sort-state.json`, `invalid/search-in-the-address.json`.
 - `me-audit.request`: `valid/oldest.json`, `invalid/sort-action.json`, `invalid/sort-with-credential.json`.
+- The requests of the three searches: `valid/text-alone.json`, `valid/page.json`, `invalid/without-text.json`, `invalid/limit-text.json`, `invalid/limit-over-200.json`, `invalid/search-blank.json`, `invalid/search-control-character.json`.
+- Their responses: `valid/page.json`, `valid/window-without-a-hit.json`, `invalid/total.json`, `invalid/without-next-before.json`.

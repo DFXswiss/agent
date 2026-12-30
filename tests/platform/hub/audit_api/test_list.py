@@ -685,6 +685,12 @@ def test_the_account_audit_is_read_oldest_first_page_by_page(watch: Watch) -> No
     for more, page in (({"sort": "newest"}, named), ({}, unnamed)):
         behind = browser.get("/v1/me/audit", params={**span, **more, "before": page["next_before"]}).json()
         assert (seqs(behind["rows"]), behind["next_before"]) == (mine[1::-1], None)
+    # every order a request names is in its cursor, also the list's own one over every time
+    assert account_view(None, Window()) == ""
+    assert len({account_view(sort, one) for sort in ("newest", "oldest") for one in (Window(), Window(base))}) == 4
+    newest = browser.get("/v1/me/audit", params={"sort": "newest", "limit": "1"}).json()
+    asked = {"sort": "newest", "limit": "1", "before": newest["next_before"]}
+    assert seqs(browser.get("/v1/me/audit", params=asked).json()["rows"]) < seqs(newest["rows"])
     record = "01a2c534-be37-7903-9b2b-5244528124aa"
     shorter = {**span, "to": format_time(base + timedelta(minutes=4))}
     for query, pointer in (
@@ -700,6 +706,9 @@ def test_the_account_audit_is_read_oldest_first_page_by_page(watch: Watch) -> No
         ({**shorter, "sort": "newest", "before": named["next_before"]}, "/before"),
         ({"sort": "newest", "before": named["next_before"]}, "/before"),
         ({**span, "sort": "newest", "before": unnamed["next_before"]}, "/before"),
+        # a cursor without `sort` does not say of which window it is: taken here, it would skip the newer rows silently
+        ({"sort": "newest", "before": unnamed["next_before"]}, "/before"),
+        ({"sort": "oldest", "before": unnamed["next_before"]}, "/before"),
     ):
         response = browser.get("/v1/me/audit", params=query, extensions={"contract": False})
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [pointer]}), query

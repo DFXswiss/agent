@@ -20,7 +20,9 @@
 - `POST /v1/device/loki/claim` (`device:session`): the device claims a start or resume of its session outside the
   permitted model access before it makes it (`claims`, LOKI-02); `{granted}`.
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
-  record of the workgroup's log queries (`release`).
+  record of the workgroup's log queries (`release`);
+- `POST /v1/workgroups/{wg}/logs/search` (`wg:read`): one page of the queries whose LogQL text holds a text; it reads
+  only, and the text goes in the body so that no log holds it (`agent_hub.events.views`).
 
 The store's refusals reach the session in plain words (E-05): `400` -> `params_invalid` with the store's message (a
 LogQL parse error); `401` and `403` -> `upstream_error` naming the operator's remedy; `429` and `5xx` ->
@@ -94,6 +96,12 @@ class ReleaseRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool
+
+
+class LogsSearch(views.Search):
+    """Body of `POST /v1/workgroups/{wg}/logs/search`."""
+
+    outcome: str | None = None
 
 
 def _hidden(login: LokiLogin) -> list[str]:
@@ -277,12 +285,19 @@ async def get_logs(
     before: str | None = None,
     limit: str | None = None,
     sort: str | None = None,
-    q: str | None = None,
     outcome: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    asked = views.view(sort, q, {"outcome": (outcome, release.OUTCOMES)})
+    asked = views.view(sort, filters={"outcome": (outcome, release.OUTCOMES)})
     page = release.window(before, tally.bounded_limit(limit), asked)
+    return await asyncio.to_thread(_view, context, user, path_id(wg), page, asked)
+
+
+@router.post("/v1/workgroups/{wg}/logs/search", auth="browser", right="wg:read")
+async def post_logs_search(context: Context, principal: CurrentPrincipal, wg: str, body: LogsSearch) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    asked = views.view(body.sort, body.q, {"outcome": (body.outcome, release.OUTCOMES)})
+    page = release.window(body.before, str(body.limit), asked)
     return await asyncio.to_thread(_view, context, user, path_id(wg), page, asked)
 
 

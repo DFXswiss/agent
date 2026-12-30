@@ -1782,6 +1782,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: recovery-new, step-confirmations-confirm
 - Route: `GET /v1/me/step-confirmations`
   - Actions: step-confirmations-list
+- Route: `POST /v1/me/step-confirmations/search`
+  - Actions: step-confirmations-list
 - Route: `POST /v1/me/step-confirmations/{confirmation}/confirm`
   - Actions: step-confirmations-confirm
 - Route: `POST /v1/me/step-confirmations/{confirmation}/decline`
@@ -2190,6 +2192,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: platform-invites
 - Route: `POST /v1/platform/invites`
   - Actions: platform-invites
+- Route: `POST /v1/platform/invites/search`
+  - Actions: platform-invites
 - Route: `POST /v1/platform/invites/{invite}/revoke`
   - Actions: platform-invites
 - Route: `GET /v1/platform/log`
@@ -2313,6 +2317,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `PUT /v1/workgroups/{wg}/placement`
   - Actions: wg-placement
 - Route: `GET /v1/workgroups/{wg}/logs`
+  - Actions: wg-logs
+- Route: `POST /v1/workgroups/{wg}/logs/search`
   - Actions: wg-logs
 - Route: `PUT /v1/workgroups/{wg}/logs`
   - Actions: wg-logs

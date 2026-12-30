@@ -4,10 +4,10 @@
 //
 // - `loadLogs`: `GET /v1/workgroups/{wg}/logs?limit=…[&before=…]` (ten beside anything else), checked by `parseLogs`
 //   (anything outside the contract is `response_invalid`); the list page asks for its view with it (`lists/view.ts`:
-//   the order, a search in the LogQL text, the outcome).
+//   the order, the outcome, and `POST …/logs/search` for a search in the LogQL text).
 // - `setLogsRelease`: `PUT /v1/workgroups/{wg}/logs {enabled}` (an admin of the organization; the hub answers `403`
 //   to anybody else); the release as it is now.
-import { type HubView, readViewed } from '../lists/view';
+import { type HubView, readViewed, requestView } from '../lists/view';
 import { pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
@@ -119,11 +119,9 @@ export async function loadLogs(
   view?: HubView,
 ): Promise<LogsView & { readonly viewed?: boolean }> {
   const path = `/v1/workgroups/${encodeURIComponent(wg)}/logs`;
-  return readViewed(context.client, path, view, before, async (params) => {
-    const query = new URLSearchParams({ limit: String(limit), ...params });
-    if (before !== null) query.set('before', before);
-    return parseLogs(await context.client.request('GET', `${path}?${query.toString()}`));
-  });
+  return readViewed(context.client, path, view, before, async (asked) =>
+    parseLogs(await requestView(context.client, path, asked, before, limit)),
+  );
 }
 
 export async function setLogsRelease(context: RequestsContext, wg: string, enabled: boolean): Promise<LogsRelease> {

@@ -71,7 +71,8 @@ its rows and its window.
 `sort` (`newest`, the order without it, or `oldest`, the same rows the other way round) asks for a page as well. It is
 offered here and not for an org: the walk that keeps an org's list bounded for every filter and reader goes downwards
 only (`agent_hub.audit.walk`). A cursor of a request with `sort` belongs to its order and its time window
-(`account_view`); with any other it is `400 request_invalid` at `/before`. `sort` does not combine with `credential`
+(`account_view`); with any other, and as one of a request without `sort`, it is `400 request_invalid` at `/before`, and
+so is a cursor of a request without `sort` in one with it. `sort` does not combine with `credential`
 (`400 request_invalid`, pointer `/sort`).
 
 With `credential` (a record ID) it answers the versions of that one own credential record alone: the rows
@@ -296,9 +297,9 @@ def parse_window(start: str | None, end: str | None) -> Window:
 
 def account_view(sort: str | None, window: Window) -> str:
     """What a cursor of the account audit says of its request: the order and the time window when the request names
-    `sort`. Empty without `sort`, whose cursors stay as clients before the order hold them, and for the list's own order
-    over every time, which is the same list."""
-    if sort is None or (sort == views.NEWEST and window == Window()):
+    `sort`, also the list's own order over every time. Empty without `sort` alone, whose cursors stay as clients before
+    the order hold them: such a cursor does not say of which window it is, so no request with `sort` takes one."""
+    if sort is None:
         return ""
     since, before = (None if at is None else format_time(at) for at in (window.since, window.before))
     return hashlib.sha256(canonical({"before": before, "since": since, "sort": sort})).hexdigest()[:16]

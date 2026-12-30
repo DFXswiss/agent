@@ -1,6 +1,7 @@
 """U-HUB-events (timing, rule E-87, ADR-1191 sections 2 and 6): the lists that name their total answer within 100 ms on
 every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (also filtered),
-`GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`,
+`GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`, the searches of
+these two (`POST <list>/search`),
 `GET /v1/workgroups/{wg}/agent-profiles`, `GET /v1/me/audit` and the history of a merge request in
 `GET /v1/orgs/{org}/audit`.
 
@@ -303,18 +304,23 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     figures = {"the history of a merge request, cold": _cold_history(estate)}
 
     def measure(actor: Actor, path: str, rows: str, count: int | None, total: int | None, **query: str) -> Any:
-        """`count`: the rows of the page, None where its time decides how many it holds."""
+        """`count`: the rows of the page, None where its time decides how many it holds. With `q` it is the search of
+        the list, whose text goes in the body (LISTS-VIEWS)."""
         answers: list[Any] = []
+        method = "POST" if "q" in query else "GET"
 
         def call() -> None:
-            response = actor.browser.get(path, params=query)
+            if method == "POST":
+                response = actor.browser.post(f"{path}/search", json={**query, "limit": int(query["limit"])})
+            else:
+                response = actor.browser.get(path, params=query)
             assert response.status_code == 200, response.text
             answers.append(response.json())
 
         ask: Callable[[], None] = call
         hub, client = _at_hub(hub_time, ask)
         shown = {name: value if name != "before" else "..." for name, value in query.items()}
-        name = f"GET {path} {shown} ({count} rows, total {total})"
+        name = f"{method} {path} {shown} ({count} rows, total {total})"
         figures[name] = max(hub)
         print(f"{name}: at the hub {max(hub) * 1000:.1f} ms, at the client {max(client) * 1000:.1f} ms")
         assert all(answer.get("total") == total for answer in answers), name

@@ -1,8 +1,10 @@
 """Routes of the person's step confirmations (ADR-1750 gap G1; feature `step_confirmation`; `person`):
 
 - `GET /v1/me/step-confirmations` (`user`): the user's open confirmations, for the web client and the user's agents;
-  with `before` or `limit` one page of them with `next_before` and `total`; `sort` and `q` choose the order and search
-  (`agent_hub.events.views`) and ask for a page as well, with `q` one without a `total`.
+  with `before` or `limit` one page of them with `next_before` and `total`; `sort` chooses the order
+  (`agent_hub.events.views`) and asks for a page as well.
+- `POST /v1/me/step-confirmations/search` (`user`): one page of those that hold a text, without a `total`; it reads
+  only, and the text goes in the body so that no log holds it.
 - `POST /v1/me/step-confirmations/{confirmation_id}/confirm` (`user`, a browser session only: an entry of
   `agents.scope.EXCEPTIONS`): the person's confirmation with a fresh passkey assertion.
 - `POST /v1/me/step-confirmations/{confirmation_id}/decline` (`user`): the person's or an agent's decline.
@@ -51,10 +53,18 @@ async def get_step_confirmations(
     before: str | None = None,
     limit: str | None = None,
     sort: str | None = None,
-    q: str | None = None,
 ) -> dict[str, Any]:
-    asked = views.view(sort, q)
+    asked = views.view(sort)
     window = views.window(asked, before, limit, person.LIST_LIMIT, UUID)
+    return await asyncio.to_thread(_open, context, cast(UUID, principal.principal_id), window, asked)
+
+
+@router.post(PATH + "/search", auth="browser", right="user", feature=STEP_CONFIRMATION)
+async def post_step_confirmations_search(
+    context: Context, principal: CurrentPrincipal, body: views.Search
+) -> dict[str, Any]:
+    asked = views.view(body.sort, body.q)
+    window = views.window(asked, body.before, str(body.limit), person.LIST_LIMIT, UUID)
     return await asyncio.to_thread(_open, context, cast(UUID, principal.principal_id), window, asked)
 
 

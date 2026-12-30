@@ -16,8 +16,11 @@ export async function loadAccountAudit(
   limit = AUDIT_PAGE,
   view?: HubView,
 ): Promise<ListPage<AuditRow>> {
-  return readViewed(client, ACCOUNT_AUDIT, view, before, async (params) => {
-    const body = await client.request('GET', accountAuditTarget(before, limit, params ?? {}));
+  return readViewed(client, ACCOUNT_AUDIT, view, before, async (asked) => {
+    const body = await client.request(
+      'GET',
+      accountAuditTarget(before, limit, asked === null ? {} : { sort: asked.sort }),
+    );
     const { rows, next } = parseAuditPage(body);
     return { rows: [...rows], nextBefore: next, truncated: false, ...(isRecord(body) && pageTotal(body)) };
   });

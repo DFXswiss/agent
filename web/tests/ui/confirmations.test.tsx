@@ -473,7 +473,10 @@ describe('the list page of the confirmations', () => {
 
   it('asks the hub for the oldest first and for a target', async () => {
     const calls = mountSection(
-      { 'GET /v1/me/step-confirmations': { confirmations: many(2), cut: false, next_before: null, total: 2 } },
+      {
+        'GET /v1/me/step-confirmations': { confirmations: many(3), cut: false, next_before: null, total: 3 },
+        'POST /v1/me/step-confirmations/search': { confirmations: many(2), cut: false, next_before: null },
+      },
       null,
       [],
       { features: { step_confirmation: true } },
@@ -483,9 +486,13 @@ describe('the list page of the confirmations', () => {
       target: { value: '/v1/passkeys/' },
     });
     await waitFor(() =>
-      expect(calls.at(-1)![1]).toBe('/v1/me/step-confirmations?sort=oldest&q=%2Fv1%2Fpasskeys%2F&limit=100'),
+      expect(calls.at(-1)).toEqual([
+        'POST',
+        '/v1/me/step-confirmations/search',
+        { sort: 'oldest', q: '/v1/passkeys/', limit: 100 },
+      ]),
     );
-    expect(await screen.findAllByTestId('confirmations.item')).toHaveLength(2);
+    await waitFor(() => expect(screen.getAllByTestId('confirmations.item')).toHaveLength(2));
   });
 
   it('says so when no agent waits', async () => {

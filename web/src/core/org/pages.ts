@@ -70,41 +70,14 @@ const unpaged = new WeakSet<object>();
 /** Whether the hub behind `client` is known not to page the organization lists (old hub). */
 export const lacksListPaging = (client: Client): boolean => unpaged.has(client);
 
-function hubPage(body: unknown, key: string): HubPage {
+/** The answer `body` as a page of the array `key` (`unavailable` for one without it). */
+export function hubPage(body: unknown, key: string): HubPage {
   if (!isRecord(body) || !Array.isArray(body[key])) throw new HubError('unavailable', 200);
   const next = body.next_before;
   // absent: an unpaged answer (the whole list)
   if (!(next === undefined || next === null || typeof next === 'string')) throw new HubError('unavailable', 200);
   return { items: body[key] as unknown[], nextBefore: next ?? null, truncated: body.truncated === true, body };
 }
-
-/** The page of `path` below `before` with the list's own parameters `more`; the hub's refusal is passed on. */
-export async function askHubPage(
-  client: Client,
-  path: string,
-  key: string,
-  before: string | null,
-  limit: number,
-  more: Readonly<Record<string, string>>,
-): Promise<HubPage> {
-  const params = new URLSearchParams(more);
-  if (before !== null) params.set('before', before);
-  params.set('limit', String(limit));
-  return hubPage(await client.request('GET', `${path}?${params.toString()}`), key);
-}
-
-/** The page of a list with a view (`core/lists/view.ts`): its parameters `params`, null for the list as it is. */
-export const readViewPage = (
-  client: Client,
-  path: string,
-  key: string,
-  before: string | null,
-  limit: number,
-  params: Readonly<Record<string, string>> | null,
-): Promise<HubPage> =>
-  params === null
-    ? readHubPage(client, path, key, before, limit)
-    : askHubPage(client, path, key, before, limit, params);
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
@@ -121,8 +94,11 @@ export async function readHubPage(
   more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
+    const params = new URLSearchParams(more);
+    if (before !== null) params.set('before', before);
+    params.set('limit', String(limit));
     try {
-      return await askHubPage(client, path, key, before, limit, more);
+      return hubPage(await client.request('GET', `${path}?${params.toString()}`), key);
     } catch (error) {
       if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
       unpaged.add(client);

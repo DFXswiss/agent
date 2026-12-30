@@ -12,6 +12,7 @@ outside the timer, through the owner's connection (`Bench.resets`):
 - the gate naming the same open request again;
 - the gate consuming a confirmed request and admitting it (the route then revokes a fresh agent of the user);
 - `GET /v1/me/step-confirmations` with 50 open confirmations and the cut;
+- `POST /v1/me/step-confirmations/search`, oldest first;
 - `POST .../{id}/confirm` with a fresh passkey assertion (the ceremony begins in the reset);
 - `POST .../{id}/decline`.
 
@@ -219,6 +220,9 @@ def test_the_step_confirmation_stays_below_100_ms(
         "gate: the open request named again": lambda: required(agent.delete(state["same"])),
         "gate: a confirmed request consumed and admitted": lambda: ok(agent.delete(state["path"])),
         "GET /v1/me/step-confirmations": lambda: ok(owner_person.browser.get("/v1/me/step-confirmations")),
+        "POST /v1/me/step-confirmations/search": lambda: ok(
+            owner_person.browser.post("/v1/me/step-confirmations/search", json={"q": "OPEN-6", "sort": "oldest"})
+        ),
         "POST /v1/me/step-confirmations/{confirmation_id}/confirm": lambda: ok(
             owner_person.browser.post(
                 f"/v1/me/step-confirmations/{state['ident']}/confirm", json={"assertion": state["assertion"]}
@@ -233,6 +237,7 @@ def test_the_step_confirmation_stays_below_100_ms(
         "gate: the open request named again": named_again,
         "gate: a confirmed request consumed and admitted": confirmed,
         "GET /v1/me/step-confirmations": tick,
+        "POST /v1/me/step-confirmations/search": tick,
         "POST /v1/me/step-confirmations/{confirmation_id}/confirm": to_confirm,
         "POST /v1/me/step-confirmations/{confirmation_id}/decline": open_one,
     }

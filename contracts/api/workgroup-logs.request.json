@@ -19,13 +19,6 @@
       ],
       "description": "the order by the start of the query: newest first (the order without it) or the other way round; asks for a page (LISTS-VIEWS)"
     },
-    "q": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 128,
-      "pattern": "^[^\u0000-\u001f\u007f-\u009f]*[^\u0000- \u007f-\u009f][^\u0000-\u001f\u007f-\u009f]*$",
-      "description": "only the queries whose LogQL text holds this text, whatever its case: 1 to 128 characters, not of spaces alone and no control character; asks for a page, which names no total (LISTS-VIEWS)"
-    },
     "outcome": {
       "type": "string",
       "enum": [

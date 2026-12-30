@@ -124,9 +124,11 @@ that audits nothing is stored in the report's own transaction (`agent_hub.http.w
 refused one in a transaction of its own as before. The rows `pr.conflict` and `pr.auto_merge` of a report are appended
 as before.
 
-So do the write log's first rows of the one read with a body (LISTS-TOOK-PART-MADE; `PR_INVOLVEMENT_ROUTE`:
-`POST /v1/me/pr-involvement`, the check widened in migration `20261229040300_audit_wait_pr_involvement`), which writes
-nothing else.
+So do the write log's first rows of the reads with a body, which write nothing else: the tasks of a pull request
+(LISTS-TOOK-PART-MADE; `PR_INVOLVEMENT_ROUTE`: `POST /v1/me/pr-involvement`, the check widened in migration
+`20261229040300_audit_wait_pr_involvement`) and the searches of a list (LISTS-VIEWS; `SEARCH_ROUTES`: `POST
+/v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search` and `POST /v1/platform/invites/search`, the
+check widened in migration `20261230061049_audit_wait_list_search`).
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
@@ -253,6 +255,13 @@ PR_INVOLVEMENT_ROUTE = ("POST", "/v1/me/pr-involvement")
 """The page of the tasks of a pull request for more tags than an address carries, whose write log rows wait here
 (LISTS-TOOK-PART-MADE, `agent_hub.contexts.routes.post_my_pr_involvement`, migration
 `20261229040300_audit_wait_pr_involvement`)."""
+SEARCH_ROUTES = (
+    ("POST", "/v1/workgroups/{wg}/logs/search"),
+    ("POST", "/v1/me/step-confirmations/search"),
+    ("POST", "/v1/platform/invites/search"),
+)
+"""The searches of a list by a text in the body, whose write log rows wait here (LISTS-VIEWS, `agent_hub.events.views`,
+migration `20261230061049_audit_wait_list_search`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -273,6 +282,7 @@ ROUTES = (
     LOKI_ROUTE,
     PR_WATCH_ROUTE,
     PR_INVOLVEMENT_ROUTE,
+    *SEARCH_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

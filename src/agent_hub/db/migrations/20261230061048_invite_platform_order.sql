@@ -4,8 +4,10 @@
 -- their ID, and a search reads at most 250 of them for a page (`agent_hub.events.views.SCAN`,
 -- `agent_hub.platform.invites.source`). `invite_platform` and `invite_platform_by` hold the time alone, so PostgreSQL
 -- read and sorted every invitation of the moment a page touched, however many there were. These two hold the ID as
--- well: a page is one range of them, forwards or backwards, and reads its rows and no other. They serve every read the
--- two did, which `20261230061049_invite_platform_replaced` drops then.
+-- well: a page is one range of them, forwards or backwards, and reads its rows and no other.
+--
+-- The two of before stay: the previous hub code asks for all invitations without the condition below, so only
+-- `invite_platform` serves it. A later migration drops them, once no hub in use asks that way.
 --
 -- `created_at > '-infinity'` is true of every row. Only the list of all invitations states it, so PostgreSQL never
 -- walks this index for the invitations of one user and leaves out those of everybody else on the way.

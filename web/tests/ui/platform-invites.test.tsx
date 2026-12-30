@@ -288,15 +288,15 @@ describe('platform invitations', () => {
     const w = await orgWorld();
     inviter(w, true);
     const rows = ['c', 'b', 'a'].map((id) => row(id));
-    w.client.on('GET /v1/platform/invites', (_body, target) => {
-      const asked = new URL(String(target), 'https://hub.example').searchParams;
-      const found = rows.filter((one) => one.invite_id.includes(asked.get('q') ?? ''));
-      return {
-        invites: asked.get('sort') === 'oldest' ? found.reverse() : found,
-        next_before: null,
-        ...(!asked.has('q') && { total: found.length }),
-      };
-    });
+    w.client.on('GET /v1/platform/invites', (_body, target) => ({
+      invites: String(target).includes('sort=oldest') ? [...rows].reverse() : [...rows],
+      next_before: null,
+      total: rows.length,
+    }));
+    w.client.on('POST /v1/platform/invites/search', (body) => ({
+      invites: rows.filter((one) => one.invite_id.includes((body as { q: string }).q)),
+      next_before: null,
+    }));
     const shown = () => screen.queryAllByTestId('platform-invites.item').map((node) => node.dataset.invite);
     const targets = () => w.client.of('GET /v1/platform/invites').map((call) => call.target);
     mount(w, all, '/platform/invites/all');
@@ -319,7 +319,9 @@ describe('platform invitations', () => {
     expect(targets()).toEqual([
       '/v1/platform/invites?sort=newest&limit=100',
       '/v1/platform/invites?sort=oldest&limit=100',
-      '/v1/platform/invites?sort=oldest&q=b&limit=100',
+    ]);
+    expect(w.client.of('POST /v1/platform/invites/search').map((call) => call.body)).toEqual([
+      { sort: 'oldest', q: 'b', limit: 100 },
     ]);
     // no hit is no empty list
     fireEvent.change(search, { target: { value: 'none' } });
@@ -327,22 +329,17 @@ describe('platform invitations', () => {
     expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
   });
 
-  it('opens a saved search only after the hub answered for the order', async () => {
+  it('opens a saved search with one request, its text in the body', async () => {
     const w = await orgWorld();
     inviter(w, true);
-    w.client.on('GET /v1/platform/invites', (_body, target) =>
-      String(target).includes('q=b')
-        ? { invites: [row('b')], next_before: null }
-        : { invites: [row('b'), row('a')], next_before: null, total: 2 },
-    );
+    w.client.on('POST /v1/platform/invites/search', () => ({ invites: [row('b')], next_before: null }));
     mount(w, all, '/platform/invites/all#q=b');
-    // the rows of the first answer are none of the search and never shown
     expect((await screen.findByTestId('platform-invites.item')).dataset.invite).toBe('b');
-    expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
-      '/v1/platform/invites?sort=newest&limit=100',
-      '/v1/platform/invites?sort=newest&q=b&limit=100',
+    expect(w.client.of('POST /v1/platform/invites/search').map((call) => call.body)).toEqual([
+      { sort: 'newest', q: 'b', limit: 100 },
     ]);
-    expect(screen.getByRole('searchbox')).toHaveValue('b');
+    expect(w.client.of('GET /v1/platform/invites')).toEqual([]);
+    expect(await screen.findByRole('searchbox')).toHaveValue('b');
   });
 
   it('offers neither an order nor a search on a hub that knows none', async () => {
@@ -352,14 +349,16 @@ describe('platform invitations', () => {
       if (String(target).includes('sort=')) throw new HubError('request_invalid', 400);
       return { invites: [row('b'), row('a')], next_before: null, total: 2 };
     });
+    w.client.on('POST /v1/platform/invites/search', () => {
+      throw new HubError('not_found', 404);
+    });
     mount(w, all, '/platform/invites/all?sort=oldest#q=a');
     await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(2));
     expect(screen.queryByTestId('platform-invites.all.sort')).toBeNull();
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
-    // the search text of the address never left the browser
+    // the list as it is, never taken for the hits of the search
     expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
-      '/v1/platform/invites?sort=oldest&limit=100',
       '/v1/platform/invites?limit=100',
     ]);
   });

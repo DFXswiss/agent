@@ -79,8 +79,11 @@ places and their reasons are listed there.
     Key material (`/v1/wraps`, catch-up, device wraps) and the membership of `GET /v1/orgs/{org}` stay complete by design.
     A hub older than these parameters refuses them with `400 request_invalid`; a client then repeats the request once without them.
 - Topic: Order, search and filters of a list
-  - Rule: `GET /v1/workgroups/{wg}/logs`, `GET /v1/me/step-confirmations` and `GET /v1/platform/invites` take `sort` (`newest`, `oldest`) and `q`, the first one also `outcome`; `GET /v1/me/audit` takes `sort` (`agent_hub.events.views`, contracts/changes/LISTS-VIEWS.md).
-    Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`; with `sort`, one of the account audit belongs to its `from` and `to` as well.
+  - Rule: `GET /v1/workgroups/{wg}/logs`, `GET /v1/me/step-confirmations` and `GET /v1/platform/invites` take `sort` (`newest`, `oldest`), the first one also `outcome`; `GET /v1/me/audit` takes `sort` (`agent_hub.events.views`, contracts/changes/LISTS-VIEWS.md).
+    A search of one of the first three is `POST <list>/search` with `{q, sort?, before?, limit?}` (the log queries also `outcome?`), under the right of the list.
+    It answers a page of the list and stores nothing but the write log's row of its key; its text stands in the signed body, because it may name a person and a hub of before logs the address of a request.
+    Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`.
+    With `sort`, one of the account audit belongs to its `from` and `to` as well, and one issued without `sort` is refused.
     With `q` or `outcome` a page reads at most 250 rows below its cursor, so it may hold fewer rows than `limit`, even none, and `next_before` null alone is the end; no such answer names a `total`, and the hub counts nothing for it (KONZEPT E-101).
     `q` has 1 to 128 characters, not of spaces alone and no control character.
     They look only through fields the answer shows this reader, of rows this reader may read.
@@ -368,7 +371,10 @@ The hub is operated as exactly one process
   - Request → Response: → `{confirmations:[{confirmation_id,agent_id,method,route,target,created_at,expires_at,fields,act}],cut}`: the caller's open confirmations of steps of the person, newest first, at most 50,
     each with the decisive fields of its body (`fields`, with the defaults the handler fills in), and with `act`, the whole act on GitHub it asks for (ADR-3819), null for every other step; the web client and every agent of the user read it
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, every open confirmation, bounded: 10001 means more than 10000.
-  - Order and search (contracts/changes/LISTS-VIEWS.md): `sort` by the time it expires, and `q` in the method, the route and the target.
+  - Order (contracts/changes/LISTS-VIEWS.md): `sort` by the time it expires.
+- Endpoint: `POST /v1/me/step-confirmations/search`
+  - Right: as for the read
+  - Request → Response: `{q, sort?, before?, limit?}` → one page of the read without `total`: the confirmations whose method, route or target holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 - Endpoint: `POST /v1/me/step-confirmations/{confirmation_id}/confirm`
   - Right: user, a browser session only (an entry of `agents.scope.EXCEPTIONS`)
   - Request → Response: `{assertion}` (a fresh assertion over the challenge of `POST /v1/me/recovery/begin`, checked as for `register/begin {add:true}`) → the confirmation with `outcome` `confirmed`; another user's or an unknown one `404 not_found`, a decided or expired one `409 conflict`;
@@ -599,7 +605,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/platform/invites` / `POST /v1/platform/invites/{id}/revoke`
   - Right: platform:inviter
   - Request → Response: list (`?before=&limit=` optional, §1 Pagination, with `total` of the invitations the caller may list, bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests; without paging at most 1 000, `truncated`) / revoke (a user without the role, allowed by the switch: only its own invitations; another's is `404 not_found`)
-  - Order and search of the list (contracts/changes/LISTS-VIEWS.md): `sort` by the creation, and `q` in the ID, among the invitations the caller may list; the state is neither, for it follows from three stored times and the clock.
+  - Order of the list (contracts/changes/LISTS-VIEWS.md): `sort` by the creation; the state is no order, for it follows from three stored times and the clock.
+- Endpoint: `POST /v1/platform/invites/search`
+  - Right: platform:inviter
+  - Request → Response: `{q, sort?, before?, limit?}` → one page of the list without `total`: the invitations the caller may list whose ID holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 
 ### 4.3 Organizations, membership log, wraps
 
@@ -765,7 +774,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     only an admin of its organization switches it, not on an archived workgroup, `403`; audit `logs.release` `{enabled}`; the same state again changes nothing)
     and the record of its log queries newest first (ADR-086 paging, key `(started_at, operation_id/attempt)`; without `before`/`limit` the newest 200 and `truncated` when cut, with either `total`, bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests) - the LogQL text and metadata, never a log line;
     `configured`: the hub holds a login at the log store
-  - Order, search and filter (contracts/changes/LISTS-VIEWS.md): `sort` by `started_at`, `q` in the LogQL text, and `outcome` (`running` for none yet).
+  - Order and filter (contracts/changes/LISTS-VIEWS.md): `sort` by `started_at`, and `outcome` (`running` for none yet).
+- Endpoint: `POST /v1/workgroups/{wg}/logs/search`
+  - Right: wg:read
+  - Request → Response: `{q, sort?, outcome?, before?, limit?}` → one page of the read without `total`: the log queries whose LogQL text holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 - Endpoint: `PUT /v1/workgroups/{wg}/host` **(ADR-904 stage S4a, decision 13)**
   - Right: wg:write (the person or the user's personal agent; the agent of a platform session `403 personal_agent_only`, stage S4b)
   - Request → Response: `{enabled}` → `{wg_id, enabled, set_at}`: the caller releases the own laptop bridge to the workgroup or takes it back (`hub.host_release`, the row stays, E-66; audit `host.release {enabled}`).
@@ -4649,6 +4661,7 @@ row a reader does not see.
     It also includes those of the write log for a device's asks for the answer of a log query (`readwait.LOKI_ROUTE`).
     Since ADR-1191 V17 it also includes those of the write log for a report of the pull request watch (`readwait.PR_WATCH_ROUTE`).
     Since LISTS-TOOK-PART-MADE it also includes those of the write log for the page of the tasks of a pull request by a body (`readwait.PR_INVOLVEMENT_ROUTE`).
+    Since LISTS-VIEWS it also includes those of the write log for the searches of a list (`readwait.SEARCH_ROUTES`).
     Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     Since ADR-1191 V52 it also includes those of `PUT /v1/github-identities/{id}/installation` (its `github.installation` and the same two of its write log).
     Since the amendment of 2026-12-26 of ADR-1153 it also includes those of `PUT /v1/orgs/{org}/merge-rules`.

@@ -1,5 +1,5 @@
 // U-WEB-list-views: the view a list page asks the hub for (contracts/changes/LISTS-VIEWS.md): its parameters, the
-// search text as the hub takes it, and an older hub that knows no view.
+// search text as the hub takes it and only in the body of a request, and an older hub that knows no view.
 import { describe, expect, it } from 'vitest';
 import { loadConfirmations } from '../../../src/core/account/stepConfirmations';
 import { loadAccountAudit } from '../../../src/core/agents/activity';
@@ -12,15 +12,22 @@ import { loadLogs } from '../../../src/core/wg-settings/productionLogs';
 const NEWEST: HubView = { sort: 'newest', text: '', filters: {} };
 const OLDEST: HubView = { sort: 'oldest', text: '', filters: {} };
 
-/** A client whose hub answers `answer(target)`. */
-function clientOf(answer: (target: string) => unknown) {
+type Hub = (target: string, method: string) => unknown;
+
+/** A client whose hub answers `hub.answer`; `targets` are the addresses asked for, `bodies` those of the searches. */
+function clientOf(answer: Hub) {
+  const hub = { answer };
   const targets: string[] = [];
+  const bodies: unknown[] = [];
   return {
+    hub,
     targets,
-    request: (_method: string, target: string) => {
-      targets.push(target);
+    bodies,
+    request: (method: string, target: string, options?: { body?: unknown }) => {
+      targets.push(method === 'GET' ? target : `${method} ${target}`);
+      if (method !== 'GET') bodies.push(options?.body);
       try {
-        return Promise.resolve(answer(target));
+        return Promise.resolve(hub.answer(target, method));
       } catch (error) {
         return Promise.reject(error as Error);
       }
@@ -28,10 +35,11 @@ function clientOf(answer: (target: string) => unknown) {
   };
 }
 
-/** The older hub: it refuses a parameter it does not know, without saying which. */
+/** The older hub: it refuses a parameter it does not know, without saying which, and has no search. */
 const old =
-  (body: unknown, known = ['limit', 'before']) =>
-  (target: string) => {
+  (body: unknown, known = ['limit', 'before']): Hub =>
+  (target, method) => {
+    if (method !== 'GET') throw new HubError('not_found', 404);
     const names = [...new URL(target, 'https://hub.example').searchParams.keys()];
     if (names.some((name) => !known.includes(name))) throw new HubError('request_invalid', 400);
     return body;
@@ -59,24 +67,22 @@ describe('a view', () => {
   });
 
   it('goes with every read of the four lists, and a read without one names nothing', async () => {
-    const view: HubView = { sort: 'oldest', text: 'a b', filters: { outcome: 'ok' } };
+    const filtered: HubView = { sort: 'oldest', text: '', filters: { outcome: 'ok' } };
     const logs = clientOf(() => LOGS);
     expect(await loadLogs({ client: logs } as never, 'w')).not.toHaveProperty('viewed');
     await loadLogs({ client: logs } as never, 'w', null, 50, NEWEST);
-    expect(await loadLogs({ client: logs } as never, 'w', 'c', 50, view)).toMatchObject({ viewed: true, total: 0 });
+    expect(await loadLogs({ client: logs } as never, 'w', 'c', 50, filtered)).toMatchObject({ viewed: true, total: 0 });
     expect(logs.targets).toEqual([
       '/v1/workgroups/w/logs?limit=50',
-      '/v1/workgroups/w/logs?limit=50&sort=newest',
-      '/v1/workgroups/w/logs?limit=50&outcome=ok&sort=oldest&q=a+b&before=c',
+      '/v1/workgroups/w/logs?sort=newest&limit=50',
+      '/v1/workgroups/w/logs?outcome=ok&sort=oldest&before=c&limit=50',
     ]);
     const lists = clientOf(() => ({ invites: [], confirmations: [], rows: [], next_before: null }));
-    await listPlatformInvites(lists, null, 100, OLDEST);
-    lists.targets.length = 0;
-    expect(await listPlatformInvites(lists, null, 100, { ...OLDEST, text: '0193' })).toMatchObject({ viewed: true });
+    expect(await listPlatformInvites(lists, null, 100, OLDEST)).toMatchObject({ viewed: true });
     expect(await loadConfirmations(lists, null, 100, NEWEST)).toMatchObject({ viewed: true });
     expect(await loadAccountAudit(lists, 'c', 100, OLDEST)).toMatchObject({ viewed: true });
     expect(lists.targets).toEqual([
-      '/v1/platform/invites?sort=oldest&q=0193&limit=100',
+      '/v1/platform/invites?sort=oldest&limit=100',
       '/v1/me/step-confirmations?sort=newest&limit=100',
       '/v1/me/audit?limit=100&sort=oldest&before=c',
     ]);
@@ -85,51 +91,56 @@ describe('a view', () => {
 
 describe('a search text', () => {
   const SEARCH: HubView = { sort: 'oldest', text: 'Jane Doe', filters: {} };
-  const WHOLE = '/v1/platform/invites?limit=100';
-  const ORDER = '/v1/platform/invites?sort=oldest&limit=100';
-  const SEARCHED = '/v1/platform/invites?sort=oldest&q=Jane+Doe&limit=100';
+  const SEARCHED = 'POST /v1/platform/invites/search';
 
-  it('waits for the answer to the order alone, and only for the first one of the list', async () => {
-    const client = clientOf((target) => ({ invites: [], next_before: target === SEARCHED ? null : 'other' }));
-    // the page shows the answer to the search, not the one before it
+  it('travels in the body of a request of its own, never in an address', async () => {
+    const client = clientOf(() => ({ ...LOGS, invites: [], confirmations: [] }));
+    const context = { client } as never;
+    await loadLogs(context, 'w', 'c', 50, { ...SEARCH, filters: { outcome: 'ok' } });
     expect(await listPlatformInvites(client, null, 100, SEARCH)).toMatchObject({ viewed: true, nextBefore: null });
-    await listPlatformInvites(client, null, 100, SEARCH);
-    expect(client.targets).toEqual([ORDER, SEARCHED, SEARCHED]);
-    // another list and another hub showed nothing yet
-    await loadConfirmations(client, null, 100, SEARCH).catch(() => undefined);
-    expect(client.targets[3]).toBe('/v1/me/step-confirmations?sort=oldest&limit=100');
-    const other = clientOf(() => ({ invites: [], next_before: null }));
-    await listPlatformInvites(other, null, 100, SEARCH);
-    expect(other.targets).toEqual([ORDER, SEARCHED]);
+    await loadConfirmations(client, null, 100, SEARCH);
+    expect(client.targets).toEqual([
+      'POST /v1/workgroups/w/logs/search',
+      SEARCHED,
+      'POST /v1/me/step-confirmations/search',
+    ]);
+    expect(client.bodies).toEqual([
+      { sort: 'oldest', outcome: 'ok', q: 'Jane Doe', before: 'c', limit: 50 },
+      { sort: 'oldest', q: 'Jane Doe', limit: 100 },
+      { sort: 'oldest', q: 'Jane Doe', limit: 100 },
+    ]);
   });
 
-  it('never reaches an older hub', async () => {
+  it('is refused by an older hub, whose whole list is never taken for its hits', async () => {
     const client = clientOf(old({ invites: [], next_before: null }));
     expect(await listPlatformInvites(client, null, 100, SEARCH)).toMatchObject({ viewed: false });
     await listPlatformInvites(client, null, 100, SEARCH);
-    expect(client.targets).toEqual([ORDER, WHOLE, WHOLE]);
-    // nor with the cursor of a search, on a client that read nothing of this hub yet
-    const later = clientOf(old({ invites: [], next_before: null }));
-    await expect(listPlatformInvites(later, 'c', 100, SEARCH)).rejects.toThrow(HubError);
-    expect(later.targets).toEqual(['/v1/platform/invites?sort=oldest&before=c&limit=100']);
+    const whole = '/v1/platform/invites?limit=100';
+    expect(client.targets).toEqual([SEARCHED, whole, whole]);
   });
 
-  it('goes out with its own cursor once the hub refused that one by name', async () => {
-    const client = clientOf((target) => {
-      if (!target.includes('q=')) throw new HubError('request_invalid', 400, { pointers: ['/before'] });
-      return { invites: [], next_before: null };
-    });
-    expect(await listPlatformInvites(client, 'c', 100, SEARCH)).toMatchObject({ viewed: true });
-    expect(client.targets.at(-1)).toBe('/v1/platform/invites?sort=oldest&q=Jane+Doe&before=c&limit=100');
+  it('stands in no address either when the hub is rolled back while the page is open', async () => {
+    const client = clientOf(() => ({ invites: [], next_before: 'c' }));
+    expect(await listPlatformInvites(client, null, 100, SEARCH)).toMatchObject({ viewed: true });
+    client.hub.answer = old({ invites: [], next_before: null });
+    // a further page has a cursor of the search: refused, as often as the reader tries again
+    for (let tries = 0; tries < 2; tries += 1) {
+      await expect(listPlatformInvites(client, 'c', 100, SEARCH)).rejects.toThrow(HubError);
+    }
+    expect(await listPlatformInvites(client, null, 100, SEARCH)).toMatchObject({ viewed: false });
+    expect(client.targets.filter((target) => /jane|doe|q=/i.test(target))).toEqual([]);
+    // and the hub that is back again is asked for views by the next client of this page
+    client.hub.answer = () => ({ invites: [], next_before: null });
+    expect(await listPlatformInvites(clientOf(client.hub.answer), null, 100, SEARCH)).toMatchObject({ viewed: true });
   });
 
-  it('stays here while the hub answers nothing of its views', async () => {
+  it('of a list that is not there is passed on, and nothing is remembered of it', async () => {
     const client = clientOf(() => {
-      throw new HubError('unavailable', 503);
+      throw new HubError('not_found', 404);
     });
-    await expect(listPlatformInvites(client, null, 100, SEARCH)).rejects.toThrow(HubError);
-    await expect(listPlatformInvites(client, null, 100, SEARCH)).rejects.toThrow(HubError);
-    expect(client.targets).toEqual([ORDER, ORDER]);
+    await expect(listPlatformInvites(client, null, 100, SEARCH)).rejects.toMatchObject({ code: 'not_found' });
+    client.hub.answer = () => ({ invites: [], next_before: null });
+    expect(await listPlatformInvites(client, null, 100, SEARCH)).toMatchObject({ viewed: true });
   });
 });
 
@@ -162,18 +173,19 @@ describe('a refusal that is no older hub', () => {
   const read = (failure: Error) => () => Promise.reject(failure);
 
   it.each([
-    ['of a value', new HubError('request_invalid', 400, { pointers: ['/q'] }), null],
+    ['of a value', new HubError('request_invalid', 400, { pointers: ['/before'] }), null],
     ['of another code', new HubError('unavailable', 503), null],
+    ['of a list that is not there', new HubError('not_found', 404), null],
     ['of a further page, whose cursor belongs to its view', new HubError('request_invalid', 400), 'c'],
   ])('%s is passed on', async (_, failure, before) => {
     const client = clientOf(() => ({}));
     await expect(readViewed(client, '/v1/x', OLDEST, before, read(failure))).rejects.toBe(failure);
     // and the next read asks for the view again
     const asked: unknown[] = [];
-    await readViewed(client, '/v1/x', OLDEST, null, async (params) => {
-      asked.push(params);
+    await readViewed(client, '/v1/x', OLDEST, null, async (view) => {
+      asked.push(view);
       return {};
     });
-    expect(asked).toEqual([{ sort: 'oldest' }]);
+    expect(asked).toEqual([OLDEST]);
   });
 });

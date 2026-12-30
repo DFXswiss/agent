@@ -11,6 +11,8 @@
   (`agent_hub.scheduler.waiting`, ADR-075 section 7; at most `WAITING_MAX` workgroups, `truncated: true` when cut);
 - `POST /v1/platform/invites`, `GET /v1/platform/invites` (optional `before`/`limit`), `POST
   /v1/platform/invites/{id}/revoke` (browser, `platform:inviter`): platform invitations (`agent_hub.platform.invites`);
+- `POST /v1/platform/invites/search` (browser, `platform:inviter`): one page of those whose ID holds a text; it reads
+  only, and the text goes in the body so that no log holds it (`agent_hub.events.views`);
 - `GET /v1/platform/fleet` (browser, `platform:admin`): every device and VM of the platform with operational data
   only (`agent_hub.platform.fleet`), and the hub's own starts (`hub_starts`, `agent_hub.health.restarts`): the answer
   the hub built outside the request and stored - once at its start and, while platform admins read, kept current -,
@@ -307,10 +309,18 @@ async def list_invites(
     before: str | None = None,
     limit: str | None = None,
     sort: str | None = None,
-    q: str | None = None,
 ) -> dict[str, Any]:
-    asked = views.view(sort, q)
+    asked = views.view(sort)
     window = views.window(asked, before, tally.bounded_limit(limit), invites.MAX_LISTED)
+    now = context.clock()
+    user = user_of(principal)
+    return await in_transaction(context, lambda c: invites.listing(c, user, now, window, asked))
+
+
+@router.post("/v1/platform/invites/search", auth="browser", right="platform:inviter")
+async def search_invites(context: Context, principal: CurrentPrincipal, body: views.Search) -> dict[str, Any]:
+    asked = views.view(body.sort, body.q)
+    window = views.window(asked, body.before, str(body.limit), invites.MAX_LISTED)
     now = context.clock()
     user = user_of(principal)
     return await in_transaction(context, lambda c: invites.listing(c, user, now, window, asked))

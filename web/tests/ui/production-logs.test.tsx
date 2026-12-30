@@ -117,18 +117,21 @@ describe('production logs of a workgroup', () => {
     const t = await taskWorld();
     serveSettings(t);
     const targets = () => t.client.of(`GET /v1/workgroups/${t.wg}/logs`).map((call) => call.target.split('?')[1]);
+    const searches = () => t.client.of(`POST /v1/workgroups/${t.wg}/logs/search`);
+    const released = { released: true, set_by: null, set_at: null, configured: true };
     // under a search or a filter the hub names no total; here a further page without a hit follows
-    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, (_body, target) => {
-      const searched = target.includes('q=');
-      const further = target.includes('before=');
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, (_body, target) => ({
+      ...released,
+      queries: [QUERY],
+      next_before: null,
+      ...(!target.includes('outcome=') && { total: 34 }),
+    }));
+    t.client.on(`POST /v1/workgroups/${t.wg}/logs/search`, (body) => {
+      const further = 'before' in (body as object);
       return {
-        released: true,
-        set_by: null,
-        set_at: null,
-        configured: true,
-        queries: further ? [] : [searched ? { ...QUERY, outcome: 'timeout' } : QUERY],
-        next_before: searched && !further ? 'c' : null,
-        ...(!searched && !target.includes('outcome=') && { total: 34 }),
+        ...released,
+        queries: further ? [] : [{ ...QUERY, outcome: 'timeout' }],
+        next_before: further ? null : 'c',
       };
     });
     // what no filter offers never reaches the hub
@@ -146,22 +149,25 @@ describe('production logs of a workgroup', () => {
       'timed out',
     ]);
     fireEvent.change(outcome, { target: { value: 'timeout' } });
-    await waitFor(() => expect(targets().at(-1)).toBe('limit=50&outcome=timeout&sort=newest'));
+    await waitFor(() => expect(targets().at(-1)).toBe('outcome=timeout&sort=newest&limit=50'));
     expect(await screen.findByTestId('wg-settings.logs.query')).toBeVisible();
     expect(screen.queryByTestId('wg-settings.logs.all.count')).toBeNull();
     fireEvent.change(screen.getByTestId('wg-settings.logs.all.sort'), { target: { value: 'oldest' } });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search the text of the queries' }), {
       target: { value: 'error' },
     });
-    await waitFor(() => expect(targets()).toContain('limit=50&outcome=timeout&sort=oldest&q=error'));
+    const search = { outcome: 'timeout', sort: 'oldest', q: 'error', limit: 50 };
+    await waitFor(() => expect(searches().map((call) => call.body)).toEqual([search]));
     expect(await screen.findByTestId('wg-settings.logs.query')).toHaveTextContent('timed out · 3 entries');
     readOn('wg-settings.logs.all.rows');
-    await waitFor(() => expect(targets().at(-1)).toBe('limit=50&outcome=timeout&sort=oldest&q=error&before=c'));
+    await waitFor(() => expect(searches().map((call) => call.body)).toEqual([search, { ...search, before: 'c' }]));
     // the end of the list, and still no number: the hub named none for this search
     await waitFor(() => expect(screen.queryByTestId('wg-settings.logs.all.rows.older')).toBeNull());
     expect(screen.getByTestId('wg-settings.logs.query')).toBeVisible();
     expect(screen.queryByTestId('wg-settings.logs.all.count')).toBeNull();
-    expect(targets()[0]).toBe('limit=50&sort=newest');
+    expect(targets()[0]).toBe('sort=newest&limit=50');
+    // the text stands in no address
+    expect(t.client.calls.filter((call) => call.target.includes('error'))).toEqual([]);
   });
 
   it('names the task that asked by its title', async () => {

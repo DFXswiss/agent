@@ -1,5 +1,4 @@
 {
   "limit": "100",
-  "sort": "oldest",
-  "q": "/v1/orgs/"
+  "sort": "oldest"
 }

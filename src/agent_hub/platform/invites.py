@@ -160,7 +160,8 @@ def source(every: bool) -> views.Source:
     """The invitations `listing` reads: `every` one, a range of the index `invite_platform_order`, or those of `user`
     alone, one of `invite_platform_by_order`. Both hold the whole order, the ID with it, so a page reads its rows and no
     other, however many were made at the same moment. Only the first one states `created_at > '-infinity'`, true of
-    every row and the predicate of its index: so no plan looks for one user's invitations among those of everybody."""
+    every row and the predicate of its index: so no plan looks for one user's invitations among those of everybody.
+    The indexes of the time alone stay for the previous hub code; no plan here takes them (`views.PINNED`)."""
     whose = "created_at > '-infinity'" if every else "created_by = %(user)s"
     return views.Source(
         table="hub.invite",

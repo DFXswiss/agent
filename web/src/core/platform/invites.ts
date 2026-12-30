@@ -14,11 +14,11 @@
 // identical request (the hub answers it like the first one with the same expiry, 03-api.md section 1). The list shows open, used, revoked
 // and expired invitations (newest first, as the hub orders them, page by page); open ones can be revoked.
 import { formatCode, generateCode, inviteSecrets } from '../crypto/invite';
-import { type HubView, readViewed } from '../lists/view';
+import { type HubView, readViewed, readViewPage } from '../lists/view';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { refuse } from '../org/batch';
 import { EXPIRY_HOURS, USER_EXPIRY_HOURS } from '../org/expiry';
-import { LIMIT, type ListPage, pageTotal, readViewPage } from '../org/pages';
+import { LIMIT, type ListPage, pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
 
 /** The inviter right lives in a module of its own (`inviter.ts`, kept out of the first load). */
@@ -117,8 +117,8 @@ export async function listPlatformInvites(
   limit: number = LIMIT,
   view?: HubView,
 ): Promise<ListPage<PlatformInviteRow>> {
-  return readViewed(client, PATH, view, before, async (params) => {
-    const page = await readViewPage(client, PATH, 'invites', before, limit, params);
+  return readViewed(client, PATH, view, before, async (asked) => {
+    const page = await readViewPage(client, PATH, 'invites', asked, before, limit);
     if (!page.items.every(isRow)) throw new HubError('unavailable', 200);
     return {
       rows: [...page.items],

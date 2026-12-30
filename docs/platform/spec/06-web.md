@@ -7888,7 +7888,7 @@ A **list page** is a sub-page whose single purpose is one list.
     A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`): the log queries of a workgroup, the confirmations, the platform invitations and, by its order alone, the security activity.
     There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
-    A search text leaves the browser only after an answer of the list has shown that the hub knows the view; a saved search waits for it, because the log of an older hub holds the text.
+    A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".
     Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5

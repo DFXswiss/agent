@@ -29,6 +29,7 @@ SOURCE = views.Source(
 )
 HIDDEN = 7
 """A row this reader may not read: no order, search or total tells of it."""
+UNKNOWN = "0193002d-0000-7000-8000-000000000010"
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts/api"
 TAKEN = ("x", " a b ", "x" * views.TEXT_MAX, "Zürich 😀", "\u00a0")
 REFUSED = ("", "  ", "a\x00b", "a\tb", "\x1f", "\x7f", "a\x85", "x" * (views.TEXT_MAX + 1))
@@ -158,9 +159,25 @@ def test_a_malformed_view_is_refused_at_its_name() -> None:
         assert views.view(None, text).text == text
 
 
-@pytest.mark.parametrize("name", ["me-step-confirmations", "platform-invites-list", "workgroup-logs"])
+@pytest.mark.parametrize(
+    "path", ["/v1/me/step-confirmations", "/v1/platform/invites", f"/v1/workgroups/{UNKNOWN}/logs"]
+)
+def test_a_hub_without_a_search_refuses_it_signed_and_keeps_no_text(hub: HubHarness, path: str) -> None:
+    """What a hub from before the searches does with one, shown at a name this hub does not know beside each list: a
+    signed `404 not_found`, which the web client believes (`web/src/core/lists/view.ts`), and no row with the text."""
+    response = hub.browser().post(f"{path}/no-such-search", json={"q": "Jane Doe"}, extensions={"contract": False})
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    assert response.extensions["hub_signature"] is True
+    hub.flush_read_log()
+    with hub.pool.connection() as connection:
+        for table in ("hub.audit", "hub.audit_read_wait"):
+            kept = connection.execute(f"SELECT count(*) FROM {table} AS kept WHERE kept::text LIKE '%Jane%'").fetchone()
+            assert kept == (0,)
+
+
+@pytest.mark.parametrize("name", ["me-step-confirmations", "platform-invites", "workgroup-logs"])
 def test_the_contracts_take_the_search_texts_the_hub_takes(name: str) -> None:
-    schema = json.loads((CONTRACTS / f"{name}.request.json").read_text(encoding="utf-8"))["properties"]["q"]
+    schema = json.loads((CONTRACTS / f"{name}-search.request.json").read_text(encoding="utf-8"))["properties"]["q"]
     asked = Draft202012Validator(schema)
     assert [text for text in TAKEN if not asked.is_valid(text)] == []
     assert [text for text in REFUSED if asked.is_valid(text)] == []

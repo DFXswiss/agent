@@ -1,8 +1,7 @@
 """The indexes that keep the invitation lists, the account audit and the history of a merge request with their totals
 within 100 ms (ADR-1191): the migrations `20261226220600_invite_platform_index`, `20261226220601_audit_account_total`,
-`20261226220602_invite_org_kind_index` and `20261226220603_audit_merge_history`, and
-`20261230061049_invite_platform_replaced`, which drops the first one's indexes for those of
-`20261230061048_invite_platform_order`."""
+`20261226220602_invite_org_kind_index` and `20261226220603_audit_merge_history`; beside those of the first one stand the
+two of `20261230061048_invite_platform_order`, for the previous hub code reads the list from the former ones."""
 
 from __future__ import annotations
 
@@ -18,9 +17,8 @@ STEMS = (
     "20261226220601_audit_account_total",
     "20261226220602_invite_org_kind_index",
     "20261226220603_audit_merge_history",
-    "20261230061049_invite_platform_replaced",
 )
-REPLACED = ("audit_agent_at", "invite_platform", "invite_platform_by")
+REPLACED = ("audit_agent_at",)
 ORDERED = {"invite_platform_order", "invite_platform_by_order"}
 """Built inside a transaction, before the migrations of `STEMS`."""
 _LISTED = "NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))"
@@ -39,6 +37,9 @@ def _account(name: str, whose: str, period: str, only: str) -> str:
 _OWN = "(org_id IS NULL) AND (actor_kind <> 'device'::text)"
 _AGENT = "(agent_id IS NOT NULL)"
 DEFINITIONS = {
+    "invite_platform": f"CREATE INDEX invite_platform ON hub.invite USING btree (created_at DESC) {_PLATFORM}",
+    "invite_platform_by": "CREATE INDEX invite_platform_by ON hub.invite USING btree"
+    f" (created_by, created_at DESC) {_PLATFORM}",
     "invite_platform_order": "CREATE INDEX invite_platform_order ON hub.invite USING btree"
     ' (created_at DESC, id COLLATE "C" DESC)'
     " WHERE ((scope = 'platform'::text) AND (kind = 'user'::text)"
@@ -68,7 +69,7 @@ def _indexes(db: HubDatabase) -> dict[str, tuple[bool, str]]:
     return {str(name): (bool(valid), str(definition)) for name, valid, definition in rows}
 
 
-def test_the_migrations_build_valid_indexes_and_drop_the_ones_they_replace(hub_db: HubDatabase, tmp_path: Path) -> None:
+def test_the_migrations_build_valid_indexes_and_drop_the_one_they_replace(hub_db: HubDatabase, tmp_path: Path) -> None:
     """All run outside a transaction, so nothing that writes the two tables waits for a build, and a second run changes
     nothing."""
     ours = [item for item in load_migrations() if item.stem in STEMS]
