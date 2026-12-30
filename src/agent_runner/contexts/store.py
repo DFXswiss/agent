@@ -854,8 +854,11 @@ _CANDIDATES = (
 )
 """The numbers of the pull requests rows of the scope name with the branch, by the index `operation_pull_named`: one
 step of the index for each number the branch names and one for each test of the scope, however many rows name it
-(Review 2 of #4461)."""
-_IN_SCOPE = f"EXISTS (SELECT 1 {_NAMED} AND ({NUMBER_OF}) = numbers.number AND task_id {{test}} %(task)s::uuid)"
+(Review 2 of #4461). The test of the scope is a subquery of one row, which the planner never turns into a join that
+reads every row of the branch."""
+_IN_SCOPE = (
+    f"(SELECT 1 {_NAMED} AND ({NUMBER_OF}) = numbers.number AND task_id {{test}} %(task)s::uuid LIMIT 1) IS NOT NULL"
+)
 _OWN_SCOPE = _IN_SCOPE.format(test="=")
 _OTHER_SCOPE = f"{_IN_SCOPE.format(test='<')} OR {_IN_SCOPE.format(test='>')}"
 _SEEN_TYPES = ("github.update_issue", "github.get_pull_request", "github.get_issue", "github.merge_base")
@@ -997,9 +1000,7 @@ def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, date
             # every one that may be open then: begun by then and not ended by a newer one before it; rows that
             # interleave tell no order, and no link is better than a wrong one (Review 2 of #4461)
             holders = [
-                place
-                for place, span in enumerate(spans)
-                if span[0] <= row.at and (ends[place] is None or ends[place] > row.at)
+                place for place, span in enumerate(spans) if span[0] <= row.at < (ends[place] or _LATEST)
             ] or holders
             if index + 1 < len(spans) and not spans[index + 1][1] and row.at > spans[index][2]:
                 holders.append(index + 1)  # the newer one may have begun before it

@@ -9,7 +9,7 @@ type - `github.update_issue`, `github.get_pull_request`, `github.get_issue`, `gi
 beside them. Then the measured branch: `CANDIDATES` open pull requests of it (#9001 onward), each opened by the task,
 read twice and prepared for its merge once - the merge preparation of every tenth by another task -, and #9000, opened
 on it earlier and closed. Then the concentration of Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the
-measured branch, the task's newest candidate.
+measured branch, the task's newest candidate, half of them without the ID of its head's repository.
 
 Measured, `ROUNDS` times each: the call of `pull_of_branch` of the task, which names its newest pull request, and the
 one with `others`, which names the newest one another task prepared; every statement of each at most `BOUND_MS`. The
@@ -88,11 +88,13 @@ CONCENTRATE = (
     " SELECT gen_random_uuid(), %(session)s::uuid, %(task)s::uuid, %(wg)s::uuid, %(org)s::uuid,"
     " 'github.get_pull_request', 'succeeded', jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int),"
     " jsonb_build_object('head', jsonb_build_object('ref', %(branch)s::text), 'state', 'open',"
-    " 'head_repo_id', %(head)s::bigint), %(start)s::timestamptz + make_interval(secs => i * 0.002)"
+    " 'head_repo_id', CASE WHEN mod(i, 2) = 0 THEN %(head)s::bigint END),"
+    " %(start)s::timestamptz + make_interval(secs => i * 0.002)"
     " FROM generate_series(1, %(concentrated)s) AS i"
 )
 """Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the measured branch, the task's newest candidate,
-after its opening and before the measured moment."""
+after its opening and before the measured moment; every second one without the ID of its head's repository, so both
+reads of the classes run (`store._reduced`)."""
 INDEXES = ("operation_pull_named", "operation_pull_created", "operation_pull_seen")
 
 

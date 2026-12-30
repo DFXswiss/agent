@@ -61,7 +61,9 @@ of its number proven by then):
   the two follow each other, and two histories fit every row the device stored of them and give different answers:
   no stored opening tells when the newer one began, and between the older one's last row that contradicts the newer
   one and the newer one's first row that contradicts the older one (`_conflict`) lies the write, or a row that states
-  a state at or before the write, or the device's own opening again after it (`_undecided`).
+  a state at or before the write, or the device's own opening again after it (`_undecided`); or the answer's rows
+  hold the right one and rows of the other one that lie between these two rows, which the device cannot place
+  (`_unplaced`).
 
 A wrong answer the device knows merged or closed at the write (`_shut_known`) is excused by `number_reused` alone,
 never by what the device did not see of the right one (Review 2 of #4461).
@@ -710,11 +712,24 @@ def _meant(proof: list[Row]) -> list[Pull]:
 def excuses(write: Write, proof: list[Row], right: Pull | None) -> set[str]:
     """The named cases (module docstring) that explain a wrong answer, judged by the rows `proof`, from the device's
     knowledge: rows of two pull requests only as `number_reused`, and only where two histories fit the device's rows
-    (`_undecided`); none for a pull request the device knows over at the write (`_over`)."""
+    (`_undecided`), or where the right one is among them and the device's rows leave open which of the two every other
+    row is of (`_unplaced`); none for a pull request the device knows over at the write (`_over`)."""
     meant = _meant(proof)
     if len(meant) > 1:
-        return {"number_reused"} if _undecided(write, meant[0]) else set()
+        return {"number_reused"} if _undecided(write, meant[0]) or _unplaced(write, proof, right) else set()
     return _excused(write, meant[0], right)
+
+
+def _unplaced(write: Write, proof: list[Row], right: Pull | None) -> bool:
+    """Whether the rows `proof` of two pull requests hold the right one, and every row of the other one lies where the
+    device's rows leave open which of the two it is of: after the older one's last row that contradicts the newer one,
+    before the newer one's first row that contradicts the older one, with no stored opening between (`_split`). The
+    answer is the right one; the device cannot tell where these rows belong."""
+    split = None if right is None else _split(write, right)
+    if split is None or not any(row.pull is right for row in proof):
+        return False
+    _older, low, high = split
+    return all(low < row.at < high for row in proof if row.pull is not right)
 
 
 def _excused(write: Write, answer: Pull, right: Pull | None) -> set[str]:
