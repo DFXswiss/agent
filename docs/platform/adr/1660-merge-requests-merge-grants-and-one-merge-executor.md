@@ -193,7 +193,7 @@ What existed before this decision:
 
   | State | Event | The one outcome |
   | --- | --- | --- |
-  | `W`, `S`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the next pass, whatever else holds |
+  | `W`, `S`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the next pass that is not held by a lease of its base (below), through a freeze, without a writer and after a cancel alike |
   | `W` | the wait passed without proof | `failed` with `merge_unconfirmed` |
   | `S` | the wait passed without proof | `cancelled` with `cancelled` |
   | `W` | a cancel | `S`; nothing ends before the wait |
