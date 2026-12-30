@@ -22,7 +22,7 @@ const itemAttributes = (item: Item) => inviteAttributes(item.row);
 export function PlatformInvitesAllScreen() {
   const { t } = useI18n();
   const inviter = useInviter();
-  const { list, rows, code, columns } = usePlatformInvites(0, undefined, inviter === true);
+  const { list, rows, failed, columns } = usePlatformInvites(0, undefined, inviter === true);
   const items = useMemo(() => rows.map((row): Item => ({ row, columns })), [rows, columns]);
   if (inviter === null)
     return (
@@ -37,7 +37,9 @@ export function PlatformInvitesAllScreen() {
       listId="platform-invites"
       title={t('platform-invites.list.title')}
       back={{ to: PLATFORM_INVITES_PATH, label: t('platform-invites.title') }}
-      {...((code !== null || list.truncated) && { intro: <PlatformInviteNotes code={code} list={list} /> })}
+      {...((failed !== null || list.code !== null || list.truncated) && {
+        intro: <PlatformInviteNotes failed={failed} list={list} />,
+      })}
       items={items}
       getKey={itemKey}
       Row={ColumnRow}
@@ -45,7 +47,7 @@ export function PlatformInvitesAllScreen() {
       rowAttributes={itemAttributes}
       ready={list.rows !== null}
       empty={
-        list.rows === null && code !== null ? null : (
+        list.rows === null && list.code !== null ? null : (
           <p className="text-gray-600" data-testid={none}>
             {t(none)}
           </p>

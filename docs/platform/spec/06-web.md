@@ -4062,7 +4062,7 @@ Until the setting names a task no run can start, and the page says so.
   then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
   (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
   while scrolling, the task that took part last first or the other way round (`?sort=oldest`, the hub's order over
-  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list.
+  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list, whose list page has the same two orders.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4570,6 +4570,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The first ten members stand in the order of the column whose head was chosen, out of all of them; "Show all" leads to `/o/:org/members/all`, whose rows show the same facts and the same row menu, with a search by name and the orders of the heads.
   The link names the hub's number of the members (`GET /v1/orgs/{org}/members/count`), asked for only while there are more than ten; the members themselves come from the verified log.
   The ten newest invitations are asked for with `kind=user&state=current&limit=10`, and "Show all {n}" with the hub's total leads to `/o/:org/members/invites`; the orders of the heads are orders of the whole list there, which is read to its end while one is chosen.
+  A failed read of the figures is said above every member on `/o/:org/members/all`, whose rows come from the verified log, with "Try again".
+  Every list of invitations says why its read failed with "Try again"; the reason of a refused revocation is a line of its own without it, because reading the list again revokes nothing.
   The member rows of §7.1 are heavy rows as well: their list renders at most two pages of 50 (`MEMBER_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 200 rows of an org with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
@@ -4966,6 +4968,7 @@ all still shown, in these places:
   What the hub cut stands above the rows.
   The i symbol of the card of the rows names their source: each row is a physical host with its one state and its free capacity, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
+  Until the hub has answered the filter or the order just chosen, also after a failed read, the rows are marked as busy and "These devices still belong to the previous selection." / "Diese Geräte gehören noch zur vorherigen Auswahl." stands above them (`platform-fleet.devices.pending`); without a row the list says that it is loading, never that no device matches.
   The page holds the first ten of the hub's order, the newest enrolment first until an order is chosen – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (the hub's `waiting_total`, no total of the page's own).
   Opened, it lists the at most ten devices of the hub's `waiting`, the oldest wait first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
@@ -4998,6 +5001,7 @@ all still shown, in these places:
   The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
   The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
   A filter by state applies to all groups, and a group with a match opens; it offers every state a VM can have.
+  Until the hub has answered the state just chosen, each group is marked as busy, names only how many VMs it has at all and shows none of the state before.
   The search over the VMs (kind, state, organization, workgroup) matches names only the client reads, so it stands on their list page: "Search VMs" / "VMs suchen", beside the filter on one line (C2), leads there with the state.
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its free capacity.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
@@ -5762,6 +5766,8 @@ read names no source and says so).
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
   The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
+  The list page also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
+  Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
@@ -6006,6 +6012,7 @@ the client shows nothing of this section and sends no `handling`.
   It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
   (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
   When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
+  It states no number of its rows: a VM stands with the rows of its sessions.
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
   View type of the UI health report:

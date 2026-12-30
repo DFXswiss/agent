@@ -181,10 +181,7 @@ describe('platform invitations', () => {
     fireEvent.click(await screen.findByTestId('platform-invites.item.menu.more'));
     fireEvent.click(screen.getByTestId('platform-invites.item.revoke'));
     await waitFor(() =>
-      expect(screen.getAllByTestId('platform-invites.list.error').at(-1)).toHaveAttribute(
-        'data-code',
-        'invite_consumed',
-      ),
+      expect(screen.getByTestId('platform-invites.list.revoke-error')).toHaveAttribute('data-code', 'invite_consumed'),
     );
     const empty = await orgWorld();
     inviter(empty, true);
@@ -209,6 +206,10 @@ describe('platform invitations', () => {
     // neither still loading nor empty
     expect(screen.queryByTestId('lists.loading')).toBeNull();
     expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
+    failing.client.on('GET /v1/platform/invites', () => ({ invites: [row('a')], next_before: null, total: 1 }));
+    fireEvent.click(screen.getByTestId('platform-invites.list.error.retry'));
+    expect(await screen.findAllByTestId('platform-invites.item')).toHaveLength(1);
+    expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
     cleanup();
     const empty = await orgWorld();
     inviter(empty, true);

@@ -252,6 +252,7 @@
   "filter.all": "All",
   "filter.reset": "Reset",
   "filter.none": "No device matches the filters.",
+  "filter.pending": "These devices still belong to the previous selection.",
   "sort.hub": "Newest first",
   "show-all": "Show all {count}",
   "show-all.matches": "Show all {count} matches",

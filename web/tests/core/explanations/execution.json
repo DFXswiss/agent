@@ -108,6 +108,7 @@
     "acts.right.waiting": "state",
     "acts.runs.failed": "state",
     "acts.runs.none": "empty",
+    "agents.all.reading": "state",
     "agents.dialog.all-body": "warning",
     "agents.dialog.body": "warning",
     "agents.dialog.held": "warning",

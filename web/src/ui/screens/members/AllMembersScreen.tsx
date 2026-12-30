@@ -9,6 +9,7 @@ import { loadEveryAccess } from '../../../core/org/access-all';
 import type { MemberRow } from '../../../core/org/members';
 import { type ColumnItem, ColumnRow, columnSorts } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
+import { ListFailed } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import { PeopleStatus } from '../tasks/Grouping';
 import { PAGE, sameValue } from './lists';
@@ -41,18 +42,27 @@ export function AllMembersScreen() {
   const text = useCallback(({ row }: Item) => memberName(t, row), [t]);
   if (view.state === null || !view.member) return <MembersClosed view={view} />;
   const cut = people != null && !people.complete;
-  const accessCut = view.access.value?.truncated === true;
+  const { access } = view;
+  const accessCut = access.value?.truncated === true;
+  // `not_found` is the hub's answer to a reader who is no admin: no failure, as in the summary (`AccessSummary`)
+  const accessError = access.error === 'not_found' ? null : access.error;
   return (
     <>
       <FullListPage<Item>
         listId="members"
         title={t('members.title')}
         back={{ to: membersPath(org), label: t('members.title') }}
-        {...((counting || cut || accessCut) && {
+        {...((counting || cut || accessCut || accessError !== null) && {
           intro: (
             <>
               {counting && <PeopleStatus people={null} failed={false} counting />}
               <PeopleCut people={people} />
+              <ListFailed
+                code={accessError}
+                reload={access.reload}
+                testId="members.accounts.failed"
+                failed="members.accounts.failed"
+              />
               {accessCut && (
                 <p className="text-sm text-gray-600" data-testid="members.accounts.truncated">
                   {t('members.accounts.truncated')}
