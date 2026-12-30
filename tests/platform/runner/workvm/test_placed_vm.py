@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import random
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -43,6 +44,7 @@ from ..runplace.test_stream_wiring import context as device_context
 from .kit import TASK, WG, FakeLima, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
 from .test_remote_processes import AGENT, ECHO
+from .test_remote_shell import tar_of
 
 OTHER = "0193002d-0000-7000-8000-0000000000d2"
 AWAY = HubTransportError("hub_unreachable")
@@ -270,6 +272,40 @@ def test_the_scratch_files_of_a_placement_are_sealed_with_its_tasks_key(world: W
         await shell.close()
         assert sealfile.seal_for(scratch) is None
         await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_the_device_keeps_a_tasks_workspace_contents_after_the_placement(world: World) -> None:
+    """The second push carries almost nothing over the stream, the VM gets it whole, and what stays after the end is
+    sealed and goes with the task's wipe."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        await started(target, reports)
+        shell = source_shell(link)
+        workspace = tar_of({"big.bin": (0o644, random.Random(4).randbytes(3_000_000))})
+        tar = world.tmp / "push.tar"
+        tar.write_bytes(workspace)
+        carried = [0]
+        for _push in range(2):
+            pushed = await shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar, timeout=30.0, limit=4096)
+            assert pushed.returncode == 0
+            carried.append(sum(len(frame["data"]) for frame in link.data()))
+        tar.unlink()
+        assert world.helper.applied == [(".", workspace)] * 2
+        assert carried[1] > len(workspace)
+        assert carried[2] - carried[1] < 50_000
+        target.follow([])
+        await over(target)
+        await shell.close()
+        assert target.contents is not None
+        assert target.contents.serving == {}
+        (kept,) = world.tmp.iterdir()
+        assert kept == target.contents.tasks[TASK].directory
+        assert TASK in kept.name
+        assert all(path.read_bytes().startswith(sealfile.MAGIC) for path in kept.iterdir())
 
     world.run(body)
 

@@ -319,6 +319,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261229050500_condition_totals)
             ("person_act_passed_over_total",),
             ("release_own_conditions_total",),
+            # the gesture of a release approval, also one the previous hub code inserts (follow-up of #4452, migration
+            # 20261230080000_release_gesture)
+            ("release_gesture_kept",),
+            ("release_gesture_r",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
@@ -826,6 +830,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
+        "release_gesture_kept",  # migration 20261230080000_release_gesture
+        "release_gesture_r",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

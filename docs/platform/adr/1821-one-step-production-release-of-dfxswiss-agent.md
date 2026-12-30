@@ -127,6 +127,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 ### 5. The approval is the single merge order
 
 - The valid approval creates, in the same transaction, the one merge request of ADR-1660 for exactly the request's pull request, base and head, pinned to the request (origin `release`).
+- One merge has one record, owned by one request; the rollout under a later valid text of the same pull request and head, once every text that ordered that merge expired, refers to the record without owning it (`merge_owner` false, hub migration `20261230120000_release_request_refers`, ADR-1660 note 14), so a recorded merge can always be rolled out under a valid approval.
 - The ordinary route `POST /v1/workgroups/{wg}/merge-requests` refuses every request into `main` of `dfxswiss/agent` (`403 forbidden`, reason `release_approval_required`), whoever asks and whatever grant they hold: a grant alone never orders this merge.
 - No automatic path reaches `main` (ADR-1660 section 1 already refuses it).
 - The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has a stored approval of an active, allowlisted key that verifies again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.
@@ -247,6 +248,7 @@ Only the central executor of [ADR-538](538-a-runner-is-only-hardware.md) submits
   Each of these can turn on the same head, for example by a check that ran again.
   While the text is valid and nothing moved, the person approves the same request again on the page with one new gesture, and only what the page offers at that moment passes; a key that approved it already may do so, and its stored approval still counts once.
   The new gesture is kept in the append-only `hub.release_approval_again`, which nothing counts, so the same call after a lost reply gets the stored state and not `key_used`.
+  A gesture is new only by what no encoding changes, the key and the ECDSA value `r` of its assertion (`hub.release_gesture`, whose primary key admits each once): the same signature in another line wrapping, with a needless leading zero or with the other valid value `n - s` is refused `key_used` (Review 2 of #4452, finding 1).
   That approval orders a new merge request and a new review; every other end of the merge request, such as a refusal of the write by GitHub, stays final, and sections 4 and 5 hold otherwise.
 - While no central executor is online, or the page cannot read whether one is, the approval orders the merge without the request, and the page says so in one sentence; the merge waits as above for a review that may come from any account, ends without merging when none comes, and the person approves again on the page.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.

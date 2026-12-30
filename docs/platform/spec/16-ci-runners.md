@@ -2652,6 +2652,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
+   A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
@@ -2661,12 +2662,15 @@ The rules of the steps of section 18.1 hold for the light checks: which heads ar
 The hub runs no heavy check, on a release head and on an order neither (the owner's decision of 2026-12-30): a start that names one, or none, ends `refused` with `unknown_check`.
 
 1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
+   The question counts only from a platform device with a workgroup in an organization whose repository the platform checks; an organization's own device never silences the hub.
    No switch decides that, so stopping the service or losing its device hands over by itself.
    Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
    A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so no status stays pending.
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
+   Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
+   A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
    The output goes to the task of the pull request as before and never into the queue.
    A restart of the device's runner hands the check over to the next one (step 5 of section 18.1); one it still cuts runs again each time and counts as no run (`ci_retry.UNCOUNTED`).

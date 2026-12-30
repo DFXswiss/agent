@@ -336,8 +336,11 @@ def test_the_addon_reads_file_tools_and_asks_after_commit_requests_only() -> Non
         assert addon.written(body(tool, {"file_path": CODE})) == CODE
     assert addon.written(body("NotebookEdit", {"notebook_path": "a.ipynb"})) == "a.ipynb"
     assert addon.written(body(addon.REQUEST_TOOL, {"type": "github.commit", "params": {}})) is None
-    synced = {"direction": "from_vm", "path": "repos/o/n/"}
-    assert addon.written(body(addon.SYNC_TOOL, synced)) == f"repos/o/n/{addon.SYNCED}"
+    for synced in (
+        {"direction": "from_vm", "path": "repos/o/n/"},
+        {"direction": "from_run", "path": "repos/o/n/", "run_id": "tr-0123456789ab"},
+    ):
+        assert addon.written(body(addon.SYNC_TOOL, synced)) == f"repos/o/n/{addon.SYNCED}"
     assert draftpr.checkout_repo(WORK, f"repos/o/n/{addon.SYNCED}") == "o/n"  # a whole checkout brought back
     assert draftpr.checkout_repo(WORK, f"repos/{addon.SYNCED}") is None  # above a checkout: no repository
     for tool, tool_input in (

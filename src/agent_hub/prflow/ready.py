@@ -147,12 +147,16 @@ def _by_itself(row: Sequence[Any]) -> bool:
     return row[4] == READY and isinstance(detail, dict) and detail.get("origin") == "auto_merge"
 
 
-def _by_admin(connection: Any, row: Sequence[Any]) -> bool:
+def _by_admin(connection: Any, row: Sequence[Any], now: datetime) -> bool:
     """Whether the hub may still take the pull request out of draft by itself (`conditions.NOT_ADMIN`): it comes from
     an admin or from a person whose pull requests the hub merges at once (`agent_hub.automerge.owners.ADMIN_OR_OWNER`),
-    or an open merge order covers it (`orders.COVERS_PULL`)."""
-    from agent_hub.automerge import orders, owners  # noqa: PLC0415 - `automerge` imports this package
+    or an open merge order covers it (`orders.COVERS_PULL`). First, at the hub's time `now`, the sign of every newest
+    kept read of the default branch older than `heads.MAX_AGE_S` (`heads.expire`), as the executor asks it
+    (`owners.holds`), so a merge owner's head proof never decides Ready on a read older than that (follow-up of #4526,
+    point R2)."""
+    from agent_hub.automerge import heads, orders, owners  # noqa: PLC0415 - `automerge` imports this package
 
+    heads.expire(connection, now)
     asked = (
         f"SELECT {owners.ADMIN_OR_OWNER} OR {orders.COVERS_PULL} FROM hub.core_pull p"
         " WHERE p.repo_id = %s AND p.number = %s"
@@ -399,12 +403,14 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
     return _hub_wrote(connection, row, assessment.ready_hold, pull.full_name)
 
 
-def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
+def _decided(
+    connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters, now: datetime
+) -> str | None:
     """The revalidation of an intent the reader's row allows (steps 0 and 1): the node ID the reader keeps; `DEFERRED`
     while the facts, the node ID or the organization's writer (`OrgWriters.decides`) are missing for now; `stale` when
     the facts refuse a Ready or no longer call for its compensation (`_reviewed`), and for auto-merge's own Ready of a
     pull request the hub may no longer take out of draft by itself (`_by_admin`)."""
-    if _by_itself(row) and not _by_admin(connection, row):
+    if _by_itself(row) and not _by_admin(connection, row, now):
         return "stale"
     refused = _refusal_of(connection, pull, _own(row)) if row[4] == READY else _reviewed(connection, pull, row)
     if refused is not None:
@@ -419,7 +425,7 @@ def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: liv
     return node
 
 
-def _prepared(pool: Any, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
+def _prepared(pool: Any, row: Sequence[Any], writers: live.OrgWriters, now: datetime) -> str | None:
     """Step 0 (module docstring): the node ID; `DEFERRED` while something is missing for now; None when the reader's
     row or the hub's facts no longer allow the write (the claim records why)."""
     with transaction(pool) as connection:
@@ -428,7 +434,7 @@ def _prepared(pool: Any, row: Sequence[Any], writers: live.OrgWriters) -> str | 
             return live.DEFERRED
         if pull is None or not _allowed_now(pull, row):
             return None
-        found = _decided(connection, pull, row, writers)
+        found = _decided(connection, pull, row, writers, now)
     return None if found == "stale" else found
 
 
@@ -448,7 +454,7 @@ def _claim(
         found = live.FOREIGN if pull is not None and pull.org_id != org else "stale"
         connection.execute(live._RUN, (uuid7(), org, key, found, now))
         return found, None
-    node = _decided(connection, pull, row, writers)
+    node = _decided(connection, pull, row, writers, now)
     if node == live.DEFERRED:
         return live.DEFERRED, None
     if node == "stale":
@@ -545,7 +551,7 @@ def _one(
     ended (`clock`, never before the pass's `now`), so `readying.revert` measures from the write, not the pass. `pace`
     books the write and never holds it (`live`, "Pace")."""
     try:
-        if _prepared(pool, row, writers) == live.DEFERRED:
+        if _prepared(pool, row, writers, now) == live.DEFERRED:
             return live.DEFERRED
         with transaction(pool) as connection:
             outcome, write = _claim(connection, row, now, writers)

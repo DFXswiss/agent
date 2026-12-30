@@ -15,7 +15,9 @@ may void it (`handoff.hand_off_safely`, `heads.doubted`).
   reads; where GitHub takes no commit as `headRef` the reader asks GitHub's REST compare, where it takes one it asks
   none; a first page that fails with the comparisons is asked again without them;
 - points 1 and 3 of Review 2 of #4457: a rate limit of the REST compare keeps what the first page proved, and every
-  delivery of another GitHub ID is a sign, a tag push and an event the reader takes nothing of too.
+  delivery of another GitHub ID is a sign, a tag push and an event the reader takes nothing of too;
+- points S5 and R3 of the follow-up of #4526: a first page GitHub answered in part keeps what it proves before the read
+  fails, and a hold of the REST compare records no successful read.
 
 `heads.wanted` (the heads the proofs of the open pull requests rest on, by the owners' rows) is replaced by the heads a
 test names, the kept tip always first (`ASKED` empty: the real one); its statements are tested in
@@ -501,6 +503,69 @@ def test_review_2_point_1_a_rate_limit_of_the_rest_compare_keeps_what_the_page_p
     read(scene)
     assert answer(scene)[1] == 5151, "the GitHub ID the page named was thrown away with the rate limit"
     assert proof(scene, A, "e6" * 20) is None, "the proof counted on past the break the page showed"
+
+
+def test_r3_a_hold_of_the_rest_compare_records_no_successful_read(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #4526, point R3: a hold of GitHub's REST compare in the same read wrote the repository's row from
+    the first page (`store.write_repo`: `read_at` now, the failure cleared) before it raised, so the read was recorded
+    as a success beside its failure. Now only what the page proved of the default branch's ancestry is kept, and the
+    repository's row, its branches and lists wait for a read that ends. Red on develop: `read_at` moved."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False  # every read asks GitHub's REST compare
+    known(scene)
+    before = scene.one("SELECT read_at, github_id FROM hub.core_repo WHERE id = %s", scene.repo().id)
+    scene.github.repos[NAME].github_id = 5151
+    at(scene, C)
+
+    async def limited(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitHubAppError("rate_limited", 403)
+
+    assert scene.reader.app is not None
+    monkeypatch.setattr(scene.reader.app, "rest", limited)
+    read(scene)
+    after = scene.one("SELECT read_at, github_id, read_failure FROM hub.core_repo WHERE id = %s", scene.repo().id)
+    assert tuple(after[:2]) == tuple(before), "the held read wrote the repository's row as a successful read"
+    assert after[2] is not None, "the held read was not recorded as failed"
+    assert answer(scene)[1] == 5151, "what the page proved was not kept"
+    assert proof(scene, A, "e6" * 20) is None
+
+
+def test_s5_a_partial_first_page_keeps_what_it_proves_before_it_fails(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Follow-up of #4526, point S5: GitHub answered the first page in part - a null pull request node beside its
+    error - and the page failed to parse before the reader kept what it proved, so the break it showed (here the
+    repository created again under its name, another GitHub ID and a default branch without the kept tip) was thrown
+    away and the old proof counted on. Now the reader keeps that first (`graphql.parse_chain`, `heads.answered` without
+    a confirmation), then the read fails; a partial page that would confirm the chain gives no proof back, and the next
+    whole read does. Red on develop: the GitHub ID stayed and the proof counted."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    original = scene.github._reconcile
+
+    def partial(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["pullRequests"]["nodes"].append(None)
+        return data
+
+    monkeypatch.setattr(scene.github, "_reconcile", partial)
+    error = {"type": "FORBIDDEN", "path": ["repository", "pullRequests", "nodes", 0], "message": "Resource protected"}
+    scene.github.part_errors = [error]
+    scene.github.repos[NAME].github_id = 5151
+    at(scene, C)
+    read(scene)
+    assert answer(scene)[1] == 5151, "the GitHub ID the partial page named was thrown away with its failure"
+    assert proof(scene, A, "e6" * 20) is None, "the proof counted on past the break the partial page showed"
+    read(scene)  # the partial page of the new repository would confirm the chain: it confirms nothing
+    assert proof(scene, C, "f7" * 20) is None, "a partial page confirmed the chain"
+    monkeypatch.setattr(scene.github, "_reconcile", original)
+    scene.github.part_errors = []
+    read(scene)
+    read(scene)
+    assert proof(scene, C, "0a" * 20) is not None, "the whole reads after it did not give the proof back"
 
 
 @pytest.mark.parametrize("event", ["push of a tag", "workflow_run", "issues"])

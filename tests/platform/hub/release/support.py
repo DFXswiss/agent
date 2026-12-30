@@ -48,6 +48,19 @@ def path(checkpoints: Checkpoints, wg: Any = None) -> str:
     return f"/v1/workgroups/{wg or checkpoints.scene.wg}/release-approvals"
 
 
+def forget_gestures(owner: Any) -> None:
+    """Remove the gestures whose approval a reset of a timing test removed (outside the timer, the owner's connection):
+    a measured call gives the same signature again, which the hub refuses `key_used` while its gesture is kept
+    (`hub.release_gesture`, Review 2 of #4452, finding 1)."""
+    owner.execute("ALTER TABLE hub.release_gesture DISABLE TRIGGER release_gesture_no_change")
+    owner.execute(
+        "DELETE FROM hub.release_gesture g WHERE NOT EXISTS (SELECT 1 FROM hub.release_approval a"
+        " WHERE a.id = g.approval_id) AND NOT EXISTS (SELECT 1 FROM hub.release_approval_again a"
+        " WHERE a.id = g.approval_id)"
+    )
+    owner.execute("ALTER TABLE hub.release_gesture ENABLE ALWAYS TRIGGER release_gesture_no_change")
+
+
 def release_text(now: datetime, *, base: str = BASE, head: str = HEAD, tree: str = TREE, hours: int = 12) -> str:
     """A fresh release text of the release pull request, issued at `now`, valid `hours`, with a new nonce."""
     return text.render(

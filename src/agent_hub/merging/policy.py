@@ -21,7 +21,7 @@ the shared credential provider in place.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 ANSWER_SECONDS = 30
@@ -56,6 +56,16 @@ class Pinned:
     person: bool = True
     org: str = ""
     workflows: bool | None = None
+    check: Callable[[], None] | None = field(default=None, compare=False, repr=False)
+    """The executor's check of a merge owner's exemption the write rests on (`executor._proof`), which the writer calls
+    right before every send of the merge write - the merge call, its send again after a `401`, the one write more with
+    `workflows` and the enqueue - after any token it fetched for it: it raises `ProofLost` when the exemption holds no
+    more, and nothing is sent (follow-up of #4526, point S4). None for a write that rests on no exemption."""
+
+
+class ProofLost(Exception):
+    """The merge owner's exemption a write rests on no longer holds right before its send (`Pinned.check`): nothing was
+    sent; the executor assesses the request again under the rules of everybody else (`executor.OWNER_CHANGED`)."""
 
 
 OUTSIDE = "records_outside"
