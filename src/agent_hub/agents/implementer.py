@@ -30,7 +30,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field
 
-from agent_hub.agents import combinations
+from agent_hub.agents import pinning
 from agent_hub.agents.review_child import PROFILE
 from agent_hub.auth.fields import B64u32, Strict
 
@@ -105,4 +105,4 @@ def program_of(
     }
     row = connection.execute(PROGRAM_SQL, values).fetchone()
     assert row is not None  # sessions are never deleted, and the caller read the asking one
-    return combinations.CLAUDE_CODE if row[0] is None else str(row[0])
+    return pinning.FIRST.program if row[0] is None else str(row[0])

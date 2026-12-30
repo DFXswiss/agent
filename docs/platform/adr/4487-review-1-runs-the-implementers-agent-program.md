@@ -48,7 +48,7 @@ The hub refuses a Review 1 that names a model neither the giving session nor one
 It judges by the models the devices reported, and judges nothing while one of them is unknown.
 
 Both reads of the implementer take one row from the end of a partial index, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
-Before these indexes, the slowest of 80 registrations beside 50,000 operations of one task took 49.0 ms and its slowest new statement 5.6 ms, measured at the hub.
+Measured at the hub in a test VM of 4 cores (run tr-1c03319bcfed, 80 requests), with 70,000 operations of the task and 20,000 pushes to the named pull request: the slowest registration took 53.9 ms and the slowest read of the implementer 0.74 ms.
 
 ### What a refusal says
 
