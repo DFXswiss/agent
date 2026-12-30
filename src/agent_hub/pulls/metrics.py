@@ -142,7 +142,8 @@ LAG_BUCKETS = (5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 900.0, 3600.0)
 class Facts:
     """The lag of the hub's facts of auto-merge after a change of their head (`agent_hub.automerge.hubfacts`, incident
     of 2026-12-24): the gauges `agent_hub_pull_facts_waiting` (open heads whose kept facts are older than their newest
-    change) and `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits), as the reader last measured
+    change, or than `hubfacts.AGED_WAIT_S` without one) and `agent_hub_pull_facts_wait_seconds` (how long the oldest of
+    them waits, aged facts since that age, so more than 120 is more than `hubfacts.BOUND_S`), as the reader last measured
     them (`hubfacts.look`, every `hubfacts.WAITING_EVERY_S`), and `agent_hub_pull_facts_failing` (open heads whose
     last build failed with nothing changed since, which wait for no change and are measured apart, Reviews 1 and 2 of
     #2576); the histogram `agent_hub_pull_facts_lag_seconds` of the lag of each build of a change when it was taken, and
@@ -178,10 +179,10 @@ class Facts:
             waiting, wait, counts, total, late = self._waiting, self._wait, list(self._counts), self._sum, self._late
             failing = self._failing
         lines = [
-            f"# HELP {FACTS_WAITING} Open heads whose facts of auto-merge are older than their newest change.",
+            f"# HELP {FACTS_WAITING} Open heads whose facts of auto-merge are older than their newest change or 780 s.",
             f"# TYPE {FACTS_WAITING} gauge",
             f"{FACTS_WAITING} {waiting}",
-            f"# HELP {FACTS_WAIT} Seconds the oldest change of an open head waits for its facts of auto-merge.",
+            f"# HELP {FACTS_WAIT} Seconds the oldest change or aged facts of an open head wait for a build.",
             f"# TYPE {FACTS_WAIT} gauge",
             f"{FACTS_WAIT} {round(wait, 3)}",
             f"# HELP {FACTS_FAILING} Open heads whose last facts build failed, unchanged since.",

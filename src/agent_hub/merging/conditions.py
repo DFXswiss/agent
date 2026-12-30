@@ -84,7 +84,9 @@ PULL = (
     " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1),"
     # the outcomes on the newest facts of the head whatever their age, with the time and the base of these facts, and
     # what the hub's own rows say now where the decision judged no fresh facts (`tree.Tree.aged`)
-    " d.shown_rules, d.shown_facts_built_at, f.base_ref, p.draft, " + review_columns.COLUMNS + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
+    " d.shown_rules, d.shown_facts_built_at, f.base_ref, p.draft, "
+    + review_columns.COLUMNS
+    + " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
