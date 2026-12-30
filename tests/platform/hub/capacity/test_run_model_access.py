@@ -437,10 +437,10 @@ def used(answer: Json, scene: Moves, **changes: Any) -> Json:
     return {**body, **changes}
 
 
-def push(scene: Moves, device: Actor, seq: int, body: Json) -> tuple[str, str | None]:
+def push(scene: Moves, device: Actor, seq: int, body: Json, **options: Any) -> tuple[str, str | None]:
     scene.desk.hub.clock.advance(1)
     item = {"origin_seq": seq, "item_kind": "run_usage", "body": body}
-    response = scene.fleet.client(device).post("/v1/device/outbox", json={"items": [item]})
+    response = scene.fleet.client(device).post("/v1/device/outbox", json={"items": [item]}, **options)
     assert response.status_code == 200, response.text
     [result] = response.json()["results"]
     return result["status"], result.get("error")
@@ -548,7 +548,8 @@ def test_a_run_usage_item_names_a_record_or_leaves_the_field_out(scene: Moves) -
     scene.desk.online(central, ROOMY)
     post(scene, central, grant(answer))
     before = booked(scene, session)
-    assert push(scene, central, 1, used(answer, scene, subscription_id=None)) == ("rejected", "request_invalid")
+    empty = used(answer, scene, subscription_id=None)
+    assert push(scene, central, 1, empty, **UNCHECKED) == ("rejected", "request_invalid")
     assert booked(scene, session) == before
     assert push(scene, central, 2, used(answer, scene)) == ("ok", None)
 
