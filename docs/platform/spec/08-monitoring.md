@@ -760,7 +760,8 @@ There is one hub process per database ([hub-operation.md §1](../runbooks/hub-op
 - A work VM that does not run (`stopping`, `stopped`, `deleting`) is sampled for its sizes (`13-work-vm.md` §10); its
   samples stay raw samples and never reach a rollup, so they add no runtime, CPU or memory to a task
   (`rollup.WORKVM_RAN`).
-- Every statement of the pass stays within the default maximum of a statement ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), #2752): the pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
+- Every statement of the pass stays within the default maximum of a statement ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), #2752).
+  The pass reads the buckets of the received samples once (`rollup.read_touched`) and gives them to each recompute as keys, a chunk, an hour, a two-hour bucket or a day per statement; the fold, the back-fills and the prunes go in such steps as well.
   At the bound of 100 ms of that time this was not shown for the passes that fold a history not folded yet, where one statement took over 100 ms in three of five runs on a test VM ([F-PR2752](../hub-call-inventory/F-PR2752.md)); production has folded its history.
   Nor was it for the pass after hours of standstill, where `rollup.PRUNE_SAMPLES` took 136.4 ms once on a test VM with 2 cores.
   The pass stays one transaction; it folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), and the next pass goes on from there.
@@ -1015,10 +1016,12 @@ The rules:
   - Expression (sketch): `sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m])) > 0` - the hand-off of a stored webhook delivery to the pull reader failed and was rolled back alone; the reconciliation corrects the core pull requests within 60 seconds (hub log line `pulls.handoff event= seq= failed` names the delivery and the error's type)
   - For: 0m
 - Rule: `agent-hub-request-over-budget` (warning, ADR-1191 section 7)
-  - Expression (sketch): the longest request of a route in 15 minutes (`max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))`) above `agent_hub_request_limit_seconds` of the same route - one alert per route; it also shows the requests over the maximum of the window (`increase` of `agent_hub_requests_over_budget_total`, a second figure the rule shows, §3.1)
+  - Expression (sketch): the longest request of a route in 15 minutes (`max by (server, method, route, kind) (max_over_time(agent_hub_request_duration_seconds_max[15m]))`) above `agent_hub_request_limit_seconds` of the same route - one alert per route.
+    It also shows the requests over the maximum of the window (`increase` of `agent_hub_requests_over_budget_total`, a second figure the rule shows, §3.1)
   - For: 0m
 - Rule: `agent-hub-statement-over-budget` (warning, ADR-1191 section 7)
-  - Expression (sketch): the longest run of a statement shape in 15 minutes (`max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))`, joined with `agent_hub_statement_info`) above `agent_hub_statement_limit_seconds` of the same statement and owner - one alert per statement shape and owner of a request; it also shows the runs over it of the window
+  - Expression (sketch): the longest run of a statement shape in 15 minutes (`max by (server, owner, statement) (max_over_time(agent_hub_statement_duration_seconds_max{owner=~"(GET|HEAD|POST|PUT|DELETE|OTHER) .+"}[15m]))`, joined with `agent_hub_statement_info`) above `agent_hub_statement_limit_seconds` of the same statement and owner - one alert per statement shape and owner of a request.
+    It also shows the runs over it of the window
   - For: 0m
 - Rule: `agent-hub-github-quota-wait` (critical, ADR-1914)
   - Expression (sketch): `sum by (server, identity, resource, lane) (increase(agent_hub_github_quota_waits_total{lane=~"write|read|operation"}[15m])) > 0` - something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21: a central executor's, a hub client's (`agent_hub.github_budgets.hub_meter`) or a session's wait

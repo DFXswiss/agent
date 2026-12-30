@@ -30,11 +30,9 @@ A repository may keep one row per test run
 
 - Values come only from a real run, entered with the repository's script and never by hand.
   Enter a red run as red and a value over its maximum as it is, and name both in the pull request.
-- `max_ms` is the maximum response time of the endpoint, 500 ms by default, for every single request.
-  A higher one needs its reason in `max_reason`: without it the check is red, also on an ignored row, and reviews judge
-  the reason. That the endpoint is slow today is none.
-- A time of 0, or none, means never run, and the row is due.
-  What did not run keeps its row.
+- `max_ms` is the endpoint's maximum for every single request, 500 ms by default; a higher one without a reason in
+  `max_reason` is red, also on an ignored row, and reviews judge the reason: being slow today is none.
+- A time of 0, or none, means never run, and the row is due; what did not run keeps its row.
 - A repository without such lists names each run, its result and its time in the pull request's text.
 
 ## What your pull request owes

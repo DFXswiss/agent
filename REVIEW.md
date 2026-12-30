@@ -614,7 +614,8 @@ Each of these is a defect:
 
 ## Every hub call within its maximum (E-87)
 
-This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-4525](docs/platform/adr/4525-every-endpoint-has-its-own-maximum-response-time.md), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-its-maximum)): every endpoint has its own maximum response time, 500 ms by default, and every single request stays within it.
+This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-4525](docs/platform/adr/4525-every-endpoint-has-its-own-maximum-response-time.md), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-its-maximum)).
+Every endpoint has its own maximum response time, 500 ms by default, and every single request stays within it.
 A database statement stays within the default or, behind an endpoint with a higher maximum, within that maximum.
 The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
 What a pull request that touches a call must show is stated in ADR-1191 section 6; every call has the full duty stated there.
