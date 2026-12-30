@@ -1,9 +1,8 @@
-"""Review 2 of #4439, finding 3: a repository answer the response cache gives again without asking GitHub
-(`GitHubResponse.kept`, the fresh window of `GET /repos/{r}`) may name the ID of a repository deleted and made anew
-under its name since. Nothing of the operation confirms it, so `ops.confirmed` leaves its `id` out: the pre-checks of
-`github.push` and `github.rebase` (`access.repository`) and the search for a fork (`fork.find`) name no `repo_id`
-then, the write no `head_repo_id`, and the names decide (`contexts.store.pull_of_branch`). No request is added: an
-answer GitHub gave now, also one it confirmed with `304`, keeps its ID."""
+"""Review 1 of #4448, finding 2: a repository answer the response cache gives again without asking GitHub
+(`GitHubResponse.kept`, the fresh window of `GET /repos/{r}`) keeps its `id`, marked `ops.KEPT_ID`. Such an ID may
+confirm a pull request whose row names the same ID, but never exclude one that names another
+(`contexts.store.pull_of_branch`): the repository may have been deleted and made anew under its name since. No request
+is added: an answer GitHub gave now, also one it confirmed with `304`, carries no mark and decides both ways."""
 
 from __future__ import annotations
 
@@ -34,7 +33,7 @@ def settings(asked: list[str]) -> GitHubSettings:
     )
 
 
-def test_a_kept_repository_answer_names_no_id() -> None:
+def test_a_kept_repository_answer_keeps_its_id_marked() -> None:
     asked: list[str] = []
 
     async def main() -> tuple[Any, ...]:
@@ -47,14 +46,16 @@ def test_a_kept_repository_answer_names_no_id() -> None:
     first, again, repository = asyncio.run(main())
     assert asked.count(f"/repos/{REPO}") == 1  # no request added: the kept answer is given again as before
     assert (first.kept, again.kept) == (False, True)
-    assert ops.confirmed(first)["id"] == 7
-    assert "id" not in ops.confirmed(again)
-    assert ops.confirmed(again) == {key: value for key, value in ANSWER.items() if key != "id"}
-    assert "id" not in repository
-    assert ops.repo_id(repository) is None
+    assert ops.confirmed(first) == ANSWER
+    assert not ops.kept_id(ops.confirmed(first))
+    assert ops.confirmed(again) == {**ANSWER, ops.KEPT_ID: True}
+    assert ops.repo_id(repository) == 7
+    assert ops.kept_id(repository)
 
 
-def test_an_answer_github_gave_keeps_its_id() -> None:
+def test_an_answer_github_gave_carries_no_mark() -> None:
     headers = httpx.Headers({})
-    assert ops.confirmed(GitHubResponse(200, dict(ANSWER), headers))["id"] == 7
-    assert "id" not in ops.confirmed(GitHubResponse(200, dict(ANSWER), headers, kept=True))
+    assert not ops.kept_id(ops.confirmed(GitHubResponse(200, dict(ANSWER), headers)))
+    assert ops.kept_id(ops.confirmed(GitHubResponse(200, dict(ANSWER), headers, kept=True)))
+    without = {key: value for key, value in ANSWER.items() if key != "id"}
+    assert not ops.kept_id(ops.confirmed(GitHubResponse(200, dict(without), headers, kept=True)))

@@ -56,7 +56,8 @@ async def client(request: PrecheckRequest) -> AsyncIterator[GitHubClient]:
 
 async def repository(github: GitHubClient, repo: str, *, write: bool = False) -> dict[str, Any]:
     """The repository answer; with `write` the write must be possible, directly or through the identity's fork
-    (`fork.route`: `repo_read_only` when neither is). Its `id` only where GitHub answered it now (`ops.confirmed`)."""
+    (`fork.route`: `repo_read_only` when neither is). Its `id` is marked where the response cache gave it
+    (`ops.confirmed`)."""
     try:
         answer = await github.request("GET", f"/repos/{repo}")
     except GitHubError as error:

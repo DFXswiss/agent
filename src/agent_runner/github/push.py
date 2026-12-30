@@ -37,9 +37,10 @@ pre-check runs once more with the identity that writes the repository, else it i
 
 The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
 the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent
-where none named it, and where the response cache gave that answer without asking GitHub (`ops.confirmed`: the name may
-name a repository made anew since, Review 2 of #4439). Only this device's plain `result` column keeps it
-(`records.DEVICE_ONLY`): the session's answer
+where none named it. Where the response cache gave that answer without asking GitHub the result also names
+`head_repo_id_kept` (`ops.confirmed`: the name may name a repository made anew since; such an ID confirms, never
+excludes, Review 1 of #4448). Only this device's plain `result` column keeps both (`records.DEVICE_ONLY`): the session's
+answer
 and the event never name it. `contexts.involvement` finds the push's pull request by it where the pull request's row
 names one too - a rename of the fork changes its name, never its ID -, else by the names as before.
 """
@@ -87,6 +88,8 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
     if routed is None and (named := ops.repo_id(info)) is not None:
         data["repo_id"] = named  # the repository's GitHub ID, the result's `head_repo_id`
+        if ops.kept_id(info):
+            data["repo_id_kept"] = True  # from the response cache: the result's `head_repo_id_kept`
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
 
 
@@ -369,8 +372,10 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     url = ops.text(ctx.data.get("html_url"), ops.URL_RE)
     routed, forked = ctx.data.get("fork"), None
     moved = ops.repo_id({"id": ctx.data.get("repo_id")})
+    kept = ctx.data.get("repo_id_kept") is True
     if isinstance(routed, dict):
         forked, url, moved = await fork.ensure_identified(github, repo, routed)
+        kept = not routed.get("create") and ops.kept_id(routed)  # a fork made now names its ID fresh
         repo = forked
     current = await head(github, repo, branch)
     before = _before(ctx.operation.id, current, sha)
@@ -412,6 +417,8 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     }
     if moved is not None:
         result["head_repo_id"] = moved  # the repository the branch moved in, device-only (`records.DEVICE_ONLY`)
+        if kept:
+            result["head_repo_id_kept"] = True  # from the response cache, device-only as well
     return result if forked is None else {**result, "fork": forked}
 
 

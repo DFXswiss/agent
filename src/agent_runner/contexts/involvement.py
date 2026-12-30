@@ -63,9 +63,10 @@ resolved the same way at once; the waits are counted apart from the failed attem
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
 rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head may lie in
 the repository the write moved counts (`store.pull_of_branch` with `head_repo`, the push's `fork` or the rebased fork,
-and `head_repo_id`, the write's plain `result.head_repo_id`), by the table of `store.pull_of_branch`: equal IDs, a
-creation in that repository and a read whose head commit the task's own writes put there come first; a read or a merge
-preparation that tells nothing counts only for a write to the repository itself; two different IDs never match.
+and `head_repo_id`, the write's plain `result.head_repo_id`, kept from the cache where `head_repo_id_kept`), by the
+table of `store.pull_of_branch`: equal IDs, a creation in that repository and a read whose head commit decides it come
+first; a read or a merge preparation that tells nothing counts only for a write to the repository itself; two different
+IDs never match unless the write's came from the cache.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -172,7 +173,11 @@ async def _branched(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int
     moved = _text(params.get("repo")) if touch.type == "github.rebase" else _text(result.get("fork")) or repo
     if repo is None or branch is None or moved is None:
         return "params"
-    head: dict[str, Any] = {"head_repo": moved, "head_repo_id": _number(result.get("head_repo_id"))}
+    head: dict[str, Any] = {
+        "head_repo": moved,
+        "head_repo_id": _number(result.get("head_repo_id")),
+        "head_repo_kept": result.get("head_repo_id_kept") is True,  # from the cache: confirms, never excludes
+    }
     # the task's own pull request first; another task's only once the wait is over, the one nearest the push
     others = env.now() - touch.created_at > RESOLVE_WINDOW
     timed = core[2] and not _core_repo(core, touch, repo)

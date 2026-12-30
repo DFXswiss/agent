@@ -206,9 +206,10 @@ def references(op_type: str, result: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
-DEVICE_ONLY = ("head_repo_id",)
+DEVICE_ONLY = ("head_repo_id", "head_repo_id_kept")
 """The keys of a result only this device's plain `result` column keeps (`contexts.store.pull_of_branch`): GitHub's
-immutable ID of the repository of the head. The session's answer, the `operation.result` event and the sealed result
+immutable ID of the repository of the head, and whether the response cache gave it (`github.ops.confirmed`). The
+session's answer, the `operation.result` event and the sealed result
 never name them (`stripped`), so no contract, no guest, no hub and no older runner sees a key it does not know. One
 rule (Review 2 of #4439): nothing leaves the device without `stripped` - a fresh result in `pipeline._finish`, the
 sealed one in `_sealed`, every `Operation` read from the store in `_row` (also a duplicate's original whose sealed
@@ -357,11 +358,11 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.commit": ("commit_sha", "parent_sha", "tree_sha", "files_changed", "merge_parent", "fork"),
     "github.rebase": (
         *("branch", "onto", "upstream", "old_sha", "new_sha", "base_sha", "commits", "up_to_date", "url", "written"),
-        "head_repo_id",
+        *("head_repo_id", "head_repo_id_kept"),
     ),
     # `contexts.involvement.head_of`, `contexts.store.head_of_branch`; the repository it moved (`involvement.target`);
     # `before`, the head it found, places a read of that head (`contexts.store.WRITTEN`)
-    "github.push": ("sha", "fork", "head_repo_id", "before"),
+    "github.push": ("sha", "fork", "head_repo_id", "head_repo_id_kept", "before"),
     "github.create_pull_request": ("number", "url", "id", "draft", "existing", "fork", "head_repo_id"),
     "github.create_branch": ("branch", "sha", "fork"),  # `watch.MOVED`: a fork's pull request moved into the repo
     "github.bundle": ("head_sha",),

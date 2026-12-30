@@ -541,12 +541,44 @@ def test_a_newer_read_of_a_closed_pull_request_never_takes_the_write(rig: Rig) -
     run(rig, body)
 
 
+def test_a_commit_a_fork_write_only_found_never_books_it_upstream(rig: Rig) -> None:
+    """Red without the repair (Review 1 of #4448, finding 1): a member's task that may only read the repository read
+    the owner's #548 (head S0) through the hub, committed on S0 and pushed; the push went to the fork, whose branch
+    still stood at S0 (its `before`). That commit was found in the fork, not made there: it books nothing to the
+    owner's pull request, and a later push to the repository itself that found S0 there is not excluded by it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        branch, s0 = "feature/f1", "a" * 40
+        await op(ck, "github.get_pull_request", pull(548), {"head": {"ref": branch, "sha": s0}}, head=None)
+        await op(ck, "github.commit", {"repo": REPO, "branch": branch, "message": "m"}, {"commit_sha": "b" * 40})
+        to_fork = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": branch, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "before": s0, "fork": MEMBER_FORK},
+            head=None,
+        )
+        upstream = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": branch, "commit_sha": "c" * 40},
+            {"sha": "c" * 40, "before": s0},
+            head=None,
+        )
+        assert await involvement.round(ck.contexts) == 3
+        assert (await states(ck))[to_fork] == "pending"
+        assert roles(ck)[upstream] == (session_id(1), tag(548), "pushed")
+
+    run(rig, body)
+
+
 def test_reads_the_hub_answered_are_placed_by_the_tasks_own_commits(rig: Rig) -> None:
     """The open point of #4439 (finding 2 of #4423 for the reads the hub serves): the task read the owner's #544 and a
     member's #545 of a fork with the same branch name through the hub, which names no ID of a head's repository. The
     push to the repository itself found the branch at the head the read of #544 saw (its `before`), so #544 is placed
-    there and comes first, although #545 was read later; a read whose head is a commit the task pushed to the fork
-    never takes a write to the repository itself, and a write to the fork takes #545 by that commit."""
+    there and comes first, although #545 was read later; a read whose head is a commit the task made and pushed to the
+    fork never takes a write to the repository itself, and a write to the fork takes #547 by that commit."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -562,6 +594,7 @@ def test_reads_the_hub_answered_are_placed_by_the_tasks_own_commits(rig: Rig) ->
         assert await involvement.round(ck.contexts) == 3
         assert roles(ck)[pushed] == (session_id(1), tag(544), "pushed")
         other = "feature/z"
+        await op(ck, "github.commit", {"repo": REPO, "branch": other, "message": "m"}, {"commit_sha": "e" * 40})
         to_fork = await op(
             ck,
             "github.push",

@@ -282,6 +282,8 @@ def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
         ("github.push", "fork"),  # `involvement._branched`: the repository the push moved, by its name
         ("github.push", "head_repo_id"),  # the same by its GitHub ID, which decides where both sides name one
         ("github.rebase", "head_repo_id"),  # the same (Review 2 of #4423)
+        ("github.push", "head_repo_id_kept"),  # the ID came from the cache: confirms, never excludes (#4448)
+        ("github.rebase", "head_repo_id_kept"),
         ("github.push", "sha"),  # `involvement.head_of`
         ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),
