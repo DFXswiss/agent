@@ -4323,6 +4323,18 @@ def decidable(row: Sequence[Any], now: datetime, *, records: bool = False, repo:
     return fresh(row, now, records=records, repo=repo) and row[2].get(MERGEABLE_UNREAD) is not True
 
 
+def of_head(row: Sequence[Any], *, records: bool = False) -> bool:
+    """Whether the kept facts of `row` (as in `current`) are of exactly the pull request's current head, whatever their
+    age and whatever changed since: what a page shows with their time while the hub reads them anew
+    (`agent_hub.evaluation.decide`, `hub.core_pull_decision.shown_rules`), never what a merge or a Ready is decided on
+    (`decidable`). Not after a failed build, whose time stands in the row in place of that of the facts, and not where
+    only a review comment may have decided what they say (`review_columns.comment_decided`)."""
+    pull_head, built_head, facts, failure, built_at = row[:5]
+    if built_head is None or built_head != pull_head or failure is not None or built_at is None:
+        return False
+    return isinstance(facts, Mapping) and not (records and review_columns.comment_decided(facts))
+
+
 def kept_many(
     connection: Connection, keys: Sequence[tuple[str, int, str]], now: datetime, *, records: bool = False
 ) -> dict[tuple[str, int, str], Kept]:

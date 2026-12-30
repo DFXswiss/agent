@@ -550,7 +550,8 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert found is not None
     assert found.stored is False
     assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
-    assert len(lost.asked[1][1]) == 15
+    assert len(lost.asked[1][1]) == 17
+    assert (lost.asked[1][1][15].obj, lost.asked[1][1][16]) == (found.rules, rows[42][7])  # type: ignore[index]
     assert lost.asked[1][1][14] == HEAD  # the head the decision found ready
     assert lost.asked[1][1][11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
     assert lost.asked[1][1][13].obj == found.rules
@@ -618,6 +619,69 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     assert (failed.blockers, failed.rules) == ((decide.FAILED,), None)
 
 
+HOUR = timedelta(hours=1)
+
+
+def aged(facts: Any, **changes: Any) -> tuple[Any, ...]:
+    """`row` with facts built an hour ago; `changes` by the name of a column of it."""
+    at = {"built_head": 3, "failure": 6, "built_at": 7, "source_at": 8, "changed_at": 9}
+    found = list(row(facts))
+    for name, value in {"built_at": NOW - HOUR, "source_at": NOW - HOUR, **changes}.items():
+        found[at[name]] = value
+    return tuple(found)
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        aged(stored(feature_facts(APP, change_class="tests", draft=True))),
+        aged(
+            stored(feature_facts(APP, change_class="tests", draft=True)),
+            built_at=NOW - timedelta(minutes=1),
+            source_at=NOW - timedelta(minutes=1),
+            changed_at=NOW,
+        ),
+    ],
+    ids=["too old", "changed since"],
+)
+def test_facts_too_old_to_decide_on_are_shown_and_decide_nothing(found: tuple[Any, ...]) -> None:
+    """Red before: the decision without fresh facts kept the one rule `facts`, so the page showed every condition as
+    unknown although the hub still kept facts of exactly this head."""
+    decision = decide.decision_of(found, APP.name, "develop", NOW)
+    assert decision == decide.Decision("unknown", None, ("facts",))
+    assert (decision.unread(), decision.ready(), decision.method) == (True, None, None)
+    assert decision.rules is not None
+    assert [rule[0] for rule in decision.rules["rules"]] == ["facts"]
+    assert decision.shown is not None
+    assert (decision.shown["head"], decision.shown["stage"]) == (HEAD, "feature")
+    outcomes = {code: outcome for code, outcome, _word in decision.shown["rules"]}
+    assert (outcomes["draft"], outcomes["pr_text"], outcomes["checks"]) == ("fail", "pass", "pass")
+    pool = FakePool([], {42: found})
+    with pool.connection() as connection:
+        switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+        assert decide.decide_switched(connection, REPO_ID, 42, NOW, switches) == "unknown"
+    written = pool.written()[0]
+    assert (written[4], written[5], written[6]) == (None, "unknown", ["facts"])
+    assert (written[13].obj, written[14]) == (decision.shown, found[7])
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        row(None),
+        aged(stored(feature_facts(APP)), built_head=OTHER),
+        aged(stored(feature_facts(APP)), failure="moved"),
+        aged({"head_at": "never"}),
+    ],
+    ids=["no facts", "another head", "a failed build", "facts it cannot read"],
+)
+def test_without_readable_facts_of_the_head_a_decision_brings_nothing_to_show(found: tuple[Any, ...]) -> None:
+    """The time of a failed build stands in the row in place of that of its facts, so the write keeps what the decision
+    before stored for the same head (`decide.SHOWN_KEPT`)."""
+    decision = decide.decision_of(found, APP.name, "develop", NOW)
+    assert (decision.verdict, decision.blockers, decision.shown) == ("unknown", ("facts",), None)
+
+
 def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stored() -> None:
     """ADR-2363, switch `records_decide` off: `decided` reads no freeze, writes with the statement without guards
     (`decide._WRITE`, without a freeze revision) and returns the decision as stored whatever the
@@ -631,8 +695,8 @@ def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stor
     assert found is not None
     assert (found.verdict, found.stored) == ("merge", True)
     assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
-    assert decide._WRITE.endswith("rules = EXCLUDED.rules, " + decide.READY_KEPT)
-    assert f" VALUES ({', '.join(['%s'] * 13)}) ON CONFLICT" in decide._WRITE
+    assert decide._WRITE.endswith("rules = EXCLUDED.rules, " + decide.READY_KEPT + ", " + decide.SHOWN_KEPT)
+    assert f" VALUES ({', '.join(['%s'] * 15)}) ON CONFLICT" in decide._WRITE
     assert "WHERE" not in decide._WRITE
     assert "freeze_revision" not in decide._WRITE
     assert "repo_revision" not in decide._WRITE  # a write with the switch off leaves both revisions as they are

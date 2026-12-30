@@ -180,9 +180,9 @@ def _writes(
             with writer.transaction():
                 params = (repo, number, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, at, found[7])
                 if read is None:
-                    written.append(writer.execute(decide._WRITE, (*params, changed, RULES, None)).rowcount)
+                    written.append(writer.execute(decide._WRITE, (*params, changed, RULES, None, *SHOWN)).rowcount)
                 else:
-                    guarded = (*params, changed, read, repo_read, RULES, None)
+                    guarded = (*params, changed, read, repo_read, RULES, None, *SHOWN)
                     written.append(writer.execute(decide._WRITE_GUARDED, guarded).rowcount)
 
         return write
