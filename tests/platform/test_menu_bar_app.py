@@ -165,6 +165,23 @@ def test_a_failed_build_keeps_the_former_app(mac: Mac) -> None:
     assert TOOL.PKILL not in mac.programs
 
 
+def test_a_copy_that_fails_keeps_the_former_app(
+    mac: Mac, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mac.run("install")
+    mac.calls.clear()
+
+    def full(*_paths: str) -> str:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(TOOL.shutil, "move", full)
+    assert mac.run("install") == 1
+    assert "no space left" in capsys.readouterr().err
+    assert (mac.app / "Contents" / "MacOS" / TOOL.PROGRAM).is_file()
+    assert list(mac.app.parent.iterdir()) == [mac.app]
+    assert TOOL.PKILL not in mac.programs
+
+
 def _link(app: Path) -> None:
     app.parent.joinpath("other").mkdir()
     app.symlink_to("other")

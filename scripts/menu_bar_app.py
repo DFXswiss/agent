@@ -166,12 +166,15 @@ def install(local: Local) -> None:
         built = build(local, Path(folder))
         local.app.parent.mkdir(parents=True, exist_ok=True)
         present(local.app)  # something else may lie there by now
-        earlier = [app for app in (local.app, local.former) if ours(app)]
-        if earlier:
-            end(local)
-        for app in earlier:
-            shutil.rmtree(app)
-        shutil.move(str(built), str(local.app))
+        # Copying it over can fail, so the new app lies beside the earlier one before that goes.
+        with tempfile.TemporaryDirectory(prefix=".dfx-agent-menu-", dir=local.app.parent) as beside:
+            fresh = Path(shutil.move(str(built), beside))
+            earlier = [app for app in (local.app, local.former) if ours(app)]
+            if earlier:
+                end(local)
+            for app in earlier:
+                shutil.rmtree(app)
+            fresh.rename(local.app)
     if local.former in earlier:
         local.say(f"Removed {local.former}, the app under its former name.")
     local.say(f"Installed {local.app}.")

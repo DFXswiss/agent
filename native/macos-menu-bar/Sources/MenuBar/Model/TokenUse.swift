@@ -35,10 +35,11 @@ struct TokenUse: Sendable {
         parts.filter { $0.hour <= date && date < $0.hour.addingTimeInterval(3600) }
     }
 
-    /// The tokens of the last seven days and of today, by the days of the reader. The hub counts per hour.
+    /// The tokens of the last seven days and of today, by the days of the reader. The hub counts per hour and sends
+    /// no line for a provider nobody used.
     func perDay(provider: String?, now: Date) -> [Day]? {
         let lines = tokens.filter { provider == nil || $0.key == provider }
-        guard lines.values.contains(where: { $0.contains(where: { $0 != nil }) }) else { return nil }
+        guard lines.isEmpty || lines.values.contains(where: { $0.contains(where: { $0 != nil }) }) else { return nil }
         let calendar = Reader.calendar
         let today = calendar.startOfDay(for: now)
         let days = (-7...0).compactMap { calendar.date(byAdding: .day, value: $0, to: today) }
@@ -112,7 +113,6 @@ struct TokenUseResponse: Decodable {
                   counts.compactMap({ $0 }).allSatisfy({ $0 >= 0 }) else { throw ReadError.badResponse }
             tokens[provider] = counts
         }
-        guard !tokens.isEmpty else { throw ReadError.badResponse }
         return TokenUse(hours: starts, tokens: tokens, prepared: prepared)
     }
 }

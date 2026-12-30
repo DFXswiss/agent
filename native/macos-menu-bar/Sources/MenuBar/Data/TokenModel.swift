@@ -6,6 +6,8 @@ struct TokenModel {
         let day: Date
         /// The time the date stands centred under.
         let center: Date
+        /// The date itself: on a wide chart the centre of the first hours of today lies in yesterday.
+        var text: String { Format.day(day) }
     }
 
     /// The width of the labels of the vertical axis beside the plot, in points.
@@ -19,7 +21,7 @@ struct TokenModel {
     let hours: [TokenUse.HourPart]
     /// The tokens of today and the average, or why there are none.
     let line: String
-    /// The hub still adds the hours up.
+    /// The figures are old ones, or the hub still adds the hours up.
     let note: String?
     let now: Date
     /// The chart begins at a midnight and shows seven days, today as the last one.
@@ -27,14 +29,14 @@ struct TokenModel {
     /// The chart ends with the hour of now, so nothing at its right is empty.
     let end: Date
 
-    init(_ reading: Reading<TokenUse>, provider: String?, providers: [String]) {
+    init(_ reading: Reading<TokenUse>, provider: String?, providers: [String], at clock: Date = Date()) {
         let use = reading.value
-        let now = reading.fetchedAt ?? Date()
+        let now = reading.fetchedAt ?? clock
         let calendar = Reader.calendar
         let today = calendar.startOfDay(for: now)
         self.now = now
         start = calendar.date(byAdding: .day, value: -6, to: today) ?? today
-        end = Date(timeIntervalSince1970: (floor(now.timeIntervalSince1970 / 3600) + 1) * 3600)
+        end = today.addingTimeInterval((floor(now.timeIntervalSince(today) / 3600) + 1) * 3600)
         self.providers = providers
         shown = provider.map { [$0] } ?? providers
         hours = use?.perHour(providers: shown, from: start, now: now) ?? []
@@ -44,7 +46,10 @@ struct TokenModel {
         } else {
             line = t(use == nil && !reading.failed ? .loading : .usageMissing)
         }
-        note = use?.prepared == false ? t(.usageUnprepared) : nil
+        let old = use != nil && reading.failed
+            ? "\(t(.usageMissing)) \(Format.asOf(reading.fetchedAt, offline: false, now: clock))." : nil
+        let notes = [old, use?.prepared == false ? t(.usageUnprepared) : nil].compactMap { $0 }
+        note = notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     /// The dates below a chart of this width: every one, or only every second or third one when they would run into each
@@ -64,6 +69,11 @@ struct TokenModel {
         if last.count == 2, last[1].timeIntervalSince(last[0]) < needed { labels.removeLast() }
         let step = Int((needed / 86400).rounded(.up))
         return labels.enumerated().filter { ($0.offset - labels.count + 1).isMultiple(of: step) }.map(\.element)
+    }
+
+    /// The label a mark of the axis stands for, by the time the chart names for it.
+    static func label(at date: Date, of labels: [DayLabel]) -> DayLabel? {
+        labels.min { abs($0.center.timeIntervalSince(date)) < abs($1.center.timeIntervalSince(date)) }
     }
 
     /// What the chart says for the hour a time lies in, a line per provider.

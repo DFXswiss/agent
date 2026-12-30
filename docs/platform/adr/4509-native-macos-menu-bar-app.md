@@ -1,13 +1,13 @@
 # ADR-4509: A native macOS menu bar app
 
 Status: Proposed (2026-12-30).
-The open points below are decisions of the repository owner; nothing here allows them.
+The deviations below are named for the repository owner; this record changes no rule.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-100](../KONZEPT.md#e-100), [E-101](../KONZEPT.md#e-101)
 - Deviates from DESIGN.md: no
 - Summary: `DFX Agent.app` shows in the menu bar of a Mac how much of the subscriptions is free, what becomes free next, who used how much, which urgencies are paused and which tasks wait for the person.
   It lies in `native/macos-menu-bar`, reads through the paired agent tool and is built on the Mac that uses it.
-  It derives the next releases and other figures itself, which contradicts E-101 and is open for the owner.
+  It derives the next releases and other figures itself, as the owner decided for this app, which deviates from E-101.
 
 ## Context
 
@@ -41,6 +41,8 @@ Three things already stand between the platform and a person's computer:
 4. **Data.**
    The app runs reading commands of `agent-platform` and nothing else.
    It holds no credential, logs nothing, and keeps answers and decrypted titles in memory only.
+   When the pairing ends it drops all of them and what the last notification was about, because the next pairing may belong to another person.
+   macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
    Who used how much, the names of these people and the tokens per hour it reads only while their page is shown; a failure of these reads stays in its card.
    The names come from the member lists of the person's organizations and the person's own agents; anybody else is shown as "Name not known yet", never as an ID.
 5. **Texts and kinds.**
@@ -57,12 +59,13 @@ Three things already stand between the platform and a person's computer:
    A read that changes nothing starts nothing, and with "Reduce motion" every state is there at once.
    Only the clock of the system redraws the card once a minute while it is on the screen, because the times left count in minutes; nothing moves with it, and it stops with the page.
 
-## Open for the repository owner
+## Deviations from binding rules
 
 ### Figures the app computes
 
 E-101 and CONTRIBUTING.md ("The frontend shows what the database holds") forbid a client to compute a shown figure, total, count, order or state.
-The app does so in these places, and each is a deviation until the owner decides:
+On 2026-12-30, with the acceptance of the app, the order of this task passed on this decision of the owner: "the app computes its figures itself and nothing of it moves to the hub".
+It changed neither E-101 nor CONTRIBUTING.md, so both stand as written and the places stay named here as deviations from them:
 
 1. The next five releases: their times, what each adds and what is free afterwards, which only the light arc of the ring shows.
    The app reads them as the steps upwards of the hub's preview, whose lines it weights to one of all providers (`Release.swift`, `Summary.swift`).
@@ -76,16 +79,19 @@ The app does so in these places, and each is a deviation until the owner decides
 6. How many subscriptions fall into each tenth of the distribution (`Histogram.swift`).
    A subscription without a figure is not in it.
 7. The tasks of several workgroups as one list, its orders, its filters and "20 more" (`Tasks.swift`, `AgentClient.swift`, `WindowState.swift`).
-8. The last good values stay visible while the hub does not answer, marked as offline (`MenuBarStore.swift`), as do the rows of the people above the reason of a failed read.
+8. Kept answers, which that decision does not name, so this place is open for the repository owner.
+   While the hub does not answer, the last good values stay visible: marked as offline (`MenuBarStore.swift`), the tokens with their time (`TokenModel.swift`), and the rows of the people above the reason of the failed read.
+   While it answers, the app keeps the workgroups it read and each opened title until the title's event changes (`TitleDirectory.swift`), the tokens per hour for 30 minutes, the use of the people for one minute, and a list of tasks for two minutes unless its count changes; every refresh reads the questions again.
 
 Free shares, usable and total subscriptions, the tokens of an hour, the share and the order of the people, thresholds and the task counts are the hub's values.
 The hub orders the people by their estimated part of the quota, so their tokens need not fall from row to row.
-A stored value of the hub for 1 to 7 would remove these places; this change touches no route.
+Stored values of the hub for 1 to 7 would remove these places; this change touches no route.
 
 ### Settings on the Mac
 
 E-50 wants every setting on agent.dfx.swiss.
 How often the app reads, which notifications it sends and what the last one was about lie in the preferences of the Mac.
+This is open for the repository owner.
 
 ### A download
 
@@ -97,7 +103,7 @@ A signed and notarised download, an updater and a release workflow are not part 
 - CI neither builds nor tests the Swift code, since there is no macOS runner: a change of it is built and tested on a Mac by hand.
   The part without views also builds and runs its tests on Linux.
 - Every running app reads the hub through the agent tool, every ten minutes unless its person chooses 5 or 30, and after a click when the values are older than a minute.
-  While the page My subscriptions is shown it adds the use of the people, the tokens per hour at most every half hour and, once, the member list of each organization.
+  While the page My subscriptions is shown it adds the use of the people, the member list of each organization and the tokens per hour, these at most every half hour.
 - A first look after a start is slower, because titles are decrypted again.
 - The sources use no SwiftUI macro whose plugin comes only with Xcode, such as `@State` in the SDK of macOS 27; `tests/platform/test_menu_bar_app.py` guards this.
 

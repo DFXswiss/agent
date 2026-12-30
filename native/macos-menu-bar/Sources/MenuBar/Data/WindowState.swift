@@ -70,7 +70,9 @@ final class WindowState: ObservableObject {
                    result: store.searches[filters.key], counts: store.counts.value)
     }
 
-    var readAt: String { store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline) }
+    var readAt: String {
+        store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline, now: Date())
+    }
     var connection: String { store.unpaired || store.offline || store.readAt == nil ? readAt : t(.connected) }
 }
 

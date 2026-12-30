@@ -96,8 +96,6 @@ struct TaskListKey: Hashable, Sendable {
     static let all = TaskScope.allCases.flatMap { scope in
         TaskSituation.allCases.map { TaskListKey(scope: scope, situation: $0) }
     }
-
-    var lifetime: TimeInterval { self == .questions ? 3600 : 120 }
 }
 
 struct TaskList: Sendable {
@@ -113,9 +111,9 @@ struct TaskList: Sendable {
         trimmed.count >= 2 && (total ?? 0) > rows.count
     }
 
-    func needsLoad(_ key: TaskListKey, count: Int?, at now: Date) -> Bool {
+    func needsLoad(count: Int?, at now: Date) -> Bool {
         guard !loading, let fetchedAt else { return !loading }
-        return count != counter || now.timeIntervalSince(fetchedAt) > key.lifetime
+        return count != counter || now.timeIntervalSince(fetchedAt) > 120
     }
 }
 

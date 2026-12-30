@@ -32,7 +32,7 @@ final class NoticeTests: XCTestCase {
     func testOneQuestionOpensItsTaskAndMayReturnAfterDisappearing() {
         let (known, _) = read(nil, [], 25)
         let (asked, notice) = read(known, [first, first], nil)
-        XCTAssertEqual(notice, Notice(title: "Question for you", body: "First [text](x)",
+        XCTAssertEqual(notice, Notice(title: "Question for you", body: "A task waits for your answer.",
                                       target: .task(id: "a", organization: "org")))
         let (failed, again) = read(asked, nil, nil)
         XCTAssertEqual(failed, asked)
@@ -87,11 +87,11 @@ final class NoticeTests: XCTestCase {
         XCTAssertNotNil(warning)
         XCTAssertEqual(paused.questionIDs, known.questionIDs)
         let (asked, question) = read(paused, [first], nil)
-        XCTAssertEqual(question?.body, "First [text](x)")
+        XCTAssertEqual(question?.body, "A task waits for your answer.")
         XCTAssertEqual(asked.paused, paused.paused)
         let (resumed, combined) = read(asked, [first, third], 16)
         XCTAssertEqual(combined?.target, .task(id: "c", organization: "org"))
-        XCTAssertEqual(combined?.body, "Third\nEvery urgency runs again. 16% is free again.")
+        XCTAssertEqual(combined?.body, "A task waits for your answer.\nEvery urgency runs again. 16% is free again.")
         XCTAssertNil(read(resumed, nil, 16).1)
     }
 
@@ -107,7 +107,7 @@ final class NoticeTests: XCTestCase {
         XCTAssertEqual(read(running, [first], 9, settings: NoticeSettings(questions: false)).1?.target,
                        .page(.subscriptions))
         XCTAssertEqual(read(running, [first], 9, settings: NoticeSettings(paused: false, resumed: false)).1?.body,
-                       "First [text](x)")
+                       "A task waits for your answer.")
         XCTAssertEqual(read(paused, [first], 15, settings: NoticeSettings(paused: false)).1?.title,
                        "Every urgency runs again")
     }
@@ -190,7 +190,7 @@ final class NotifierTests: XCTestCase {
         await store.refreshAll()
         XCTAssertEqual(center.notices.map(\.title), ["Question for you"])
         XCTAssertEqual(center.notices.first?.body, """
-            Question 2
+            A task waits for your answer.
             Urgency Low is paused. Less than 12% is free.
             Urgency Normal is paused. Less than 8% is free.
             """)
@@ -205,7 +205,9 @@ final class NotifierTests: XCTestCase {
                           settings: NoticeSettings())
         XCTAssertEqual(center.notices.count, 1)
         restarted.refresh(summary: nil, questions: [row(1), row(2), row(3)], settings: NoticeSettings())
-        XCTAssertEqual(center.notices.last?.body, "Question 3")
+        XCTAssertEqual(center.notices.count, 2)
+        XCTAssertEqual(center.notices.last?.target,
+                       .task(id: TaskFixture.taskID(3), organization: TaskFixture.groupID(1)))
     }
 
     func testSettingsPersistAndSwitchedOffEventsAreConsumed() async {

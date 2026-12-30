@@ -136,7 +136,7 @@ struct SummaryResponse: Decodable {
     struct Line: Decodable {
         let category: String
         let provider: String?
-        let values: [Double]?
+        let values: [Double?]?
     }
     struct Holds: Decodable {
         let orgs: [Org]?
@@ -161,7 +161,10 @@ struct SummaryResponse: Decodable {
         let groups = (workspace.groups ?? []).map { group -> ProviderGroup in
             let line = general.preview?.lines.first { $0.category == "workspace" && $0.provider == group.provider }
             var curve: FreeCurve?
-            if let values = line?.values, dates.count == general.preview?.x.count, values.count == dates.count {
+            // A line with a point the hub has no figure for cannot say what becomes free when.
+            let values = line?.values?.compactMap { $0 }
+            if let values, dates.count == general.preview?.x.count, line?.values?.count == dates.count,
+               values.count == dates.count {
                 curve = FreeCurve(dates: dates, values: values)
             }
             return ProviderGroup(provider: group.provider, total: group.total ?? 0, usable: group.usable,

@@ -73,19 +73,29 @@ final class TaskListTests: XCTestCase {
         }
     }
 
-    func testQuestionAndOtherListExpiryAndCounterChanges() async {
+    func testListExpiryAndCounterChanges() async {
         let now = Date()
         let list = TaskList(fetchedAt: now, counter: 4)
-        let other = TaskListKey(scope: .all, situation: .person)
-        XCTAssertFalse(list.needsLoad(.questions, count: 4, at: now.addingTimeInterval(3600)))
-        XCTAssertTrue(list.needsLoad(.questions, count: 4, at: now.addingTimeInterval(3601)))
-        XCTAssertFalse(list.needsLoad(other, count: 4, at: now.addingTimeInterval(120)))
-        XCTAssertTrue(list.needsLoad(other, count: 4, at: now.addingTimeInterval(121)))
-        for key in [other, .questions] {
-            XCTAssertTrue(list.needsLoad(key, count: 5, at: now))
-            XCTAssertTrue(list.needsLoad(key, count: nil, at: now))
-            XCTAssertFalse(TaskList(loading: true).needsLoad(key, count: 4, at: now))
-        }
+        XCTAssertFalse(list.needsLoad(count: 4, at: now.addingTimeInterval(120)))
+        XCTAssertTrue(list.needsLoad(count: 4, at: now.addingTimeInterval(121)))
+        XCTAssertTrue(list.needsLoad(count: 5, at: now))
+        XCTAssertTrue(list.needsLoad(count: nil, at: now))
+        XCTAssertFalse(TaskList(loading: true).needsLoad(count: 4, at: now))
+    }
+
+    func testEveryRefreshReadsTheQuestionsAlsoWithTheSameCount() async throws {
+        let client = DelayedLists(total: 4)
+        let store = MenuBarStore(defaults: isolatedDefaults(), client: client, locate: { true })
+        defer { store.stop() }
+        await store.refreshAll()
+        try await waitUntil { await client.first != nil }
+        await client.release()
+        try await waitUntil { store.lists[.questions]?.loading == false }
+        XCTAssertEqual(store.lists[.questions]?.rows.first?.taskId, "1")
+        await store.refreshAll()
+        try await waitUntil { store.lists[.questions]?.loading == false }
+        XCTAssertEqual(store.lists[.questions]?.rows.first?.taskId, "2")
+        XCTAssertEqual(store.lists[.questions]?.counter, 4)
     }
 
     func testChangedCounterQueuesOneReloadAndOldSearchCannotWin() async throws {
@@ -108,7 +118,6 @@ final class TaskListTests: XCTestCase {
             if store.lists[.questions]?.loading != true { break }
             try await Task.sleep(for: .milliseconds(5))
         }
-        await store.refreshAll()
         let calls = await client.calls
         XCTAssertEqual(calls, ["", ""])
         XCTAssertEqual(store.lists[.questions]?.counter, 5)

@@ -29,8 +29,12 @@ final class AgentCommandTests: XCTestCase {
     func testAFailedCommandAndAMissingPairingDiffer() async {
         let failed = await failure { _ = try await self.run("exit 3") }
         XCTAssertEqual(failed, .processFailed)
-        let unpaired = await failure { _ = try await self.run(#"echo '{"error":{"code":"not_paired"}}'; exit 1"#) }
-        XCTAssertEqual(unpaired, .unpaired)
+        let codes: [(String, ReadError)] = [("not_paired", .unpaired), ("agent_revoked", .unpaired),
+                                            ("credentials_blocked", .processFailed), ("unpaired_device", .processFailed)]
+        for (code, expected) in codes {
+            let error = await failure { _ = try await self.run("echo '{\"ok\":false,\"error\":\"\(code)\"}'; exit 1") }
+            XCTAssertEqual(error, expected, code)
+        }
         let missing = await failure { _ = try await AgentCommand(executable: nil).run([]) }
         XCTAssertEqual(missing, .unpaired)
     }

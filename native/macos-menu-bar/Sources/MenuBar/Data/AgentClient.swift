@@ -76,8 +76,10 @@ struct AgentClient: AgentReading {
         guard let start = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: now())) else {
             throw ReadError.badResponse
         }
-        let response = try await ordered("/v1/me/subscriptions/usage/hours?since=" + HubTime.query(start),
-                                         using: tokenRun, decode: TokenUseResponse.decode) {
+        // The hours of a zone such as UTC+05:30 begin between two full hours; the hub takes steps of five minutes.
+        let minute = Int(start.timeIntervalSince1970 / 300) * 5 % 60
+        let endpoint = "/v1/me/subscriptions/usage/hours?since=\(HubTime.query(start))&minute=\(minute)"
+        let response = try await ordered(endpoint, using: tokenRun, decode: TokenUseResponse.decode) {
             $0.answer.hours == nil ? $0.answer.order?.id ?? "" : nil
         }
         return try response.tokenUse()
@@ -333,12 +335,11 @@ struct AgentClient: AgentReading {
         }
     }
 
+    /// Whether the tool says that this Mac has no pairing (`src/agent_platform/errors.py`).
     static func pairingError(_ data: Data) -> Bool {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let error = json["error"] else { return false }
-        let message = String(describing: error).lowercased()
-        return ["pair", "credential", "not signed in", "not authenticated", "unauthenticated", "login required"]
-            .contains { message.contains($0) }
+              let error = json["error"] as? String else { return false }
+        return ["not_paired", "agent_revoked"].contains(error)
     }
 }
 

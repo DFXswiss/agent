@@ -123,9 +123,9 @@ enum Format {
         }
     }
 
-    static func asOf(_ date: Date?, offline: Bool) -> String {
+    static func asOf(_ date: Date?, offline: Bool, now: Date) -> String {
         guard let date else { return t(offline ? .offline : .loading) }
-        let reading = "\(t(.asOf)) \(time(date))"
+        let reading = "\(t(.asOf)) \(dayClock(date, now: now))"
         return offline ? "\(t(.offline)) · \(reading)" : reading
     }
 }

@@ -107,7 +107,8 @@ struct HoursPlot: View {
 
     // The names of the marks stay on no axis; they only tell the marks of the chart apart.
     private func chart(width: CGFloat) -> some View {
-        Chart {
+        let labels = model.dateLabels(width: Double(width))
+        return Chart {
             ForEach(Array(model.hours.enumerated()), id: \.offset) { _, part in
                 BarMark(x: .value("time", part.hour, unit: .hour), y: .value("tokens", part.tokens), width: .ratio(0.7))
                     .foregroundStyle(Self.color(part.provider, of: model.providers))
@@ -123,11 +124,11 @@ struct HoursPlot: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: labels(width).map(\.center)) { value in
-                if let date = value.as(Date.self) {
+            AxisMarks(values: labels.map(\.center)) { value in
+                if let date = value.as(Date.self), let label = TokenModel.label(at: date, of: labels) {
                     // Whatever the anchor, the label begins at its time: moved back by half its width it stands centred.
                     AxisValueLabel(anchor: .top, collisionResolution: .disabled) {
-                        axis(Format.day(date)).frame(width: CGFloat(TokenModel.labelWidth))
+                        axis(label.text).frame(width: CGFloat(TokenModel.labelWidth))
                             .offset(x: -CGFloat(TokenModel.labelWidth) / 2)
                     }
                 }
@@ -141,8 +142,6 @@ struct HoursPlot: View {
         .accessibilityLabel(Text(verbatim: t(.usageTitle)))
         .accessibilityValue(Text(verbatim: model.line))
     }
-
-    private func labels(_ width: CGFloat) -> [TokenModel.DayLabel] { model.dateLabels(width: Double(width)) }
 
     private func axis(_ text: String) -> some View {
         Text(verbatim: text).font(.system(size: 11)).foregroundStyle(Ink.sub).lineLimit(1)

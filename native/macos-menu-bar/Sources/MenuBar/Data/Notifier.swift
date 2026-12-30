@@ -21,6 +21,12 @@ final class Notifier {
         known = defaults.data(forKey: Self.stateKey).flatMap { try? JSONDecoder().decode(NoticeState.self, from: $0) }
     }
 
+    /// The next read is compared with nothing and stays silent.
+    func forget() {
+        known = nil
+        defaults.removeObject(forKey: Self.stateKey)
+    }
+
     func refresh(summary: Summary?, questions: [TaskRow]?, settings: NoticeSettings) {
         let (next, notice) = Notice.decide(known: known, questions: questions, free: summary?.compared,
                                            thresholds: summary?.thresholds ?? [:], settings: settings)

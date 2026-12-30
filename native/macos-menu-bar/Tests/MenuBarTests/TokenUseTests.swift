@@ -30,7 +30,7 @@ final class TokenUseTests: XCTestCase {
 
     func testABadAnswerRaisesBadResponse() {
         for (old, new) in [(hoursJSON, "{}"), ("100,300,null", "100,300"), ("50,15", "50,-1"), ("false", "null"),
-                           (#""provider":"one""#, #""provider":"two""#), ("workspace", "other"),
+                           (#""provider":"one""#, #""provider":"two""#),
                            ("2026-03-29T22", "2026-03-29T20"), ("T22:00", "T22:30"),
                            ("2026-03-29T22:00:00.000Z", "yesterday"), (#""ok":true"#, #""ok":false"#)] {
             XCTAssertThrowsError(try use(hoursJSON.replacingOccurrences(of: old, with: new)), new) {
@@ -49,7 +49,7 @@ final class TokenUseTests: XCTestCase {
         XCTAssertEqual(TokenUse.average(days), 100.0 / 7, accuracy: 1e-8)
         XCTAssertEqual(use.perDay(provider: "two", now: now)?.last?.tokens, 65)
         XCTAssertEqual(use.perDay(provider: "one", now: now)?.last?.tokens, 300)
-        XCTAssertNil(use.perDay(provider: "three", now: now))
+        XCTAssertEqual(use.perDay(provider: "three", now: now)?.map(\.tokens), Array(repeating: 0, count: 8))
         XCTAssertFalse(use.prepared)
     }
 
@@ -75,9 +75,21 @@ final class TokenUseTests: XCTestCase {
         let client = AgentClient(run: { try await script.run($0) }, now: { now }, sleep: { _ in })
         let use = try await client.fetchTokenUse()
         XCTAssertEqual(use.tokens["two"], [nil, 50, 15])
-        let path = "/v1/me/subscriptions/usage/hours?since=2026-03-22T23%3A00%3A00.000Z"
+        let path = "/v1/me/subscriptions/usage/hours?since=2026-03-22T23%3A00%3A00.000Z&minute=0"
         let paths = await script.paths
         XCTAssertEqual(paths, [path, path + "&order=a%26b"])
+    }
+
+    func testTheHoursOfAZoneBetweenTwoFullHoursBeginAtItsMinute() async throws {
+        read(as: .en, zone: "Asia/Kolkata")
+        let now = try XCTUnwrap(HubTime.parse("2026-12-30T12:10:00Z"))
+        let script = TokenScript()
+        let client = AgentClient(run: { try await script.run($0) }, now: { now }, sleep: { _ in })
+        _ = try await client.fetchTokenUse()
+        let paths = await script.paths
+        XCTAssertEqual(paths.first, "/v1/me/subscriptions/usage/hours?since=2026-12-22T18%3A30%3A00.000Z&minute=30")
+        let model = TokenModel(Reading(fetchedAt: now), provider: nil, providers: [])
+        XCTAssertEqual(model.end, HubTime.parse("2026-12-30T12:30:00Z"))
     }
 
     // MARK: The card
@@ -134,16 +146,42 @@ final class TokenUseTests: XCTestCase {
         XCTAssertEqual(morning.end.timeIntervalSince(label.center) * points, 30, accuracy: 1e-6)
         let night = model(now: HubTime.parse("2026-12-29T23:30:00Z"))
         XCTAssertEqual(night.dateLabels(width: 759).map(\.day).last.map(Format.day), "Tue 12/29")
+        // A wide chart has room for today, whose centre then lies in yesterday.
+        let wide = night.dateLabels(width: 1200)
+        XCTAssertEqual(wide.compactMap { TokenModel.label(at: $0.center, of: wide)?.text }.suffix(2),
+                       ["Tue 12/29", "Wed 12/30"])
+        XCTAssertEqual(wide.last.map { Format.day($0.center) }, "Tue 12/29")
     }
 
     func testMissingTokensAreLoadingOrUnreadableAndUnpreparedOnesSaySo() {
         XCTAssertEqual(TokenModel(Reading(), provider: nil, providers: []).line, "Loading…")
         let unreadable = "The token use cannot be read right now."
         XCTAssertEqual(TokenModel(Reading(failed: true), provider: nil, providers: []).line, unreadable)
-        XCTAssertEqual(model("three").line, unreadable)
+        let unknown = TokenUse(hours: [now], tokens: ["one": [nil]])
+        XCTAssertEqual(TokenModel(Reading(value: unknown, fetchedAt: now), provider: nil, providers: ["one"]).line,
+                       unreadable)
         XCTAssertNil(model().note)
         XCTAssertEqual(model(prepared: false).note,
                        "The token use is still being added up: older hours may be missing.")
+    }
+
+    func testNoUseIsZeroAndAFailedReadNamesTheTimeOfItsFigures() throws {
+        XCTAssertEqual(model("three").line, "0 so far today, 0 per day on average")
+        let empty = try use(hoursJSON.replacingOccurrences(of: "workspace", with: "other"))
+        let none = TokenModel(Reading(value: empty, fetchedAt: now), provider: nil, providers: [])
+        XCTAssertEqual(none.line, "0 so far today, 0 per day on average")
+        XCTAssertTrue(none.hours.isEmpty)
+
+        func note(_ clock: Date, prepared: Bool = true) -> String? {
+            let use = TokenUse(hours: [now], tokens: ["one": [1]], prepared: prepared)
+            return TokenModel(Reading(value: use, fetchedAt: now, failed: true), provider: nil, providers: ["one"],
+                              at: clock).note
+        }
+        let failed = "The token use cannot be read right now."
+        XCTAssertEqual(note(now.addingTimeInterval(3600)), failed + " As of 13:30.")
+        XCTAssertEqual(note(now.addingTimeInterval(86400)), failed + " As of Wed 13:30.")
+        XCTAssertEqual(note(now, prepared: false),
+                       failed + " As of 13:30. The token use is still being added up: older hours may be missing.")
     }
 
     func testTheChartNamesTheTokensOfItsHourPerProvider() throws {

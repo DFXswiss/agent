@@ -30,7 +30,7 @@ private actor Stub: AgentReading {
 
     func fetchTokenUse() async throws -> TokenUse {
         tokenCalls += 1
-        guard tokenCalls == 1 else { throw ReadError.unpaired }
+        guard tokenCalls == 1 else { throw ReadError.timeout }
         return TokenUse(hours: [Date(timeIntervalSince1970: 0)], tokens: ["one": [34]])
     }
 
@@ -64,6 +64,46 @@ private struct Unpaired: AgentReading {
     func fetchCounts() throws -> TaskCounts { throw ReadError.unpaired }
     func fetchList(scope: TaskScope, situation: TaskSituation, search: String) throws -> TaskList {
         throw ReadError.unpaired
+    }
+}
+
+/// A pairing that one of the reads finds ended. From then on every read fails, except a counter that was asked before.
+private actor Pairing: AgentReading {
+    enum Read: CaseIterable { case summary, counts, list, tokens, people }
+    private var ended: Read?
+    private var over = false
+    private var gate: Gate?
+
+    func end(_ read: Read, holdingCounts gate: Gate? = nil) {
+        ended = read
+        self.gate = gate
+    }
+
+    private func check(_ read: Read) throws {
+        if ended == read { over = gate == nil }
+        if ended == read || over { throw ReadError.unpaired }
+    }
+
+    func fetchSummary() throws -> Summary {
+        try check(.summary)
+        return Summary(free: 40, thresholds: ["low": 10, "normal": 6, "high": 3])
+    }
+    func fetchCounts() async throws -> TaskCounts {
+        await gate?.wait()
+        try check(.counts)
+        return TaskCounts(mine: ["answer": 900], all: ["person": 900])
+    }
+    func fetchList(scope: TaskScope, situation: TaskSituation, search: String) throws -> TaskList {
+        try check(.list)
+        return TaskList(rows: [TaskRow(taskId: "a", orgId: nil, title: "Title")], total: 900)
+    }
+    func fetchTokenUse() throws -> TokenUse {
+        try check(.tokens)
+        return TokenUse(hours: [Date(timeIntervalSince1970: 0)], tokens: ["one": [34]])
+    }
+    func fetchPeople(_ period: UsagePeriod, known: PeopleNames?) throws -> People {
+        try check(.people)
+        return People(usage: PeopleUsage(people: [], total: 0), names: PeopleNames(members: ["a": "Person A"]))
     }
 }
 
@@ -147,6 +187,7 @@ final class MenuBarStoreTests: XCTestCase {
             await store.refreshAll()
             XCTAssertFalse(store.available)
             XCTAssertTrue(store.unpaired)
+            XCTAssertNil(store.summary.value)
         }
     }
 
@@ -157,6 +198,49 @@ final class MenuBarStoreTests: XCTestCase {
         XCTAssertTrue(store.unpaired)
         XCTAssertNil(store.status.free)
         XCTAssertNil(store.status.badge)
+    }
+
+    func testNothingOfAnEndedPairingStaysWhicheverReadFindsItEnded() async throws {
+        for read in Pairing.Read.allCases {
+            for late in [false, true] where !late || read == .summary {
+                var date = Date(timeIntervalSince1970: 0)
+                let client = Pairing()
+                let defaults = isolatedDefaults()
+                let store = MenuBarStore(defaults: defaults, client: client, locate: { true }, now: { date },
+                                         center: CenterSpy())
+                defer { store.stop() }
+                func until(_ ready: () -> Bool) async throws {
+                    for _ in 0..<400 where !ready() { try await Task.sleep(for: .milliseconds(5)) }
+                    XCTAssertTrue(ready(), "\(read)")
+                }
+                let all = TaskListKey(scope: .all, situation: .person)
+                await store.refreshAll()
+                store.load(all)
+                try await until { store.lists[all]?.rows.isEmpty == false }
+                store.search(all, text: "Title")
+                try await until { store.searches[all]?.rows.isEmpty == false }
+                store.showPeople(.week)
+                store.requestTokenUse()
+                try await until { store.tokenUse.value != nil && store.people[.week]?.value != nil }
+                XCTAssertEqual(store.lists[.questions]?.rows.count, 1)
+                XCTAssertNotNil(defaults.data(forKey: Notifier.stateKey))
+
+                let gate = late ? Gate() : nil
+                await client.end(read, holdingCounts: gate)
+                date = date.addingTimeInterval(1800)
+                let refresh = Task { await store.refreshAll() }
+                try await until { store.unpaired }
+                await gate?.release()
+                await refresh.value
+                XCTAssertTrue(store.unpaired, "\(read)")
+                XCTAssertTrue(store.lists.values.allSatisfy { $0.rows.isEmpty && $0.total == nil }, "\(read)")
+                XCTAssertTrue(store.searches.isEmpty && store.people.isEmpty, "\(read)")
+                XCTAssertNil(store.summary.value, "\(read)")
+                XCTAssertNil(store.counts.value, "\(read)")
+                XCTAssertNil(store.tokenUse.value, "\(read)")
+                XCTAssertNil(defaults.data(forKey: Notifier.stateKey), "\(read)")
+            }
+        }
     }
 
     func testSummaryAndBothCountersCanStartBeforeAnyResponse() async throws {

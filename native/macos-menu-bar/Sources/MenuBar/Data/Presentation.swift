@@ -68,7 +68,7 @@ struct OverviewModel {
         let list = store.lists[.questions] ?? TaskList()
         unpaired = store.unpaired
         offline = store.offline
-        readAt = store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline)
+        readAt = store.unpaired ? t(.unpaired) : Format.asOf(store.readAt, offline: store.offline, now: now)
         free = store.status.free == nil ? Format.none : store.status.text
         freeLabel = HeadModel.label(free)
 

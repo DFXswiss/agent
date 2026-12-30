@@ -28,7 +28,8 @@ There is no download, no updater and no release workflow; a signed and notarised
 
 - It runs `agent-platform` with reading commands only and shows the hub's answers.
   Signing in, keys and requests stay in that tool; the app holds no credential.
-- Answers and decrypted task titles stay in memory and are gone when the app ends.
+- Answers and decrypted task titles stay in memory and are gone when the app or the pairing ends.
+  A notification about a question names no title, because macOS keeps it outside the app.
 - The tokens per hour, who used how many of them, and the names of these people it reads only while the page My subscriptions is shown.
   The names stay in memory as well and stand in no error text.
 - Its settings (how often it reads, which notifications it sends, what the last notification was about) lie in the preferences of `swiss.dfx.agent.menu` on this Mac.

@@ -30,6 +30,7 @@ final class MenuBarStore: ObservableObject {
     static let pollingKey = "pollingMinutes"
     static let noticeKey = "notices"
     static let pollingChoices = [5, 10, 30]
+    private static let noLists = Dictionary(uniqueKeysWithValues: TaskListKey.all.map { ($0, TaskList()) })
 
     @Published private(set) var summary = Reading<Summary>()
     @Published private(set) var counts = Reading<TaskCounts>()
@@ -37,7 +38,7 @@ final class MenuBarStore: ObservableObject {
     @Published private(set) var tokenUse = Reading<TokenUse>()
     /// Who used how much, read only while its page is shown.
     @Published private(set) var people: [UsagePeriod: PeopleReading] = [:]
-    @Published private(set) var lists = Dictionary(uniqueKeysWithValues: TaskListKey.all.map { ($0, TaskList()) })
+    @Published private(set) var lists = MenuBarStore.noLists
     @Published private(set) var searches: [TaskListKey: TaskList] = [:]
     @Published private(set) var notices: NoticeSettings
     @Published private(set) var pollingMinutes: Int
@@ -69,6 +70,8 @@ final class MenuBarStore: ObservableObject {
     private var visiblePeople: UsagePeriod?
     private var requestedPeople: UsagePeriod?
     private var names: PeopleNames?
+    /// Counts the pairings that ended, so an answer to an earlier one is known as such.
+    private var pairing = 0
 
     init(defaults: UserDefaults = .standard, client: any AgentReading = AgentClient(),
          locate: @escaping () -> Bool = { AgentClient.locate() != nil }, demo: DemoState? = nil,
@@ -105,6 +108,7 @@ final class MenuBarStore: ObservableObject {
     func connectNotifications(_ center: any NoticeCenter) {
         guard !demo, notifier == nil else { return }
         notifier = Notifier(defaults: defaults, center: center)
+        if unpaired { notifier?.forget() }
         center.requestPermission()
     }
 
@@ -128,8 +132,12 @@ final class MenuBarStore: ObservableObject {
     private func checkAvailability() {
         guard !demo, locate() != available else { return }
         available.toggle()
-        if !available { unpaired = true }
-        if available { start() } else { stop() }
+        if available {
+            start()
+        } else {
+            endPairing()
+            stop()
+        }
     }
 
     func start() {
@@ -143,15 +151,31 @@ final class MenuBarStore: ObservableObject {
 
     func stop() {
         running = false
-        cancelTokenUse()
-        forgetPeople()
+        cancelReads()
         timer?.invalidate()
         timer = nil
         refresh?.cancel()
+    }
+
+    private func cancelReads() {
+        cancelTokenUse()
+        forgetPeople()
         pending.removeAll()
         reloadAfterJob.removeAll()
         searches.removeAll()
         jobs.values.forEach { $0.cancel() }
+    }
+
+    /// Drops everything read with the pairing that ended: the next one may belong to another person.
+    private func endPairing() {
+        unpaired = true
+        pairing += 1
+        cancelReads()
+        lists = Self.noLists
+        summary = Reading()
+        counts = Reading()
+        tokenUse = Reading()
+        notifier?.forget()
     }
 
     /// The overview or the window opened.
@@ -196,7 +220,7 @@ final class MenuBarStore: ObservableObject {
             async let summary: Void = updateSummary()
             async let counts: Void = updateCounts()
             _ = await (summary, counts)
-            if !Task.isCancelled, !offline, unpaired { unpaired = false }
+            if !Task.isCancelled, !offline, readAt != nil, unpaired { unpaired = false }
             await notify()
         }
         refresh = job
@@ -230,13 +254,17 @@ final class MenuBarStore: ObservableObject {
     }
 
     private func result<Value>(_ read: () async throws -> Value) async -> Result<Value, Error> {
-        do { return .success(try await read()) } catch { return .failure(error) }
+        let asked = pairing
+        do {
+            let value = try await read()
+            return asked == pairing ? .success(value) : .failure(ReadError.unpaired)
+        } catch {
+            return .failure(error)
+        }
     }
 
     private func note(_ error: Error) {
-        guard case ReadError.unpaired = error else { return }
-        unpaired = true
-        forgetPeople()
+        if case ReadError.unpaired = error { endPairing() }
     }
 
     private func updateSummary() async {
@@ -252,7 +280,8 @@ final class MenuBarStore: ObservableObject {
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }
-        request(.questions)
+        // Another question may have taken the place of an answered one, with the same count.
+        request(.questions, force: true)
         if let visibleList, visibleList != .questions { request(visibleList) }
     }
 
@@ -271,6 +300,7 @@ final class MenuBarStore: ObservableObject {
             let result: Result<TokenUse, Error>
             do { result = .success(try await client.fetchTokenUse()) } catch { result = .failure(error) }
             guard !Task.isCancelled, let self else { return }
+            if case .failure(let error) = result { self.note(error) }
             self.tokenUse.update(result, now: self.now())
             self.tokenJob = nil
         }
@@ -317,6 +347,7 @@ final class MenuBarStore: ObservableObject {
                 self.names = value.names
                 self.people[period] = PeopleReading(value: value, fetchedAt: self.now())
             case .failure(let error):
+                self.note(error)
                 // The rest of the page has its own reads and stays as it is.
                 self.people[period]?.error = error as? ReadError ?? .processFailed
             }
@@ -369,12 +400,12 @@ final class MenuBarStore: ObservableObject {
         if jobs[key] != nil {
             if part.loading {
                 if requestedCounts[key] != count { reloadAfterJob.insert(key) } else { reloadAfterJob.remove(key) }
-            } else if force || part.needsLoad(key, count: count, at: now()) {
+            } else if force || part.needsLoad(count: count, at: now()) {
                 reloadAfterJob.insert(key)
             }
             return
         }
-        guard force || part.needsLoad(key, count: count, at: now()) else { return }
+        guard force || part.needsLoad(count: count, at: now()) else { return }
         begin(key, query: "")
     }
 

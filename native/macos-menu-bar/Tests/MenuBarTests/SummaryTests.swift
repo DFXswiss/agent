@@ -53,6 +53,15 @@ final class SummaryTests: XCTestCase {
         XCTAssertThrowsError(try SummaryResponse.decode(Data(#"{"ok":true,"answer":{}}"#.utf8)).summary())
     }
 
+    func testAPointWithoutAFigureLeavesTheOtherFiguresAlone() throws {
+        let text = String(decoding: summaryAnswer, as: UTF8.self).replacingOccurrences(of: "50.2,", with: "null,")
+        let summary = try SummaryResponse.decode(Data(text.utf8)).summary()
+        XCTAssertEqual(summary.free, 48.1)
+        XCTAssertNil(summary.group("one")?.curve)
+        XCTAssertEqual(summary.group("two")?.curve?.values.count, 4)
+        XCTAssertNil(summary.combined)
+    }
+
     func testReachIncludesTolerance() {
         let dates = [0.0, 1, 2, 3].map(Date.init(timeIntervalSince1970:))
         let curve = FreeCurve(dates: dates, values: [49.94, 49.95, 50.1, 76])

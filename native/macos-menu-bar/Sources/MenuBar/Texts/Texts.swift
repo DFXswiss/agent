@@ -20,8 +20,8 @@ enum Reader {
     }
 }
 
-/// The files `install.py` puts into the app bundle. Without a bundle (`swift run`, `swift test`) they come from the
-/// repository.
+/// The files `scripts/menu_bar_app.py` puts into the app bundle. Without a bundle (`swift run`, `swift test`) they
+/// come from the repository.
 enum Resources {
     static let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -135,6 +135,7 @@ enum TextKey: String, CaseIterable {
 
     case notifications = "notice.title"
     case noticeQuestion = "notice.question"
+    case noticeAnswer = "notice.answer"
     case noticeQuestions = "notice.questions"
     case noticePausedSwitch = "notice.paused-switch"
     case noticePaused = "notice.paused"

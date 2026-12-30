@@ -292,7 +292,7 @@ final class PeopleStoreTests: XCTestCase {
         await store.refreshAll()
         state.load()
         await store.peopleJob?.value
-        for error in [ReadError.timeout, .unpaired] {
+        for error in [ReadError.timeout, .processFailed] {
             await stub.fail(error)
             state.showPeople(force: true)
             await store.peopleJob?.value

@@ -51,7 +51,8 @@ struct Notice: Equatable {
                                                 body: "", target: .page(.tasks))
         }
         let target = row.orgId.map { Target.task(id: id, organization: $0) } ?? .page(.tasks)
-        return Notice(title: t(.noticeQuestion), body: row.displayTitle, target: target)
+        // macOS keeps a notification outside the app and shows it on a locked screen, so it names no title.
+        return Notice(title: t(.noticeQuestion), body: t(.noticeAnswer), target: target)
     }
 
     private static func urgencies(_ next: inout NoticeState, free: Double, thresholds: [String: Double],
