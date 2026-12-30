@@ -25,7 +25,7 @@ from agent_hub.webhooks import store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 
 ORG = "01a274bd-0000-7000-8000-0000000000aa"
-CORE = CoreRepo("Invented-Org/Core", None, ("develop", "staging", "main"), ())
+CORE = CoreRepo("Invented-Org/Core", None, ("develop", "staging", "main"))
 NO_ALIASES: Mapping[str, str] = MappingProxyType({})
 HEAD = "a" * 40
 NEW_HEAD = "c" * 40

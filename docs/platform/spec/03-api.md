@@ -6007,7 +6007,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `ignored=0` (the default) leaves out the changes of the pull requests the caller ignores, `ignored=1` lists only theirs; filtered in the statement, so a page, `more` and `next` count only what the caller gets **(ADR-1035 amendment 1)**.
 - Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}?blockers`
   - Auth, right: browser, `org:member`
-  - Answer: the pull request as in the list, with `checks:[{kind, name, workflow, status, conclusion, github_id, started_at, completed_at, updated_at, heavy, read_at}]` of its head and `reviews:[{comment_id, run, head_sha, result, defects, author, at, read_at}]` (read resource `org.pull`); also a pull request the caller ignores (`ignored` true)
+  - Answer: the pull request as in the list, with `checks:[{kind, name, workflow, status, conclusion, github_id, started_at, completed_at, updated_at, heavy, read_at}]` of its head and `reviews:[{comment_id, run, head_sha, result, defects, author, at, read_at}]` (read resource `org.pull`); also a pull request the caller ignores (`ignored` true).
+    `heavy` is always false, because no heavy suite runs in the CI ([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)); the field stays for the clients that expect it
   - Field `decision` **(features `pull_decision_read` and `e93_agent_db_authority`; ADR-1869 part 1)**: only while both switches are on (with either off the answer has no `decision`), the stored decision of the pull request from `hub.core_pull_decision`, read by its key `(repo_id, number)` in the route's one statement.
     It is null when none is stored, else `{head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at, on_head, covers}`.
     `verdict` is the stored word (`merge`, `person`, `wait`, `blocked`, `unknown`, `ended`), `blockers` every stored code in stored order.

@@ -49,7 +49,7 @@ def queue(monkeypatch: pytest.MonkeyPatch) -> DirtyQueue:
 
 def core(watch: Watch) -> UUID:
     with watch.hub.pool.connection() as connection, connection.transaction():
-        entry = CoreRepo("Invented-Org/Core", None, ("develop", "main"), ())
+        entry = CoreRepo("Invented-Org/Core", None, ("develop", "main"))
         sync.write_list(connection, ORG, (entry,), MappingProxyType({}), watch.now())
     return UUID(str(watch.desk.rows("SELECT id FROM hub.core_repo WHERE full_name = 'invented-org/core'")[0][0]))
 

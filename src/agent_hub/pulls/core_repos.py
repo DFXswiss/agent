@@ -6,14 +6,15 @@ One entry per repository of the section "Core repositories" of `docs/a38.md`, in
   (`api`, `internal`); the hub's environment maps an alias to its `owner/name` (`AGENT_HUB_CORE_REPO_ALIASES`,
   `agent_hub.config`), so no private name enters this public repository;
 - `branches`: the listed branches of the row (`Branches:`), in its order;
-- `heavy_suites`: the names of its heavy suites, the code spans of its row `Heavy suites ...:` that are no file path
-  (no `/`), in their order; `none` is the empty list;
 - `when` (optional, only `reached`): the repository is listed only while the platform's GitHub App reaches it
   (`agent_hub.pulls.sync`), the row's line `Listed: once the App reaches it`; without the key it is always listed.
 
-`tests/platform/hub/pulls/test_core_repos_doc.py` fails when the file and the document differ in a repository, a branch
-or a heavy suite name. `load` refuses every form error (`CoreReposInvalid`); the job `pulls.sync_repos` loads the file
-on every pass, so a file out of form fails the hub's start (the job runs at start).
+The file names no heavy suite: none runs in the CI of any repository (ADR-4554), so no check of a head is one, and an
+entry that names some is refused like every unknown key.
+
+`tests/platform/hub/pulls/test_core_repos_doc.py` fails when the file and the document differ in a repository or a
+branch. `load` refuses every form error (`CoreReposInvalid`); the job `pulls.sync_repos` loads the file on every pass,
+so a file out of form fails the hub's start (the job runs at start).
 """
 
 from __future__ import annotations
@@ -30,8 +31,8 @@ REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
 """`owner/name` as GitHub allows them (an owner of at most 39 characters)."""
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
-MAX_SUITE_CHARS = 200
-_ENTRY_KEYS = frozenset({"repo", "alias", "branches", "heavy_suites", "when"})
+MAX_NAME_CHARS = 200
+_ENTRY_KEYS = frozenset({"repo", "alias", "branches", "when"})
 REACHED = "reached"
 """The one value of `when`."""
 
@@ -47,7 +48,6 @@ class CoreRepo:
     repo: str | None
     alias: str | None
     branches: tuple[str, ...]
-    heavy_suites: tuple[str, ...]
     when_reached: bool = False
     """Whether the repository is listed only while the App reaches it (`when`)."""
 
@@ -66,18 +66,18 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
-def _names(value: object, what: str, where: str, pattern: re.Pattern[str] | None) -> tuple[str, ...]:
-    """A list of unique, non-empty strings (each matching `pattern` when given)."""
+def _names(value: object, what: str, where: str, pattern: re.Pattern[str]) -> tuple[str, ...]:
+    """A list of unique, non-empty strings, each matching `pattern`."""
     if not isinstance(value, list):
         raise CoreReposInvalid(f"{where}: {what} must be a list")
     names: list[str] = []
     for item in value:
         if not isinstance(item, str) or item.strip() != item or not item:
             raise CoreReposInvalid(f"{where}: every entry of {what} is a non-empty string without surrounding spaces")
-        if pattern is not None and pattern.fullmatch(item) is None:
+        if pattern.fullmatch(item) is None:
             raise CoreReposInvalid(f"{where}: {item!r} is no valid entry of {what}")
-        if len(item) > MAX_SUITE_CHARS:
-            raise CoreReposInvalid(f"{where}: an entry of {what} is longer than {MAX_SUITE_CHARS} characters")
+        if len(item) > MAX_NAME_CHARS:
+            raise CoreReposInvalid(f"{where}: an entry of {what} is longer than {MAX_NAME_CHARS} characters")
         if item in names:
             raise CoreReposInvalid(f"{where}: {item!r} is named twice in {what}")
         names.append(item)
@@ -98,15 +98,14 @@ def _entry(value: object, index: int) -> CoreRepo:
         raise CoreReposInvalid(f"{where}: repo must be owner/name")
     if alias is not None and (not isinstance(alias, str) or ALIAS_RE.fullmatch(alias) is None):
         raise CoreReposInvalid(f"{where}: alias must be 1 to 32 of a-z, 0-9, '_' and '-', starting with a letter")
-    if "branches" not in value or "heavy_suites" not in value:
-        raise CoreReposInvalid(f"{where} needs branches and heavy_suites")
+    if "branches" not in value:
+        raise CoreReposInvalid(f"{where} needs branches")
     branches = _names(value["branches"], "branches", where, BRANCH_RE)
     if not branches:
         raise CoreReposInvalid(f"{where} lists no branch")
     if "when" in value and (value["when"] != REACHED or repo is None):
         raise CoreReposInvalid(f"{where}: when is only {REACHED!r}, and only with repo")
-    suites = _names(value["heavy_suites"], "heavy_suites", where, None)
-    return CoreRepo(repo, alias, branches, suites, "when" in value)
+    return CoreRepo(repo, alias, branches, "when" in value)
 
 
 def parse(document: object) -> tuple[CoreRepo, ...]:

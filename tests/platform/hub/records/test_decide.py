@@ -501,7 +501,7 @@ def pull_of(*bodies: str) -> graphql.Pull:
 
 def read(writer: psycopg.Connection[Any], scene: Scene, pull: graphql.Pull, *, records: bool) -> None:
     repo = pulls.Repo(scene.repo, scene.org, NAME, None, "develop", None, "ok", None, None, ())
-    context = pulls.Context(frozenset(), records_decide=records)
+    context = pulls.Context(records_decide=records)
     with writer.transaction():
         pulls.write_pull(writer, repo, pull, context, cause="read", now=NOW)
 

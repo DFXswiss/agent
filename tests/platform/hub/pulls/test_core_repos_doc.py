@@ -1,15 +1,13 @@
 """`core_repos.json` equals the section "Core repositories" of `docs/a38.md` (ADR-1137 section 1).
 
 The document is the one place that declares the core repositories; this test fails when the file and the document
-differ in a repository, a branch or a heavy suite name, so a repository added to or removed from the document is added
-to or removed from the file in the same pull request.
+differ in a repository or a branch, so a repository added to or removed from the document is added to or removed from
+the file in the same pull request.
 
 How the section is read (`parse_section`): one entry per line `- Repository: ...`, in order. A repository named in a
 code span is `owner/name`; one the document names without its name is one of `ALIASES`. Its line `Branches:` lists the
-branches, comma-separated (`main only` is one branch). Its heavy suites are the code spans of its line `Heavy suites
-...:` that are no file path (no `/`); `none` is no suite. The line `Listed: once the App reaches it` is the
-file's `when: reached`. A name the document writes without a code span is no suite
-name of the file.
+branches, comma-separated (`main only` is one branch). The line `Listed: once the App reaches it` is the file's
+`when: reached`. The heavy suites the document names run in no CI (ADR-4554) and are no part of the file.
 """
 
 from __future__ import annotations
@@ -28,8 +26,8 @@ ALIASES = {"the private API repository": "api", "the organization's internal rep
 """The repositories the document names without their names, and the aliases of the file (ADR-1137 section 1)."""
 _ENTRY = re.compile(r"^- Repository: (?:`([^`]+)`|(.+))$")
 _BRANCHES = re.compile(r"^  - Branches: (.+)$")
-_HEAVY = re.compile(r"^  - Heavy suites[^:]*: (.+)$")
-_SPAN = re.compile(r"`([^`]+)`")
+_HEAVY = "  - Heavy suites"
+_NEVER = "  - Heavy suites (never in the CI): "
 _REACHED = "  - Listed: once the App reaches it"
 
 
@@ -50,16 +48,6 @@ def _branches(value: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in value.split(","))
 
 
-def _heavy(value: str) -> tuple[str, ...]:
-    if value.strip() == "none":
-        return ()
-    names: list[str] = []
-    for name in _SPAN.findall(value):
-        if "/" not in name and name not in names:
-            names.append(name)
-    return tuple(names)
-
-
 def parse_section(text: str) -> tuple[CoreRepo, ...]:
     """The entries of the section (module docstring); refuses an entry without its lines or with an unknown name."""
     entries: list[dict[str, object]] = []
@@ -76,21 +64,27 @@ def parse_section(text: str) -> tuple[CoreRepo, ...]:
         if line == _REACHED and entries:
             entries[-1]["when_reached"] = True
             continue
-        branches, heavy = _BRANCHES.match(line), _HEAVY.match(line)
+        branches = _BRANCHES.match(line)
         if branches is not None and entries:
             entries[-1]["branches"] = _branches(branches.group(1))
-        elif heavy is not None and entries:
-            entries[-1]["heavy_suites"] = _heavy(heavy.group(1))
     found: list[CoreRepo] = []
     for fields in entries:
-        if "branches" not in fields or "heavy_suites" not in fields:
-            raise ValueError("an entry of the section lacks its branches or heavy suites")
+        if "branches" not in fields:
+            raise ValueError("an entry of the section lacks its branches")
         found.append(CoreRepo(**fields))  # type: ignore[arg-type]
     return tuple(found)
 
 
 def test_the_file_equals_the_section_of_the_document() -> None:
     assert core_repos.load() == parse_section(DOC.read_text(encoding="utf-8"))
+
+
+def test_the_document_names_heavy_suites_only_as_runs_outside_the_ci() -> None:
+    """ADR-4554: one such line per repository, and none that says a heavy suite starts in the CI, by hand or not."""
+    lines = section(DOC.read_text(encoding="utf-8"))
+    heavy = [line for line in lines if line.startswith(_HEAVY)]
+    assert len(heavy) == len(core_repos.load())
+    assert [line for line in heavy if not line.startswith(_NEVER)] == []
 
 
 SAMPLE = """# A38
@@ -100,14 +94,12 @@ SAMPLE = """# A38
 - Repository: `DFXswiss/one`
   - Branches: develop, staging, main
   - Light checks: `ignored`
-  - Heavy suites (by hand; mandatory in stage 3): `suite`, `other` (with `suite`); `.agent/ci.json`: `web`
+  - Heavy suites (never in the CI): `suite`
 - Repository: the private API repository
   - Branches: main only
-  - Heavy suites (by hand; mandatory in stage 3): none
 - Repository: `other/two`
   - Branches: develop, main
   - Listed: once the App reaches it
-  - Heavy suites (by hand; mandatory in stage 3): none
 
 ## Next
 - Repository: `DFXswiss/after`
@@ -116,9 +108,9 @@ SAMPLE = """# A38
 
 def test_the_section_is_read_by_its_rules() -> None:
     assert parse_section(SAMPLE) == (
-        CoreRepo("DFXswiss/one", None, ("develop", "staging", "main"), ("suite", "other", "web")),
-        CoreRepo(None, "api", ("main",), ()),
-        CoreRepo("other/two", None, ("develop", "main"), (), when_reached=True),
+        CoreRepo("DFXswiss/one", None, ("develop", "staging", "main")),
+        CoreRepo(None, "api", ("main",)),
+        CoreRepo("other/two", None, ("develop", "main"), when_reached=True),
     )
 
 
@@ -127,12 +119,11 @@ def test_the_section_is_read_by_its_rules() -> None:
     [
         ("- Repository: `DFXswiss/one`", "- Repository: `DFXswiss/two`"),
         ("develop, staging, main", "develop, main"),
-        ("`other`", "`renamed`"),
         ("  - Listed: once the App reaches it\n", ""),
-        ("\n\n## Next", "\n- Repository: `DFXswiss/new`\n  - Branches: main\n  - Heavy suites: none\n\n## Next"),
+        ("\n\n## Next", "\n- Repository: `DFXswiss/new`\n  - Branches: main\n\n## Next"),
     ],
 )
-def test_a_difference_in_a_repository_a_branch_or_a_suite_is_found(change: tuple[str, str]) -> None:
+def test_a_difference_in_a_repository_or_a_branch_is_found(change: tuple[str, str]) -> None:
     assert parse_section(SAMPLE.replace(*change)) != parse_section(SAMPLE)
 
 

@@ -6,6 +6,7 @@ It supersedes the workflow of [ADR-2968](2968-the-heavy-tests-a-branch-touches-r
 It ends point 9 of [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) and the statuses of the heavy suites in [ADR-2111](2111-dispatched-runs-report-a-commit-status.md), whose runs exist no more.
 It amends [ADR-957](957-fewer-ci-runs-per-head.md): the chain of the canceller holds the two light workflows alone.
 It amends [ADR-2663](2663-one-row-per-heavy-test-run.md): no row comes from the report of a GitHub run.
+It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): the hub's list of the core repositories names no heavy suites.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -45,6 +46,12 @@ It amends [ADR-2663](2663-one-row-per-heavy-test-run.md): no row comes from the 
    Each suite of `tests/platform/heavy-suites.json` keeps `workflow`, `called_by` and `check` with the value `null`.
    The release gate runs its own version of the scripts against the definition of the release head, and an older version asks for the keys.
    The reader refuses any other value.
+7. **The hub's list of the core repositories names no heavy suite.**
+   `src/agent_hub/pulls/core_repos.json` has no key `heavy_suites` any more, and an entry that brings it back is refused (`tests/platform/hub/pulls/test_core_repos_file.py`).
+   Its one use was to mark the checks of a release head as heavy.
+   The column `hub.core_check.heavy` stays without a writer, and the pull request answer says `heavy` false for every check, because its contract requires the field.
+   This holds for every core repository: the section "Core repositories" of `docs/a38.md` names the heavy suites of each only as runs outside the CI.
+   A release gate's item `Full-stack E2E` keeps its place on the owner's GitHub page, worded as the check of the app's results.
 
 The checks the platform runs from `.agent/ci.json` follow the same order in a pull request of their own (#4552).
 
