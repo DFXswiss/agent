@@ -1345,6 +1345,7 @@ table they cannot change, so `rebuild` neither locks nor digests them."""
 EXCLUDED_SEEDED: frozenset[str] = frozenset(
     {
         "audit_count_cursor",
+        "ci_controller",
         "github_delivery_relay",
         "gh_position",
         "org_member_span_fill",
@@ -1356,7 +1357,8 @@ EXCLUDED_SEEDED: frozenset[str] = frozenset(
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
 `20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
 of the audit's counts at 0; `20261226213000_fleet_steps`: the cursor of the fleet's steps before its first pass;
-`20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans): a restore target
+`20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans;
+`20261230133000_hub_ci_controller`: when a device's CI controller last asked, the time of the migration): a restore target
 holds that row from its migration, so the restore's emptiness check passes them over, and the row stays as seeded but
 for the audit's cursor, which the restore's step `counts` moves to the last restored row - no export carries
 `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty table, and a restored hub's

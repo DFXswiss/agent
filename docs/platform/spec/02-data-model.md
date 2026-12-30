@@ -1260,7 +1260,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     (`ci_placement_history`); `refused` only grows, so its earlier values stay in the current one.
     Since migration `20261230133000_hub_ci_controller` a row may come from the hub's own queue: it has `check_id` → `ci_check`
     (unique), and `source_id`, `ticket`, `epoch`, `order_sealed` and `result_sealed` are null; its `result` jsonb (at most 2,000
-    characters) is the state, the counts and the durations in plain. `priority` (0-2, default 2) orders the waiting rows
+    characters) is the state, the counts and the durations in plain.
+    `priority` (0-2, default 2) orders the waiting rows
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
   - Columns: `id` PK (always 1), `heard_at`
   - Notes: when a device's CI controller last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute.
@@ -1277,7 +1278,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `state` (`queued`, `running`, `passed`, `failed`, `timed_out`, `cancelled`, `error`), `reason` NULL, `not_before`, `counts` jsonb NULL, `exit_code` NULL, `duration_ms` NULL, `url` NULL with `url_at` (GitHub's short-lived download link of the head, emptied when the check ends), `posted` NULL,
     `created_at`, `started_at` NULL, `ended_at` NULL
   - Keys: UNIQUE (`head_id`, `name`, `n`); index (`head_id`) WHERE `state` is `queued` or `running`
-  - Notes: one run of a check in the hub's queue. `command` is the text of the definition on the base branch, never of the head; the output of the check stays with the device and the task and never reaches this table (E-67).
+  - Notes: one run of a check in the hub's queue.
+    `command` is the text of the definition on the base branch, never of the head; the output of the check stays with the device and the task and never reaches this table (E-67).
     Never deleted (E-66); an overwritten row is kept in `row_history` without its link
 - Table: `ci_wait` (migration `20261230110000_measuring_capacity_bound`)
   - Columns: (`source_id` → `device` on delete cascade, `wg_id`, `cpus` 1-64) PK, `asked_at`

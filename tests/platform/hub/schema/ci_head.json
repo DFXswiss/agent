@@ -23,7 +23,8 @@
   "plaintext_allowed": [
     "base",
     "invalid",
-    "posted"
+    "posted",
+    "repo_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

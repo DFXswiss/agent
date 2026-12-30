@@ -111,6 +111,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.capacity import single
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.errors import HubError
 from agent_hub.scheduler import core, diskroom, load, occupancy
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
@@ -653,15 +654,19 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
     }, told
 
 
+def orders_read(device: UUID) -> kept.Read:
+    """The read of `device_orders`."""
+    return kept.Read(
+        "SELECT id::text, wg_id::text, epoch, ticket, cpus, state, cancel, order_sealed FROM hub.ci_placement"
+        " WHERE target_id = %s AND state IN ('placed', 'running') AND check_id IS NULL ORDER BY placed_at, id",
+        (device,),
+    )
+
+
 def device_orders(db: Connection, device: UUID) -> list[dict[str, Any]]:
     """The open checks placed on the device (`ci_placements` of its desired state): ID, workgroup, key epoch, the
     ticket the order is bound to, cores, state, the controller's cancel and the sealed order - metadata and ciphertext
     only."""
-    rows = db.execute(
-        "SELECT id::text, wg_id::text, epoch, ticket, cpus, state, cancel, order_sealed FROM hub.ci_placement"
-        " WHERE target_id = %s AND state IN ('placed', 'running') AND check_id IS NULL ORDER BY placed_at, id",
-        (device,),
-    ).fetchall()
     return [
         {
             "id": ident,
@@ -673,7 +678,7 @@ def device_orders(db: Connection, device: UUID) -> list[dict[str, Any]]:
             "cancel": cancelled,
             "order_sealed": sealed,
         }
-        for ident, wg, epoch, ticket, cpus, state, cancelled, sealed in rows
+        for ident, wg, epoch, ticket, cpus, state, cancelled, sealed in kept.rows(db, orders_read(device))
     ]
 
 
