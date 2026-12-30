@@ -24,8 +24,8 @@ done or dropped one again, which only a person may.
   --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>`, a pull request of the task in a listed
   and coordinated core repository of the organization, or a merged one of another task in the repository the to-do came
-  from) and its head as the hub knows it; `drop` names the caller as the one who dropped it; `reopen` opens a done or dropped to-do again (`POST /v1/tasks/{task}/todos/{todo}/reopen`),
-  within the task's 200 open to-dos. The rows stay at the hub.
+  from) and its head as the hub knows it; `drop` names the caller as the one who dropped it; `reopen` opens a done or
+  dropped to-do again (`POST /v1/tasks/{task}/todos/{todo}/reopen`), within the task's 200 open to-dos. The rows stay at the hub.
 - **Refusals of the hub.** `404 not_found` (no such task, to-do or repository; with `detail.reason` `pull` a pull
   request `done` does not take), `409 conflict` with `detail.reason` `todo_state` (the to-do is not open; for
   `reopen`: not done or dropped),
