@@ -251,8 +251,9 @@ after a cancel and `failed` without one (the table of ADR-1660 section 4; Review
 predicate of the partial index `merge_request_waiting` (migration `20261230013000_merge_request_waiting`), so the
 statements of `_settle_waiting` read only the waiting requests, never the ordinary backlog."""
 _WAITING_DUE = f"{WAITING} AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s)"
-"""A waiting request (`WAITING`) a pass may take: not one looked at within `FACTS_RECHECK_SECONDS` (`_claim` moves
-`looked_at` of one whose facts settle nothing yet)."""
+"""A waiting request (`WAITING`) a pass may take: not one looked at within `RECHECK_SECONDS` (`%(recheck)s`). A look
+whose facts settle nothing yet sets `looked_at` `RECHECK_SECONDS - FACTS_RECHECK_SECONDS` in the past (`_claim`,
+`_wait_unconfirmed`), so the request is due again `FACTS_RECHECK_SECONDS` after that look."""
 _DUE = (
     "q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
     f" OR (q.cancel_requested AND q.looked_at < q.updated_at AND coalesce(q.reason, '') NOT IN ({_WAITING_REASONS})))"
