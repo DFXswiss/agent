@@ -1153,7 +1153,7 @@ describe('the page', () => {
     const t = await fullWorld();
     const { router } = mount(t, ALL, '/subscriptions/all');
     await openedRows();
-    const count = () => screen.getByTestId('subscriptions.all.count');
+    const count = () => screen.queryByTestId('subscriptions.all.count');
     expect(count()).toHaveTextContent(/^9 entries$/);
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'gamma' } });
@@ -1162,7 +1162,8 @@ describe('the page', () => {
       '/subscriptions/all',
     );
     expect(shownKeys()).toEqual([id(5)]);
-    expect(count()).toHaveTextContent(/^1 of 9 entries$/);
+    // under a search no number (E-101)
+    expect(count()).toBeNull();
     // whatever its category: one list
     fireEvent.change(search, { target: { value: 'DELTA' } });
     expect(shownKeys()).toEqual([id(6)]);
@@ -1189,7 +1190,7 @@ describe('the page', () => {
     fireEvent.change(filter('Category'), { target: { value: 'view' } });
     expect(router.state.location.search).toBe('?category=view');
     expect(shownKeys()).toEqual([id(6), id(3)]);
-    expect(screen.getByTestId('subscriptions.all.count')).toHaveTextContent(/^2 of 9 entries$/);
+    expect(screen.queryByTestId('subscriptions.all.count')).toBeNull();
     expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Category: View only');
     // no waiting one is only to look at
     fireEvent.change(filter('Action needed'), { target: { value: '1' } });
@@ -2425,7 +2426,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await screen.findByTestId('subscriptions.all.rows');
     await opened();
     const keys = shownKeys;
-    const count = () => screen.getByTestId('subscriptions.all.count');
+    const count = () => screen.queryByTestId('subscriptions.all.count');
+    expect(count()).toHaveTextContent('16 entries');
     // without a choice the hub's order "least free first" (one rank by name, the own subscription first), its first
     // choice of "Sort by"
     expect(screen.getByTestId('subscriptions.all.sort')).toHaveValue('least-free');
@@ -2444,11 +2446,11 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Fine' } });
     await waitFor(() => expect(keys()).toEqual([]));
     expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent('No entry matches this selection.');
-    expect(count()).toHaveTextContent('0 of 16 entries');
+    expect(count()).toBeNull();
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Ended 1' } });
     await waitFor(() => expect(keys()).toHaveLength(8));
     expect(new Set(keys())).toEqual(new Set([10, 11, 12, 13, 14, 15, 16, 17].map(id)));
-    expect(count()).toHaveTextContent('8 of 16 entries');
+    expect(count()).toBeNull();
   });
 
   it('shows the waiting ones as a filter of the full list, with its chip and "Reset" back to the whole list', async () => {

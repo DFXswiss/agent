@@ -68,6 +68,8 @@ export function TaskCardList({
     <WindowedList
       listId={listId}
       items={items}
+      // the rows of the filters: the hub names no number of them (KONZEPT E-101)
+      uncounted
       getKey={taskKey}
       Row={TaskItem}
       same={sameTaskItem}

@@ -122,6 +122,7 @@ On 2026-12-29 #4343 added the module line of `src/agent_runner/github/account_ch
 On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_refusal.py` (ADR-4487), which names no item: 605 items, 1068 module lines, of which 548 name no item.
 On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
+On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -590,7 +591,7 @@ covers that.
     names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no
     runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of
     mutations).
-  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
+  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), [the reviews Ready needs](../a38.md#which-reviews-ready-and-a-merge-need) of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
 - ID: RG-02
@@ -5348,6 +5349,8 @@ covers that.
   - Items: EE-02, MQ-06
 - Module: `src/agent_runner/ci/github.py`
   - Items: DW-01, EE-03, MQ-01, MQ-07, MQ-13
+- Module: `src/agent_runner/ci/hub_checks.py`
+  - Items: none - runs a check of the hub's own queue the hub placed here and reports its end (ADR-1316 P11b); what, where and whether it runs again are the hub's; `WATCH_S` is transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/install.py`
   - Items: MQ-19, MQ-20
 - Module: `src/agent_runner/ci/keep.py`
@@ -6227,6 +6230,8 @@ covers that.
   - Items: none - format: names the clear facts of a release record for the hub (check H3f) and carries out its answer (`post`); the hub checks and stores the record
 - Module: `src/agent_runner/operations/results.py`
   - Items: SE-48
+- Module: `src/agent_runner/operations/review_pull.py`
+  - Items: none - format: names the pull request of a Review 1 to the hub by its opaque tags; the hub chooses the reviewer
 - Module: `src/agent_runner/operations/review_record.py`
   - Items: none - format: names the clear facts of a review or visual review record for the hub (check H3f) and passes on its answer; `decides` reads the hub's answer `{accepted, decides}` and decides nothing
 - Module: `src/agent_runner/operations/rules.py`
@@ -6267,6 +6272,8 @@ covers that.
   - Items: none - store session helper
 - Module: `src/agent_runner/orgs/keys.py`
   - Items: CR-50
+- Module: `src/agent_runner/orgs/pull_tags.py`
+  - Items: none - computes the opaque tags of a pull request
 - Module: `src/agent_runner/pings/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/pings/hints.py`
@@ -6419,6 +6426,8 @@ covers that.
   - Items: MQ-28
 - Module: `src/agent_runner/quota/after_login.py`
   - Items: none - runs the round of `quota` after a login
+- Module: `src/agent_runner/quota/ahead.py`
+  - Items: none - orders the reads of one round of `quota` after a login: the new login first, then what waited longest
 - Module: `src/agent_runner/quota/claims.py`
   - Items: MQ-56
 - Module: `src/agent_runner/quota/further.py`

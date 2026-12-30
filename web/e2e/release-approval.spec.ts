@@ -115,8 +115,9 @@ test('the allowlisted sign-in passkey releases once and signs in again; a refuse
     release: true,
   });
 
-  // the passkey the person signs in with is the key: nothing is created
-  await visit(page, `/o/${user.org}/pulls`);
+  // the passkey the person signs in with is the key: nothing is created; the entry stands on the list of the release
+  // pull requests (ADR-1516 section 15)
+  await visit(page, `/o/${user.org}/pulls/open?kind=release`);
   await page.getByTestId('release.keys.open').click();
   await expect(page.getByTestId('release.keys')).toHaveAttribute('data-step', 'done');
   await expect(page.getByTestId('release.keys')).toHaveAttribute('data-count', '1');

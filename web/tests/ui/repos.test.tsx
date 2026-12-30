@@ -251,7 +251,8 @@ describe('the repository overview', () => {
     expect(screen.queryByTestId('repos.all.count')).toBeNull();
     expect(screen.queryAllByTestId('repos.all.row')).toHaveLength(0);
     act(() => answer());
-    await waitFor(() => expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^12 entries$/));
+    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(12));
+    expect(screen.queryByTestId('repos.all.count')).toBeNull();
   });
 
   it('keeps the tile of the landing page on the list page as a filter of the hub', async () => {
@@ -265,8 +266,8 @@ describe('the repository overview', () => {
     mount(t, `/o/${t.org}/repos/all?show=blocked`);
     await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(1));
     expect(state.queries.map(String)).toEqual(['show=blocked']);
-    // the hub filtered: the number of these alone
-    expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^1 entry$/);
+    // under a filter the page states no number (E-101)
+    expect(screen.queryByTestId('repos.all.count')).toBeNull();
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'superseded' } });
     expect(await screen.findByTestId('repos.empty')).toHaveTextContent('No repository matches');
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: '' } });
@@ -594,10 +595,10 @@ describe('a repository', () => {
       next: null,
     }));
     mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other`);
-    expect(await screen.findByTestId('repos.repo.all.count')).toHaveTextContent(/^2 entries$/);
+    expect(await screen.findAllByTestId('repos.pull')).toHaveLength(2);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Change 2' } });
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['2']);
-    expect(screen.getByTestId('repos.repo.all.count')).toHaveTextContent(/^1 of 2 entries$/);
+    expect(screen.queryByTestId('repos.repo.all.count')).toBeNull();
   });
 
   it('reads the first page of the list page again on request after it failed', async () => {

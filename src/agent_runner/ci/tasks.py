@@ -33,7 +33,7 @@ leaves its checks, their VMs and their jobs to the next start, which takes them 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +51,7 @@ from agent_runner.sessions.events import session_event
 from agent_runner.workvm.service import browsers_of, kept_files, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
+Emit = Callable[[Owner, str, Mapping[str, Any]], Awaitable[None]]
 AREA_ATTRIBUTE = "ci_area"
 """The daemon context's attribute that holds the running `Area` (None while the task does not serve it)."""
 
@@ -161,6 +162,24 @@ def starts_for(context: Any) -> HubStarts | None:
     return HubStarts(contexts.hub, lambda text: _line(context, text))
 
 
+def emitter(env: Any) -> Emit:
+    """Writes an event `ci.check` of the owner's session, `ref` the run (ADR-691), through the device's outbox."""
+
+    async def emit(owner: Owner, run: str, body: Mapping[str, Any]) -> None:
+        async with env.transaction() as conn:
+            await session_event(
+                conn,
+                env.outbox,
+                bearer(owner, datetime.fromtimestamp(env.wall(), UTC)),
+                kind=REPORT_KIND,
+                body=body,
+                ts=env.at(),
+                ref=run,
+            )
+
+    return emit
+
+
 async def run_ci(context: Any) -> None:
     found = settings(context.config.home)
     if found is None:
@@ -180,19 +199,6 @@ async def run_ci(context: Any) -> None:
         async with env.transaction() as conn:
             await env.outbox.enqueue(conn, "audit", dict(item))
 
-    async def emit(owner: Owner, run: str, body: Mapping[str, Any]) -> None:
-        """An event `ci.check` of the owner's session, `ref` the run (ADR-691), through the device's outbox."""
-        async with env.transaction() as conn:
-            await session_event(
-                conn,
-                env.outbox,
-                bearer(owner, datetime.fromtimestamp(env.wall(), UTC)),
-                kind=REPORT_KIND,
-                body=body,
-                ts=env.at(),
-                ref=run,
-            )
-
     def failed(op: str, error: BaseException) -> None:
         _line(context, f"runner.ci request_failed op={op} error={type(error).__name__}")
 
@@ -205,7 +211,7 @@ async def run_ci(context: Any) -> None:
         browsers=browsers_of(context, workvms),
         env=env,
         pulls=pulls_for(context, env),
-        emit=emit,
+        emit=emitter(env),
         budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
         starts=starts_for(context),  # the hub's starts of checks (agent_hub.cistart)

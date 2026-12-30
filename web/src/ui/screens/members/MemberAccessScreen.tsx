@@ -62,7 +62,8 @@ export function MemberAccessScreen() {
   return (
     <FullListPage<Item>
       {...asked.controls}
-      byHub={{ ...asked.controls.byHub, total: list.total }}
+      // the hub counts the access of one account without a bound (03-api.md section 4.3)
+      byHub={{ ...asked.controls.byHub, total: list.total, exact: true }}
       listId="members.access"
       title={t(`members.accounts.all.${kind}`, { name: personName(t, directory, member) })}
       back={{ to: membersPath(org), label: t('members.title') }}

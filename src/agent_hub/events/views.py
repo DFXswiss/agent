@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -102,6 +102,14 @@ class View:
             return ""
         asked = canonical({"filters": dict(self.filters), "q": self.text, "sort": self.sort})
         return hashlib.sha256(asked).hexdigest()[:16] + _MARK
+
+    def bound_to(self, **filters: str | None) -> View:
+        """This view of a list whose filters are older than its orders and which the list applies itself: a cursor of
+        another order than the list's own belongs to them as well. In the list's own order it stays the cursor of
+        before, which names no filter (LISTS-VIEWS-ACCOUNT)."""
+        if self.sort == NEWEST:
+            return self
+        return replace(self, filters=tuple((name, value) for name, value in filters.items() if value is not None))
 
     def key(self, parse_key: Callable[[str], Any]) -> Callable[[str], Any]:
         """`parse_key` for the cursors of this view alone (`ValueError` for one of another view)."""

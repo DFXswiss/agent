@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
+import { NEXT, STATES } from '../../src/core/repos/openAll';
 import {
   loadOpenCounts,
   loadOpenList,
@@ -761,8 +762,21 @@ describe('the page "Open pull request overview"', () => {
 describe('the core reads of the overview', () => {
   it('refuse an answer outside the contract', async () => {
     const t = await taskWorld();
+    const states = Object.fromEntries(STATES.map((state) => [state, 1]));
+    const next = Object.fromEntries(NEXT.map((actor) => [actor, 1]));
+    const kind = { open: 7, states, next, no_task: 0 };
+    const figures = { all: kind, feature: kind, release: kind };
+    const whole = { repos: [], total: 7, uncounted: 0, figures, counted_at: '2026-12-29T10:00:00.000Z' };
     const answers: unknown[] = [
       null,
+      // the stored figures are whole or null: a missing kind, state or actor is refused, never shown as a zero
+      { ...whole, figures: 'x' },
+      { ...whole, figures: { all: kind, feature: kind } },
+      { ...whole, figures: { ...figures, all: { ...kind, open: null } } },
+      { ...whole, figures: { ...figures, all: { ...kind, no_task: undefined } } },
+      { ...whole, figures: { ...figures, all: { ...kind, states: null } } },
+      { ...whole, figures: { ...figures, all: { ...kind, next: { ...next, hub: -1 } } } },
+      { ...whole, counted_at: 5 },
       { repos: 'x', total: null, uncounted: 0 },
       { repos: [{ repo: 'a/b', open: -1 }], total: null, uncounted: 0 },
       { repos: [{ repo: 'a/b', open: 1.5 }], total: null, uncounted: 0 },
@@ -777,6 +791,8 @@ describe('the core reads of the overview', () => {
       t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => answer);
       await expect(loadOpenCounts(t.context, t.org)).rejects.toThrow('response_invalid');
     }
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => whole);
+    expect((await loadOpenCounts(t.context, t.org)).figures?.release).toEqual({ open: 7, states, next, noTask: 0 });
     for (const answer of [null, { repos: [1], set_at: null }, { repos: [], set_at: 1 }, { set_at: null }]) {
       t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, () => answer);
       await expect(loadOverviewSetting(t.context, t.org)).rejects.toThrow('response_invalid');
