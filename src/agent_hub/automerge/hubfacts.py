@@ -3798,12 +3798,9 @@ def _drafted(context: Any, read: AppRead, job: _Job, built: Built, used: Used) -
 
 
 def _grounds(context: Any, job: _Job, drafted: readied.Drafted, now: datetime) -> bool:
-    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`),
-    and no delivery of the head's checks was lost: after a loss only a build asks GitHub for them (`mirrored`)."""
-    doubted = isinstance(job.held, mirrored.Mirrored) and job.held.doubted is not None
+    """Whether all the build of the draft stood on beside the pull request is the same at `now` (`readied.Drafted`)."""
     return (
-        not doubted
-        and all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
+        all(job.tips.get(branch) == tip for branch, tip in drafted.tips)
         and standing.STANDING.stood(job.pull.full_name, drafted.base, now) == drafted.stood
         and drafted.inputs == _inputs(context, job)
     )
@@ -3873,9 +3870,19 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
     return _mergeable(pull, lists), merge
 
 
+def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:
+    """`mirrored.doubtful` of the facts of a draft; the build that follows then asks GitHub for the checks of the head,
+    also where the mirror was loaded before the ledger found the loss (`Mirrored.doubt`)."""
+    lost = mirrored.doubtful(connection, job.pull.repo_id, job.pull.number, drafted.built_at)
+    if lost and isinstance(job.held, mirrored.Mirrored):
+        job.held.doubt()
+    return lost
+
+
 async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     """Keep the facts of a draft after its Ready, with one read of the pull request and of its merge commits' checks in
-    place of a build (`readied`); False when it must be built."""
+    place of a build (`readied`); False when it must be built, as after a lost delivery of the head's checks: only a
+    build asks GitHub for them (`_doubtful`)."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
@@ -3886,7 +3893,8 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:
-        kept = readied.kept(connection, key, times, drafted, aged)
+        lost = _doubtful(connection, job, drafted)
+        kept = None if lost else readied.kept(connection, key, times, drafted, aged)
     unread = (LIGHT_UNREAD, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_UNREAD)
     apart = (GITHUB_MERGE, FORK_APPROVAL, release_hold.KEY)
     if kept is None or not readied.carriable(kept, unread, apart):
@@ -3905,11 +3913,14 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     facts = readied.readied(kept, mergeable=found[0])
     with transaction(context.pool) as connection:
         # the grounds once more, at the time of now: a rule may have changed or its answer or the facts may have grown
-        # too old while GitHub was asked (Review 2 of #3676 and of #3700)
+        # too old while GitHub was asked (Review 2 of #3676 and of #3700), and the ledger may have found a loss
         now = context.clock()
         aged = now - timedelta(seconds=REBUILD_S)
-        if not _grounds(context, job, drafted, now) or not readied.carry(
-            connection, key, times, drafted, aged=aged, facts=facts, merge=found[1]
+        lost = _doubtful(connection, job, drafted)
+        if (
+            lost
+            or not _grounds(context, job, drafted, now)
+            or not readied.carry(connection, key, times, drafted, aged=aged, facts=facts, merge=found[1])
         ):
             return False
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)

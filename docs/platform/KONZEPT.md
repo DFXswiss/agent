@@ -4798,6 +4798,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
   What is built today stands under [Offene Abweichungen](#d-offen).
 
+<a id="e-104"></a>
+
+### E-104 – The implementer and Review 1 always run on the same agent program
+
+- **Datum:** 2026-12-30
+- **Rule:**
+  1. The implementation and Review 1 of a pull request always run on the same agent program: Codex reviews what Codex implemented, Claude Code what Claude Code implemented.
+  2. A Review 1 requested without a model runs on the implementer's program by itself.
+     Where that program has no access, Review 1 does not run, and no other program takes its place.
+  3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
+- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
+- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull request #4487.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5237,8 +5251,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub; einen fehlenden Workflow-Lauf ohne eigene Prüfung zeigen diese Zahlen nicht.
     Diese Zahlen zeigen auch keine fehlgeschlagene Prüfung, die eine neuere bestandene gleichen Namens verdeckt.
     Zeigt das Meldungsbuch, dass eine Meldung einer Prüfung verloren ging, liest der Bau die Prüfungen des Heads bei GitHub und beurteilt die Zeilen des Spiegels daneben (`mirrored._lost`, `hubfacts.check_lists`, #4451).
+    Auch ein Ready fragt das Meldungsbuch danach, bevor es die Fakten des Entwurfs behält (`mirrored.doubtful`, #4477).
     Bevor das Meldungsbuch danach gesehen hat, bleibt die fehlgeschlagene Prüfung an einem Head mit dem Eintrag der leichten Prüfungen unbemerkt.
-    Gesucht wird ab drei Tagen vor der ältesten gespeicherten Prüfung des Heads, oder vor dem Öffnen des Pull Requests, wenn das früher liegt (`mirrored.BEFORE_S`); ein Verlust noch davor bleibt unbemerkt.
+    Gesucht wird ab drei Tagen vor der ältesten gespeicherten Prüfung des Heads (auch einer inzwischen ersetzten), oder vor dem Öffnen des Pull Requests, wenn das früher liegt (`mirrored.BEFORE_S`); ein Verlust noch davor bleibt unbemerkt.
     Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie unbemerkt, bis ein Bau GitHub fragt.
   - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern

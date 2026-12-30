@@ -352,11 +352,16 @@ def resets(
     return {reset.__name__: reset for reset in (ended_open, opened, pushed, unreviewed, taken_before)}
 
 
-def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
-    """Seed the volume, ask the measured start and put the timer around the app (module docstring)."""
+def prepare(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> Bench:
+    """Seed the volume, let the server work it off, ask the measured start and put the timer around the app (module
+    docstring). The quiet stands before the first call of the hub: a measuring run judges every statement of the test,
+    and the `COMMIT` of a call right after the seed waits behind the seed's own writes."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     values = seed(checkpoints, owner)
+    quiet(database, *SEEDED)
     hub = checkpoints.outbox.hub
     hub.clock.advance(1)
     asked = checkpoints.scene.writer.browser.post(f"/v1/workgroups/{values['wg']}/ci-starts", json=BODY)
@@ -379,8 +384,8 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
     ident, at = start
     device = "00000000-0000-7000-8000-000000000000"
     statements: dict[str, tuple[str, tuple[Any, ...]]] = {
-        "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since, False)),
-        "OPEN_RERUN": (store.OPEN_RERUN, (org, REPO, NUMBER, HEAD, since, ["e2e"], wg)),
+        "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since, False, False)),
+        "OPEN_RERUN": (store.OPEN_RERUN, (org, REPO, NUMBER, HEAD, since, ["e2e"], wg, False)),
         "ANCHOR": (store.ANCHOR, (ident, wg, REPO, NUMBER)),
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),
         "OF_PULL_BEFORE": (store.OF_PULL_BEFORE, (wg, REPO, NUMBER, at, ident, store.SHOWN + 1)),
@@ -398,8 +403,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
 def test_every_route_of_the_starts_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bench = prepare(checkpoints, owner, monkeypatch)
-    quiet(migrated_db, *SEEDED)
+    bench = prepare(checkpoints, owner, migrated_db, monkeypatch)
     scene_ = checkpoints.scene
     for name, plan in plans(owner, str(scene_.org), str(scene_.wg), checkpoints.outbox.hub.clock()).items():
         print(f"plan {name}\n{plan}")

@@ -60,7 +60,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.pipeline import source_address
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
@@ -292,12 +292,14 @@ async def confirm_agent(body: AgentConfirm, principal: CurrentPrincipal, context
     return await asyncio.to_thread(_confirm, context, principal, body)
 
 
-def _list(context: HubContext, principal: Principal, state: str | None, window: paging.Window | None) -> dict[str, Any]:
+def _list(
+    context: HubContext, principal: Principal, state: str | None, window: paging.Window | None, asked: views.View
+) -> dict[str, Any]:
     user, now = _session_user(principal), context.clock()
     with context.pool.connection() as connection:
         if window is None:
             return {"agents": store.list_agents(connection, user, now)}
-        return listing.page_agents(connection, user, now, state=state, window=window)
+        return listing.page_agents(connection, user, now, state=state, window=window, asked=asked)
 
 
 @router.get("/v1/me/agents", auth="browser", right="user", read_resource="me.agents")
@@ -308,13 +310,15 @@ async def list_agents(
     state: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """Without a parameter every agent of the user; with any of them one page and the total (`listing`)."""
+    asked = views.view(sort)
     if state is not None and state not in listing.STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    asked = state is not None or before is not None or limit is not None
-    window = paging.page(before, limit, UUID) if asked else None
-    return await asyncio.to_thread(_list, context, principal, state, window)
+    paged = asked.named or state is not None or before is not None or limit is not None
+    window = paging.page(before, limit, asked.key(UUID)) if paged else None
+    return await asyncio.to_thread(_list, context, principal, state, window, asked)
 
 
 def _revoke(context: HubContext, principal: Principal, agent_id: str) -> dict[str, Any]:

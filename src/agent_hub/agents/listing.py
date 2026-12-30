@@ -11,6 +11,9 @@ which were confirmed and never claimed. The ended ones are read from the user's 
 the few live rows. An agent that ends between two pages leaves the live ones, and the ended ones show it only when the
 cursor has not passed its time of creation.
 
+With `sort` the page has the order asked for, the newest or the oldest first (`agent_hub.events.views`), from the same
+two indexes.
+
 `live_held` says on every page whether any live agent of the user holds a copy of the user's identity: the dialog that
 disconnects every agent names it (ADR-082 section 4), whatever the page holds.
 """
@@ -24,7 +27,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.store import LISTED_COLUMNS, listed
-from agent_hub.events import paging, totals
+from agent_hub.events import paging, totals, views
 
 LIVE, ENDED = "live", "ended"
 STATES = (LIVE, ENDED)
@@ -39,11 +42,18 @@ HELD = f"SELECT 1 FROM hub.agent WHERE {LIVE_WHERE} AND held_identity LIMIT 1"
 
 
 def page_agents(
-    connection: psycopg.Connection[Any], user: UUID, now: datetime, *, state: str | None, window: paging.Window
+    connection: psycopg.Connection[Any],
+    user: UUID,
+    now: datetime,
+    *,
+    state: str | None,
+    window: paging.Window,
+    asked: views.View = views.PLAIN,
 ) -> dict[str, Any]:
-    """The paged answer (module docstring): `{agents, next_before, total, live_held}`."""
+    """The paged answer (module docstring): `{agents, next_before, total, live_held}`, in the order `asked`, which made
+    `window`."""
     values = {"user": user, "now": now}
     listing = totals.Listing(table="hub.agent", columns=LISTED_COLUMNS, where=WHERE[state])
-    page = totals.read(connection, listing, values, window)
+    page = totals.read(connection, listing, values, window, oldest=asked.sort == views.OLDEST, mark=asked.mark)
     held = connection.execute(HELD, values).fetchone()
     return {"agents": listed(page.rows, now), **page.extra(), "live_held": held is not None}

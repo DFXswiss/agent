@@ -17,7 +17,7 @@ from agent_hub.agents import listing
 from agent_hub.agents.store import LISTED_COLUMNS
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.pool import transaction
-from agent_hub.events import totals
+from agent_hub.events import totals, views
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import ensure_user, stored_agent
 from tests.platform.hub.conftest import HubDatabase, HubHarness, uuid7
@@ -97,6 +97,33 @@ def test_the_state_splits_the_list_and_its_total(hub: HubHarness) -> None:
     assert (newest["total"], older["total"], older["next_before"]) == (2, 2, None)
 
 
+def test_the_pages_come_oldest_first_when_asked(hub: HubHarness) -> None:
+    """LISTS-VIEWS-ACCOUNT: `sort` alone asks for a page, `oldest` is the list the other way round, of a half too, and a
+    cursor belongs to its order."""
+    user, made = _scene(hub)
+    newest = _get(hub, user, sort="newest")
+    assert newest == _get(hub, user, limit="50")
+    listed: list[dict[str, Any]] = []
+    before: dict[str, str] = {}
+    for _ in range(4):
+        page = _get(hub, user, sort="oldest", limit="1", **before)
+        assert page["total"] == 4
+        listed += page["agents"]
+        before = {"before": page["next_before"]}
+    assert before == {"before": None}
+    assert listed == newest["agents"][::-1]
+    assert _ids(_get(hub, user, sort="oldest", state="live")) == [made["active"], made["confirmed"]]
+    assert _ids(_get(hub, user, sort="oldest", state="ended")) == [made["expired"], made["revoked"]]
+    cursors = {sort: _get(hub, user, sort=sort, limit="1")["next_before"] for sort in views.SORTS}
+    client = hub.client(hub.keys.session(user))
+    for sort, other in (("newest", "oldest"), ("oldest", "newest")):
+        params = {"sort": sort, "before": cursors[other]}
+        response = client.get(PATH, params=params)
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/before"]})
+    # the cursors of the newest first are those of a request without an order
+    assert _ids(_get(hub, user, before=cursors["newest"], limit="1")) == [made["confirmed"]]
+
+
 def test_a_live_agent_with_the_identity_is_named_on_every_page(hub: HubHarness) -> None:
     user, made = _scene(hub)
 
@@ -123,6 +150,8 @@ def test_a_user_without_an_agent_reads_an_empty_page(hub: HubHarness) -> None:
     [
         ({"state": "active"}, "/state"),
         ({"state": ""}, "/state"),
+        ({"sort": ""}, "/sort"),
+        ({"sort": "last_used_at"}, "/sort"),
         ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
@@ -172,6 +201,10 @@ def test_the_pages_of_many_agents_answer_within_100_ms(hub: HubHarness, many: uu
         {"state": "live", "limit": "10", "before": cursor["live"]},
         {"state": "ended", "limit": "200", "before": cursor["ended"]},
     ]
+    halves: list[dict[str, str]] = [{}, {"state": "live"}, {"state": "ended"}]
+    for half in halves:
+        oldest = {**half, "sort": "oldest", "limit": "10"}
+        asked += [oldest, {**oldest, "before": _get(hub, many, **oldest)["next_before"]}]
     worst: dict[str, float] = {}
     for params in asked:
         spent = []

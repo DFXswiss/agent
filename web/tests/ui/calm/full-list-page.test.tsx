@@ -502,6 +502,18 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
   });
 
+  it('keeps the control of the order while a list is read whose orders come from the hub and from the page', () => {
+    const waiting = <p data-testid="page.waiting">Reading</p>;
+    const view = mount(page({ items: [], sorts: SORTS, ready: false, empty: waiting }));
+    expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+    view.update(page({ items: [], sorts: SORTS, sortStays: true, ready: false, empty: waiting }));
+    expect(screen.getByTestId('calm.list.sort')).toBeVisible();
+    expect(screen.getByTestId('page.waiting')).toBeVisible();
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    view.update(page({ items: [], sortStays: true, ready: false, empty: waiting }));
+    expect(screen.queryByTestId('calm.list.sort')).toBeNull();
+  });
+
   describe('of a list the hub orders and searches', () => {
     const byHub = (total: number | null, narrowed = false) => ({ byHub: { searched: true, narrowed, total } });
     const said = () => screen.queryByTestId('calm.list.count')?.textContent ?? null;

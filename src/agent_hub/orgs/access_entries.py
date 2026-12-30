@@ -8,10 +8,15 @@ null and `restricted` names `times`.
 
 A session names its passkey by the passkey's `number`, a passkey the number of its sessions; every list has its `total`.
 
-Cursor: a place in the list and nothing else, since the answer must identify no credential and withholds the times. The
-places of the sessions count from the oldest one, so a session that starts between two pages moves no other; when one
-ends meanwhile, a page may repeat a session, never miss one. When a passkey or an agent goes away between two pages, the
-numbers behind it move up and the next page may miss one: the list is then read again.
+Order: with `sort` (`agent_hub.events.views`) the entries of every kind stand by their beginning, `newest` or `oldest`
+first. Both are the places of the kind forwards or backwards, which every admin sees anyway: the numbers of the passkeys
+and agents, and the order of the sessions. There is no order by a last use or an end: these times are withheld of other
+members, and an order would tell of them.
+
+Cursor: a place in the list and, for another order than the kind's own, the name of that order; nothing else, since the
+answer must identify no credential and withholds the times. The places of every kind count from the oldest entry, so one
+that is new between two pages moves no other. When one goes away meanwhile, the places behind it move up: the next page
+may then repeat an entry of the newest first, and miss one of the oldest first, whose list is then read again.
 
 Every read is bounded by the credentials of the one account and served by the indexes on `user_id`.
 """
@@ -26,13 +31,15 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.errors import HubError
-from agent_hub.events import ordered, paging
+from agent_hub.events import ordered, paging, views
 from agent_hub.orgs import access
 
 Connection = psycopg.Connection[Any]
 
 PASSKEY, AGENT, SESSION = "passkey", "agent", "session"
 KINDS = (PASSKEY, AGENT, SESSION)
+_OWN_ORDER = {PASSKEY: views.OLDEST, AGENT: views.OLDEST, SESSION: views.NEWEST}
+"""The order of each kind without `sort`: that of the numbers, and the newest session first."""
 
 _ENABLED = (
     "SELECT p.disabled_at IS NULL FROM hub.org_member m JOIN hub.principal p ON p.id = m.principal_id"
@@ -118,21 +125,30 @@ def kind_of(text: str | None) -> str:
     return text
 
 
-def place_of(before: str | None) -> int | None:
-    """The place a cursor names; `400 request_invalid` for any other text."""
+def order_of(sort: str | None, kind: str) -> str:
+    """The order a request names (`400 request_invalid` at `/sort` for any other text); without one the kind's own."""
+    return views.order(sort if sort is not None else _OWN_ORDER[kind])
+
+
+def _cursor(place: int, kind: str, sort: str) -> str:
+    return ordered.cursor((place,) if sort == _OWN_ORDER[kind] else (place, sort))
+
+
+def place_of(before: str | None, kind: str, sort: str) -> int | None:
+    """The place a cursor of `kind` in the order `sort` names; `400 request_invalid` for any other text."""
     if before is None:
         return None
-    place = int(ordered.parsed(before, (int,))[0])
-    if not 0 < place < 2**53:
+    place, *named = ordered.parsed(before, (int,) if sort == _OWN_ORDER[kind] else (int, str))
+    if not 0 < int(place) < 2**53 or named not in ([], [sort]):
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
-    return place
+    return int(place)
 
 
 def _rows(
-    connection: Connection, user: UUID, now: datetime, kind: str, *, after: int | None, limit: int
+    connection: Connection, user: UUID, now: datetime, kind: str, *, sort: str, after: int | None, limit: int
 ) -> tuple[list[tuple[Any, ...]], int]:
     """At most `limit` + 1 rows of the list behind the place `after`, and the number of all its rows."""
-    side, order = ("<", " DESC") if kind == SESSION else (">", "")
+    side, order = ("<", " DESC") if sort == views.NEWEST else (">", "")
     behind = "" if after is None else f" WHERE place {side} %(after)s"
     named = ", ".join(f"r.{column}" for column in _COLUMNS[kind].split(", "))
     found = connection.execute(
@@ -153,22 +169,24 @@ def page(
     now: datetime,
     *,
     kind: str,
+    sort: str,
     after: int | None,
     limit: int,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/access/{user}/entries` (module docstring); the caller checks `org:admin` in
-    the same snapshot. `404 not_found` for anybody who is no current user member of the organization."""
+    """The answer of `GET /v1/orgs/{org}/access/{user}/entries` (module docstring) in the order `sort`; the
+    caller checks `org:admin` in the same snapshot. `404 not_found` for anybody who is no current user member of the
+    organization."""
     found = connection.execute(_ENABLED, (org, user)).fetchone()
     if found is None:
         raise HubError("not_found")
     own = user == viewer
-    rows, total = _rows(connection, user, now, kind, after=after, limit=limit) if found[0] else ([], 0)
+    rows, total = _rows(connection, user, now, kind, sort=sort, after=after, limit=limit) if found[0] else ([], 0)
     kept, more = paging.cut(rows, limit)
     return {
         "user_id": str(user),
         "kind": kind,
         "restricted": [] if own else [access.RESTRICTED_TIMES],
         "entries": [_SHOWN[kind](row, own) for row in kept],
-        "next_before": ordered.cursor((int(kept[-1][0]),)) if more else None,
+        "next_before": _cursor(int(kept[-1][0]), kind, sort) if more else None,
         "total": total,
     }

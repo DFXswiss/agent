@@ -49,12 +49,19 @@ export interface HubListView<T> extends AskedView {
   };
 }
 
+type Order = HubView['sort'];
+
 /** `searched`: the hub searches this list; `filters`: the ones the hub knows, each with its values as options (a stable
- *  array). */
-export function useHubView<T>(searched = false, filters: readonly FilterDef[] = NONE): HubListView<T> {
+ *  array); `first`: the order the hub gives the list by itself, which leaves the address as it is. */
+export function useHubView<T>(
+  searched = false,
+  filters: readonly FilterDef[] = NONE,
+  first: Order = NEWEST,
+): HubListView<T> {
   const { t } = useI18n();
   const [offered, setOffered] = useState(false);
-  const oldest = useQueryParam(SORT_KEY)[0] === OLDEST;
+  const second = first === NEWEST ? OLDEST : NEWEST;
+  const sort = useQueryParam(SORT_KEY)[0] === second ? second : first;
   const { values } = useUrlFilters(useMemo(() => [SEARCH_KEY, ...filters.map((filter) => filter.key)], [filters]));
   const text = useRested(searched ? searchText(values[SEARCH_KEY]!) : '');
   const chosen = useMemo(
@@ -67,18 +74,16 @@ export function useHubView<T>(searched = false, filters: readonly FilterDef[] = 
     [filters, values],
   );
   // the address gives a new object with every change, also one of something else: the view changes with its content only
-  const asked = JSON.stringify({ sort: oldest ? OLDEST : NEWEST, text, filters: chosen } satisfies HubView);
+  const asked = JSON.stringify({ sort, text, filters: chosen } satisfies HubView);
   const view = useMemo(() => JSON.parse(asked) as HubView, [asked]);
   const took = useCallback(<P extends Pick<ListPage<unknown>, 'viewed'>>(page: P): P => {
-    if (page.viewed !== undefined) setOffered(page.viewed);
+    setOffered(page.viewed === true);
     return page;
   }, []);
   const sorts = useMemo(
-    (): readonly SortDef<T>[] => [
-      { id: NEWEST, label: t('calm.list.sort.newest'), compare: asGiven },
-      { id: OLDEST, label: t('calm.list.sort.oldest'), compare: asGiven },
-    ],
-    [t],
+    (): readonly SortDef<T>[] =>
+      [first, second].map((id) => ({ id, label: t(`calm.list.sort.${id}`), compare: asGiven })),
+    [t, first, second],
   );
   return {
     view,

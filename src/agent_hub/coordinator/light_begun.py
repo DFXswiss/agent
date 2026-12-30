@@ -6,8 +6,9 @@ The hub keeps of the status `light.STATUS` its state and the time GitHub took it
 its text: "waiting for Review 1", "queued" and "running" are all `pending`. The CI controller posts it again on every
 change: when it takes the head, when the Review 1 releases it, when a check starts and when one ends. So the status
 says that the checks have begun only when it was posted after the head's first clean Review 1, recorded for the head or
-carried to it (then the time it was carried counts): before it, no light check is released, so an older status,
-`pending` or final, says nothing about them. After it
+carried to it (then the time it was carried counts): before it, no light check is released but the ones an admin's start
+past the review rule orders (`agent_hub.cistart.store`, ADR-4463), each once and never as the head's own. So an older
+status, `pending` or final, says nothing about the checks the review releases. After it
 
 - a final status says the checks ran, or that the controller gave the head up: it posts `error` for a head whose checks
   it ends because a newer head or a changed definition of the base superseded them (`agent_runner.ci.controller`,

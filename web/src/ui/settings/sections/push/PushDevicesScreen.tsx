@@ -1,10 +1,11 @@
 // Every push device of the account, the list page `/settings/preferences/push` below the page "Preferences"
-// (06-web.md section 10.6): newest first, as the hub sends them - an account has at most 20, so one answer is the whole
-// list -, each with "Remove" in its row menu as in the section "Push notifications".
+// (06-web.md section 10.6): newest first or oldest first, as the hub sends them (`useHubView`) - an account has at most
+// 20, so one answer is the whole list -, each with "Remove" in its row menu as in the section "Push notifications".
 import '../../../../core/i18n/lazy/pushview';
 import { DEVICES_MAX, type PushDevice } from '../../../../core/push/api';
 import type { PushEnv } from '../../../../core/push/device';
 import { FullListPage } from '../../../calm/FullListPage';
+import { useHubView } from '../../../calm/useHubView';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import {
@@ -53,7 +54,8 @@ function DeviceRow({ item }: RowProps<Item>) {
 export function PushDevicesScreen({ env: given }: { readonly env?: PushEnv | undefined }) {
   const { t } = useI18n();
   const env = usePushEnv(given);
-  const { devices, reload, remove, busy, notice } = usePushDevices(env, DEVICES_MAX);
+  const asked = useHubView<Item>();
+  const { devices, reload, remove, busy, notice } = usePushDevices(env, DEVICES_MAX, undefined, asked);
   const list = devices.kind === 'ready' ? devices.list : null;
   const items = (list?.items ?? []).map((device): Item => {
     const mine = device.id === list?.own;
@@ -61,6 +63,8 @@ export function PushDevicesScreen({ env: given }: { readonly env?: PushEnv | und
   });
   return (
     <FullListPage<Item>
+      {...asked.controls}
+      byHub={{ ...asked.controls.byHub, total: list?.total ?? null }}
       listId="settings.push"
       title={t('pushview.devices.title')}
       back={{ to: '/settings/preferences', label: t('shell.page.preferences') }}

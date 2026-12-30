@@ -10,6 +10,7 @@ import type { Store, StoreState } from '../../../../core/store/store';
 import { RowMenu } from '../../../calm/RowMenu';
 import { StateLabel } from '../../../calm/StateLabel';
 import type { Tone } from '../../../calm/tone';
+import type { AskedView } from '../../../calm/useHubView';
 import { useNow } from '../../../countdown/useNow';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -56,18 +57,19 @@ function useLiveChanges(store: Store): number {
 
 /** The agents of `half` (null: all) newest first, `limit` a page; read again whenever `version` changes, and when the
  *  live agents changed elsewhere in the client ("Disconnect" of the shell's banner, a new agent). */
-export function useAgentPages(half: AgentHalf | null, version: number, limit?: number) {
+export function useAgentPages(half: AgentHalf | null, version: number, limit?: number, asked?: AskedView) {
   const { app } = useAppEnv();
+  const { view, took } = asked ?? {};
   const changes = useLiveChanges(app.store);
   // the hub says it on every page: whether any live agent holds a copy of the account key
   const [liveHeld, setLiveHeld] = useState(false);
   const read = useCallback(
     async (before: string | null) => {
-      const page = await loadAgentPage(app.tasks, half, before, limit);
+      const page = await loadAgentPage(app.tasks, half, before, limit, view);
       setLiveHeld(page.liveHeld);
-      return page;
+      return took?.(page) ?? page;
     },
-    [app, half, limit],
+    [app, half, limit, view, took],
   );
   return { ...usePagedList(read, agentKey, `${version}/${changes}`), liveHeld };
 }

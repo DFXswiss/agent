@@ -503,14 +503,15 @@ must stay apart from every required check."""
 RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
 """The job permissions of the release source check: it reads the pull request's facts and posts its status."""
 
-RELEASE_SOURCE_JUDGED = "steps.source.outputs.outdated != 'yes'"
-"""The condition of its steps after the first two: the head it checks was not replaced by a newer one."""
+RELEASE_SOURCE_JUDGED = "steps.source.outputs.outdated != 'yes' && steps.source.outputs.merged != 'yes'"
+"""The condition of its steps after the first two: the head it checks was neither replaced by a newer one nor merged."""
 
 RELEASE_SOURCE_FINAL = f"always() && {RELEASE_SOURCE_JUDGED} && {DISPATCH}"
 """The condition of its last step."""
 
-RELEASE_SOURCE_OUTDATED_STEP = "Show the replaced head as not judged"
-"""The name of its step for a replaced head, none of `STEPS`: it posts no result (`release_source_outdated`)."""
+RELEASE_SOURCE_NOT_JUDGED_STEP = "Show the replaced or merged head as not judged"
+"""The name of its step for a head it does not judge, none of `STEPS`: it posts no result
+(`release_source_not_judged`)."""
 
 
 LISTS_STEP = "The two lists of the release gate"
@@ -596,19 +597,21 @@ def develop_result() -> dict[str, Any]:
 
 def release_source_final() -> dict[str, Any]:
     """The last step of the release source check: the result of a dispatched run as the status of the required check. A
-    run for a replaced head has no result (`release_source_outdated`)."""
+    run for a replaced or merged head has no result (`release_source_not_judged`)."""
     return status_step("final", RELEASE_SOURCE_CONTEXT) | {"if": RELEASE_SOURCE_FINAL}
 
 
-def release_source_outdated() -> dict[str, Any]:
-    """The second step of the release source check (ADR-943, addendum of 2026-12-29): a run for a head a newer one
-    replaced shows that head as `pending` under the required name, on either event, and fails when it cannot, so its
-    green end never stands alone."""
+def release_source_not_judged() -> dict[str, Any]:
+    """The second step of the release source check (ADR-943, addenda of 2026-12-29 and 2026-12-30): a run for a head a
+    newer one replaced, or whose pull request is merged at it, shows that head as `pending` under the required name, on
+    either event, and fails when it cannot, so its green end never stands alone."""
     lines = [
+        'description="outdated: a newer head replaced this one"',
+        'if [ "$MERGED" = yes ]; then description="not judged: the pull request was merged already"; fi',
         'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"',
         "for try in 1 2 3; do",
         '  if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=pending -f context="$CONTEXT" \\',
-        '    -f description="outdated: a newer head replaced this one" -f target_url="$url" > /dev/null; then',
+        '    -f description="$description" -f target_url="$url" > /dev/null; then',
         "    exit 0",
         "  fi",
         '  if [ "$try" -lt 3 ]; then sleep 2; fi',
@@ -618,12 +621,13 @@ def release_source_outdated() -> dict[str, Any]:
         "",
     ]
     return {
-        "name": RELEASE_SOURCE_OUTDATED_STEP,
-        "if": "steps.source.outputs.outdated == 'yes'",
+        "name": RELEASE_SOURCE_NOT_JUDGED_STEP,
+        "if": "steps.source.outputs.outdated == 'yes' || steps.source.outputs.merged == 'yes'",
         "env": {
             "GH_TOKEN": "${{ github.token }}",
             "CONTEXT": RELEASE_SOURCE_CONTEXT,
             "COMMIT": "${{ github.event.pull_request.head.sha || github.sha }}",
+            "MERGED": "${{ steps.source.outputs.merged }}",
         },
         "run": "\n".join(lines),
     }
