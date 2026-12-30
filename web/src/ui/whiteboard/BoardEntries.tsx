@@ -50,6 +50,8 @@ export function BoardEntries({
       onLoadMore={paging.loadMore}
       {...(searched !== null && {
         loaded: searched,
+        // the hub stores no number of the hits (KONZEPT E-101)
+        uncounted: true,
         // while the hub has a further page the sentence is one of the entries read so far, as on every full list
         empty: (
           <p className="text-sm text-gray-600" data-testid="whiteboard.none">

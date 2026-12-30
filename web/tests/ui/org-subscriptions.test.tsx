@@ -690,7 +690,7 @@ describe('a read that fails while a mailbox is saved', () => {
 describe('the page as a full list (ADR-796 section 13)', () => {
   const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
   const THIRD_ORG = '0190f000-0000-7000-8000-0000000000e8';
-  const count = () => screen.getByTestId('orgsubs.count');
+  const count = () => screen.queryByTestId('orgsubs.count');
 
   it('is one list with its title, the way back, its count, its search and its order', async () => {
     const { t } = await orgWorld();
@@ -707,7 +707,7 @@ describe('the page as a full list (ADR-796 section 13)', () => {
     const search = screen.getByTestId('calm.filter.search');
     fireEvent.change(search, { target: { value: 'TESSA' } });
     await waitFor(() => expect(keys()).toEqual([A]));
-    expect(count()).toHaveTextContent(/^1 of 3 entries$/);
+    expect(count()).toBeNull();
     fireEvent.change(search, { target: { value: 'team@' } });
     await waitFor(() => expect(keys()).toEqual([B]));
     expect(router.state.location.search + router.state.location.hash).toBe('');
@@ -743,7 +743,7 @@ describe('the page as a full list (ADR-796 section 13)', () => {
     expect(options.find((option) => (option as HTMLOptionElement).value === SECOND_ORG)).toHaveTextContent('Acme');
     fireEvent.change(screen.getByTestId('calm.filter.select'), { target: { value: SECOND_ORG } });
     await waitFor(() => expect(keys()).toEqual([D]));
-    expect(count()).toHaveTextContent(/^1 of 4 entries$/);
+    expect(count()).toBeNull();
     expect(router.state.location.search).toBe(`?org=${SECOND_ORG}`);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(keys()).toHaveLength(4));
@@ -777,8 +777,8 @@ describe('the page as a full list (ADR-796 section 13)', () => {
       await waitFor(() => expect(chip()).toHaveTextContent(label));
       // neither the ID in the open nor the entries of the ones that remain
       expect(screen.getByTestId('orgsubs').textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
-      await waitFor(() => expect(count()).toHaveAttribute('data-count', '0'));
-      expect(keys()).toEqual([]);
+      await waitFor(() => expect(keys()).toEqual([]));
+      expect(count()).toBeNull();
       expect(screen.getByTestId('orgsubs.none')).toBeVisible();
       expect(screen.getByTestId('calm.filter.select')).toHaveValue(SECOND_ORG);
       fireEvent.click(screen.getByTestId('calm.filter.reset'));

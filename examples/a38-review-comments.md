@@ -18,10 +18,7 @@ That text is the `Model` line of every pass lane in the comment; `Provider` is t
 On agent.dfx.swiss the platform checks the three against the model it recorded for a subagent session of the task and refuses a session ID, a placeholder or any other model; these are the only model names the platform lets through to GitHub, and only in the title and lane fields (KONZEPT E-80, an exception of ADR-657).
 The guard requires the slot on the comment Ready reads and does not judge the name, so older comments that name a review session stay readable.
 An `n_a` run names no model.
-Two review comments are required before Ready.
-One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+Two review comments are required before the guard's Ready; its one exception, an opener listed in `one_review_authors`, is in [Which reviews Ready and a merge need](../docs/a38.md#which-reviews-ready-and-a-merge-need).
 Each comment still holds exactly one run.
 The task sentence and the machine block stay in `<details>`.
 
@@ -202,10 +199,7 @@ Set aside: none.
 
 The shape while the switch `finding_classes` is off; while it is on, use [the counted shape](#second-review-no-defects-merge-blockers-counted).
 A later comment.
-Ready requires it together with the first review.
-One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
+The guard's Ready requires it together with the first review, but for an opener of [its exception](../docs/a38.md#which-reviews-ready-and-a-merge-need).
 It does not replace the first-run comment.
 It is not used when choosing the review comment, but it can complete the review rule that held fork CI approval and Ready require.
 The only sentence under the title is `No defects.` / `Keine Mängel.`.

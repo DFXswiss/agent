@@ -79,10 +79,12 @@ def owing(monkeypatch: pytest.MonkeyPatch) -> None:
         latest = {suite: (len(ids), [max(ids)]) for suite, ids in jobs.items()} | self.answers.get("attempts", {})
         if path.endswith("/jobs"):
             suite, number = int(path.split("/")[-4]), int(path.split("/")[-2])  # a run has the ID of its suite here
-            kept = latest[suite][1]
+            kept = latest.get(suite, (1, []))[1]
             if isinstance(kept, Exception):
                 raise kept
-            return [one if isinstance(one, str) else {"id": one, "name": JOB, "run_attempt": number} for one in kept]
+            return [
+                one if isinstance(one, (str, dict)) else {"id": one, "name": JOB, "run_attempt": number} for one in kept
+            ]
         found = await items(self, path, params=params, **more)
         if path == RUNS:
             asked = (params or {}).get("check_suite_id")
@@ -283,6 +285,8 @@ def test_a_copy_proves_nothing_without_the_attempts_of_its_run(monkeypatch: pyte
 
 
 GREEN, RED = [note("notice")], [note("failure")]
+OTHER = {"id": 90, "name": "check", "run_attempt": 2}
+"""Another job of the second attempt of a run."""
 
 
 def two_runs(*listed: tuple[dict[str, Any], Any], second: str | None = "success", **lists: Any) -> Answers:
@@ -467,7 +471,7 @@ def test_an_attempt_that_ended_without_the_job_proves_nothing_and_disputes_what_
         ({"path": CHECK, "pull_requests": [{"number": NUMBER}]}, "pending"),
         ({"path": CHECK, "pull_requests": [{"number": 99}]}, "success"),  # the same head of another pull request
         ({"path": ".github/workflows/other.yml"}, "success"),
-        (None, "success"),  # another app: GitHub knows no workflow run of its suite
+        (None, "pending"),  # GitHub names no run of the suite yet: that proves no other app
     ],
 )
 def test_a_job_whose_run_the_list_lacks_is_told_by_its_suite(run: Any, late: set[int], found: str) -> None:
@@ -489,7 +493,7 @@ def test_a_suite_nobody_can_tell_holds_the_verdict() -> None:
         read.answers[LIGHT] = {"check_runs": [run_("check"), attempt(22), *more]}
         return read
 
-    assert rows(beside(77)) == "success"
+    assert rows(beside(77)) == "pending"  # an empty answer: the list of the runs may be behind
     assert rows(beside(None)) == "pending"
     assert rows(beside(*range(70, 71 + coordinator_checks.READS))) == "pending"  # more than one build reads
     unread = beside(77)
@@ -506,6 +510,91 @@ def test_a_suite_nobody_can_tell_holds_the_verdict() -> None:
     code = "rate_limited"
     with pytest.raises(GitHubAppError):
         rows(unread)
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("late", [set(), {31}])
+@pytest.mark.parametrize(
+    ("app", "found"),
+    [
+        ({"id": 1, "slug": "someone"}, "success"),  # its app says that no workflow run posted it
+        ({"id": 15368, "slug": "github-actions"}, "pending"),
+        ({"id": 1, "slug": None}, "pending"),
+        ({"id": 1, "slug": ""}, "pending"),
+        ("someone", "pending"),
+        (None, "pending"),
+    ],
+)
+def test_only_the_app_a_job_names_proves_it_another_one_s(app: Any, late: set[int], found: str) -> None:
+    """Review 2 of #4351: the red job 31 of a run no list named yet was taken for another app's, so the green job 21
+    decided until GitHub showed the run."""
+    read = rerun(attempt(21), {**attempt(31, LATER, suite=77), "app": app}, notes=GREEN)
+    read.answers["late"] = late
+    read.answers[f"/repos/{REPO}/check-runs/31/annotations"] = RED
+    assert rows(read) == found
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize(
+    ("newest", "found"),
+    [
+        (RED, "pending"),  # the later job judged the rows red after the green one of the same second
+        ([note("warning")], "pending"),
+        (GREEN, "success"),
+        ([], "success"),  # a copy without annotations: its original speaks
+        (GitHubAppError("unavailable", 502), "pending"),
+    ],
+)
+def test_the_latest_job_of_another_run_speaks_before_its_original(newest: Any, found: str) -> None:
+    """Review 2 of #4351: the job 32 of the second run started in the second of the green 31, so it was taken for a copy
+    of it although its annotation was red, and the green 41 of the first run decided."""
+    second = (attempt(31, suite=2), GREEN), (attempt(32, suite=2), newest)
+    assert rows(two_runs((attempt(21), GREEN), *second, (attempt(41), GREEN))) == found
+    older: list[tuple[dict[str, Any], Any]] = [
+        (attempt(30, suite=2), GREEN),
+        (attempt(31, suite=2), newest),
+        (attempt(32, suite=2), []),
+    ]
+    assert rows(two_runs((attempt(21), GREEN), *older, (attempt(41), GREEN))) == found
+
+
+@pytest.mark.usefixtures("owing")
+def test_the_jobs_of_other_runs_are_read_up_to_one_bound() -> None:
+    copies: list[tuple[dict[str, Any], Any]] = [
+        (attempt(100 + count, suite=2), []) for count in range(coordinator_checks.READS)
+    ]
+    first, last = (attempt(21), GREEN), (attempt(900), GREEN)
+    assert rows(two_runs(first, (attempt(31, suite=2), GREEN), *copies[1:], last)) == "success"
+    assert rows(two_runs(first, (attempt(31, suite=2), GREEN), *copies, last)) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+def test_an_attempt_without_the_job_lacks_none_whatever_its_conclusion() -> None:
+    """Review 1 of #4351: the second attempt of a run failed before it had the job, which held the head for good, also
+    after a new green run, though ADR-3478 names that run as the way out."""
+    for notes, found in ((GREEN, "success"), (RED, "failure")):
+        read = two_runs((attempt(31, LATER, suite=2), RED), (attempt(41, LAST), notes), second="failure")
+        read.answers["attempts"] = {2: (2, [OTHER])}
+        assert rows(read) == found
+    alone = two_runs((attempt(21), GREEN), (attempt(31, LATER, suite=2), GREEN), second="failure")
+    alone.answers["attempts"] = {2: (2, [OTHER])}
+    assert rows(alone) == "pending"  # the last run judged nothing in its latest attempt
+    first = two_runs((attempt(21), GREEN), second="failure", attempts={2: (1, [{**OTHER, "run_attempt": 1}])})
+    assert rows(first) == "success"  # it never had the job, as GitHub's list of its first attempt says
+    first.answers["attempts"] = {2: (1, GitHubAppError("unavailable", 502))}
+    assert rows(first) == "pending"
+
+
+@pytest.mark.usefixtures("owing")
+@pytest.mark.parametrize("number", [1, 2])
+@pytest.mark.parametrize("ended", ["failure", "success", "timed_out", "cancelled"])
+def test_an_empty_list_of_the_jobs_of_an_attempt_proves_nothing(ended: str, number: int) -> None:
+    """Review 1 of #4539: an attempt that ended normally has jobs, so an empty list of them contradicts itself; it was
+    taken for the proof that the job is missing, and an older green run decided."""
+    read = two_runs((attempt(21), GREEN), second=ended, attempts={2: (number, [])})
+    assert rows(read) == ("success" if ended == "cancelled" else "pending")
+    read.answers["attempts"] = {2: (number, [{**OTHER, "run_attempt": number}])}
+    assert rows(read) == "success"  # it names other jobs and not this one
 
 
 @pytest.mark.usefixtures("owing")
@@ -753,6 +842,21 @@ def test_the_setting_decides_who_judges_the_rows(rules: Rules) -> None:
         "failure",
         "success",
     )
+
+
+def test_the_documents_send_whoever_acts_by_hand_to_the_latest_job() -> None:
+    """Review 2 of #4351: they read the commit status first, and the annotation only without one. A green status of an
+    earlier run stays at the commit when a later run finds a run open, and nothing takes it back."""
+    guide = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    [record] = (ROOT / "docs" / "platform" / "adr").glob("3478-*.md")
+    for text in (guide, record.read_text(encoding="utf-8")):
+        assert "reads the annotation of the latest `platform tests` job at the head, also with a green status" in text
+    assert "or without it the annotation" not in guide
+    runbook = (ROOT / "docs" / "platform" / "runbooks" / "auto-merge.md").read_text(encoding="utf-8")
+    for text in (runbook, record.read_text(encoding="utf-8")):
+        assert "the full SHA of the head in the input `head`" in text
+    inputs = yaml.safe_load((ROOT / PATH).read_text(encoding="utf-8"))[True]["workflow_dispatch"]["inputs"]
+    assert inputs["head"]["required"] is True
 
 
 def test_what_runs() -> None:

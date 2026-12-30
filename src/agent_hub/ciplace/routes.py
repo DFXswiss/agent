@@ -15,7 +15,8 @@ after it was switched off (`store` "The switch", Review 2 defect 3):
 - `POST /v1/device/ci-placements/report` (the device the check is placed on): `{id, state, result_sealed?}` with
   `running` (the claim, before the target obtains the VM), `ended` (with the sealed result), `refused` or `gone` (its
   result could not be sealed: ended `gone` `unsealed`) -> `{state, cancel, claimed}`; the target starts the command
-  only after `claimed` true.
+  only after `claimed` true. A check of the hub's own queue (`ci_checks` of the device state, `agent_hub.cicontrol`)
+  ends with the plain `result` instead of `result_sealed`.
 
 `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement that is not the caller's.
 Every device whose orders or answers changed is told to read its desired state (`reconcile`) after the commit. No
@@ -77,18 +78,42 @@ class Cancel(Closed):
     reason: Literal["superseded", "closed", "stopped"]
 
 
+Count = Annotated[StrictInt, Field(ge=0, le=2**31 - 1)] | None
+
+
+class Counts(Closed):
+    passed: Count = None
+    failed: Count = None
+    skipped: Count = None
+    errors: Count = None
+
+
+class Result(Closed):
+    """The end of a check of the hub's own queue: metadata, never a line of its output."""
+
+    state: Literal["passed", "failed", "timed_out", "cancelled", "error"]
+    reason: Annotated[StrictStr, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
+    exit_code: Annotated[StrictInt, Field(ge=-(2**31), le=2**31 - 1)] | None
+    duration_ms: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+    counts: Counts | None
+    check_id: Annotated[StrictStr, Field(pattern=r"^ck-[0-9a-f]{12}$")] | None
+    job_id: Annotated[StrictStr, Field(pattern=r"^j-[0-9a-f]{12}$")] | None
+    workvm_id: Annotated[StrictStr, Field(pattern=r"^wvm-[0-9a-f]{8}$")] | None
+
+
 class Report(Closed):
-    """`result_sealed` comes with `ended` and only with it."""
+    """`result_sealed`, or `result` for a check of the hub's own queue, comes with `ended` and only with it."""
 
     id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     state: Literal["running", "ended", "refused", "gone"]
     result_sealed: (
         Annotated[StrictStr, Field(min_length=1, max_length=store.RESULT_MAX, pattern=SEALED_PATTERN)] | None
     ) = None
+    result: Result | None = None
 
     @model_validator(mode="after")
     def _fits(self) -> Report:
-        if (self.state == "ended") != (self.result_sealed is not None):
+        if [self.result_sealed, self.result].count(None) != (1 if self.state == "ended" else 2):
             raise ValueError("result_sealed")
         return self
 
