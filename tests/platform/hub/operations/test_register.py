@@ -508,6 +508,9 @@ CORE_REPO_REFERRERS = (
     # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
     # number of the pull request of that repository it ended with
     "measuring_run",
+    # ADR-2852 (migration `20261230102058_measuring_nights`): a night in which a measured core repository got no run, with
+    # the reason, no pull request
+    "measuring_night",
     # ADR-2925 (migration `20261226153000_pull_note`): the notes of tasks about a pull request - its number, a head, the
     # class and who wrote it - with the text sealed in the operation's event, no pull request state
     "pull_note",
@@ -748,7 +751,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pr_link_outcome_compare_day",),
         ("pr_link_outcome_report_day",),
         ("pr_link_pull",),
-        # what the lists of links show, count and order by, by the link's tag, and its numbers per workgroup and per task
+        # what the lists of links show, count and order by, by the link's tag, and its numbers per workgroup and task
         # (KONZEPT E-101, migration `20261229143000_pr_link_state`): `pr_link_state` names a pull request the hub keeps
         # by its row's repository ID and number, with no branch, title or URL column
         ("pr_link_figure",),
