@@ -77,7 +77,7 @@ measured work (owner's rule of 2026-12-30). The one place of this number: the hu
 volume gate and the tests read it from here."""
 FORMER_BOUND_MS = 100
 """The bound until 2026-12-30: a line says an overrun by it, because lines of that time stay as they were written."""
-OVERRUN =re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
+OVERRUN = re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
 """A measured value and its statement or call, as a line names an overrun (`overrun`)."""
 PIECES = 128
 """Two pieces of 64 bytes, which is how git compares files (module docstring)."""

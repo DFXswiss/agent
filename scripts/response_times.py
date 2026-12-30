@@ -595,9 +595,9 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
     method. One within the maximum of its row takes the `ignored_until` of the row back, a slower one keeps it; the row
     keeps its maximum."""
     rows = dict(held)
-    for endpoint, row in found.items():
+    for endpoint, measured in found.items():
         before = rows.get(endpoint)
-        row = limited(row, before)
+        row = limited(measured, before)
         if replaces(row, before):
             until = "" if before is None or within(row) else before.ignored_until
             rows[endpoint] = row._replace(ignored_until=until)
@@ -1170,9 +1170,9 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
             print(f"{name}: at most {ms} ms")
         if args.maximum or args.table:
             store_table(args.file)
-            return 0
-        if args.column or args.show or args.fold or args.new:
+        elif args.column or args.show or args.fold or args.new:
             as_file(args)
+        if any((args.maximum, args.table, args.column, args.show, args.fold, args.new)):
             return 0
         named = set(endpoints()) | set(work_of(args.file))
         if args.resolve:
