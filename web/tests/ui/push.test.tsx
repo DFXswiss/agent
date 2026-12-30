@@ -250,7 +250,14 @@ describe('settings section "Push notifications"', () => {
     expect(items.map((item) => item.getAttribute('data-id'))).toEqual(newest);
     expect(screen.getAllByTestId('push.devices.own')).toHaveLength(1);
     expect(screen.getByTestId('push.all.back')).toHaveAttribute('href', '/settings/preferences');
-    fireEvent.click(removeIn(items[11]!));
+    const ids = () => screen.getAllByTestId('push.devices.item').map((item) => item.getAttribute('data-id'));
+    const order = screen.getByTestId('push.all.sort');
+    fireEvent.change(order, { target: { value: 'oldest' } });
+    await waitFor(() => expect(ids()).toEqual([...newest].reverse()));
+    expect(screen.getAllByTestId('push.devices.own')).toHaveLength(1);
+    fireEvent.change(order, { target: { value: 'newest' } });
+    await waitFor(() => expect(ids()).toEqual(newest));
+    fireEvent.click(removeIn(screen.getAllByTestId('push.devices.item')[11]!));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent('The device was removed.');
     await waitFor(() => expect(screen.getAllByTestId('push.devices.item')).toHaveLength(11));
   });

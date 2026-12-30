@@ -84,9 +84,10 @@ export class FakeHub implements PushClient {
       }));
       const asked = new URLSearchParams(query);
       if (asked.size === 0) return { subscriptions: rows };
-      // with a parameter the newest rows come first (`store.short_for`)
+      // with a parameter the newest rows come first, or the oldest when asked (`store.short_for`)
+      const listed = asked.get('sort') === 'oldest' ? rows : [...rows].reverse();
       return {
-        subscriptions: [...rows].reverse().slice(0, Number(asked.get('limit'))),
+        subscriptions: listed.slice(0, Number(asked.get('limit'))),
         total: rows.length,
         own: rows.find((row) => row.endpoint_sha256 === asked.get('endpoint_sha256')) ?? null,
       };

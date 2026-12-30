@@ -83,7 +83,8 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     for name, value in refused:
         response = client.get("/v1/platform/invites", params={name: value}, extensions={"contract": False})
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    for name, value in (("q", " "), ("sort", "state"), ("before", back["next_before"])):
+    # a cursor of null is none: it would begin the list again
+    for name, value in (("q", " "), ("sort", "state"), ("before", back["next_before"]), ("before", None)):
         body = {"q": "x", name: value}
         response = client.post("/v1/platform/invites/search", json=body, extensions={"contract": False})
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})

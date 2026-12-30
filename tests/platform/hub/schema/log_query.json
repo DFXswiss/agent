@@ -22,6 +22,7 @@
   "primary_key": ["operation_id", "attempt"],
   "indexes": [
     "(wg_id, started_at DESC, operation_id DESC)",
+    "(wg_id, started_at DESC, operation_id DESC, attempt DESC)",
     "(owner_id, started_at DESC)",
     "(task_id, started_at DESC)",
     "(started_at) WHERE (finished_at IS NULL)"

@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.events import ordered
+from agent_hub.events import ordered, views
 from agent_hub.events.chosen import CHOSEN_MAX
 from agent_hub.orgs import access, access_entries, access_totals, member_count
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, insert_invite, new_id, new_invite_id
@@ -722,6 +722,61 @@ def test_every_list_of_a_member_comes_whole_in_pages(world: World) -> None:
     listed = [{"passkey": row["number"], **session} for row in whole["passkeys"] for session in row["session_list"]]
     assert totals == {whole["counts"]["sessions"]}
     assert sessions == sorted(listed, key=lambda row: str(row["started_at"]), reverse=True)
+
+
+def test_both_orders_of_every_list_are_the_same_rows(world: World) -> None:
+    """LISTS-VIEWS-ACCOUNT: `sort` turns the places of a kind round, without it each kind keeps its own order; a cursor
+    belongs to its order."""
+    draft = world.public_org()
+    admin, now = draft.founder, world.hub.clock()
+    keys = [first_passkey(world, admin)] + [add_passkey(world, admin, now - timedelta(days=n)) for n in range(1, 4)]
+    for number, key in enumerate(keys):
+        add_session(world, admin, key, now - timedelta(minutes=number + 1), now + timedelta(hours=1))
+        add_agent(world, admin, "active", now - timedelta(days=number))
+    path = entries_path(draft.id, admin)
+    for kind in access_entries.KINDS:
+        own, other = (
+            (views.NEWEST, views.OLDEST) if kind == access_entries.SESSION else (views.OLDEST, views.NEWEST)
+        )
+        listed, totals = walk(admin.browser, path, "entries", limit=50, kind=kind)
+        started = "started_at" if kind == access_entries.SESSION else "created_at"
+        times = [row[started] for row in listed]
+        assert times == sorted(times, reverse=own == views.NEWEST)
+        for limit in (1, 3):
+            assert walk(admin.browser, path, "entries", limit=limit, kind=kind, sort=own) == (listed, totals)
+            assert walk(admin.browser, path, "entries", limit=limit, kind=kind, sort=other) == (listed[::-1], totals)
+        cursors = {
+            sort: admin.browser.get(path, params={"kind": kind, "sort": sort, "limit": "1"}).json()["next_before"]
+            for sort in views.SORTS
+        }
+        assert refused(admin.browser, path, kind=kind, sort=own, before=cursors[other]) == ["/before"]
+        assert refused(admin.browser, path, kind=kind, sort=other, before=cursors[own]) == ["/before"]
+        # the cursor of the own order is the one of a request without an order
+        first = admin.browser.get(path, params={"kind": kind, "limit": "1"}).json()
+        assert first["next_before"] == cursors[own]
+
+
+def test_no_order_tells_of_a_time_that_is_withheld(world: World) -> None:
+    """The times of another member are withheld, so no order names one, neither for that member nor for anybody: the
+    order by the beginning is the order of the numbers, which the answer shows."""
+    person = world.user()
+    draft = org_with(world, (person, "member"))
+    now = world.hub.clock()
+    for number in range(3):
+        add_agent(world, person, "active", now - timedelta(days=number))
+    for reader, member_read in ((draft.founder, person), (draft.founder, draft.founder)):
+        for kind in access_entries.KINDS:
+            for sort in ("last_used_at", "expires_at", "activated_at", "created_at", "sessions", ""):
+                path = entries_path(draft.id, member_read)
+                assert refused(reader.browser, path, kind=kind, sort=sort) == ["/sort"]
+    path = entries_path(draft.id, person)
+    for sort, numbers in ((views.OLDEST, [1, 2, 3]), (views.NEWEST, [3, 2, 1])):
+        rows, _ = walk(draft.founder.browser, path, "entries", limit=2, kind="agent", sort=sort)
+        assert [row["number"] for row in rows] == numbers
+        assert all(value is None for row in rows for name, value in row.items() if name.endswith("_at"))
+    for sort in views.SORTS:  # the right is asked for whatever the order
+        response = person.browser.get(path, params={"kind": "agent", "sort": sort})
+        assert (response.status_code, response.json()["error"]) == (404, "not_found")
 
 
 def test_a_session_that_starts_between_two_pages_moves_no_other(world: World) -> None:

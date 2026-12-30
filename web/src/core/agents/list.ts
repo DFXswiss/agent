@@ -161,10 +161,10 @@ export async function loadAgentPage(
     let body: Readonly<Record<string, unknown>> = {};
     const rows = await openRows(context, async () => {
       const query = new URLSearchParams({
+        limit: String(limit),
         ...(half !== null && { state: half }),
         ...(asked !== null && { sort: asked.sort }),
         ...(before !== null && { before }),
-        limit: String(limit),
       });
       const answer = await client.request('GET', `${AGENTS}?${query.toString()}`);
       if (!isRecord(answer) || !Array.isArray(answer.agents)) throw new HubError('unavailable', 200);
