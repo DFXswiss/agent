@@ -354,6 +354,14 @@ def published(connection: Connection, run_id: UUID, commit_sha: str, number: int
     return done.rowcount == 1
 
 
+def refreshed(connection: Connection, run_id: UUID, commit_sha: str) -> None:
+    """The hub wrote a newer commit into the open pull request of an ended run, which stays the hub's own by it
+    (`agent_hub.prflow.measured`)."""
+    connection.execute(
+        "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'done'", (commit_sha, run_id)
+    )
+
+
 def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime) -> bool:
     """The hub gave up writing the pull request of the run, which fails and so holds no later start; its results stay.
     False when the run does not wait for it."""

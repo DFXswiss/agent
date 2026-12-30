@@ -74,17 +74,18 @@ each kept row with both values. The counts stay as they are.
 
 A kept row is renewed by nobody, so it stays only while it holds nothing back until the next night's values can be
 merged (`lasts`): its ignore still holds `RENEWAL_HOURS` ahead, or its value is at most `KEPT_HOURS` old. After that
-the value of the test VM is entered like any other, by no hand and no new ignore. `production-values.csv` keeps the value
-of production, and `scripts/response_times_check.py` goes on naming it.
+the value of the test VM is entered like any other, by no hand and no new ignore. `production-values.csv` keeps the
+value of production, and `scripts/response_times_check.py` goes on naming it.
 
 A small database is no proof against a volume like production's either: `volume-values.csv` beside the file holds the
 values over `BOUND_MS` that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
 `volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way and
 as long. Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and
 takes out each one it measured within it. The scenes are test runs of the other list as well, so an overrun at volume
-stays red there every night, whatever the row here holds. Its lines replace a value of the file only as a row is replaced (`replaces`): an older measurement, or a faster one of the
-same time, leaves the value. The run's standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it
-into another checkout treats the routes of those lines as the run itself does, `volume-values.csv` included.
+stays red there every night, whatever the row here holds. The lines of such a run replace a value of the file only as a
+row is replaced (`replaces`): an older measurement, or a faster one of the same time, leaves the value. The run's
+standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it into another checkout treats the routes
+of those lines as the run itself does, `volume-values.csv` included.
 
     python3 scripts/response_times.py --resolve
 
@@ -944,10 +945,10 @@ def update(
     its counts into `COUNTS` beside it; the counts of the rows replaced, the rows added and the `hub.request` lines
     skipped, the measured endpoints that are none of `routes`, and what to say of each of `routes` with a request over
     the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`, at
-    the time `now`), and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and `keep`) the lines
-    are those of a measuring run of the volume scenes: only production's values stay, and `VOLUME_VALUES` takes the
-    measured ones (`store_volume`). Without `volume` the same holds for each endpoint with a line of `VOLUME_MARK`, the
-    output of such a run fed again, with or without `keep`."""
+    the time `now`), and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and
+    `keep`) the lines are those of a measuring run of the volume scenes: only production's values stay, and
+    `VOLUME_VALUES` takes the measured ones (`store_volume`). Without `volume` the same holds for each endpoint with a
+    line of `VOLUME_MARK`, the output of such a run fed again, with or without `keep`."""
     marked: set[str] = set()
 
     def noted(log: Iterable[str]) -> Iterator[str]:
