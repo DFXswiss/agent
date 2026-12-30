@@ -81,7 +81,12 @@ export function VmSwitchList(props: {
   const vms = outdatedVms(devices.devices);
   if (vms.length === 0) return null;
   return (
-    <Overview total={devices.outdatedTotal} allTo={outdatedVmsPath(org, wg)} testId="workgroups.vm-switch.all">
+    <Overview
+      total={devices.outdatedTotal}
+      more={devices.outdatedMore}
+      allTo={outdatedVmsPath(org, wg)}
+      testId="workgroups.vm-switch.all"
+    >
       <ul className="flex flex-col gap-2 text-sm" data-testid="workgroups.vm-switch">
         {vms.slice(0, OVERVIEW_LIMIT).map((vm) => {
           const { status, holds, holds_total: total } = vm.upgrade;

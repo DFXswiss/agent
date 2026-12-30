@@ -16,9 +16,15 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   know the list `automatic`. A member's reruns (`reruns`, ADR-889, amendment of 2026-12-29) come in a third list, with
   their workgroup: each runs its named checks again whatever their end was. Those a session asked for come in a fourth
   one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
-  check for the first time does not read (`Controller._known_run`).
-- `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` `unknown_check`; the hub ends an open
-  start once (a conditional update), answers the same end again by the same device with the same state, and refuses
+  check for the first time does not read (`Controller._known_run`). An admin's starts past the review rule (ADR-4463)
+  come in a fifth one (`past_review`), with their workgroup as the reruns and in no other list, so a controller from
+  before it never takes one and then holds its checks. The other starts the hub refused before ADR-4463 come in a
+  sixth one (`poll_only`) of the same form and in no other list: those of pull requests outside the core repositories,
+  whose workgroup the controller compares with the one that bears the head's run, and those an admin gave in a workgroup
+  they hold no grant in (`by_admin`); a rerun among them says so (`rerun`). A controller that does not know the list
+  never takes one: it would read GitHub for it (KONZEPT E-93).
+- `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` with one of `REASONS`; the hub ends an
+  open start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
   `LinkRefused("ended")`; `404`: `LinkRefused("not_found")`). The answer says with `automatic` whether the hub ordered
   the start itself; from a hub that does not say so yet it is None.
@@ -44,17 +50,31 @@ OFF_S = 300.0
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 """A start's ID, a UUIDv7 (the area refuses another one before it asks the hub)."""
 OUTCOMES = frozenset({"taken", "refused"})
-REASONS = frozenset({"unknown_check"})
-"""The one reason the controller refuses a start with; the head and the open pull request the hub judges itself."""
+WAITING = ("head_not_synced", "archive_not_synced")
+"""What a start of ADR-4463 waits for of the controller's own regular poll (KONZEPT E-93): no read answers the start."""
+REASONS = frozenset(
+    {
+        "unknown_check",
+        "other_workgroup",
+        "not_from_session",
+        "pull_request_left",
+        "repository_not_served",
+        *WAITING,
+    }
+)
+"""What the controller refuses a start with; the head and the open pull request the hub judges itself, but a closure the
+controller saw ends an admin's start past the review rule for good (`pull_request_left`). `repository_not_served` and
+`WAITING` end nothing: the start stays `open`, for a controller that serves the repository or until the poll brought
+what is missing."""
 STARTS_MAX = 20
-"""The most starts one answer of `starts` relays in its four lists (the hub's
+"""The most starts one answer of `starts` relays in its six lists (the hub's
 `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
 `agent_runner.ci.link.LINE_MAX` (65536) bytes: each start relayed is at most
 36 (the ID) + `REPO_MAX` 140 + 10 (the number) + 64 (a SHA-256 head) + `NAMES_MAX` 20 * (`NAME_MAX` 40 + 3 for the
-quotes and the comma) = 1110 bytes of values, of a rerun 36 more for its workgroup, plus about 100 bytes of keys and
-punctuation, so 20 starts are at most 25000 bytes and the envelope (`{"starts":[...],"id":...,"ok":true}`) adds
-less than 100 - well within the line. A start that does not fit these bounds is dropped (`_start`), and starts
-beyond `STARTS_MAX` wait for a later read."""
+quotes and the comma) = 1110 bytes of values, 36 more for the workgroup of a start that names it, plus about 100 bytes
+of keys and punctuation, so 20 starts are at most 25000 bytes and the envelope
+(`{"starts":[...],"id":...,"ok":true}`) adds less than 100 - well within the line. A start that does not fit these
+bounds is dropped (`_start`), and starts beyond `STARTS_MAX` wait for a later read."""
 REPO_MAX = 140
 """`owner/name`: an owner of at most 39 and a name of at most 100 characters (the hub's `ci_start.repo` `CHECK`)."""
 NAMES_MAX = 20
@@ -98,19 +118,37 @@ def _start(item: object, *, automatic: bool = False) -> dict[str, Any] | None:
     return start if automatic else {**start, "checks": list(checks or [])}
 
 
-def _rerun(item: object) -> dict[str, Any] | None:
-    """One rerun of the hub's answer: a start that names its checks and its workgroup, None when it does not fit."""
+def _scoped(item: object) -> dict[str, Any] | None:
+    """One start of the hub's answer that names its workgroup, None when it does not fit."""
     start = _start(item)
     wg = item.get("wg_id") if isinstance(item, Mapping) else None
-    if start is None or not start["checks"] or not isinstance(wg, str) or START_ID.fullmatch(wg) is None:
+    if start is None or not isinstance(wg, str) or START_ID.fullmatch(wg) is None:
         return None
     return {**start, "wg_id": wg}
 
 
-def _reruns(found: object) -> list[dict[str, Any]]:
-    """The reruns of one list of the hub's answer that fit (`_rerun`); none for an answer without the list."""
+def _of_wg(found: object) -> list[dict[str, Any]]:
+    """The starts of one list whose entries name their workgroup that fit (`_scoped`); none for an answer without the
+    list."""
     items = found if isinstance(found, list) else []
-    return [start for start in (_rerun(item) for item in items) if start is not None]
+    return [start for start in (_scoped(item) for item in items) if start is not None]
+
+
+def _reruns(found: object) -> list[dict[str, Any]]:
+    """The reruns of one list of the hub's answer that fit (`_scoped`) and name their checks; none for an answer
+    without the list."""
+    return [start for start in _of_wg(found) if start["checks"]]
+
+
+def _polled(found: object) -> list[dict[str, Any]]:
+    """The starts of the list `poll_only` that fit (`_scoped`), each with whether it is a rerun, which names its checks,
+    and whether an admin gave it without a grant; none for an answer without the list."""
+    kept: list[dict[str, Any]] = []
+    for item in found if isinstance(found, list) else []:
+        start = _scoped(item)
+        if start is not None and (start["checks"] or item.get("rerun") is not True):
+            kept.append({**start, "rerun": item.get("rerun") is True, "by_admin": item.get("by_admin") is True})
+    return kept
 
 
 def _starts(found: object, *, automatic: bool = False) -> list[dict[str, Any]]:
@@ -137,6 +175,10 @@ class HubStarts:
     """The members' open reruns of the last `open` (module docstring), which the area relays as `reruns`."""
     session_reruns: list[dict[str, Any]] = field(default_factory=list)
     """The sessions' open reruns of the last `open` (module docstring), which the area relays as `session_reruns`."""
+    past_review: list[dict[str, Any]] = field(default_factory=list)
+    """The admins' open starts past the review rule of the last `open` (module docstring), relayed as `past_review`."""
+    poll_only: list[dict[str, Any]] = field(default_factory=list)
+    """The other open starts of ADR-4463 of the last `open` (module docstring), relayed as `poll_only`."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """The open starts, the members' and the hub's own, in `automatic` the hub's own alone and in `reruns` the
@@ -144,7 +186,7 @@ class HubStarts:
         none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
         once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
         starts checks beside the action."""
-        self.automatic, self.reruns, self.session_reruns = [], [], []
+        self.automatic, self.reruns, self.session_reruns, self.past_review, self.poll_only = [], [], [], [], []
         if not fresh and self.clock() < self.off_until:
             return []
         try:
@@ -167,6 +209,9 @@ class HubStarts:
         left = STARTS_MAX - len(starts) - len(self.automatic or [])
         self.reruns = _reruns(answer.get("reruns"))[:left]
         self.session_reruns = _reruns(answer.get("session_reruns"))[: left - len(self.reruns)]
+        left -= len(self.reruns) + len(self.session_reruns)
+        self.past_review = _of_wg(answer.get("past_review"))[:left]
+        self.poll_only = _polled(answer.get("poll_only"))[: left - len(self.past_review)]
         return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:
@@ -180,7 +225,9 @@ class HubStarts:
                 self.log(f"runner.ci start_end_refused start_id={start_id} code={refused.code}")
                 raise LinkRefused("ended" if refused.code == "conflict" else "not_found") from None
             self.log(f"runner.ci start_end_failed start_id={start_id} code={refused.code}")
-            raise LinkRefused("hub_unavailable") from None
+            # a hub from before a reason refuses the body: the controller then gives the reason it knows
+            known = "request_invalid" if refused.code == "request_invalid" else "hub_unavailable"
+            raise LinkRefused(known) from None
         except HubTransportError as failed:
             self.log(f"runner.ci start_end_failed start_id={start_id} {failed.describe()}")
             raise LinkRefused("hub_unavailable") from None

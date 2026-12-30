@@ -70,9 +70,23 @@
         "accepted",
         "decides",
         "not_core",
-        "not_kept"
+        "not_kept",
+        "other_task"
       ],
-      "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, decides when it stored a visual review record while the switches records_decide and pull_records_visual_review are on (the record alone counts), else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+      "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, decides when it stored a visual review record while the switches records_decide and pull_records_visual_review are on (the record alone counts), else the reason it stored none (the verdict is accepted as without it; other_task: the pull request belongs to another task); a repetition of the registration answers it; missing for every other registration"
+    },
+    "review_record_task": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the task the pull request belongs to when the verdict came from another task (ADR-4405): with review_record other_task, and with accepted when an organization admin's task gave the record past it (review_record_admin); missing otherwise"
+    },
+    "review_record_admin": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the organization admin who owns the session's task that gave the review record of another task's pull request (ADR-4405), only with review_record accepted and review_record_task; missing otherwise"
+    },
+    "review_record_moved": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "the head the hub kept of a pull request outside the core repositories before the accepted verdict moved it to its own, on a finished read of the session's task as on a registered push (ADR-4405); only with a stored record, missing otherwise"
     },
     "local_ci_record": {
       "type": "string",

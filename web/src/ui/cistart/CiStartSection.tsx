@@ -70,10 +70,11 @@ function Reason({ code, testId }: { readonly code: string; readonly testId: stri
   );
 }
 
-/** One start: its state in words, its head, its checks, its time and the reason of a refused one (the row of the
- *  section's overview and of the sub-page). */
+/** One start: its state in words, its head, its checks, its time and the reason of a refused one, or what an
+ *  open one waits for (the row of the section's overview and of the sub-page). */
 export function StartItem({ item }: RowProps<CiStart>) {
   const { t } = useI18n();
+  const why = item.reason ?? item.waiting;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="ci.start.row" data-start={item.id}>
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
@@ -84,7 +85,7 @@ export function StartItem({ item }: RowProps<CiStart>) {
         <span className="text-gray-600">{item.checks.length === 0 ? t('ci.start.every') : item.checks.join(', ')}</span>
         <TimeLabel at={Date.parse(item.createdAt)} testId="ci.start.at" />
       </span>
-      {item.reason !== null && <Reason code={item.reason} testId="ci.start.row.reason" />}
+      {why !== null && <Reason code={why} testId="ci.start.row.reason" />}
     </div>
   );
 }

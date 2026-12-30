@@ -252,6 +252,7 @@
   "filter.all": "Alle",
   "filter.reset": "Zurücksetzen",
   "filter.none": "Kein Gerät passt zu den Filtern.",
+  "filter.pending": "Diese Geräte gehören noch zur vorherigen Auswahl.",
   "sort.hub": "Neueste zuerst",
   "show-all": "Alle {count} anzeigen",
   "show-all.matches": "Alle {count} Treffer anzeigen",

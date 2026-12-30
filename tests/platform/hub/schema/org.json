@@ -12,10 +12,17 @@
     ["platform_access_grant", "boolean"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["org_list_totals", "A", ["row", "update"], "list_total_mark"],
+    ["org_list_totals_new", "A", ["row", "insert"], "list_total_mark"]
+  ],
   "notes": {
     "columns": [
       "2.2",
       "0023 (ADR-079)"
+    ],
+    "triggers": [
+      "the totals a change moves wait for the job workgroups.list_totals (migration 20261229204500_list_totals)"
     ]
   }
 }

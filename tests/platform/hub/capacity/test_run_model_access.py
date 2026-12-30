@@ -437,10 +437,10 @@ def used(answer: Json, scene: Moves, **changes: Any) -> Json:
     return {**body, **changes}
 
 
-def push(scene: Moves, device: Actor, seq: int, body: Json) -> tuple[str, str | None]:
+def push(scene: Moves, device: Actor, seq: int, body: Json, **options: Any) -> tuple[str, str | None]:
     scene.desk.hub.clock.advance(1)
     item = {"origin_seq": seq, "item_kind": "run_usage", "body": body}
-    response = scene.fleet.client(device).post("/v1/device/outbox", json={"items": [item]})
+    response = scene.fleet.client(device).post("/v1/device/outbox", json={"items": [item]}, **options)
     assert response.status_code == 200, response.text
     [result] = response.json()["results"]
     return result["status"], result.get("error")
@@ -538,6 +538,20 @@ def subscription(scene: Moves, owner: str, kind: str, *, primary: bool = False, 
             scene.now(),
         )
     return record
+
+
+def test_a_run_usage_item_names_a_record_or_leaves_the_field_out(scene: Moves) -> None:
+    """Review 2 of #4450: the contract has no `null` for it."""
+    central = executor(scene)
+    session, answer = accepted(scene)
+    report(scene, answer, "alive", run_key=KEY)
+    scene.desk.online(central, ROOMY)
+    post(scene, central, grant(answer))
+    before = booked(scene, session)
+    empty = used(answer, scene, subscription_id=None)
+    assert push(scene, central, 1, empty, **UNCHECKED) == ("rejected", "request_invalid")
+    assert booked(scene, session) == before
+    assert push(scene, central, 2, used(answer, scene)) == ("ok", None)
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])

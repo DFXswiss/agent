@@ -22,6 +22,7 @@ import { exactTime } from '../../../../core/calm/time';
 import { sealAct } from '../../../../core/personacts/acts';
 import { NameWithId } from '../../../calm/NameWithId';
 import { ListFailed } from '../../../calm/ReadState';
+import type { AskedView } from '../../../calm/useHubView';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -138,14 +139,22 @@ export function ConfirmationRow({ item }: RowProps<ConfirmationItem>) {
   );
 }
 
-/** The open confirmations, `limit` a page, with the decision on each and what came of the last one. */
-export function useConfirmations(limit: number, active = true) {
+/** The open confirmations, `limit` a page, in the view `asked` of the list page, with the decision on each and what came
+ *  of the last one. */
+export function useConfirmations(limit: number, active = true, asked?: AskedView) {
+  const { view, took } = asked ?? {};
   const { app, credentials } = useAppEnv();
   const { t, error } = useI18n();
   const [turn, setTurn] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const read = useCallback((before: string | null) => loadConfirmations(app.client, before, limit), [app, limit]);
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await loadConfirmations(app.client, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, limit, view, took],
+  );
   const list = usePagedList(read, confirmationId, turn, active);
   const load = useCallback(() => setTurn((value) => value + 1), []);
   useFreshReload(app.store, load, REFRESH_MS);

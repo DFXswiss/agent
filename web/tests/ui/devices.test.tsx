@@ -830,7 +830,11 @@ describe('admin controls', () => {
     });
     fireEvent.click(screen.getByTestId('devices.invites.menu.more'));
     fireEvent.click(screen.getByTestId('devices.invites.revoke'));
-    await waitFor(() => expect(screen.getByTestId('devices.invites.error')).toHaveAttribute('data-code', 'forbidden'));
+    await waitFor(() =>
+      expect(screen.getByTestId('devices.invites.revoke-error')).toHaveAttribute('data-code', 'forbidden'),
+    );
+    // the list itself was read: nothing to read again
+    expect(screen.queryByTestId('devices.invites.error')).toBeNull();
     w.client.on(`POST /v1/orgs/${w.org}/invites/${invite!.invite_id}/revoke`, async (raw) => {
       const { entry } = raw as { entry: Entry };
       const result = await w.hub.append(w.me.id, {

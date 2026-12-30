@@ -868,11 +868,18 @@ export function parseAuditPage(body: unknown): AuditPage {
   return { rows: body.rows.filter(isAuditRow), next, actors };
 }
 
-/** `GET /v1/me/audit` (the user's account audit, 11-agent-access.md section 7) for a page. */
-export function accountAuditTarget(before: string | null, limit = AUDIT_PAGE): string {
-  const query = new URLSearchParams({ limit: String(limit) });
+export const ACCOUNT_AUDIT = '/v1/me/audit';
+
+/** `GET /v1/me/audit` (the user's account audit, 11-agent-access.md section 7) for a page; `view`: the parameters of the
+ *  view of the list page (`core/lists/view.ts`). */
+export function accountAuditTarget(
+  before: string | null,
+  limit = AUDIT_PAGE,
+  view: Readonly<Record<string, string>> = {},
+): string {
+  const query = new URLSearchParams({ limit: String(limit), ...view });
   if (before !== null) query.set('before', before);
-  return `/v1/me/audit?${query.toString()}`;
+  return `${ACCOUNT_AUDIT}?${query.toString()}`;
 }
 
 export interface Checkpoint {

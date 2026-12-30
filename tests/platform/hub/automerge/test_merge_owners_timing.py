@@ -8,14 +8,18 @@ requests of the hub's own pass on 1,000 heads:
 
 - the selections of `agent_hub.automerge.unlinked` (`hubdecide._unlinked`: `_UNLINKED_PULLS`, and with the switch
   `hub_self_merge` `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), while every pull request has an open link (none is
-  found), while none has (the owner's are found) and while the pass leaves 600 alone (`unlinked.LEFT_OUT`);
+  found), while none has (the owner's are found) and while the pass leaves 600 alone (`unlinked.LEFT_OUT`), each state
+  in a test of its own (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
 - `unlinked.ROW` of one pull request;
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
 - with `PUSHES` published heads on the branch of every finished pull request, one of them its present head (`HEADS`,
   ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_OWN` in them, and by themselves `owners.holds`,
-  `merging.requests.owner_hold` and `heads.published` (`heads_of`);
+  `merging.requests.owner_hold` and `heads.published` (`heads_of`); the line of the default branch,
+  `heads.default_pushed` of a push in doubt and of one that goes on, `heads.newest` and `heads.confirm_default` (Review
+  2 of #4414), in a test of its own over the repositories and their lines alone (`default_line_of`, Review 1 of #4440
+  at 362b5d17), so that neither test comes near pytest's limit of 180 seconds;
 - the hub's own selections of finished pull requests that ask `owners.ADMIN_OR_OWNER`, `hubdecide._FINISHED_PULLS` and
   with the switch `hub_self_merge` `_REVIEWED_ONCE` under a rule for admins' pull requests, each statement by itself
   with the parameters of the hub's call `hubdecide._candidates`, also with no creating task, so `owners.HEAD_OWN` is
@@ -102,6 +106,8 @@ PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 DEFAULT_PUSHES = 1000
 """The delivered pushes of each repository's default branch on its current line (`hub.core_default_head`)."""
+STAMP = 1_700_000_000
+"""GitHub's time of the seed's first push of a default branch (`stamp`, epoch seconds); each later one a second on."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
@@ -113,9 +119,11 @@ SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.re
   repeat('b', 40), %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)
-SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), %(now)s FROM (
-  SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo,
+INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked, clean, at)
+SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), s.g IN (1, {DEFAULT_PUSHES}),
+  {STAMP} + s.g, CASE WHEN s.g IN (1, {DEFAULT_PUSHES}) THEN s.id ELSE min(s.id) OVER (PARTITION BY s.repo) END, true,
+  %(now)s - interval '1 hour' FROM (
+  SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo, g,
     CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END AS sha
   FROM hub.core_repo r CROSS JOIN generate_series(1, {DEFAULT_PUSHES}) g WHERE r.org_id = %(org)s
 ) s
@@ -123,7 +131,9 @@ SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.rep
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
 pull request, the first of them created the branch, each further one names the head before it, the last is its present
 head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
-head of its repository's default branch `develop`, whose current line holds `DEFAULT_PUSHES` delivered pushes."""
+head of its repository's default branch `develop`, whose current line, begun by the hub's read (Review 2 of #4414),
+holds `DEFAULT_PUSHES` delivered pushes, the last of which a read an hour ago counted with all before it (Review 1 of
+#4440)."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -148,6 +158,8 @@ WORKS = (
     ("requests.owner_hold", "merge_owners.owner_hold"),
     ("heads.published", "merge_owners.heads_published"),
     ("heads.default_pushed", "merge_owners.default_pushed"),
+    ("heads.newest", "merge_owners.default_pushed"),
+    ("heads.confirm_default", "merge_owners.default_pushed"),
     ("hubdecide._FINISHED_PULLS", "merge_owners.finished_pulls"),
     ("hubdecide._REVIEWED_ONCE", "merge_owners.reviewed_once"),
     ("decide.row_statement", "merge_owners.decide_row"),
@@ -234,11 +246,98 @@ def heads_of(
 
     measured["heads.published, a head rolled back"] = every_call(published)
 
-    def default_pushed() -> None:
-        with connection.transaction(force_rollback=True):
-            heads.default_pushed(connection, one[0], "develop", before="b" * 40, after="c" * 40, forced=False, now=now)
 
-    measured["heads.default_pushed, a push of the default branch rolled back"] = every_call(default_pushed)
+def default_line_of(
+    connection: psycopg.Connection[Any], repo: UUID, now: Any, measured: dict[str, list[float]]
+) -> None:
+    """The statements of the line of the default branch (Review 2 of #4414, Review 1 of #4440): `heads.default_pushed`
+    of a push in doubt and of one that goes on, `heads.newest`, `heads.confirm_default` in each of its decisions, a
+    train through a late copy, and a train after a doubt."""
+    kept = heads.newest(connection, repo)
+    assert kept is not None
+    assert kept.sha is not None  # the seeded line's newest row names a head
+    assert connection.execute("SELECT hub.core_default_line(%s)", (repo,)).fetchone() == (kept.line,)
+    tip, later = kept.sha, STAMP + DEFAULT_PUSHES + 1
+
+    def default_pushed(before: str) -> None:
+        with connection.transaction(force_rollback=True):
+            values: dict[str, Any] = {"after": "c" * 40, "forced": False, "pushed": later, "now": now}
+            heads.default_pushed(connection, repo, "develop", before=before, **values)
+
+    measured["heads.default_pushed, a push in doubt rolled back"] = every_call(lambda: default_pushed("b" * 40))
+    measured["heads.default_pushed, a push that goes on rolled back"] = every_call(lambda: default_pushed(tip))
+    measured["heads.newest (reader.reconcile)"] = every_call(lambda: heads.newest(connection, repo))
+
+    started = now + timedelta(seconds=heads.STALE_S)
+
+    def confirmed(before: str | None, *, forced: bool, pushed: int, found: str, joins: bool) -> None:
+        """A delivery (none without `before`), then the read that begins `STALE_S` after it and finds `found`."""
+        with connection.transaction(force_rollback=True):
+            if before is not None:
+                values: dict[str, Any] = {"after": "c" * 40, "forced": forced, "pushed": pushed, "now": now}
+                heads.default_pushed(connection, repo, "develop", before=before, **values)
+            mark = heads.newest(connection, repo)
+            assert mark is not None
+            joined = heads.confirm_default(
+                connection, repo, branch="develop", tip=found, mark=mark.id, started=started, pushed=later
+            )
+            assert joined is joins
+
+    measured["heads.confirm_default, a read of the current line"] = every_call(
+        lambda: confirmed(None, forced=False, pushed=later, found=tip, joins=False)
+    )
+    measured["heads.confirm_default, a forced push and the read that begins a line, rolled back"] = every_call(
+        lambda: confirmed(tip, forced=True, pushed=later, found="c" * 40, joins=True)
+    )
+    measured["heads.confirm_default, a waiting push and the read that counts it, rolled back"] = every_call(
+        lambda: confirmed(tip, forced=False, pushed=later, found="c" * 40, joins=True)
+    )
+    measured["heads.confirm_default, a late delivery and the read that goes on, rolled back"] = every_call(
+        lambda: confirmed("e" * 40, forced=False, pushed=STAMP, found=tip, joins=True)
+    )
+    measured["heads.confirm_default, a read that finds another head, rolled back"] = every_call(
+        lambda: confirmed(None, forced=False, pushed=later, found="f" * 40, joins=False)
+    )
+    measured["heads.default_pushed and confirm_default, a train through a late copy, rolled back"] = every_call(
+        lambda: train(connection, repo, tip, later, now)
+    )
+    measured["heads.default_pushed and confirm_default, a train after a doubt, rolled back"] = every_call(
+        lambda: chained(connection, repo, later, now)
+    )
+
+
+def chained(connection: psycopg.Connection[Any], repo: UUID, later: int, now: Any) -> None:
+    """A push that starts elsewhere (the doubt), two plain pushes chained from its head, and the read `STALE_S` after
+    the doubt that finds the newest of them (`heads._ANCHOR`), in a transaction that is rolled back (Review 1 of #4440
+    at 362b5d17)."""
+    pushes = (("b" * 40, "c" * 40), ("c" * 40, "d" * 40), ("d" * 40, "e" * 40))
+    with connection.transaction(force_rollback=True):
+        for step, (before, after) in enumerate(pushes):
+            values: dict[str, Any] = {"after": after, "forced": False, "pushed": later + step, "now": now}
+            heads.default_pushed(connection, repo, "develop", before=before, **values)
+        mark = heads.newest(connection, repo)
+        assert mark is not None
+        started = now + timedelta(seconds=heads.STALE_S)
+        assert heads.confirm_default(
+            connection, repo, branch="develop", tip="e" * 40, mark=mark.id, started=started, pushed=later + 2
+        )
+
+
+def train(connection: psycopg.Connection[Any], repo: UUID, tip: str, later: int, now: Any) -> None:
+    """A waiting push from `tip`, a second hook's late copy of an older push, the next push through it
+    (`heads._LINE_ROW`), and the read that push queued, at once, in a transaction that is rolled back (Review 1 of
+    #4440 at 6339649d)."""
+    pushes = ((tip, "c" * 40, later), ("e" * 40, tip, STAMP), ("c" * 40, "d" * 40, later + 1))
+    with connection.transaction(force_rollback=True):
+        for before, after, pushed in pushes:
+            values: dict[str, Any] = {"after": after, "forced": False, "pushed": pushed, "now": now}
+            heads.default_pushed(connection, repo, "develop", before=before, **values)
+        mark = heads.newest(connection, repo)
+        assert mark is not None
+        assert mark.line is not None  # the push went on through the late copy
+        assert heads.confirm_default(
+            connection, repo, branch="develop", tip="d" * 40, mark=mark.id, started=now, pushed=later + 1
+        )
 
 
 def candidates(
@@ -394,13 +493,10 @@ def sites(
             )
 
 
-@pytest.mark.timing
-def test_the_statements_of_the_merge_owners_are_measured(
-    checkpoints: Checkpoints,
-    owner: psycopg.Connection[Any],
-    migrated_db: HubDatabase,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def seeded(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, Any, str, Any]:
+    """The volume of the module docstring, written and quieted: the hub, the scene, the organization and the time."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org = str(scene_.org)
     values = {"org": org, "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
@@ -413,19 +509,60 @@ def test_the_statements_of_the_merge_owners_are_measured(
             owner.execute(statement, values)
     quiet(migrated_db, *SEEDED, *OWNED_TABLES)
     monkeypatch.setattr(selfmerge, "_BOUND", [False])
-    now = hub.clock()
-    measured: dict[str, list[float]] = {}
-    selections(hub, now, "the seed's links", measured, found=None)
+    return hub, scene_, org, hub.clock()
+
+
+def closed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, org: str, now: Any) -> None:
+    """Every task of the seed closed, so no pull request has an open link."""
     owner.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE org_id = %s", (now, org))
     quiet(migrated_db, "hub.task")
-    selections(hub, now, "no pull request linked", measured, found=True)
-    left = finished_pulls(owner, org, 600)
-    unlinked.LEFT.clear()
-    unlinked.LEFT.update({(repo, number): (built, now + timedelta(hours=1)) for repo, number, built in left})
-    try:
-        selections(hub, now, "600 left alone", measured, found=True)
-    finally:
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("state", ["the seed's links", "no pull request linked", "600 left alone"])
+def test_the_selections_of_the_merge_owners_are_measured(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """The selections of `agent_hub.automerge.unlinked` in one `state` of the seed each, so that every test stays well
+    within pytest's limit of 180 seconds (Review 1 of #4440 at 362b5d17: the six selections of 200 calls each took most
+    of the 180 seconds of one test on a slower VM)."""
+    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    measured: dict[str, list[float]] = {}
+    if state == "the seed's links":
+        selections(hub, now, state, measured, found=None)
+    elif state == "no pull request linked":
+        closed(owner, migrated_db, org, now)
+        selections(hub, now, state, measured, found=True)
+    else:
+        closed(owner, migrated_db, org, now)
+        left = finished_pulls(owner, org, 600)
         unlinked.LEFT.clear()
+        unlinked.LEFT.update({(repo, number): (built, now + timedelta(hours=1)) for repo, number, built in left})
+        try:
+            selections(hub, now, state, measured, found=True)
+        finally:
+            unlinked.LEFT.clear()
+    report(measured)
+
+
+@pytest.mark.timing
+def test_the_statements_of_the_merge_owners_are_measured(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every statement of the module docstring but the selections of `unlinked`
+    (`test_the_selections_of_the_merge_owners_are_measured`) and the line of the default branch
+    (`test_the_statements_of_the_default_line_are_measured`)."""
+    hub, scene_, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    measured: dict[str, list[float]] = {}
+    closed(owner, migrated_db, org, now)
+    left = finished_pulls(owner, org, 600)
     one = left[0]
     [first] = owner.execute(  # a head with the three ended requests of the seed
         "SELECT repo_id, number, NULL FROM hub.core_pull WHERE org_id = %s AND number = 4 ORDER BY repo_id LIMIT 1",
@@ -463,6 +600,32 @@ def test_the_statements_of_the_merge_owners_are_measured(
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
     sites(owner, hub, now, org, one, database=migrated_db, measured=measured)
+    report(measured)
+
+
+@pytest.mark.timing
+def test_the_statements_of_the_default_line_are_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The line of the default branch by itself (`default_line_of`), over the seed's repositories (the first statement
+    of `test_pulls_read_timing.SEED`) and `DEFAULT_PUSHES` rows of each one's line (`HEADS`): its statements read
+    `hub.core_repo`, `hub.core_default_head` and `hub.gh_delivery_gap` only, so the pull requests of the seed of
+    `test_the_statements_of_the_merge_owners_are_measured` are left out and each test stays well within pytest's limit
+    (Review 1 of #4440 at 362b5d17)."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org = str(scene_.org)
+    values = {"org": org, "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
+    repos, *_ = SEED.split(";")
+    _write_heads, *line = HEADS.split(";")
+    for statement in (repos, *line):
+        owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_default_head")
+    [(repo,)] = owner.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY full_name LIMIT 1", (org,)
+    ).fetchall()
+    measured: dict[str, list[float]] = {}
+    with hub.pool.connection() as connection:
+        default_line_of(connection, repo, hub.clock(), measured)
     report(measured)
 
 

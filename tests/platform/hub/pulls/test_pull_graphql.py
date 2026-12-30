@@ -430,6 +430,21 @@ def test_a_page_of_the_reconciliation() -> None:
     assert (empty.default_branch, empty.guard) == (None, ())
 
 
+def test_the_first_page_names_the_newest_push_time_of_the_repository() -> None:
+    """Review 1 of #4440, finding 2: the read's `stamp` is GitHub's `pushedAt` of the same answer, never the hub's
+    clock; a page without it or with null names none, one that is no time makes the answer invalid."""
+    pushed = graphql.parse_page(page_answer(pushedAt="2026-12-29T20:00:05Z"), first=True, guard=False, branches=())
+    assert pushed.pushed == 1798574405
+    assert graphql.parse_page(page_answer(), first=True, guard=False, branches=()).pushed is None
+    assert graphql.parse_page(page_answer(pushedAt=None), first=True, guard=False, branches=()).pushed is None
+    assert graphql.parse_page(page_answer(pushedAt="x"), first=False, guard=False, branches=()).pushed is None
+    with pytest.raises(graphql.AnswerInvalid):
+        graphql.parse_page(page_answer(pushedAt="yesterday"), first=True, guard=False, branches=())
+    with pytest.raises(graphql.AnswerInvalid):
+        graphql.parse_page(page_answer(pushedAt=7), first=True, guard=False, branches=())
+    assert "pushedAt @include(if: $first)" in graphql.reconcile_query(1)
+
+
 @pytest.mark.parametrize(
     ("text", "authors"),
     [

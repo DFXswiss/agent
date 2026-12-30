@@ -103,7 +103,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
   after the provider's own verification, and before each answer of `installed_repositories` while one is open
   (`further_pending`): it had no definite result since the start, a refusal or its naming, or an earlier one of two
-  checks at once contradicted the later one after it had ended, or was refused while it still asked (`_take_further`).
+  checks at once contradicted the later one after it had ended, or was refused while it still asked, or a good result
+  was cut by an answer that arrived after its check was sent, or not taken as a definite refusal arrived after its
+  check was sent (`_take_further`).
   With the App JWT GitHub must name it as an
   installation of this App on exactly the named account (by its ID, of type Organization), not suspended, and the
   repositories its account's owners selected are read. A definite refusal, and a name the
@@ -394,6 +396,24 @@ TRANSIENT = frozenset(
 (module docstring, "Further installations")."""
 
 
+@dataclass
+class _Arrivals:
+    """GitHub's answers to the checks of the further installations in the order of their arrival, whatever the number
+    of their checks (Review 1 of #4443), changed only under the provider's lock: `count` the number of the last
+    arrival, a withdrawal step (`_withdraw_further`) or a definite refusal (`_refusal_arrived`); `sent` per
+    installation, by the number of a check whose result is not taken yet, the number of the last arrival when it was
+    sent (`_ask_further`); `late` per installation, by arrival number, the ceiling that answer and every later one set
+    (`_ceilings`), what a good result is cut down to when an answer arrived after its check was sent (`_late_ceiling`);
+    `refused` per installation the arrival number of its last definite refusal, one number each. Only checks not older
+    than the last definite result taken and the answers that arrived after one of them still waiting for its take was
+    sent are kept (`_forget_late`), the ceilings never more than the levels of all permissions together."""
+
+    count: int = 0
+    sent: dict[int, dict[int, int]] = field(default_factory=dict)
+    late: dict[int, dict[int, dict[str, str]]] = field(default_factory=dict)
+    refused: dict[int, int] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Answer:
     """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
@@ -498,6 +518,8 @@ class DfxAppProvider:
         (`_withdraw_further`, `_ceilings`): what a good result of an older check is cut down to (`_take_further`, Review
         2 of #4420). Only answers newer than the last definite result taken, and never more than the levels of all
         permissions together."""
+        self._arrivals = _Arrivals()
+        """The order of arrival of GitHub's answers to the checks of the further installations (`_take_further`)."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
@@ -1268,31 +1290,83 @@ class DfxAppProvider:
 
         - for an installation or account the list in force no longer names, nothing is taken (`further_ended`);
         - a definite result that a later check's contradicts, or asked for before the organization took the name off and
-          back on, comes too late (`further_overtaken`), be it good or a refusal. What GitHub says now is not known, so
-          the installation is open and asked again soon;
+          back on, comes too late (`further_overtaken`), be it good or a refusal; a good one contradicts also when it
+          read a wider grant or another list of repositories than the kept verification holds (`_agrees`, Review 2 of
+          #4443). What GitHub says now is not known, so the installation is open and asked again soon;
         - an earlier refusal counts while a later check still asks, and the installation stays open until that ends.
 
-        The one rule where a check is taken (Review 2 of #4420): a definite result counts unless a newer definite one
-        was taken; a refusal counts as it is, and a good result only cut down to every ceiling a newer check's answer
-        showed (`_ceiling`), so it is never wider than what a newer read allowed, also when that check's listing failed
-        (`TRANSIENT`); with it, its time renews the kept verification. A narrowing counts at once and is never held
-        back (`_withdraw_further`)."""
+        The one rule where a check is taken (Review 2 of #4420, Review 1 of #4443): a definite result counts unless a
+        newer definite one was taken; a refusal counts as it is, and a good result only cut down to every answer that
+        a newer check showed (`_ceiling`) and to every answer of any check that arrived after this check was sent, also
+        before its own withdrawal step (`_late_ceiling`); it is not taken at all when a definite refusal of any check
+        arrived after it was sent (`_refusal_arrived`). So it is never wider than a newer read or an answer that came
+        while it ran allowed, also when that check's listing failed (`TRANSIENT`); with it, its time renews the kept
+        verification. Whether it was cut is judged against the result as it was read, across all ceilings together
+        (Review 2 of #4443). A narrowing counts at once and is never held back (`_withdraw_further`).
+
+        Every kind of answer of another check against its arrival, for a good result of this check (Review 1 of #4443):
+
+        ===================== ========================== ============================ ==============================
+        answer of the other   arrived before this check  arrived while it ran         arrived after its take
+        check                 was sent
+        ===================== ========================== ============================ ==============================
+        good, or showing a    nothing: this check read   cuts this result down to it  narrows the kept verification
+        withdrawal (at its    later                      (`_late_ceiling`); a cut     at once and drops the tokens
+        withdrawal step)                                 leaves it open               beyond (`_withdraw_further`)
+        failed (`TRANSIENT`)  nothing: no word of GitHub nothing                      nothing
+        definite refusal      nothing: this check read   this result is not taken     taken when its check is newer
+                              later                      (`further_overtaken`), open  (ends it), else open; the kept
+                                                                                      tokens are dropped either way
+        ===================== ========================== ============================ ==============================
+
+        A refusal of this check counts unless a newer definite result was taken, and drops the kept tokens either way.
+        An answer that arrives after a take never widens anything: a good one counts only by its own take, and where
+        that check is older than the one taken and read a wider grant or another list, it leaves the installation open
+        (`_agrees`, Review 2 of #4443).
+
+        It fails closed: the order in which GitHub's answers arrive is not the order in which GitHub read, so an answer
+        that came while this check ran may be the older one, read before a grant. A result such an answer cut or kept
+        out leaves the installation open (`further_pending`), so the merge scope's next `reach` and at the latest the
+        job's next pass (`dfx_app.verify`, 300 s) ask again; a check that nothing overlaps is taken whole. Meanwhile the
+        writer's token is refused for the permission cut (`permission_missing`): a merge that lacks `contents: write` is
+        put back `unwritten` and looked at again after 60 s (`merging.executor`); a head that changes a workflow file
+        and lacks `workflows: write` ends `workflows_permission_missing`. The job's first pass whose verification shows
+        the grant decides an auto-merge refused so again (`automerge.granted`); a merge a person ordered (origin `api`)
+        stays refused, and the person can order it again."""
+        # `sent` is always kept for a check that gets past `_further_decided` below: `_ask_further` keeps it before the
+        # check asks, `_forget_late` drops only checks older than `_further_decided`, which never falls, and only this
+        # take pops it, once per check; the default 0, sent before every arrival, is never used (Review 2 of #4443)
+        sent = self._arrivals.sent.get(installation_id, {}).pop(ask, 0)
         if self._further_named.get(installation_id) != account_id:
             return "further_ended" if isinstance(result, Further) else result
         this, still = frozenset({installation_id}), self._further_open or frozenset()
-        verified = installation_id in self._further
+        kept = self._further.get(installation_id)
         if not isinstance(result, Further) and result in TRANSIENT:
-            self._further_open = still if verified else still | this
+            self._further_open = still if kept is not None else still | this
             return result
+        if not isinstance(result, Further):
+            self._refusal_arrived(installation_id)
         if ask < self._further_decided.get(installation_id, 0):
-            return self._not_taken(installation_id, result, agrees=isinstance(result, Further) == verified)
-        ceiling = self._ceiling(installation_id, ask)
-        if isinstance(result, Further) and ceiling is not None:
-            result = replace(result, permissions=_smaller(result.permissions, ceiling))
+            return self._not_taken(installation_id, result, agrees=_agrees(kept, result))
+        if isinstance(result, Further) and self._arrivals.refused.get(installation_id, 0) > sent:
+            return self._not_taken(installation_id, result, agrees=False)
+        ceilings = (self._ceiling(installation_id, ask), self._late_ceiling(installation_id, sent))
+        cut = False
+        if isinstance(result, Further):
+            # whether any later answer cut the good result is judged against the result as it was read, across all
+            # ceilings together: a first ceiling that already narrowed it hides no cut of the next (Review 2 of #4443)
+            read = dict(result.permissions)
+            narrowed = read
+            for ceiling in ceilings:
+                if ceiling is not None:
+                    narrowed = _smaller(narrowed, ceiling)
+            cut = narrowed != read
+            result = replace(result, permissions=narrowed)
         self._further_decided[installation_id] = ask
+        self._forget_late(installation_id)
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
-            self._further_open = still - this
+            self._further_open = still | this if cut else still - this
             self._drop_withdrawn(installation_id, result.permissions)
         else:
             self._end_further(installation_id)
@@ -1309,6 +1383,41 @@ class DfxAppProvider:
         self._further_reads[installation_id] = reads
         newer = [number for number in reads if number > ask]
         return dict(reads[min(newer)]) if newer else None
+
+    def _late_ceiling(self, installation_id: int, sent: int) -> dict[str, str] | None:
+        """Under the lock: the smallest of the permissions shown by GitHub's answers, of any check, that arrived after
+        the arrival number `sent` (`_Arrivals.late`), None without such an answer."""
+        late = self._arrivals.late.get(installation_id, {})
+        later = [number for number in late if number > sent]
+        return dict(late[min(later)]) if later else None
+
+    def _forget_late(self, installation_id: int) -> None:
+        """Under the lock: forget the checks older than the last definite result taken, which are never taken, and the
+        answers that arrived before every check still waiting for its take was sent; with none waiting, all of them, as
+        a check sent later never needs them."""
+        decided = self._further_decided.get(installation_id, 0)
+        sent = self._arrivals.sent.get(installation_id, {})
+        waiting = {ask: number for ask, number in sent.items() if ask >= decided}
+        self._arrivals.sent[installation_id] = waiting
+        bound = min(waiting.values(), default=self._arrivals.count)
+        self._arrivals.late[installation_id] = _ceilings(self._arrivals.late.get(installation_id, {}), bound)
+
+    def _refusal_arrived(self, installation_id: int) -> None:
+        """Under the lock: a definite refusal of GitHub for one further installation arrived (`_take_further`), be it
+        taken or not: it gets the next arrival number, so no good result of a check sent before it is taken
+        (`_Arrivals.refused`), and every kept token of the installation is dropped, so every write until the next check
+        mints its token with GitHub's word (Review 1 of #4443)."""
+        self._arrivals.count += 1
+        self._arrivals.refused[installation_id] = self._arrivals.count
+        self._drop_withdrawn(installation_id, {})
+
+    def _ask_further(self, installation_id: int) -> int:
+        """Under the lock: the number of a new check of one further installation, given before it asks GitHub, with the
+        number of the last arrival at that moment (`_Arrivals.sent`): every answer that arrives after it cuts its good
+        result (`_take_further`, Review 1 of #4443)."""
+        ask = self._further_asks[installation_id] = self._further_asks.get(installation_id, 0) + 1
+        self._arrivals.sent.setdefault(installation_id, {})[ask] = self._arrivals.count
+        return ask
 
     def _not_taken(self, installation_id: int, result: Further | str, *, agrees: bool) -> Further | str:
         """Under the lock: the answer to a result `_take_further` does not take. One that `agrees` with what is kept is
@@ -1337,7 +1446,7 @@ class DfxAppProvider:
                     # name that no longer holds, so its answer never counts once the name is back
                     outcome[installation_id] = "further_ended"
                     continue
-                ask = self._further_asks[installation_id] = self._further_asks.get(installation_id, 0) + 1
+                ask = self._ask_further(installation_id)
             result: Further | str
             try:
                 account, granted, asked = self._named("further", installation_id, account_id)
@@ -1366,10 +1475,16 @@ class DfxAppProvider:
         older check's answer narrows also a newer grant a check confirmed in full, until the next check; that is the
         safe direction. It also keeps the answer as the ceiling of every older check's good result (`_further_reads`,
         `_ceiling`), so such a result that ends later is taken without what this answer withdrew (Review 2 of #4420);
-        a refusal still counts as it would without it."""
+        a refusal still counts as it would without it. The step gets the next number in the order of arrival, and the
+        answer is also the ceiling of the good result of every check sent before it arrived, whatever its number
+        (`_Arrivals.late`, `_late_ceiling`, Review 1 of #4443)."""
         with self._lock:
             reads = {**self._further_reads.get(installation_id, {}), ask: dict(granted)}
             self._further_reads[installation_id] = _ceilings(reads, self._further_decided.get(installation_id, 0))
+            self._arrivals.count += 1
+            late = {**self._arrivals.late.get(installation_id, {}), self._arrivals.count: dict(granted)}
+            self._arrivals.late[installation_id] = late
+            self._forget_late(installation_id)
             kept = self._further.get(installation_id)
             if kept is None or kept.account.id != account_id:
                 return
@@ -1591,9 +1706,24 @@ def _smaller(kept: Mapping[str, str], granted: Mapping[str, str]) -> dict[str, s
     return smaller
 
 
+def _agrees(kept: Further | None, result: Further | str) -> bool:
+    """Whether the definite `result` of a check older than the last one taken agrees with the kept verification
+    (`_take_further`): a refusal when none is kept; a good result when one is kept that lists the same repositories and
+    grants each permission at least at the level the result read (Review 2 of #4443: a wider grant or another list it
+    read is kept out, so it is asked again soon)."""
+    if not isinstance(result, Further):
+        return kept is None
+    return (
+        kept is not None
+        and result.repos == kept.repos
+        and _smaller(result.permissions, kept.permissions) == dict(result.permissions)
+    )
+
+
 def _ceilings(reads: Mapping[int, Mapping[str, str]], decided: int) -> dict[int, dict[str, str]]:
     """GitHub's answers by the number of their check (`_withdraw_further`) as ceilings: each the smallest of its own and
-    every newer answer, so the ceiling of a result is the one of the oldest kept number above its own (`_ceiling`).
+    every newer answer, so the ceiling of a result is the one of the oldest kept number above its own (`_ceiling`);
+    the same for the numbers of their arrival (`_late_ceiling`), with `decided` the bound of `_forget_late`.
     Answers not newer than `decided` are left out, and an older ceiling equal to the next newer one too, as it changes
     no result; the ceilings left grow strictly smaller with age, so they are at most as many as the levels of all
     permissions together, however many checks fail."""

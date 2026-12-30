@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["slot", "timestamp with time zone"],
+    ["open", "integer"],
+    ["older_24h", "integer"],
+    ["older_3d", "integer"],
+    ["older_7d", "integer"]
+  ],
+  "primary_key": ["id"],
+  "indexes": ["(org_id, wg_id, person_id, slot) NULLS NOT DISTINCT"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "org_id": null,
+    "slot": null,
+    "open": 1
+  },
+  "notes": {
+    "columns": [
+      "the open pull requests of a scope at a settled slot: the setting, a workgroup or a person in it (ADR-1516 section",
+      "13, migration 20261229140500_pull_figures)"
+    ],
+    "append_only": ["written with its slot and kept (E-66)"],
+    "append_only_sample": ["org_id and slot: the slot it counts (`_insert`, foreign key)"]
+  }
+}

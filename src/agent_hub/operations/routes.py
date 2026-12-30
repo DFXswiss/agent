@@ -9,7 +9,9 @@
 The registration runs in one transaction in a worker thread (run once more when PostgreSQL aborts it as a deadlock
 victim, like the outbox push, and once more when another call stored its params event since the checks, in either order;
 for a `task.capture`, which may capture a task, a second deadlock or a serialization failure is
-`409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); its frames, hints and signals
+`409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); a verdict that waits for an
+observation of the hub is `503 unavailable`, and when it first came is kept after the rollback
+(`agent_hub.records.awaited.keep`, one insert by key); its frames, hints and signals
 go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for
 unknown, malformed and foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
 """
@@ -34,6 +36,7 @@ from agent_hub.operations import read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
 from agent_hub.operations.types import TASK_CAPTURE
 from agent_hub.orgs import rights
+from agent_hub.records import awaited
 from agent_hub.workgroups.routes import path_id
 from agent_hub.workitems import store as trees
 
@@ -81,6 +84,11 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
             except psycopg.errors.SerializationFailure:
                 with guard():
                     raise
+            except awaited.Waits as waits:
+                # nothing of the registration stays: when the verdict first came is kept in a transaction of its own
+                with context.pool.connection() as connection, connection.transaction():
+                    awaited.keep(connection, waits.waiting)
+                raise
 
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.effects.flush)

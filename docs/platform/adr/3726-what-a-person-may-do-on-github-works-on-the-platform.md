@@ -6,6 +6,8 @@ It also amends what [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.m
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): an act needs that the person reaches the repository through the platform.
 For everybody else its page and its order answer as for an unknown repository.
 Reading is enough, an admin of the organization always reaches it, and no grant or write access is added; GitHub goes on judging the right at the write.
+Amended by [ADR-4405](4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) (2026-12-29) for "Ready, checks and comparable actions": a task of an admin records a review of any task's pull request, and a head the hub has not seen yet refuses no review record as outdated.
+Amended by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) (2026-12-30) for the same section: an admin starts the platform's checks in every workgroup and past a missing Review 1, and a pull request outside the core repositories gets them too.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -71,7 +73,7 @@ Read in the source at `d4304cc5`, before any change.
 | `src/agent_hub/workflowruns/target.py:215` | a run on `develop`, `staging` or `main` for everyone but an administrator |
 | `src/agent_hub/workflowruns/target.py:269`, `:271`, `:308` | a run on a fork's branch, on one with several pull requests, without write rights in a linked workgroup |
 | `src/agent_hub/workflowruns/target.py:311`, `:331` | a run before Review 1, a workflow the catalogue does not list |
-| `src/agent_hub/cistart/store.py:345`, `:348` | a start of the light checks before Review 1 |
+| `src/agent_hub/cistart/store.py:345`, `:348` | a start of the light checks before Review 1; open to an admin since ADR-4463 |
 | `src/agent_hub/operations/dispatch.py:67`, `src/agent_hub/operations/labels.py:48` | a session's start of light checks, the label `ci` |
 | `src/agent_runner/github/actions.py:331` | a session's re-run of a run that is not its own |
 | no place in the code | approving, closing and reopening a pull request: the platform has no such action for a person |

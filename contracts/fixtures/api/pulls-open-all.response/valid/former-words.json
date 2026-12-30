@@ -1,0 +1,30 @@
+{
+  "total": 1,
+  "uncounted": 0,
+  "pulls": [
+    {
+      "id": "01900000-0000-7000-8000-000000000012",
+      "repo": "example-org/api",
+      "number": 7,
+      "title": "Add the export",
+      "author": "example-user",
+      "draft": false,
+      "base": "develop",
+      "release": false,
+      "created_at": "2026-12-21T08:00:00.000Z",
+      "updated_at": "2026-12-22T09:00:00.000Z",
+      "changed_at": "2026-12-22T09:00:00.000Z",
+      "state": "review",
+      "blockers": ["review1_missing", "review2_missing"],
+      "task": null,
+      "task_hidden": false,
+      "person_id": null,
+      "next": "author",
+      "age": null,
+      "work": null
+    }
+  ],
+  "more": false,
+  "next": null,
+  "counted_at": null
+}

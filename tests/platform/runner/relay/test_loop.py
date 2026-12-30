@@ -475,6 +475,11 @@ def test_a_reading_names_the_record_whose_token_was_sent_only_towards_a_hub_that
         read("t5", stored)
         await rig.relay.run_pass(desired())  # an older hub
         assert rig.items[2:] == [("quota", {**item, "fetched_at": "t5"})]
+        rig.clock[0] = 2 * loop.WINDOW_S
+        read("t6", stored)
+        rig.relay.newest = lambda: {**desired(), "subscriptions": {"read_copies": True}}
+        await rig.relay.run_pass(desired())  # the hub was updated while the pass waited for it
+        assert rig.items[3:] == [("quota", {**item, "fetched_at": "t6", "read_copy": {"id": record, "sig": "stored"}})]
 
     asyncio.run(main())
 

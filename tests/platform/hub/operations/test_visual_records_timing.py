@@ -12,7 +12,8 @@ comment is refused) on the scene of `test_review_records.seed`: no volume is see
 activation"); the plans are held to their indexes by `tests/platform/hub/automerge/test_visual_carry.py`.
 
 Measured, `ROUNDS` times, each on a new head: an accepted visual record (`decides`), its repetition, the same verdict
-under a new operation ID (`duplicate`), a later rejection of the same head, a record of an earlier head (`stale_head`),
+under a new operation ID (`duplicate`), a later rejection of the same head, a record of an earlier head, which
+waits for the reader's next reconciliation (`503`, ADR-4405) and is `stale_head` after it,
 one out of the rules (`visual_facts`), the visual review comment (`visual_recorded`) and a plain comment - every single
 request from the client's call to its answer, and at the hub every request and every statement of the route held to
 the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of the measured pull
@@ -36,6 +37,7 @@ from agent_hub.records import store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import DUPLICATE, PLAIN, REPO, refused, seed, told
+from tests.platform.hub.operations.test_review_records_timing import another_head
 from tests.platform.hub.operations.test_visual_records import (
     COMMENT_REFUSED,
     DECIDES,
@@ -55,6 +57,7 @@ CASES = (
     "decides repeated",
     "duplicate",
     "rejection",
+    "stale_head waits",
     "stale_head",
     "visual_facts",
     "visual comment",
@@ -85,7 +88,7 @@ def test_every_registration_of_a_visual_record_stays_below_100_ms(
     took: dict[str, list[float]] = {case: [] for case in CASES}
     for round_ in range(ROUNDS):
         _round(owner, repo, round_)
-        for case, ms in _measured_round(ops, session, round_).items():
+        for case, ms in _measured_round(ops, session, round_, owner, repo).items():
             took[case].append(ms)
     _report(figures, took)
     _timed_statements(owner, ops, repo)
@@ -99,7 +102,7 @@ def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
     return told(response.json()), took
 
 
-def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
+def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
     head = _head(round_)
     first = visual_verdict(ops, session, head_sha=head, dedupe=f"visual-{round_}")
     cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
@@ -107,7 +110,6 @@ def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
         ("decides repeated", first, (*DECIDES[:3], True)),
         ("duplicate", visual_verdict(ops, session, head_sha=head, dedupe=f"visual-{round_}"), DUPLICATE),
         ("rejection", visual_verdict(ops, session, head_sha=head, result="rejected", defects=1), DECIDES),
-        ("stale_head", visual_verdict(ops, session, head_sha=_head(ROUNDS + 1)), refused("stale_head")),
         ("visual_facts", visual_verdict(ops, session, head_sha=head, base_sha=head), refused("visual_facts")),
         ("visual comment", visual_comment(ops, session), COMMENT_REFUSED),
         ("plain comment", ops.request(session, "github.comment"), PLAIN),
@@ -117,7 +119,8 @@ def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
         answer, ms = _timed(ops, body)
         assert answer == expected, case
         took[case] = ms
-    return took
+    earlier = visual_verdict(ops, session, head_sha=_head(ROUNDS + 1))
+    return {**took, **another_head(ops, earlier, owner, repo)}
 
 
 def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:

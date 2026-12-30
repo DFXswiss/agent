@@ -170,7 +170,7 @@ import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection
 import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
 import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
-import { POLL_MS, useFleet } from './useFleet';
+import { POLL_MS, useBuiltRead, useFleet } from './useFleet';
 
 /** The overview is read again this often while the page is visible (`useFleet.ts`). */
 export { POLL_MS };
@@ -739,15 +739,16 @@ const filterOf = ({ state, kind, sort }: Chosen): FirstFilter => ({ state: state
  *  each on change to every device - and the search, which opens the full list: a label is sealed, so the hub cannot
  *  search it), the card table of the devices (name with its model, one state, one load figure, last seen, active work,
  *  VMs), "Show all" with the hub's number of devices, and the work starts. `pending`: the rows are those of the choice
- *  before, until the hub has answered this one. */
+ *  before, until the hub has answered this one; `failed`: its newest read failed, which `Status` says. */
 function Landing(props: {
   readonly fleet: Fleet;
   readonly names: KnownNames;
   readonly chosen: Chosen;
   readonly onChosen: (chosen: Chosen) => void;
   readonly pending: boolean;
+  readonly failed: boolean;
 }) {
-  const { fleet, names, chosen, onChosen, pending } = props;
+  const { fleet, names, chosen, onChosen, pending, failed } = props;
   const { state, kind, sort } = chosen;
   const { t } = useI18n();
   const units = useUnits();
@@ -1072,24 +1073,38 @@ function Landing(props: {
           )}
         </div>
         {/* the first `LANDING_ROWS` of the rows in their order, at every size (the table renders no more); "Show all"
-            reaches the rest */}
-        <ResponsiveTable
-          label={t('platform-fleet.devices')}
-          columns={columns}
-          rows={rows}
-          limit={LANDING_ROWS}
-          getKey={deviceKey}
-          rowAttributes={deviceAttributes}
-          empty={narrowed ? t('platform-fleet.filter.none') : t('platform-fleet.empty')}
-          {...(sort !== null && { sort })}
-          onSort={(column) =>
-            setSort({
-              column,
-              direction: sort?.column === column ? (sort.direction === 'asc' ? 'desc' : 'asc') : firstOf(column),
-            })
-          }
-          testId="platform-fleet.devices"
-        />
+            reaches the rest. While the hub has not answered the choice (a slow or a failed read), the rows are marked as
+            busy and said to be those of the choice before - outside of the busy part, whose changes a screen reader may
+            hold back until it is no longer busy -; without a row nothing is said of the matches yet, and of a failed
+            read only its error above */}
+        {pending && rows.length > 0 && (
+          <p className="px-4 pb-2 text-sm text-gray-600" role="status" data-testid="platform-fleet.devices.pending">
+            {t('platform-fleet.filter.pending')}
+          </p>
+        )}
+        <div className="min-w-0" aria-busy={pending} data-testid="platform-fleet.devices.body">
+          <ResponsiveTable
+            label={t('platform-fleet.devices')}
+            columns={columns}
+            rows={rows}
+            limit={LANDING_ROWS}
+            getKey={deviceKey}
+            rowAttributes={deviceAttributes}
+            {...(!(pending && failed) && {
+              empty: t(
+                pending ? 'platform-fleet.loading' : narrowed ? 'platform-fleet.filter.none' : 'platform-fleet.empty',
+              ),
+            })}
+            {...(sort !== null && { sort })}
+            onSort={(column) =>
+              setSort({
+                column,
+                direction: sort?.column === column ? (sort.direction === 'asc' ? 'desc' : 'asc') : firstOf(column),
+              })
+            }
+            testId="platform-fleet.devices"
+          />
+        </div>
         {/* the way to the full list at every size of the fleet, taking the typed search, the state, the kind and the
             order along, so it opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
             shows (`more`), so every device stays reachable; else "Open the full list", the way to its filter "needs
@@ -1276,6 +1291,7 @@ export function PlatformFleetScreen() {
           chosen={chosen}
           onChosen={setChosen}
           pending={page.asked !== target}
+          failed={page.code !== null}
         />
       )}
     </Page>
@@ -1691,8 +1707,11 @@ function Group(props: {
   readonly filters: Readonly<Record<string, string>>;
   readonly fleet: Fleet;
   readonly names: KnownNames;
+  /** The VMs and their number are those of the filter before, until the hub has answered this one: the group names that
+   *  number no more and opens for no find of it; how many VMs it has at all is no matter of the filter. */
+  readonly pending: boolean;
 }) {
-  const { device, entry, filtered, filters, fleet, names } = props;
+  const { device, entry, filtered, filters, fleet, names, pending } = props;
   const { t } = useI18n();
   const units = useUnits();
   const items = useMemo(() => entry.vms.map((vm): VmItem => ({ vm, fleet, names })), [entry, fleet, names]);
@@ -1704,18 +1723,19 @@ function Group(props: {
       data-group={entry.group}
       data-count={entry.count}
       data-attention={String(attention)}
+      aria-busy={pending}
     >
       {/* closed while calm, open by itself while the group needs attention - also when that comes with a later read -
           or the filter finds something in it; its lock pins it per device (`calm/Disclosure.tsx`) */}
       <Disclosure
         summary={t(`platform-fleet.group.${entry.group}`)}
         hint={
-          filtered
+          filtered && !pending
             ? t('platform-fleet.group.found', { shown: units.number(entry.total), count: units.number(entry.count) })
             : units.number(entry.count)
         }
         attention={attention}
-        defaultOpen={filtered && entry.total > 0}
+        defaultOpen={filtered && !pending && entry.total > 0}
         urlKey={entry.group}
         heading={3}
         lockId={deviceSection(device, `group.${entry.group}`)}
@@ -1729,12 +1749,17 @@ function Group(props: {
           <Overview
             limit={VM_FIRST}
             // the hub counts the group, also in the state of the filter
-            total={entry.total}
+            total={pending ? null : entry.total}
             allTo={vmsPath(device)}
             filters={{ ...filters, group: entry.group }}
             testId={`platform-fleet.vms.${entry.group}`}
           >
-            {items.length === 0 ? (
+            {pending ? (
+              // the VMs of the filter before are no find of this one
+              <p className="text-sm text-gray-600" role="status" data-testid="platform-fleet.group.pending">
+                {t('platform-fleet.loading')}
+              </p>
+            ) : items.length === 0 ? (
               <p className="text-sm text-gray-600" data-testid="platform-fleet.group.none">
                 {t('calm.list.none')}
               </p>
@@ -1916,9 +1941,11 @@ function DeviceDetail(
     Pick<ReturnType<typeof useUrlFilters>, 'values' | 'set' | 'reset'> & {
       readonly fleet: Fleet;
       readonly names: KnownNames;
+      /** `fleet` answers the filter before, not yet the one in the address. */
+      readonly pending: boolean;
     },
 ) {
-  const { device, name, shown, fleet, names, values, set, reset } = props;
+  const { device, name, shown, fleet, names, values, set, reset, pending } = props;
   const { t } = useI18n();
   const units = useUnits();
   const startsText = useStartsText();
@@ -2087,6 +2114,7 @@ function DeviceDetail(
             filters={values}
             fleet={fleet}
             names={names}
+            pending={pending}
           />
         ))}
       </div>
@@ -2271,6 +2299,7 @@ export function PlatformFleetDeviceScreen() {
           values={{ state }}
           set={set}
           reset={reset}
+          pending={read.asked !== target}
         />
       )}
       {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}
@@ -2299,7 +2328,7 @@ export function PlatformFleetVmsScreen() {
     },
     [app, device, group, state],
   );
-  const list = usePagedList(read, vmRowKey, turn, admin === true);
+  const list = usePagedList(useBuiltRead(read), vmRowKey, turn, admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
   const { rows, code } = list;
   const items = useMemo(
@@ -2407,7 +2436,8 @@ export function PlatformFleetOrgsScreen() {
   const { admin, orgs, names } = useFleetAccess();
   const read = useCallback((before: string | null) => readFleetOrgs(app.client, device, before), [app, device]);
   const [turn, setTurn] = useState(0);
-  const list = usePagedList(read, fleetOrgKey, turn, admin === true);
+  const list = usePagedList(useBuiltRead(read), fleetOrgKey, turn, admin === true);
+  useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
   const { rows, code } = list;
   const items = useMemo(() => (rows ?? []).map((org): OrgItem => ({ org, names })), [rows, names]);
   const text = useCallback(

@@ -18,8 +18,10 @@ import pytest
 
 import agent_hub
 from agent_hub import github_access
+from agent_hub.coordinator import nextstore
+from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import overview, sync, tasks
+from agent_hub.pulls import every, overview, sync, tasks
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -44,11 +46,30 @@ def get(desk: Desk, path: str, status: int = 200, actor: Any = None) -> Json:
     return dict(response.json())
 
 
-def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None) -> Json:
+def count(desk: Desk) -> int:
+    """One pass of the job `coordinator.next_steps`, which works the facts and figures of the reads out and stores them
+    (ADR-1516 section 13); the number of pull requests of which something changed."""
+    return nextstore.run_job(desk.hub.app.state.hub)
+
+
+def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None, *, counted: bool = True) -> Json:
+    """Save the setting; unless `counted` is false the job's next pass follows it, as in the running hub."""
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.admin).browser.put(setting_path(desk), json={"repos": repos}, extensions=extensions)
     assert response.status_code == status, response.text
+    if status == 200 and counted:
+        count(desk)
     return dict(response.json())
+
+
+def formed(params: dict[str, Any]) -> dict[str, Any]:
+    """The query as the present client sends it: with `form` where it names a person (`routes._person_form`)."""
+    return {**params, "form": every.FORM} if "person" in params else params
+
+
+def plain(answer: Json) -> Json:
+    """An answer of `open-counts` without the split of its total and the time of the check."""
+    return {key: value for key, value in answer.items() if key not in ("figures", "counted_at")}
 
 
 def audit(desk: Desk) -> list[tuple[str, Any]]:
@@ -79,14 +100,17 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     # no reader's list is fed by this organization's setting (it is not the core organization): `list_pending` null
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
-    assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
+    nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
+    assert get(desk, counts_path(desk)) == nothing
+    assert count(desk) == 0
+    assert get(desk, counts_path(desk)) == nothing
     assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
 
 
 def test_an_admin_sets_the_list_every_member_reads_it_and_a_change_is_audited_and_kept(
     desk: Desk, published: publish.MemoryPublisher
 ) -> None:
-    answer = put(desk, SETTING)
+    answer = put(desk, SETTING, counted=False)
     assert answer["repos"] == SETTING
     assert answer["set_at"] is not None
     for actor in (desk.scene.reader, desk.scene.writer, desk.scene.admin):
@@ -95,18 +119,25 @@ def test_an_admin_sets_the_list_every_member_reads_it_and_a_change_is_audited_an
     assert audit(desk) == [(admin, {"before_count": 0, "count": 4})]
     assert len(frames(published)) == 1
     # unchanged: nothing written, no audit row, no frame
-    assert put(desk, SETTING) == answer
+    assert put(desk, SETTING, counted=False) == answer
     assert len(audit(desk)) == 1
     assert len(frames(published)) == 1
     # a new order is a change; the old row is kept (E-66)
-    reordered = put(desk, list(reversed(SETTING)))
+    reordered = put(desk, list(reversed(SETTING)), counted=False)
     assert reordered["repos"] == list(reversed(SETTING))
     assert audit(desk)[-1] == (admin, {"before_count": 4, "count": 4})
     assert desk.fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull_overview'") == [(1,)]
     assert len(frames(published)) == 2
+    # the counts follow the setting with the next pass of the job, which tells the browsers again
+    assert get(desk, counts_path(desk))["counted_at"] is None
+    count(desk)
+    found = get(desk, counts_path(desk))
+    assert [row["repo"] for row in found["repos"]] == list(reversed(SETTING))
+    assert found["counted_at"] == format_time(desk.hub.clock())
+    assert len(frames(published)) == 3
     # the empty list is a setting too
     assert put(desk, [])["repos"] == []
-    assert get(desk, counts_path(desk)) == {"repos": [], "total": None, "uncounted": 0}
+    assert plain(get(desk, counts_path(desk))) == {"repos": [], "total": None, "uncounted": 0}
 
 
 def test_only_an_admin_writes_and_a_stranger_reads_nothing(desk: Desk) -> None:
@@ -200,7 +231,8 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
             "example-org/unknown",
         ],
     )
-    assert get(desk, counts_path(desk)) == {
+    found = get(desk, counts_path(desk))
+    assert plain(found) == {
         "repos": [
             {"repo": "example-org/docs", "open": 0},
             # drafts, another author, another base, a release pull request and an ignored one: GitHub's open ones
@@ -221,9 +253,20 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         "total": 6,
         "uncounted": 8,
     }
+    # the split of the total by kind, state, next actor and task, checked by the pass just now
+    assert found["counted_at"] == format_time(desk.hub.clock())
+    assert {kind: (split["open"], split["no_task"]) for kind, split in found["figures"].items()} == {
+        "all": (6, 6),
+        "feature": (5, 5),
+        "release": (1, 1),
+    }
+    whole = found["figures"]["all"]
+    assert {state: value for state, value in whole["states"].items() if value} == {"draft": 1, "review_missing": 5}
+    assert {actor: value for actor, value in whole["next"].items() if value} == {"author": 5, "release": 1}
     # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
     seed.pull(recovering, 2)
     desk.fleet.rows("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s RETURNING id", done, recovering)
+    count(desk)
     after = get(desk, counts_path(desk))
     assert {"repo": "example-org/recovering", "open": 2} in after["repos"]
     assert (after["total"], after["uncounted"]) == (8, 7)
@@ -239,7 +282,7 @@ def test_the_core_organizations_setting_reaches_the_readers_list_within_a_pass(
     del core_org
     hub = desk.hub.app.state.hub
     sync.sync_repos(hub)  # the file's repositories, as at the hub's start
-    assert put(desk, ["example-org/extra", "DFXswiss/agent"])["list_pending"] is True
+    assert put(desk, ["example-org/extra", "DFXswiss/agent"], counted=False)["list_pending"] is True
     assert get(desk, setting_path(desk))["list_pending"] is True
     assert sync.sync_overview(hub) is not None
     assert get(desk, setting_path(desk))["list_pending"] is False
@@ -356,7 +399,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     assert title_task == (None,)
     assert unclaimed == (True,)
     put(desk, ["example-org/extra", "example-org/core"])
-    assert get(desk, counts_path(desk)) == {
+    assert plain(get(desk, counts_path(desk))) == {
         "repos": [{"repo": "example-org/extra", "open": 2}, {"repo": "example-org/core", "open": 2}],
         "total": 4,
         "uncounted": 0,
@@ -373,6 +416,7 @@ def test_the_volume_seed_writes_the_setting_within_its_bound(desk: Desk, count: 
     seeder.pull_overview(SimpleNamespace(id=str(desk.scene.org)), founder, count)
     rows = desk.fleet.rows("SELECT cardinality(repos) FROM hub.core_pull_overview WHERE org_id = %s", desk.scene.org)
     assert rows == ([] if stored is None else [(stored,)])
+    nextstore.run_job(desk.hub.app.state.hub)  # the seed writes past the route, so the job stores the setting's state
     answer = get(desk, counts_path(desk))
     assert (len(answer["repos"]), answer["total"], answer["uncounted"]) == (stored or 0, None, stored or 0)
     if stored:
@@ -394,6 +438,7 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     # 3 and 6 merged: 1, 2, 4 and 5 open, and the two open release pull requests 7 and 8, opened after them
     seeder.core_pulls(org, "abcdef03-0000-7000-8000-000000000003", 6)
     seeder.pull_overview(org, SimpleNamespace(id=str(desk.scene.admin.id)), 1)
+    count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
     # stored as the hub stores a release pull request (`agent_hub.pulls.derive`): class `release`, never counted, so
@@ -414,10 +459,12 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     with desk.hub.pool.connection() as connection:
         connection.execute("UPDATE hub.core_repo SET read_at = read_at - %s WHERE org_id = %s", (stale, org.id))
     seeder.read_core()  # no organization yet: writes nothing
+    count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], page["pulls"]) == (None, [])
     seeder.org = org
     seeder.read_core()
+    count(desk)
     page = open_list(desk, repo="DFXswiss/agent")
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
 
@@ -437,7 +484,7 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
 def open_list(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.reader).browser.get(
-        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params=params, extensions=extensions
+        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params=formed(params), extensions=extensions
     )
     assert response.status_code == status, response.text
     return dict(response.json())
@@ -495,20 +542,17 @@ def test_the_open_list_of_a_repository_holds_exactly_the_pull_requests_its_count
     assert [item["number"] for item in other["pulls"]] == [7, 4, 3, 2, 1]
     assert not any(item["ignored"] for item in other["pulls"])
     # no current read: no count and no row, never a row that looks current
-    assert open_list(desk, repo="example-org/never") == {
-        "repo": "example-org/never",
-        "open": None,
-        "pulls": [],
-        "more": False,
-        "next": None,
-    }
-    assert open_list(desk, repo="example-org/halfway") == {
-        "repo": "example-org/halfway",
-        "open": None,
-        "pulls": [],
-        "more": False,
-        "next": None,
-    }
+    checked = format_time(desk.hub.clock())
+    assert answer["counted_at"] == checked
+    for name in ("example-org/never", "example-org/halfway"):
+        assert open_list(desk, repo=name) == {
+            "repo": name,
+            "open": None,
+            "pulls": [],
+            "more": False,
+            "next": None,
+            "counted_at": checked,
+        }
     # a repository the setting does not name, malformed values, a stranger
     open_list(desk, status=404, repo="example-org/elsewhere")
     open_list(desk, status=400, repo="no slash")
@@ -569,17 +613,17 @@ def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whol
 
     def short(status: int = 200, **params: str) -> Json:
         extensions = NOT_CONTRACT if status != 200 else {}
-        response = desk.scene.reader.browser.get(counts_path(desk), params=params, extensions=extensions)
+        response = desk.scene.reader.browser.get(counts_path(desk), params=formed(params), extensions=extensions)
         assert response.status_code == status, response.text
         return dict(response.json())
 
-    assert short(limit="10") == {"repos": [], "repos_total": 0, "total": None, "uncounted": 0}
+    assert plain(short(limit="10")) == {"repos": [], "repos_total": 0, "total": None, "uncounted": 0}
     for index, name in enumerate(("app", "docs", "lib"), start=1):
         repo = seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now)
         for number in range(1, index + 1):
             seed.pull(repo, number)
     put(desk, ["example-org/lib", "example-org/never", "example-org/app", "example-org/docs"])
-    assert short(limit="2") == {
+    assert plain(short(limit="2")) == {
         "repos": [{"repo": "example-org/lib", "open": 3}, {"repo": "example-org/never", "open": None}],
         "repos_total": 4,
         "total": 6,
@@ -589,8 +633,8 @@ def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whol
     assert "repos_total" not in whole
     assert short(limit="50") == {**whole, "repos_total": 4}
     # with a person every count, also the sum over the repositories the answer leaves out, is that person's
-    person = short(limit="1", person=str(desk.scene.writer.id))
-    assert person == {
+    person = short(limit="1", wg=desk.scene.wg, person=str(desk.scene.writer.id))
+    assert plain(person) == {
         "repos": [{"repo": "example-org/lib", "open": 0}],
         "repos_total": 4,
         "total": 0,
@@ -664,31 +708,43 @@ def people_world(desk: Desk, seed: Seed) -> dict[str, str]:
     created(lib, 3, done)
     link(lib, 3, theirs, "pushed")
     put(desk, ["example-org/app", "example-org/lib"])
-    return {"writer": writer, "admin": admin, "mine": mine, "theirs": theirs, "titled": titled, "app": app, "lib": lib}
+    return {
+        "writer": writer,
+        "admin": admin,
+        "mine": mine,
+        "theirs": theirs,
+        "titled": titled,
+        "app": app,
+        "lib": lib,
+        "hidden": hidden,
+    }
 
 
-def test_the_counts_filter_by_the_responsible_person_of_a_readable_workgroup(desk: Desk, seed: Seed) -> None:
-    """The owner's decision of 2026-12-19 (ADR-1516 section 6): two people, two repositories and the unfiltered view.
-    A pull request counts for the person of its responsible task (the task's person, else its owner) - by its task link
-    or by its title's task prefix - and only while that task lies in a workgroup the caller reads; another workgroup's
-    task attributes nothing to the reader, and every count without the filter stays GitHub's."""
+def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk: Desk, seed: Seed) -> None:
+    """The owner's decision of 2026-12-19 (ADR-1516 sections 6 and 13): two people, two repositories, two workgroups and
+    the unfiltered view. A pull request counts for the workgroup of its responsible task and for the person of that task
+    in it (the task's person, else its owner) - by its task link or by its title's task prefix. A workgroup the caller
+    does not read is not found, and every count without the filter stays GitHub's."""
     w = people_world(desk, seed)
-    writer, admin = w["writer"], w["admin"]
+    writer, admin, wg = w["writer"], w["admin"], str(desk.scene.wg)
     path = counts_path(desk)
 
     def counted(actor: Any = None, **params: str) -> tuple[dict[str, Any], Any, Any]:
-        response = (actor or desk.scene.reader).browser.get(path, params=params)
+        response = (actor or desk.scene.reader).browser.get(path, params=formed(params))
         assert response.status_code == 200, response.text
         answer = response.json()
         return {row["repo"]: row["open"] for row in answer["repos"]}, answer["total"], answer["uncounted"]
 
     # unfiltered: every open pull request, as before
     assert counted() == ({"example-org/app": 5, "example-org/lib": 3}, 8, 0)
-    # the writer: by link, by title and by a task's person, not by the task of a workgroup the reader cannot read
-    assert counted(person=writer) == ({"example-org/app": 2, "example-org/lib": 2}, 4, 0)
-    assert counted(person=admin) == ({"example-org/app": 1, "example-org/lib": 1}, 2, 0)
+    # the workgroup: every pull request of its tasks, not the one of the hidden workgroup and not the one without a task
+    assert counted(wg=wg) == ({"example-org/app": 3, "example-org/lib": 3}, 6, 0)
+    # the writer: by link, by title and by a task's person, not by the task of another workgroup
+    assert counted(wg=wg, person=writer) == ({"example-org/app": 2, "example-org/lib": 2}, 4, 0)
+    assert counted(wg=wg, person=admin) == ({"example-org/app": 1, "example-org/lib": 1}, 2, 0)
     # someone without a task: a real zero
-    assert counted(person=str(desk.scene.stranger.id)) == ({"example-org/app": 0, "example-org/lib": 0}, 0, 0)
+    stranger = str(desk.scene.stranger.id)
+    assert counted(wg=wg, person=stranger) == ({"example-org/app": 0, "example-org/lib": 0}, 0, 0)
     # the grouped rule names the same task as the rule of one pull request (`tasks.responsible`)
     with desk.hub.pool.connection() as connection:
         named = tasks.responsible(
@@ -699,8 +755,75 @@ def test_the_counts_filter_by_the_responsible_person_of_a_readable_workgroup(des
         (w["lib"], 1): w["mine"],
         (w["app"], 5): w["titled"],
     }
-    # the admin reads every workgroup: the hidden workgroup's task counts for the writer there
-    assert counted(desk.scene.admin, person=writer)[0] == {"example-org/app": 3, "example-org/lib": 2}
+    # the admin reads the hidden workgroup: its figures are its own, never added to those of the other one
+    hidden = {"wg": w["hidden"], "person": writer}
+    assert counted(desk.scene.admin, **hidden) == ({"example-org/app": 1, "example-org/lib": 0}, 1, 0)
+    assert counted(desk.scene.admin, wg=wg, person=writer)[1] == 4
+    # for the reader that workgroup is not found, as one that does not exist, on every read that takes it
+    repo = {"repo": "example-org/app"}
+    routes: dict[str, Json] = {"open-counts": {}, "open-list": repo, "open-all": {}, "open-history": {}}
+    for route, extra in routes.items():
+        for unknown in (w["hidden"], seed.id()):
+            for more in ({}, {"person": writer}):
+                refused = desk.scene.reader.browser.get(
+                    f"/v1/orgs/{desk.scene.org}/pulls/{route}",
+                    params={"wg": unknown, **more, **extra, "form": every.FORM},
+                    extensions=NOT_CONTRACT,
+                )
+                assert (refused.status_code, refused.json()["error"]) == (404, "not_found"), route
+        malformed = desk.scene.reader.browser.get(
+            f"/v1/orgs/{desk.scene.org}/pulls/{route}",
+            params={"wg": "x", **extra, "form": every.FORM},
+            extensions=NOT_CONTRACT,
+        )
+        assert malformed.json() == {"error": "request_invalid", "detail": {"pointers": ["/wg"]}}, route
+
+
+def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(desk: Desk, seed: Seed) -> None:
+    """No figure depends on the caller's set of workgroups (ADR-1516 section 13): `person` alone names the scope of the
+    organization's default workgroup, and it is not found for a caller who does not read it."""
+    w = people_world(desk, seed)
+    [(default,)] = desk.fleet.rows("SELECT id::text FROM hub.wg WHERE org_id = %s AND is_default", seed.org)
+    assert default != str(desk.scene.wg)
+    link = {"id": seed.id(), "org_id": seed.org, "repo_id": w["app"], "number": 4, "operation_id": seed.id()}
+    task = seed.task(default, w["writer"])
+    seed.insert("core_pull_task", {**link, "task_id": task, "role": "created", "source": "operation", "at": seed.now})
+    count(desk)
+    alone = get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2", actor=desk.scene.admin)
+    assert alone["total"] == 1
+    named = f"?wg={default}&person={w['writer']}&form=2"
+    assert alone == get(desk, counts_path(desk) + named, actor=desk.scene.admin)
+    # every member reads the default workgroup until that access is withdrawn
+    assert get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2") == alone
+    seed.run(
+        "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s",
+        {"wg": default, "user": desk.scene.reader.id},
+    )
+    query = formed({"person": w["writer"]})
+    refused = desk.scene.reader.browser.get(counts_path(desk), params=query, extensions=NOT_CONTRACT)
+    assert refused.status_code == 404
+
+
+def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: Seed) -> None:
+    """That page means the person's pull requests of every workgroup the caller reads. Red before: without `form` it
+    got those of the default workgroup under the same filter (Review 1 of #4386)."""
+    w = people_world(desk, seed)
+    base, repo = f"/v1/orgs/{desk.scene.org}/pulls/", {"repo": "example-org/app"}
+
+    def asked(route: str, **params: str) -> tuple[int, Any]:
+        params |= repo if route == "open-list" else {}
+        response = desk.scene.reader.browser.get(base + route, params=params, extensions=NOT_CONTRACT)
+        return response.status_code, response.json().get("error")
+
+    for route in ("open-counts", "open-list", "open-all", "open-history"):
+        for person in (w["writer"], *(["mine"] if route == "open-history" else [])):
+            for scope in ({}, {"wg": str(desk.scene.wg)}):
+                assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
+                assert asked(route, person=person, form=every.FORM, **scope) == (200, None), (route, person)
+        assert asked(route) == (200, None), route
+        # what is no value of a query is refused as before
+        assert asked(route, person="nobody") == (400, "request_invalid"), route
+        assert asked(route, form="1") == (400, "request_invalid"), route
 
 
 def stored_is_the_rule(desk: Desk, seed: Seed) -> dict[tuple[str, int], str | None]:
@@ -733,7 +856,10 @@ def test_the_stored_responsible_task_is_the_rule_after_every_kind_of_change(desk
     counts = counts_path(desk)
 
     def by_person(person: str) -> dict[str, int]:
-        answer = desk.scene.reader.browser.get(counts, params={"person": person}).json()
+        count(desk)
+        answer = desk.scene.reader.browser.get(
+            counts, params=formed({"wg": str(desk.scene.wg), "person": person})
+        ).json()
         return {row["repo"]: row["open"] for row in answer["repos"]}
 
     def link(repo: str, number: int, task: str, role: str) -> None:
@@ -912,11 +1038,13 @@ def test_the_stored_rule_is_the_rule_of_the_code(desk: Desk) -> None:
 def test_the_list_of_a_repository_filters_by_the_responsible_person(desk: Desk, seed: Seed) -> None:
     """The list of a repository applies the filter of the counts to its count and its rows (ADR-1516 section 6)."""
     w = people_world(desk, seed)
-    writer, admin, path = w["writer"], w["admin"], counts_path(desk)
-    listed = open_list(desk, repo="example-org/app", person=writer)
+    writer, admin, path, wg = w["writer"], w["admin"], counts_path(desk), str(desk.scene.wg)
+    listed = open_list(desk, repo="example-org/app", wg=wg, person=writer)
     assert (listed["open"], [item["number"] for item in listed["pulls"]]) == (2, [5, 1])
     assert [item["number"] for item in open_list(desk, repo="example-org/app")["pulls"]] == [5, 4, 3, 2, 1]
-    assert [item["number"] for item in open_list(desk, repo="example-org/lib", person=admin)["pulls"]] == [3]
+    group = open_list(desk, repo="example-org/app", wg=wg)
+    assert (group["open"], [item["number"] for item in group["pulls"]]) == (3, [5, 2, 1])
+    assert [item["number"] for item in open_list(desk, repo="example-org/lib", wg=wg, person=admin)["pulls"]] == [3]
     # a malformed person is refused with its pointer
     refused = desk.scene.reader.browser.get(path, params={"person": "nobody"}, extensions=NOT_CONTRACT)
     assert refused.status_code == 400

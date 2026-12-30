@@ -470,6 +470,9 @@ CORE_PULL_TABLES = (
     # ADR-3368, KONZEPT E-101 (migration `20261228113748_core_pull_next`): what happens next on an open pull request, as
     # the list shows it, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_next",
+    # ADR-1516 section 13, KONZEPT E-101 (migration `20261229140500_pull_figures`): what a list shows of an open pull
+    # request and selects it by, by its row of `hub.core_pull` (`org_id` set)
+    "core_pull_shown",
     # ADR-3726, KONZEPT E-101 (migration `20261228164000_person_offers`): what a person may do on a pull request, as its
     # page shows it, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_acts",
@@ -484,7 +487,7 @@ CORE_PULL_TABLES = (
     "core_default_head",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
-BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next"})
+BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next", "core_pull_shown"})
 """The tables of `CORE_PULL_TABLES` that reference `hub.core_pull` instead of `hub.core_repo`."""
 CORE_REPO_REFERRERS = (
     # ADR-1153 (migration `20261214132141_merge_obligation`): the obligation a merge without complete and clean reviews
@@ -587,6 +590,48 @@ CORE_RECORDS = {
         "older_24h",
         "older_3d",
         "older_7d",
+    ),
+    # ADR-1516 section 13 (migration `20261229140500_pull_figures`): which repositories of the setting have a current
+    # read, the figures of the page and what its chart shows, per workgroup and person; numbers and fixed words only
+    "core_pull_counted": ("org_id", "repos", "size", "uncounted", "known", "counted_at"),
+    "core_pull_figure": (
+        "id",
+        "org_id",
+        "wg_id",
+        "person_id",
+        "age",
+        "kind",
+        "name",
+        "key",
+        "value",
+        "stored_at",
+    ),
+    "core_pull_open_slot": ("org_id", "slot", "state", "state_aged"),
+    "core_pull_open_point": (
+        "id",
+        "org_id",
+        "wg_id",
+        "person_id",
+        "slot",
+        "open",
+        "older_24h",
+        "older_3d",
+        "older_7d",
+    ),
+    "core_pull_open_window": (
+        "org_id",
+        "days",
+        "age",
+        "first_at",
+        "latest_at",
+        "begins",
+        "ends",
+        "slots",
+        "complete",
+        "gaps",
+        "absent",
+        "stale",
+        "age_since",
     ),
 }
 """The `hub.core_*` tables that are no pull request table either: an organization's records of counts and runs, each
@@ -716,6 +761,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # repository, number, head and task in the clear, of one organization and behind the switch
         # `pull_records_all_repositories`; its records and to-dos name that row instead of a core repository
         ("pull_record_pull",),
+        # when a verdict that waits for its head first came (ADR-4405, migration `20261229224200_pull_record_wait`): the
+        # operation and its organization, no repository, number or head
+        ("pull_record_wait",),
         # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_note",),
         # who a pull request waits for (`agent_hub.personwaits`, migration `20261227120033_pull_person_wait`): the hub's

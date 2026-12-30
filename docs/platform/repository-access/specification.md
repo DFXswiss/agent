@@ -700,8 +700,11 @@ From RA-06 on only bound reviews take a place:
     - the registration of `github.create_pull_request`, `github.push` or `github.rebase`, the three that write it today (`src/agent_hub/contexts/involvement.py`, `src/agent_hub/records/outside.py`);
     - a new link of the pull request to a task, which names repository ID and number; its head is the one GitHub answers for that ID, and before that answer there is no row.
   - The checks of today then run against the bound row alone (`src/agent_hub/operations/review_records.py`).
-    Without one, and for a session of another task than the row's, the reason is `not_core`: the verdict is accepted without a record and the review stays a comment.
-    A session of the row's own task that names another head is refused with `stale_head`.
+    Without one the reason is `not_core`: the verdict is accepted without a record and the review stays a comment.
+    For a session of another task than the row's it is `other_task`: the verdict is accepted without a record and names the row's task, and no comment takes its place.
+    A task an admin of the organization owns gives the record of the row all the same ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
+    A verdict that names another head than the row's is taken when a proven read of its session named that head; else it waits for a read the hub makes anyway, until its first repetition at or after three minutes.
+    It is refused with `stale_head` when that read names another head, and with `head_not_seen` when nothing named the verdict's.
     `not_kept` and `not_reviewer` stay reasons of the core repositories only.
 - The insert names exactly the columns and the condition of its index as conflict target, and the lookups for a duplicate and for the counts of a head use the same condition.
   So an ambiguous or settled review is never found as a duplicate, and a second bound one is refused as today.
@@ -2352,8 +2355,8 @@ Deployed before RA-05.
   - a record or task link settled with "none of these" counts for no repository: a pull request still open is not merged on that review, and a new review and a new link count as always;
   - each of these in a core repository and outside: a new review at the same head and run as the settled one is stored and decides; the same one submitted twice, also at the same time, is stored once and the second is refused as a duplicate;
   - outside the core repositories a review after "none of these" gets `not_core` until a registration or a new link made the bound row: it is accepted, no record is stored and it stays a comment;
-    then one of another task than the bound row's gets `not_core` too, also when it is the task of the settled row, and stores nothing;
-    one of the bound row's task with another head is refused with `stale_head`, also when it is the head of the settled row;
+    then one of another task than the bound row's gets `other_task`, also when it is the task of the settled row, and stores nothing, unless an admin of the organization owns that task: its record is stored;
+    one with another head than the bound row's is stored when a proven read of its session named that head, else it is refused with `stale_head` or `head_not_seen`, also when it is the head of the settled row;
   - a later R28 there writes one row whatever the number of reviews, no review changes its `pull_id`, and those of the current head count through the superseded row;
     a superseded row is never built, marked ready or merged, and a merge blocker in one of its reviews of the current head holds Ready and the merge of the active row, also after a new review and in `open_blockers`;
   - an active row and a superseded one with the same name and number but different tasks: a to-do of a new review opens in the task of the active row only;
