@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-118 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-123 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -131,6 +131,12 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   VMs that wait at the same time share a link, a failed read is repeated every 5 seconds for at most 20 minutes, and nothing is read while no VM waits.
   No new exit.
 - Amended on 2026-12-27: #3234 adds one caller to `SourceReader` (E2, role `reader`, operation `measuring.source`), the job `pulls.skips` (`agent_hub.pulls.skips.Source`), which counts the tests a core repository skips in its code.
+- Amended on 2026-12-30: #4534 (ADR-1316 P11a and P11b) adds the jobs of the hub's CI controller as callers of E2, only for the repositories whose checks the platform runs itself (`light.PLATFORM`) and only while no device's CI controller does (`agent_hub.cicontrol.lead`):
+  - `cicontrol.plan` (5 s) reads `.agent/ci.json` of a base it has not read (H-120, role `reader`, operation `measuring.source`);
+  - `cicontrol.links` (3 s) asks for the download link of a head a device takes (H-114, `sources.SourceReader.link`);
+  - `cicontrol.statuses` (5 s) and `cicontrol.migrations` (15 s) write commit statuses (H-121 and H-122, role `coordinator`, operation `status.hub`);
+  - `cicontrol.releases` (30 s) opens a release pull request (H-123, role `coordinator`, operation `pull.release`).
+  The device's controller sent the same writes with a key of its own and polled every open pull request; the hub reads those from its records.
   For a private repository it sends `GET /repos/{o}/{r}/tarball/{sha}` once per read; a public one needs no request of the API.
   A repository is read only when its head changed, at most once in three hours, or one hour after a failed read: at most eight counted requests a day and private repository, and 24 only when every read fails.
   It then downloads the archive itself from GitHub's archive host (`codeload.github.com`), which is no request of the API and spends no quota; the code passes through memory and is stored nowhere (E-67).
@@ -292,6 +298,10 @@ One row per distinct call site: one endpoint in one function.
 | H-117 | src/agent_hub/personacts/outside.py | `read` | REST, GraphQL | `GET …/pulls/{n}`, the list of H-116, the merge methods (`hubfacts.merge_methods`) | `personacts.pulls` 3 s, only named pull requests (ADR-3819, note 25) | Per named read or write (note 25), ≤ `PER_PASS` 10 per pass | Reader, core bucket | The facts, the methods and the role (`hub.person_pull`) | ≤ `MAX_AGE` 15 min |
 | H-118 | src/agent_hub/prflow/checkrun.py | `CheckWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `prflow.run_checks` 15 s, a dispatched run that started or ended (ADR-3794) | Two per run, one for a run first seen after its end; within the shared budget (note 11) | WRITE; DFX Agent App `run.display` | The check run that shows the run | Not replaceable |
 | H-119 | src/agent_hub/pulls/reader.py | `Reader._ancestry` | REST | `GET …/compare/{tip}...{commit}?per_page=1` | H-10, in the same read for the kept tip and the bases its first page left unanswered (ADR-695) | ≤ `heads.REST_MAX` 4 per read | Reader, core bucket (note 1) | Bases in the default branch (`hub.core_default_answer`) | Until a read breaks the chain |
+| H-120 | src/agent_hub/cicontrol/definition.py | `Reader.at` | REST | `GET …/contents/.agent/ci.json?ref={sha}` | `cicontrol.plan` 5 s, a base commit it has not read (#4534) | Once per base commit and hub process | DFX Agent App `measuring.source` | The checks of a base | Never changes for a commit |
+| H-121 | src/agent_hub/cicontrol/statuses.py | `Writer.post` | REST | `POST …/statuses/{sha}` | `cicontrol.statuses` 5 s, a check or a head whose status changed (#4534) | Per change of `agent/<check>` and `agent/ci`, never twice the same | WRITE; DFX Agent App `status.hub` | The statuses the merge asks for | Not replaceable |
+| H-122 | src/agent_hub/cicontrol/migrations.py | `Writer.post` | REST | `POST …/statuses/{sha}` | `cicontrol.migrations` 15 s, a head whose migrations fit and that has no such status (#4534) | Once per head | WRITE; DFX Agent App `status.hub` | The status `agent/migrations` | Not replaceable |
+| H-123 | src/agent_hub/cicontrol/releases.py | `Opener.ahead`, `Opener.open` | REST | `GET …/compare/{base}...{head}?per_page=1`, `POST …/pulls` | `cicontrol.releases` 30 s, no open release pull request and two different commits (#4534) | Per pair of commits, again after 10 min | WRITE; DFX Agent App `pull.release` | The release pull request | Not replaceable |
 
 Notes:
 
@@ -430,6 +440,7 @@ Notes:
     Amended on 2026-12-26: #2889 adds the operation `status.release` with its one caller, the job `release.records` (section 1, callers of E2).
     Amended on 2026-12-27: #3152 adds the operation `measuring.results` with its one caller, the job `measuring.publish` (section 1, callers of E2).
     Amended on 2026-12-27: #3205 adds the operation `measuring.source` of the role `reader` with its one caller, the job `measuring.source` (section 1, callers of E2).
+    Amended on 2026-12-30: #4534 adds the operation `pull.release` of the role `coordinator` (metadata and contents read, pull requests write) with its one caller, the job `cicontrol.releases`; it takes only the two release pairs with their fixed title (`dfx_app.release_pull`).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
     The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
@@ -844,6 +855,10 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-117 | `none` | The repository is outside the kept ones; a person asks for one pull request | Unchanged: one read per name | - |
 | H-118 | `write` | Its own `check_run` delivery confirms it | The write; its runs come from the `workflow_run` deliveries of the mirror (ADR-3794) | - |
 | H-119 | `c-key` | No delivery carries a comparison, and a lost one would be missed | Per base, its answer kept until a read breaks the chain of confirmed tips (ADR-695 addendum of 2026-12-30) | - |
+| H-120 | `c-key` | No delivery carries a file | Once per base commit; a gap of E-93 until the hub's own rows answer it | - |
+| H-121 | `write` | Its own `status` delivery confirms it | The write | - |
+| H-122 | `write` | Its own `status` delivery confirms it | The write; the judgement is the stored fact | - |
+| H-123 | `write` | Its own `pull_request` delivery confirms it | The write; its comparison runs only when the two heads the deliveries gave differ | - |
 
 Notes to the verdicts:
 

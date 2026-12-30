@@ -325,6 +325,23 @@ def _linked_session(connection: Connection, header: Mapping[str, object]) -> boo
     return bool(cast(tuple[bool], record)[0])
 
 
+HUB_RUN = (
+    "SELECT h.session_id = %(session)s AND h.task_id = %(task)s AND h.wg_id = %(wg)s AND EXISTS (SELECT 1"
+    " FROM hub.ci_check c JOIN hub.ci_placement p ON p.check_id = c.id WHERE c.head_id = h.id"
+    " AND (p.target_id = %(author)s::uuid OR %(author)s::uuid = ANY (p.refused)))"
+    " FROM hub.ci_head h WHERE h.id = %(run)s"
+)
+"""Whether the author carries a check of the run and the header names the session that bears it; no row for a run a
+device's CI controller follows."""
+
+
+def _of_hub(connection: Connection, header: Mapping[str, object]) -> bool | None:
+    """`HUB_RUN` of the header; None for a run the hub does not order itself."""
+    named = {"session": "session", "task": "task", "wg": "scope_id", "author": "author", "run": "ref"}
+    row = connection.execute(HUB_RUN, {name: _as_uuid(header[field]) for name, field in named.items()}).fetchone()
+    return None if row is None else bool(row[0])
+
+
 def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None:
     """The hub's binding of a `ci.check` event (ADR-691 section 3; `author_not_writer` otherwise), after E1-E6:
 
@@ -335,7 +352,15 @@ def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None
        event of a run binds it; a device never writes into a run of another device, and a run never moves to another
        task. Run IDs are random UUIDv7 that the run's own device draws, so nobody else knows one before its first event
        is stored.
+
+    A run the hub orders itself (`hub.ci_head`, ADR-1316 P11b) has its checks on several devices: each device the hub
+    placed one of them on writes into it, for the session the hub's row names, and no other device does (`HUB_RUN`).
     """
+    of_hub = _of_hub(connection, header)
+    if of_hub is not None:
+        if not of_hub:
+            raise HubError("author_not_writer")
+        return
     if session_device(connection, header) != header["author"] and not _linked_session(connection, header):
         raise HubError("author_not_writer")
     other = connection.execute(

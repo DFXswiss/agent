@@ -18,7 +18,10 @@
     ["created_at", "timestamp with time zone"],
     ["placed_at", "timestamp with time zone"],
     ["started_at", "timestamp with time zone"],
-    ["ended_at", "timestamp with time zone"]
+    ["ended_at", "timestamp with time zone"],
+    ["check_id", "uuid"],
+    ["priority", "smallint"],
+    ["result", "jsonb"]
   ],
   "indexes": [
     "(target_id) WHERE (state = ANY (ARRAY['placed'::text, 'running'::text]))",
@@ -29,6 +32,7 @@
     ["cancel", ["superseded", "closed", "stopped"]]
   ],
   "plaintext_allowed": [
+    "result",
     "result_sealed"
   ],
   "handed": [
@@ -39,7 +43,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)"
+      "a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)",
+      "hub migration 20261230133000_hub_ci_controller: check_id, priority and result of a check of the hub's own queue"
     ],
     "indexes": [
       "ML-20, migration 20261222190103_ci_placement: the open placements of a device (its desired state, occupancy)",
@@ -49,7 +54,8 @@
       "ML-20, migration 20261222190103_ci_placement: a request is stored, the job ciplace.place places it"
     ],
     "plaintext_allowed": [
-      "a placed CI check's result sealed under the workgroup key (ML-20)"
+      "a placed CI check's result sealed under the workgroup key (ML-20)",
+      "result is the state, the counts and the durations of a check of the hub's own queue, never its output (E-67)"
     ],
     "writer": [
       "ended, never deleted (E-66, ML-20, migration 20261222190103_ci_placement)"

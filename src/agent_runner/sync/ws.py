@@ -216,6 +216,7 @@ FEATURES = (
     "ci.central_build",
     "ci.placed_check",
     "ci.measuring",
+    "ci.hub_check",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -342,8 +343,8 @@ that record its first name or note only while every device of the owner announce
 a device;
 `child.refusal` - it reads `child_refused` of a registration answer (`operations.child_refusal`,
 contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent.request` and which models are allowed
-only to such a device; `ci.central_build`, `ci.placed_check` and `ci.measuring` - the CI VMs the hub places
-(`DEVICE_WORK`)."""
+only to such a device; `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
+places (`DEVICE_WORK`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -357,7 +358,10 @@ PLACED_CHECK = "ci.placed_check"
 """It runs the CI checks the hub places on it in its CI VMs (ML-20, `agent_runner.ci.placed.FEATURE`)."""
 MEASURING = "ci.measuring"
 """It hosts the VMs of the measuring runs the hub places on it (ADR-2852, `agent_runner.ci.measuring.FEATURE`)."""
-DEVICE_WORK = (CENTRAL_BUILD, PLACED_CHECK, MEASURING)
+HUB_CHECK = "ci.hub_check"
+"""It runs the checks of the hub's own CI queue (`ci_checks` of the device state, ADR-1316 P11b,
+`agent_runner.ci.hub_checks`), so the hub places one only on such a device."""
+DEVICE_WORK = (CENTRAL_BUILD, PLACED_CHECK, MEASURING, HUB_CHECK)
 """The CI VMs a device hosts for the hub. Every runner device of the release announces them: none needs a CI area or a
 setting of its own (ADR-1316 P11b, KONZEPT E-78). The hub chooses the device by its room; one without work VMs, or
 without the workgroup key a placed check is sealed under, refuses the check and the hub takes the next. Only the central

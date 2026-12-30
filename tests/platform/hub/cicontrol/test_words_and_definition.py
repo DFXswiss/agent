@@ -1,0 +1,66 @@
+"""The hub's CI controller says and reads what the controller of a device did: the merge gate, the pages and the branch
+rules know those words. The runner's functions are the comparison while the runner still has them."""
+
+from __future__ import annotations
+
+import itertools
+import json
+from typing import Any
+
+import pytest
+
+from agent_hub.cicontrol import definition, texts
+from agent_runner.ci import aggregate, controller
+from agent_runner.ci import definition as runner_definition
+from tests.platform.hub.cicontrol.support import CHECKS, document
+
+STATES = ("queued", "running", "passed", "failed", "timed_out", "cancelled", "error")
+
+
+def test_the_aggregate_says_the_same_for_every_combination_of_three_checks() -> None:
+    for states in itertools.chain([()], *(itertools.product(STATES, repeat=count) for count in (1, 2, 3))):
+        checks = [(f"check-{index}", state) for index, state in enumerate(states)]
+        for held, records in itertools.product((False, True), repeat=2):
+            assert texts.aggregate(checks, held=held, records=records) == aggregate.aggregate(
+                checks, held=held, records=records
+            )
+    many = [(f"a-check-with-a-long-name-{index}", "failed") for index in range(20)]
+    assert texts.aggregate(many, held=False, records=True) == aggregate.aggregate(many, held=False, records=True)
+
+
+@pytest.mark.parametrize("counts", [None, {}, {"passed": 3, "failed": 1, "skipped": None, "errors": True}])
+@pytest.mark.parametrize("state", STATES[2:])
+@pytest.mark.parametrize("reason", [None, "superseded"])
+def test_the_end_of_a_check_reads_the_same(state: str, reason: str | None, counts: Any) -> None:
+    assert texts.ended(state, reason, 61_999, counts) == controller.describe(state, reason, 61_999, counts)
+
+
+def test_the_stamp_stands_in_front_and_the_text_keeps_githubs_bound() -> None:
+    assert texts.stamped("0123456789ab", "2 of 2 passed") == "[0123456789ab] 2 of 2 passed"
+    assert len(texts.stamped("0123456789ab", "x" * 500)) == texts.DESCRIPTION_MAX
+
+
+@pytest.mark.parametrize(
+    "checks",
+    [
+        CHECKS,
+        [{"name": "one", "command": "make", "cpus": 2}],  # without a kind: heavy
+        [{"name": "one", "kind": "light", "command": "make", "size": "standard", "cwd": "web"}],
+    ],
+)
+def test_the_light_checks_are_read_as_the_runner_read_them(checks: list[dict[str, Any]]) -> None:
+    raw = document(checks)
+    found = definition.parse(raw)
+    assert found.invalid is None
+    assert [(c.name, c.command, c.cwd, c.cpus, c.timeout_seconds) for c in found.checks] == [
+        (c.name, c.command, c.cwd, c.cpus, c.timeout_seconds)
+        for c in runner_definition.parse(raw)
+        if c.kind == runner_definition.LIGHT
+    ]
+
+
+@pytest.mark.parametrize("raw", [b"{", json.dumps({"version": 1, "checks": [{"name": "one"}]}).encode()])
+def test_a_document_that_does_not_fit_has_no_check_and_says_where(raw: bytes) -> None:
+    found = definition.parse(raw)
+    assert found.checks == ()
+    assert str(found.invalid).startswith(".agent/ci.json invalid at /")
