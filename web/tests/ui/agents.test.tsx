@@ -579,6 +579,7 @@ describe('AgentsSection', () => {
     agents = made.map((agent, at) => {
       if (at === 70) return { ...agent, last_used_at: '2027-01-01T00:00:00.000Z' };
       if (at === 3) return { ...agent, last_used_at: null };
+      if (at === 9) return { ...agent, remote: true };
       // its label does not open: it has no name to order by
       return at === 5 ? { ...agent, label_ct: 'AAAA' } : agent;
     });
@@ -598,6 +599,9 @@ describe('AgentsSection', () => {
     expect(shown().at(-1)).toBe(id(5));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'agent 71' } });
     await waitFor(() => expect(shown()).toEqual([id(71)]));
+    // also by what a row says of where its agent runs
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'another computer' } });
+    await waitFor(() => expect(shown()).toEqual([id(9)]));
   });
 
   it('lists the whole account audit on its page and reads on with the cursor', async () => {
