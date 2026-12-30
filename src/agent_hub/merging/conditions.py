@@ -6,9 +6,9 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
   (`hub.core_pull_decision.rules`) and the outcomes on the newest facts of the head with their time (`shown_rules`),
-  the draft flag and the reviews by the hub's own rows (`review_columns.COLUMNS`), the hub's newest start of its light checks, the organization's freeze and the job or
-  wait of the coordinator that leads it for a task of the workgroup; no row,
-  `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
+  the draft flag and the reviews by the hub's own rows (`review_columns.COLUMNS`), the hub's newest start of its light
+  checks, the organization's freeze and the job or wait of the coordinator that leads it for a task of the workgroup;
+  no row, `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
 - `REVIEWS`: the review records of the head and the harm of each merge blocker, never a text of a finding,

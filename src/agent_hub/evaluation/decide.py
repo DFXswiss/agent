@@ -43,8 +43,8 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
    them, for the page alone, stand the outcomes of the rules on the newest kept facts of the head, also of facts too old
    to decide on, with the time of these facts (`Decision.shown`, `shown_of`, `SHOWN_KEPT`); they change nothing of the
-   decision. A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
-   with `decision_contradictory` first (fail closed).
+   decision. A verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as
+   `unknown` with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
    stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
    one, stores the decision only while the head, `p.changed_at`, `f.built_at`, the freeze's revision (`z.revision`,
@@ -221,8 +221,8 @@ SHOWN_KEPT = (
     " THEN hub.core_pull_decision.shown_rules END), shown_facts_built_at = CASE WHEN EXCLUDED.shown_rules IS NOT NULL"
     f" THEN EXCLUDED.shown_facts_built_at WHEN {_SHOWN_HEAD} THEN hub.core_pull_decision.shown_facts_built_at END"
 )
-"""The outcomes the page shows (`Decision.shown`, migration `20261230223000_pull_decision_shown`) as the replacement of a
-decision keeps them: the new decision's own, else the stored ones of the same head with the time of their facts, for
+"""The outcomes the page shows (`Decision.shown`, migration `20261230223000_pull_decision_shown`) as the replacement of
+a decision keeps them: the new decision's own, else the stored ones of the same head with the time of their facts, for
 example after a failed build; those of another head are cleared."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"

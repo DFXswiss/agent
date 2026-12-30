@@ -257,6 +257,22 @@ def test_a_failed_rule_of_aged_facts_stays_open_and_a_newer_red_check_is_shown()
     assert (green["state"], green["refreshing"]) == (tree.RUNNING, True)
 
 
+@pytest.mark.parametrize(("word", "state"), [("success", tree.RUNNING), ("none", tree.OPEN)])
+def test_the_green_checks_of_a_direct_change_of_main_are_those_of_its_own_rule(word: str, state: str) -> None:
+    """Its rule passes without any check, the workgroup's constraint asks for green ones."""
+    shown = rules_of(tree.DIRECT, checks_without_ci=("pass", word))
+    green = path_of(answer(aged(tree.DIRECT, shown=shown)), "green_checks")[-1]
+    assert (green["state"], green["refreshing"]) == (state, True)
+
+
+def test_the_groups_of_many_checks_keep_the_mark_of_what_is_read_again() -> None:
+    names = tuple((f"check {index:03}", False) for index in range(40))
+    found = answer(aged(shown=rules_of(tree.FEATURE, checks=RUNNING), details=tree.Details(not_started=names)))
+    assert_shape(found)
+    entries = path_of(found, "checks")[-1]["children"]
+    assert {entry["refreshing"] for entry in entries if entry["kind"] == "checks_open"} == {True}
+
+
 def test_outcomes_of_another_commit_are_never_shown() -> None:
     found = answer(aged(shown={**rules_of(tree.FEATURE), "head": OTHER}))
     assert path_of(found, "text")[-1]["found"]["code"] == "never_read"

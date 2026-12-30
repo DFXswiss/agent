@@ -62,8 +62,8 @@ SELECT repo_id, number, org_id, head_sha, 'develop', '{{"heavy_rows_v2": "succes
   WHERE number > 1000;
 INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
   assessed_at, rules, shown_rules, shown_facts_built_at)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, 'wait', d.blockers, d.rule_version, d.assessed_at, d.rules,
-  d.shown_rules, d.shown_facts_built_at
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, 'wait', d.blockers, d.rule_version, d.assessed_at,
+  d.rules, d.shown_rules, d.shown_facts_built_at
   FROM hub.core_pull p JOIN hub.core_pull_decision d ON d.number = %(number)s WHERE p.number > 1000;
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at,
   started_at, completed_at)

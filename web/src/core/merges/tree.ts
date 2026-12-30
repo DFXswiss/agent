@@ -54,7 +54,7 @@ const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const KEY = /^[a-z0-9_-]{1,64}$/;
 const isTime = (value: unknown): value is string | null =>
   value === null || (typeof value === 'string' && !Number.isNaN(Date.parse(value)));
-const isId =(value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
+const isId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && (list as readonly string[]).includes(value);
 

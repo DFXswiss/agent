@@ -564,7 +564,8 @@ def bounded(children: Sequence[Node]) -> tuple[Node, ...]:
     if len(children) <= WIDTH:
         return tuple(children)
     rest = group("more", children[WIDTH - 1 :])
-    return (*children[: WIDTH - 1], Node("more", rest.state, "more", values={"count": len(children) - WIDTH + 1}))
+    values = {"count": len(children) - WIDTH + 1}
+    return (*children[: WIDTH - 1], Node("more", rest.state, "more", values=values, refreshing=rest.refreshing))
 
 
 class Tree:
@@ -936,7 +937,11 @@ class Tree:
         it has the approvals; None for what they do not say."""
         source = self.source
         if code == constraints.NOT_GREEN and source.approvals_asked is not None:
-            return {MET: True, OPEN: False}.get(OUTCOMES.get(self.rules.get("checks", ("unknown", None))[0], UNKNOWN))
+            asked = "checks_without_ci" if self.stage == DIRECT else "checks"
+            outcome, word = self.rules.get(asked, ("unknown", None))
+            if word == "none":  # a direct change of `main` passes its rule without any check, the constraint does not
+                return False
+            return {MET: True, OPEN: False}.get(OUTCOMES.get(outcome, UNKNOWN))
         if code == constraints.APPROVALS and source.approvals is not None and source.approvals_asked is not None:
             return source.approvals >= source.approvals_asked
         return None
@@ -1309,7 +1314,7 @@ def grouped(ordered: Sequence[Node]) -> tuple[Node, ...]:
         for index, part in enumerate(parts):
             made = group(CHECK_GROUPS[state], part)
             values = {**made.values, "from": index * WIDTH + 1, "to": index * WIDTH + len(part), "of": len(own)}
-            groups.append(Node(made.kind, made.state, made.found, values=values, children=made.children))
+            groups.append(replace(made, values=values))
     return bounded_checks(groups)
 
 
@@ -1318,8 +1323,10 @@ def bounded_checks(groups: Sequence[Node]) -> tuple[Node, ...]:
     if len(groups) < WIDTH:
         return tuple(groups)
     rest = groups[WIDTH - 2 :]
+    left = group("more", rest)
     values = {"count": sum(len(node.children) for node in rest)}
-    return (*groups[: WIDTH - 2], Node("more", group("more", rest).state, "more", values=values, link=CHECKS_TAB))
+    more = Node("more", left.state, "more", values=values, link=CHECKS_TAB, refreshing=left.refreshing)
+    return (*groups[: WIDTH - 2], more)
 
 
 # ---------------------------------------------------------------------------------------------- the answer

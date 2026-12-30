@@ -2892,8 +2892,8 @@ Review 1 alone where the setting of the repository and the base names it (`merge
 it is; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
 BOUND_S = 900
-"""The oldest the kept facts of any open pull request whose facts are built may become in the background, a draft and one
-that cannot be merged included (ADR-2939, "Every open pull request within 900 seconds"): the page of its merge
+"""The oldest the kept facts of any open pull request whose facts are built may become in the background, a draft and
+one that cannot be merged included (ADR-2939, "Every open pull request within 900 seconds"): the page of its merge
 conditions shows them. `MAX_AGE_S` stays the bound of every decision. For 80 open pull requests that is 80 / 900 s = 5.3
 builds a minute, at 11.5 counted requests a build (measured on 2026-12-27) about 3,700 an hour, a quarter of the two
 `core` budgets of 7,850 each. While the guard is `slow` or holds the bound may break; `look` then reports it."""
@@ -3077,8 +3077,8 @@ def _why(trigger: str, *, renew: bool, asked: bool) -> str:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_FAILED`, `_RETRYING`, `_RENEWABLE`, `_OVERDUE` and `_WAITING`, and whether the hub merges
-    by itself, without which no Review 2 follows a merge (`selfmerge.on`)."""
+    """The times of `_STALE`, `_FAILED`, `_RETRYING`, `_RENEWABLE`, `_OVERDUE` and `_WAITING`, and whether the hub
+    merges by itself, without which no Review 2 follows a merge (`selfmerge.on`)."""
     return {
         "self_merge": selfmerge.on(),
         "stale": now - timedelta(seconds=REBUILD_S),
@@ -3165,9 +3165,9 @@ def due(
 
 @dataclass(frozen=True)
 class Waiting:
-    """What waits for a build after a change or near `BOUND_S` (`waiting`): how many heads, how long the oldest waits, the
-    late ones (`LATE_S`), at most `LATE_SHOWN`, as `(repository, number, seconds)`, the longest wait first, and how many
-    failed builds wait with nothing changed since (`failing`)."""
+    """What waits for a build after a change or near `BOUND_S` (`waiting`): how many heads, how long the oldest waits,
+    the late ones (`LATE_S`), at most `LATE_SHOWN`, as `(repository, number, seconds)`, the longest wait first, and how
+    many failed builds wait with nothing changed since (`failing`)."""
 
     count: int = 0
     oldest_s: float = 0.0
@@ -3399,8 +3399,8 @@ class _Pass:
     """Those of `missing` whose merge state GitHub still computes (`MERGEABLE_UNREAD`): GitHub sends no event when it
     has computed it, so they are built again at a steady pace (`told.again` with `steady`, `told.STEADY_S`)."""
     renewals: bool = True
-    """Whether renewals take their turns (`_RENEW_TURN`): in the reader's builds, while the guard is slow, only one every
-    `SLOW_RENEW_S`; the job `pulls.ready` always renews."""
+    """Whether renewals take their turns (`_RENEW_TURN`): in the reader's builds, while the guard is slow, only one
+    every `SLOW_RENEW_S`; the job `pulls.ready` always renews."""
     undecided: Exception | None = None
     """The first failure of a decision after a build (`_decide`): it ends no build and is raised at the end of the
     call."""
@@ -3418,9 +3418,9 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     written while the others build - a push, a check, a review record - is the next build, never behind a rebuild of
     facts that merely aged, except a renewal on its turn (`_RENEW_TURN`). Each is kept in its own
     transaction at the time it was taken. While the reader's guard is `slow` one build reads at a time and only changes
-    are built, but for one renewal every `SLOW_RENEW_S`. A failure of the budget (`rules.read.HOLDING`) ends the builds of the pass - the builds in flight
-    end and are kept, no other starts - and is raised to the reader; so does any failure outside
-    a build, also of taking the next pull request, once every builder ended; any other failure of a
+    are built, but for one renewal every `SLOW_RENEW_S`. A failure of the budget (`rules.read.HOLDING`) ends the builds
+    of the pass - the builds in flight end and are kept, no other starts - and is raised to the reader; so does any
+    failure outside a build, also of taking the next pull request, once every builder ended; any other failure of a
     pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due (the reader's
     repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes no place of the
     pass. The links of a pull request a build found finished are decided by the hub right after that build
@@ -3583,10 +3583,10 @@ job itself builds also one the reader is at: that build may have begun before th
 
 def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: bool) -> _Job | None:
     """The next due pull request of the pass (`due` with `skip`, the first by `_RANK`; `changes`: only a change;
-    by `_RENEWAL_RANK` on a renewal's turn with `state.renewals`, without them once every `SLOW_RENEW_S`), taken for its build, with whether one
-    of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review records of its head (ADR-1525, while
-    `visual_carry.on`), in one transaction; None when nothing is due. Never one the job `pulls.ready` builds right now
-    (`_IN_LANE`)."""
+    by `_RENEWAL_RANK` on a renewal's turn with `state.renewals`, without them once every `SLOW_RENEW_S`), taken for its
+    build, with whether one of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review records of
+    its head (ADR-1525, while `visual_carry.on`), in one transaction; None when nothing is due. Never one the job
+    `pulls.ready` builds right now (`_IN_LANE`)."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -4096,8 +4096,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
 OVERDUE_PER_CALL = 2
 """The most overdue facts (`_OVERDUE`) one call of `build_told` builds, and only while nothing a merge waits for is due:
 the job passes every few seconds with `CONCURRENT` builders, so two of them stay free for the next event, and with the
-reader's renewal turns, two builds a minute, it keeps `BOUND_S` for 80 open pull requests and more. None while the budget
-is `scarce`."""
+reader's renewal turns, two builds a minute, it keeps `BOUND_S` for 80 open pull requests and more. None while the
+budget is `scarce`."""
 TOLD_POLL_S = 0.1
 """How long an idle builder of `build_told` waits before it looks again whether an event named a pull request."""
 
