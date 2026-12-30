@@ -355,8 +355,8 @@ def published(connection: Connection, run_id: UUID, commit_sha: str, number: int
 
 
 def refreshed(connection: Connection, run_id: UUID, commit_sha: str) -> None:
-    """The hub wrote a newer commit into the open pull request of an ended run, which stays the hub's own by it
-    (`agent_hub.prflow.measured`)."""
+    """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
+    it the pull request stays the hub's own (`agent_hub.prflow.measured`)."""
     connection.execute(
         "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'done'", (commit_sha, run_id)
     )

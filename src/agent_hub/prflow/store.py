@@ -129,16 +129,20 @@ _ENDED = (
     " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
 )
-_UNSTARTED = (
-    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    f" WHERE p.state = 'open' AND ((p.review1_on_head AND p.review1_result = 'no_defect') OR {measured.IS_ONE})"
+_WAITS = (
+    "SELECT p.repo_id, p.number, p.changed_at FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND {one}"
     " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
     "   AND i.head_sha = p.head_sha AND i.kind = 'ci_dispatch' AND (i.detail ->> 'records') = 'true')"
-    " ORDER BY p.changed_at DESC, p.repo_id, p.number LIMIT %s"
+)
+_UNSTARTED = (
+    _WAITS.format(one="p.review1_on_head AND p.review1_result = 'no_defect'")
+    + f" UNION {_WAITS.format(one=measured.IS_ONE)} ORDER BY changed_at DESC, repo_id, number LIMIT %s"
 )
 """The open pull requests whose head has a clean Review 1, or that a measuring run wrote (`measured`), and no planned
-start of the light checks, the newest change first (`unstarted`)."""
+start of the light checks, the newest change first (`unstarted`). Two reads joined, not one with `OR`: the planner
+cannot estimate the `OR` and then hashed every recorded start."""
 _PULL = (
     "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
     " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"

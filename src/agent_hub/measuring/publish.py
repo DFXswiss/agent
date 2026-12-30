@@ -58,11 +58,14 @@ _RUN = (
 )
 _RUNS = f"{_RUN} WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
 _CONFLICTS = (
-    f"{_RUN} JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number AND p.head_sha = m.commit_sha"
+    f"{_RUN} JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
     " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.mergeable = 'conflict'"
-    " AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha ORDER BY m.created_at DESC, m.id DESC"
+    " AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
+    " WHERE n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
+    " AND (n.created_at, n.id) > (m.created_at, m.id)) ORDER BY m.created_at DESC, m.id DESC"
 )
-"""The runs whose own commit is the head of an open pull request GitHub reports in conflict, as the hub read it."""
+"""The newest run of each open pull request GitHub reports in conflict, as the hub read it. Whether the head is the
+hub's own says `_own`: a pass that broke off can leave the head one commit behind the one the run keeps."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -289,20 +292,27 @@ def _publish(context: Any, run: Run) -> writer.Written:
 
 def _refresh(context: Any, run: Run) -> bool:
     """Write the commit of an ended run anew on the newest develop, into its own open pull request (module docstring);
-    False when that is merged, closed or has another head by now. The run keeps the new commit once the branch is at
-    it, also when a later step failed: by it the hub knows the head as its own."""
+    False when that is merged, closed or has another head by now. The run keeps the new commit before the branch moves
+    to it, so the hub knows the head as its own wherever a pass breaks off (`_own`)."""
+
+    def keep(commit: str) -> None:
+        with transaction(context.pool) as connection:
+            store.refreshed(connection, run.id, commit)
+
     repository = _repository(run)
     standing = repository.standing()
-    if (standing.number, standing.branch) != (run.number, run.commit):
+    if standing.number != run.number or not _own(repository, run, standing.branch):
         return False
-    made: list[str] = []
-    try:
-        _write(context, run, repository, standing, made.append)
-    finally:
-        if made and repository.standing().branch == made[-1]:
-            with transaction(context.pool) as connection:
-                store.refreshed(connection, run.id, made[-1])
-    return bool(made)
+    _write(context, run, repository, standing, keep)
+    return True
+
+
+def _own(repository: writer.Repository, run: Run, head: str | None) -> bool:
+    """Whether the head of the branch is the hub's own commit: the one the run keeps, or the one before it when a pass
+    broke off after it kept its new commit and before the branch moved there."""
+    if head is None or run.commit is None:
+        return False
+    return head == run.commit or repository.follows(run.commit, head)
 
 
 def _refresh_conflicts(context: Any) -> None:

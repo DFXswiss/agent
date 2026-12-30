@@ -265,6 +265,58 @@ def test_the_refresh_keeps_the_rows_of_the_earlier_runs(scene: Scene) -> None:
     assert scene.state(run)[3] == scene.github.refs[BRANCH]
 
 
+@pytest.mark.parametrize("stops", [f"PATCH git/refs/heads/{BRANCH}", "PATCH pulls/7"])
+def test_the_hub_knows_its_commit_wherever_it_stopped_in_a_refresh(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, stops: str
+) -> None:
+    """Before the branch moved or right after it, with no further answer of GitHub: a later conflict is refreshed."""
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    first = scene.github.refs[BRANCH]
+    scene.renewed()
+    scene.pull()
+    answers = scene.github.request
+    stopped: list[str] = []
+
+    def request(method: str, path: str, **sent: Any) -> Any:
+        if stopped or f"{method} {path.removeprefix(f'/repos/{CORE}/')}" == stops:
+            stopped.append(path)
+            raise RuntimeError("the hub stops")
+        return answers(method, path, **sent)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(scene.github, "request", request)
+        assert scene.publish() == 0
+    head, kept = scene.github.refs[BRANCH], scene.state(run)[3]
+    assert scene.github.commits[kept].parents[0] == first
+    assert head == (kept if stops == "PATCH pulls/7" else first)
+    develop = scene.renewed()  # another renewal
+    scene.pull()
+    scene.now += publish.AGAIN
+    assert scene.publish() == 0
+    assert scene.github.branch().parents == (head, develop)
+    assert scene.state(run) == ("done", None, 7, scene.github.refs[BRANCH])
+
+
+def test_a_commit_of_somebody_else_the_hub_read_is_never_written_over(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    scene.github.refs[BRANCH] = scene.github._commit(files(), (scene.github.refs[BRANCH],), "somebody")
+    scene.renewed()
+    scene.pull()
+    before = dict(scene.github.refs), list(scene.github.writes)
+    assert scene.publish() == 0
+    assert (scene.github.refs, scene.github.writes) == before
+
+
+@pytest.mark.parametrize(("head", "commit"), [(None, "b" * 40), ("b" * 40, None)])
+def test_no_head_is_the_hubs_own_without_a_branch_or_a_kept_commit(
+    scene: Scene, head: str | None, commit: str | None
+) -> None:
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW, commit)
+    assert not publish._own(scene.github.repository("", CORE), run, head)
+
+
 @pytest.mark.parametrize("case", ["clean", "foreign", "closed", "old"])
 def test_only_the_hubs_own_open_pull_request_in_conflict_is_written_anew(scene: Scene, case: str) -> None:
     run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))

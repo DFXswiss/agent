@@ -35,8 +35,8 @@ without a path) as one measuring run (`-m volume`, the recorder loaded) on a Pos
 every route they answered with success with the slowest of its requests, never the newest alone (`response_times.py`,
 `update`). Like `--keep-production`, a row of a production value over the bound stays unless the scene was slower.
 Each value over the bound goes into `volume-values.csv` beside the list, and each route measured within it leaves
-that file, so the small database of a later single measurement never replaces a slow row of the scenes
-(`--keep-production`, `update` with `volume`). Being a measuring run, a scene fails for every statement over 100 ms,
+that file, so the small database of a later single measurement replaces a slow row of the scenes only after a time
+(`--keep-production`, `lasts`; `update` with `volume`). Being a measuring run, a scene fails for every statement over 100 ms,
 of a request or of a job (`tests/platform/hub/statement_budget.py`, `JUDGES`), and for every request, statement, step
 of a job or lock hold that its own report names over its bound (`tests/platform/hub/volume/overrun.py`); the run then
 ends with 1 and names each of them, after the rows were entered. Standard output ends with the line of each route's
