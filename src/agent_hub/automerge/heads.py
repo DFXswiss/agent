@@ -55,10 +55,12 @@ requests wait or stay unanswered: its walk names its bases within one round, cei
 it was asked, and one is asked at every read, also where GitHub's REST compare answers only `REST_MAX` a read (the
 moved tip first); a base that was due before it and stays unanswered waits longer each time (`BACKOFF_MAX_S`), so it
 goes behind. The bases due before it are at most the fresh rows of the repository (`ANSWERS_MAX`); a base a push names
-is asked by the first turn of the next read unless a base another push named waited longer. A base is contained when GitHub's `defaultBranchRef.compare` with it as the head is `BEHIND` or `IDENTICAL`,
-nothing ahead, compared with exactly the base and exactly the tip the same answer names; what that leaves unanswered,
-the kept tip first, the reader asks GitHub's REST compare `/repos/{repo}/compare/{tip}...{base}` in the same read, at
-most `REST_MAX` (`agent_hub.pulls.reader`).
+is asked by the first turn of the next read unless a base another push named waited longer.
+
+A base is contained when GitHub's `defaultBranchRef.compare` with it as the head is `BEHIND` or `IDENTICAL`, nothing
+ahead, compared with exactly the base and exactly the tip the same answer names; what that leaves unanswered, the kept
+tip first, the reader asks GitHub's REST compare `/repos/{repo}/compare/{tip}...{base}` in the same read, at most
+`REST_MAX` (`agent_hub.pulls.reader`).
 
 Git ancestry does not change: when a read found the base contained in its tip, and a later read finds that tip
 contained in the tip it found, the base is contained in that one too, whatever happened in between. So an answer needs
@@ -503,7 +505,7 @@ def answered(
     it keeps its answers; either becomes the newest kept read when it began after the one before. True when it
     confirmed the chain (whether a proof counts is `hub.core_head_chain`'s to say): the caller has auto-merge decide the
     repository's pull requests again after the commit (`decide_again`). Without `confirm` (a partial answer whose rest
-    GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, point S5)."""
+    GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5)."""
     row = connection.execute(_LOCKED, (repo,)).fetchone()
     if row is None:
         return False

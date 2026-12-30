@@ -1237,10 +1237,10 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 
 def _proof(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> Callable[[], None]:
     """The check of the merge owner's exemption a write rests on, which the writer calls right before every send of the
-    merge write (`Pinned.check`, follow-up of #4526, point S4): `_owner_gone` (`owners.holds`, with the age of the newest
-    kept read of the default branch, `heads.expire`) in a transaction of its own, committed before the send, so no lock
-    and no transaction is held across the network call and GitHub is not read (E-93); `ProofLost` when it holds no
-    more."""
+    merge write (`Pinned.check`, follow-up of #4526, point S4): `_owner_gone` (`owners.holds`, with the age of the
+    newest kept read of the default branch, `heads.expire`) in a transaction of its own, committed before the send, so
+    no lock and no transaction is held across the network call and GitHub is not read (E-93); `ProofLost` when it holds
+    no more."""
 
     def check() -> None:
         with pool.connection() as connection, connection.transaction():
