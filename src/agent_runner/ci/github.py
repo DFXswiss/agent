@@ -939,6 +939,7 @@ class AppGitHub:
         newest run of the name is never an ended one that says nothing. The same report again writes nothing."""
         if place.asked:
             await self._find_asked(repository, key, place)
+            await self._end_older(repository, key, place)
         phase, conclusion = self._phase(key, place, word)
         same = place.shown == word or (conclusion is not None and word.says(place.shown))
         if place.run is not None and place.phase == phase and same:
@@ -1163,6 +1164,7 @@ class AppGitHub:
             return
         if key[:2] not in self.runs.standing:
             await self._read_commit(repository, key[1])
+            await self._end_older(repository, key, place)  # what the read found; the names after this one end theirs
         await self._beside(repository, key, word)
 
     async def _read_commit(self, repository: Repository, sha: str) -> None:

@@ -165,7 +165,7 @@ def test_a_check_run_again_after_runner_restarted_waits_and_runs_in_runs_of_its_
     scene.link.finish("ck-000000000001", "error", reason="runner_restarted", duration_ms=0, summary=None)
     scene.link.finish("ck-000000000002")
     scene.tick(poll=False)
-    assert scene.runs(UNIT)[-2:] == [("cancelled", REPLACED), ("queued", "retry 1/3 after runner_restarted")]
+    assert scene.runs(UNIT)[-2:] == [("cancelled", REPLACED), ("queued", "retry 2/3 after runner_restarted")]
     # the aggregate has begun: between two checks it does not go back to waiting, which the hub reads as "not begun"
     assert scene.runs(ALL)[-1] == ("in_progress", "0 of 2 running, 1 queued, 1 passed")
     scene.tick(poll=False, after=400.0)
@@ -196,10 +196,11 @@ def test_a_run_whose_end_github_did_not_take_is_ended_on_a_later_poll(tmp_path: 
     scene = Scene(tmp_path)
     scene.tick()
     scene.open = []
-    scene.double.faults["check_run"] = [(500, {})] * 3
+    scene.double.faults["check_run"] = [(500, {})] * 100  # GitHub takes no end during the whole tick
     scene.tick()
-    assert scene.unfinished()
+    assert len(scene.unfinished()) == 3
     assert scene.control.metrics.github["check_run"]
+    scene.double.faults.clear()
     scene.tick()
     assert scene.unfinished() == []
 
@@ -369,7 +370,7 @@ def test_where_the_app_may_not_write_check_runs_the_result_goes_out_as_a_status(
     scene = Scene(tmp_path, pull_requests="write", contents="read", statuses="write")
     scene.tick()
     assert scene.double.check_runs == {}
-    assert scene.statuses(UNIT) == ["pending"]  # one: "queued" and "running" are told apart by the text alone
+    assert scene.statuses(UNIT) == ["pending", "pending"]  # "queued" and "running", told apart by the text alone
     assert f"ci.check_run_forbidden context={UNIT} state=pending" in scene.logs
     assert scene.control.metrics.github["check_run"]
     scene.double.installations[11].permissions["checks"] = "write"
@@ -446,7 +447,7 @@ def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> N
     scene.tick()
     scene.finish()
     scene.tick()
-    assert scene.statuses(ALL) == ["pending", "success"]
+    assert scene.statuses(ALL) == ["pending", "pending", "success"]  # waiting, running, ended
     assert scene.runs(ALL)[-1] == ("success", "2 of 2 passed")
     assert scene.unfinished() == []
     assert not any(path.endswith(f"/commits/{SHA}/statuses") for _method, path in scene.double.journal)

@@ -165,6 +165,8 @@ class CiGitHub:
     """`id -> check run` (its body's fields and `repo`) of every check run created, updated in place."""
     run_writes: list[tuple[str, int, dict[str, Any]]] = field(default_factory=list)
     """`(method, id, body)` of every write of a check run, in order."""
+    last_run: int = 0
+    """The ID of the newest check run: IDs only rise and none is given twice, also after a run is gone."""
     branches: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     """`(repo, branch) -> commit SHAs, oldest first` (compare and the pull requests the app opens)."""
     repo_id: int = 501
@@ -383,7 +385,7 @@ class CiGitHub:
         if key == "check_runs":
             if not isinstance(data.get("name"), str) or not isinstance(data.get("head_sha"), str):
                 return self._json(422, {"message": "Invalid request."})
-            number = max(self.check_runs, default=0) + 1
+            number = self.last_run = max(self.last_run, *self.check_runs, 0) + 1
             self.check_runs[number] = {**data, "repo": repo}
             self.run_writes.append(("POST", number, data))
             return self._json(201, {"id": number})
