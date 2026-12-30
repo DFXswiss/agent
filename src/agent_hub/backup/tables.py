@@ -487,6 +487,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
+    TableRule("measuring_night", ORG_ROWS),
     # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
     TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind

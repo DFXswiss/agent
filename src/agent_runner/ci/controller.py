@@ -152,11 +152,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    check of the head, a run under a changed definition, a retry, a rerun and any later order of the same check wait for
    the Review 1 as before, or for a new start of an admin. A pull request that closes, or gets a newer head, ends such a
    start for good at every stage before its check began (`_leave_starts`, `_close_gone`).
-   **No start of ADR-4463 causes a read of GitHub** (KONZEPT E-93; both lists above, `StartIntent.poll_only`): it uses
-   what the regular poll brings without it. Its head is not followed for it, its archive not fetched for it, and the
-   Review 1 comment, the definition and the download link of another device not read for it (`PollOnly`). Where the head
-   or its archive is missing, the start stays open and the hub shows for what (`_start_lacks`, `head_not_synced`,
-   `archive_not_synced`). The table of every read and what may cause it is in ADR-4463.
+   **No start of ADR-4463 causes a read of facts at GitHub** (KONZEPT E-93; both lists above, `StartIntent.poll_only`):
+   its head is not followed for it, and neither the definition nor the Review 1 comment is read for it (`PollOnly`).
+   While the poll does not follow the head by itself, the start stays open and the hub shows it (`_start_lacks`,
+   `head_not_synced`). On a head it follows, a check of such a start causes the transfer of the code (step 4) that a
+   check of an ordinary start causes there, no other and no earlier one. The table of every call is in ADR-4463.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -166,12 +166,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    of each check carries a digest of the definition (`Head.version`), so the runner never joins a check of an
    earlier definition. Statuses an earlier definition left on the head stay until its next head; the merge gate does
    not count them.
-4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), once per head whose
-   light checks may start and whose definition names a check, by the poll that first follows it, and kept while it is
-   followed (`_archive_due`); the oldest ones of heads whose checks all ended go while these take more than
-   `KEPT_ARCHIVES_MAX`. For any other followed head it is fetched when a command, an ordinary start or a check of before
-   a restart needs it, and deleted when every check of the head has ended. Each check gets the status `pending`
-   ("queued") and the head is audited `accepted`.
+4. **Archive**: the head's tarball into the spool (`<spool>/<random>.tar.gz`, `AppGitHub.archive`), deleted when every
+   check of the head has ended. Each check gets the status `pending` ("queued") and the head is audited `accepted`.
 5. **Migration numbers** (HOT-54, `migrations.MigrationGate`): every open pull request of a base that declares
    `.agent/migrations.json` gets the status `agent/migrations` - also one refused in step 2, since this reads names
    and runs nothing.
@@ -544,15 +540,13 @@ NOT_SERVED = "repository_not_served"
 PULL_LEFT = "pull_request_left"
 """The end of an admin's start past the review rule whose pull request closed or got another head before the controller
 took it (`Controller._leave_starts`): for good, also when the pull request comes back with the same head."""
-HEAD_NOT_SYNCED, ARCHIVE_NOT_SYNCED = WAITING
-"""What a start of ADR-4463 waits for of the regular poll (`Controller._start_lacks`): it does not follow the head, or
-it has not brought the head's archive yet. Reported to the hub, which shows it and keeps the start open."""
+(HEAD_NOT_SYNCED,) = WAITING
+"""What a start of ADR-4463 waits for of the poll (`Controller._start_lacks`): it does not follow the head by itself.
+Reported to the hub, which shows it and keeps the start open."""
 UNRELEASED = "a later start ended the admin's start past it"
 """Follows `HELD` and `HELD_RECORD` in the status of such a check (`Run.unreleased`)."""
-POLL_ARCHIVE = "the regular poll has not brought the head's archive"
-"""Why a check only starts of ADR-4463 queued waits without the head's archive (`WAIT_GITHUB`)."""
-KEPT_ARCHIVES_MAX = 8 * 1024**3
-"""The bytes of archives kept of heads whose checks all ended (`Controller._trim_archives`), oldest head out first."""
+KEY_CLOSED = "key_closed"
+"""The runner's refusal of a `check` whose key it answered `joined` with nothing before (`Controller._reopen`)."""
 ORDERS_SEEN_MAX = 10_000
 """At most this many handled manual commands are remembered (`Controller.seen`, `Controller.handled`), oldest out
 first."""
@@ -818,8 +812,6 @@ class Head:
     queued_at: str = ""
     """When the head's checks were queued (wall clock, `format_time`)."""
     archive: Path | None = None
-    archive_bytes: int = 0
-    """The size of the archive last fetched for the head, also once it was dropped (`Controller._archive_due`)."""
     extra: list[tuple[str, str, str]] = field(default_factory=list)
     """Statuses of other contexts still to post: `(context, state, description)`."""
     invalid: bool = False
@@ -1350,7 +1342,7 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
 @dataclass
 class PollOnly:
     """What only starts of ADR-4463 asked for on the head `sha` (`Controller.poll_only`): none of it causes a read of
-    GitHub that the regular poll would not make without them (KONZEPT E-93). `orders` are their pending orders, `runs`
+    facts at GitHub that the poll would not make without them (KONZEPT E-93). `orders` are their pending orders, `runs`
     the checks queued for them alone. A command, an ordinary start, or the head's own light checks take a check out."""
 
     sha: str
@@ -3054,7 +3046,8 @@ class Controller:
             kept.runs.add(check.name)
 
     def _for_poll_only(self, head: Head, run: Run) -> bool:
-        """The run was queued for starts of ADR-4463 alone, so nothing at GitHub is read for it (`PollOnly.runs`)."""
+        """The run was queued for starts of ADR-4463 alone, so no Review 1 comment is read for it and no draft followed
+        (`PollOnly.runs`)."""
         kept = self.poll_only.get((head.repository.key, head.number))
         return kept is not None and kept.sha == head.sha and run.check.name in kept.runs
 
@@ -3346,8 +3339,8 @@ class Controller:
         tells apart (`StartIntent.unsure`) starts nothing and its end is asked again. A confirmed refusal, or a
         refusal of the hub (another controller ended it, it expired, its head was pushed over, its pull request closed),
         drops the intent; an unknown outcome keeps it, and the end is asked again on the next poll. An end the ledger
-        does not take is not asked at all. A start of ADR-4463 is asked for only once the regular poll brought the
-        head and its archive (`_start_lacks`)."""
+        does not take is not asked at all. A start of ADR-4463 is asked for only once the poll follows the head
+        by itself (`_start_lacks`)."""
         if intent.end is None:
             end = self._start_judged(intent)
             lacks = self._start_lacks(intent, end)
@@ -3393,17 +3386,16 @@ class Controller:
         self.log(f"ci.{what} number={intent.number} checks={named}")
 
     def _start_lacks(self, intent: StartIntent, end: str | None) -> str | None:
-        """What a start of ADR-4463 judged `end` waits for of the regular poll (`WAITING`), None when that brought all
-        of it. Such a start causes no read of GitHub (KONZEPT E-93): neither is its head followed for it, nor its
-        archive fetched, so where one is missing it waits, and the hub shows for what (`_start_blocked`). Every other
-        start waits as before (`_start_waits`, `_grow_runs`)."""
+        """What a start of ADR-4463 judged `end` waits for of the poll (`WAITING`), None when the poll follows its head.
+        Such a start causes no read of facts at GitHub (KONZEPT E-93), so its head is not followed for it: it waits, and
+        the hub shows for what (`_start_blocked`). On a followed head it goes on like every other start."""
         if not intent.poll_only:
             return None
         key = (intent.repo, intent.number)
         head = self.heads.get(key)
         if head is None or head.sha != intent.sha:
             return HEAD_NOT_SYNCED if end is None and self.unfollowed.get(key) == intent.sha else None
-        return ARCHIVE_NOT_SYNCED if end == "taken" and head.archive is None else None
+        return None
 
     async def _start_blocked(self, ident: str, intent: StartIntent, lacks: str) -> None:
         """Tell the hub once what the start waits for; it stays open there. One the hub did not take is told again on
@@ -4157,14 +4149,12 @@ class Controller:
             self._mark_run(head, check, queued=True)
 
     async def _fetched(self, head: Head, wanted: Sequence[Check]) -> bool:
-        """Fetch the head's archive where it is due; False when that failed and a check waits for it. A check queued for
-        a start of ADR-4463 alone (`PollOnly.runs`) causes no fetch (KONZEPT E-93): it waits for the regular poll's own
-        (`_archive_due`), which holds nothing up when it fails."""
-        marks = self.poll_only.get((head.repository.key, head.number))
-        left = marks.runs if marks is not None and marks.sha == head.sha else set[str]()
-        names = {check.name for check in wanted} | {run.check.name for run in head.runs if run.state == "queued"}
-        needed = bool(names - left)
-        if head.archive is not None or not (needed or self._archive_due(head)):
+        """Fetch the head's archive when it has none and a check needs it: one of `wanted`, or a queued one, whoever
+        ordered it. False when that failed (asked again on the next poll). It is the transfer of the code the check runs
+        on, no fact GitHub is asked for (ADR-2032 section 5), so a start of ADR-4463 causes it as every other one does
+        on a followed head; it is deleted once every check of the head has ended (`_advance`), and none is fetched ahead
+        or kept for a start that may come."""
+        if head.archive is not None or not (wanted or any(run.state == "queued" for run in head.runs)):
             return True
         target = self.config.spool / f"{secrets.token_hex(12)}.tar.gz"
         try:
@@ -4173,39 +4163,9 @@ class Controller:
             self.metrics.github["archive"] += 1
             self.log(f"ci.github_failed call=archive error={error.kind}")
             head.archive_error = error.kind  # a queued check of a followed head names it (`_start`)
-            return not needed
-        head.archive, head.archive_error = target, None
-        with contextlib.suppress(OSError):
-            head.archive_bytes = target.stat().st_size
-        return True
-
-    def _archive_due(self, head: Head) -> bool:
-        """The regular poll brings the archive of every head whose light checks may start (`Head.light`) and whose
-        definition names a check, once, whether or not one waits for it, and keeps it while it follows the head
-        (`_trim_archives`): a start that comes later finds it there. One dropped for room comes back once it fits."""
-        if not head.light or not head.checks:
             return False
-        kept = sum(other.archive_bytes for other in self._resting())
-        return not head.archive_bytes or kept + head.archive_bytes <= KEPT_ARCHIVES_MAX
-
-    def _resting(self) -> list[Head]:
-        """The followed heads whose checks all ended and whose archive is kept, the earliest accepted first."""
-        found = [head for head in self.heads.values() if head.archive is not None and head.done]
-        return sorted(found, key=lambda head: head.accepted_at)
-
-    def _trim_archives(self) -> None:
-        """Drop the archive of a head whose checks all ended: at once while its light checks may not start, else the
-        oldest while all of them take more than `KEPT_ARCHIVES_MAX`."""
-        resting = self._resting()
-        for head in [head for head in resting if not head.light]:
-            self._drop_archive(head)
-        resting = [head for head in resting if head.light]
-        total = sum(head.archive_bytes for head in resting)
-        for head in resting:
-            if total <= KEPT_ARCHIVES_MAX:
-                return
-            self._drop_archive(head)
-            total -= head.archive_bytes
+        head.archive, head.archive_error = target, None
+        return True
 
     def _order_again(self, head: Head, run: Run) -> None:
         """A new manual command names a check of the head whose status is `error` or a heavy one that ended
@@ -4329,7 +4289,8 @@ class Controller:
             found = await self._advance_runs(head, fits, ahead, review_wait=review_wait)
             ahead = ahead or found
             await self._post(head)
-        self._trim_archives()
+            if head.done:
+                self._drop_archive(head)
 
     async def _advance_runs(
         self,
@@ -4561,7 +4522,7 @@ class Controller:
             fits[cpus] = await self._room(cpus, size)
         kept = fits[cpus]
         url = None
-        if kept is not None and kept[0] == WAIT_ROOM and not self._for_poll_only(head, run):
+        if kept is not None and kept[0] == WAIT_ROOM:
             url = await self._elsewhere(head, size)
             kept = None if url is not None else kept
         if kept is not None:
@@ -4606,23 +4567,41 @@ class Controller:
             run.unsure = not (isinstance(error, LinkUnreached) and self._unspend(head, run))
             self._wait(run, WAIT_RUNNER, runner_text("check", error))
         except LinkRefused as refused:
-            self.metrics.failures[refused.code] += 1
-            self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
-            run.unsure = False
-            self._drop_release(head, check.name)  # it was spent on this start: another one needs its own
-            self._unfulfilled(head, run)  # no run began: its orders still wait for one
-            await self._ended(head, run, {"state": "error", "reason": refused.code})
+            await self._start_refused(head, run, refused.code)
         else:
             self._began(head, run, answer)
         return None
+
+    async def _start_refused(self, head: Head, run: Run, code: str) -> None:
+        """The runner refused the start of the check: it ends with the code, except under a closed key (`_reopen`)."""
+        self.metrics.failures[code] += 1
+        self.log(f"ci.check_refused number={head.number} check={run.check.name} code={code}")
+        if code == KEY_CLOSED:
+            self._reopen(head, run)
+            return
+        run.unsure = False
+        self._drop_release(head, run.check.name)  # it was spent on this start: another one needs its own
+        self._unfulfilled(head, run)  # no run began: its orders still wait for one
+        await self._ended(head, run, {"state": "error", "reason": code})
+
+    def _reopen(self, head: Head, run: Run) -> None:
+        """The runner closed the key of this start (`joined`, `_ask_spent`) before the pull request left and came back,
+        which forgot that the key was used: nothing began under it, so the check stays queued under the next key and
+        starts on the next tick. An admin's release spent on this start did not start anything and goes along."""
+        found, name = self._exempt(head), run.check.name
+        released = self._unspend(head, run)
+        run.unsure = False
+        self._unfulfilled(head, run)
+        run.attempt = self._next_attempt(head, run)
+        if released and found is not None:
+            found.runs[name] = run.attempt
 
     def _not_ready(self, head: Head, run: Run) -> bool:
         """Whether the head lacks what a check needs besides room, which the wait of the run then names."""
         if head.attribution is None:
             self._wait(run, WAIT_OWNER, "owner of the pull request not known yet")
         elif head.archive is None:
-            polled = self._for_poll_only(head, run) and head.archive_error is None
-            self._wait(run, WAIT_GITHUB, POLL_ARCHIVE if polled else github_text(head.archive_error))
+            self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
         elif run.ordered and self._bearer_changed(head, run.check):
             self._wait(run, WAIT_OWNER, "it was started for another workgroup than the one that bears the run now")
         else:

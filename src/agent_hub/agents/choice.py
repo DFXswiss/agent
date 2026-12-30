@@ -9,7 +9,8 @@ which subscription a session runs on is the access decision's, made anew for eve
 - **Who asks**: `agent_hub.agents.defaults` for a new task that names no combination in a workgroup without an
   admin-set default (`decide`), also one a session captures (`agent_hub.tasks.requests`), and the registration of a
   `subagent.request` that names no model, of a task whose program the hub chose (`for_child`). A program that a person
-  or an admin named is never asked about here.
+  or an admin named is never asked about here. A Review 1 takes no part in the choice: it runs the implementer's
+  program (`agent_hub.agents.implementer`), and only its access is chosen here (`on_program`).
 - **The access kind** (`_kind`), by the preference (`hub.user_settings.model_access`, default `auto`; a subagent: the
   kind of its task): `platform` is DFX access, which only the first program runs; `subscription` and `api_key`
   themselves; `auto` a subscription when a device opens an own one of either program, else an API key when a device
@@ -460,6 +461,21 @@ def again(connection: Connection, asked: Asked, program: str, among: Collection[
         return frozenset()
     _access_kind, choice = _chosen(connection, asked, ahead, asked.kind or ahead.facts.preference, alone=False)
     return choice.devices
+
+
+def on_program(connection: Connection, asked: Asked, program: str, kind: str) -> Combination | None:
+    """The own combination of a Review 1 on the implementer's `program` with the access kind `kind` of its task
+    (`agent_hub.agents.implementer`): the access that wins among those of that program alone, with what a device needs
+    to run it, also while it is not free or its devices are offline - the reviewer waits for it. None while no device of
+    the workgroup opens one."""
+    asked = replace(asked, only=program, kind=kind)
+    ahead = _ahead(connection, asked, among=lambda _device: True)
+    if kind == combinations.API_KEY and API_KEYS[program] not in ahead.facts.records:
+        return None
+    _access_kind, choice = _chosen(connection, asked, ahead, kind, alone=False)
+    if choice.program != program or not choice.devices:
+        return None
+    return replace(_of(program, kind), needs=choice.needs, devices=choice.devices)
 
 
 def _of(program: str, kind: str) -> Combination:

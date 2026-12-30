@@ -2,7 +2,7 @@
 // adding on this device, another passkey answering the confirmation, refusals, a passkey without PRF, removal with a
 // failing reload, the dialog closed with Escape, the device key of this browser when IndexedDB refuses, and the
 // recovery code: created or renewed with one "Done" (KOR-01, KOR-22).
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -203,7 +203,7 @@ describe('passkeys section', () => {
     await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(12));
     // the newest has the highest number: the hub's total
     const names = () =>
-      screen.getAllByTestId('passkeys.item').map((item) => item.querySelector('[data-column="name"]')!.textContent);
+      screen.getAllByTestId('passkeys.item').map((item) => within(item).getByText(/^Passkey \d+$/).textContent);
     const numbered = names();
     expect(numbered[0]).toContain('12');
     // the hub turns the list round; a passkey keeps its number

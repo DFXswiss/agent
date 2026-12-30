@@ -29,6 +29,10 @@ the hub included, ends in the whole build as before:
   one that ended since the build moves nothing of the pull request, whose row knows only the checks of its head. The
   mirror answers this only once the ledger looked `mirrored.PROVEN_S` beyond the Ready, so right after it GitHub is
   asked for the check runs, the statuses and the workflow runs of each of the two.
+- **No delivery of the head's checks was lost** as far as the ledger knows (`mirrored.doubtful`), asked before GitHub is
+  and again right before the facts are kept: a lost failure that a newer pass of its name hides moves no row, and only
+  a build asks GitHub for it. This holds also where the mirror proves nothing, for its own proof may fail for a reason
+  that says nothing of the head.
 
 The facts keep the time of their build (`built_at`): nothing but the pull request and its merge state was read again.
 A pull request that goes back to draft is always built: who holds it is another fact.

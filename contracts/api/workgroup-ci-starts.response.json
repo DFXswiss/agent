@@ -47,13 +47,12 @@
             "description": "true: a CI controller of the workgroup reported that it does not serve the repository; the start stays open for another one (ADR-4463); absent from a hub of before it"
           },
           "waiting": {
-            "description": "what an open start waits for of the CI controller's regular poll, which it causes no read for (ADR-4463): head_not_synced, the controller does not follow the head yet; archive_not_synced, it has not brought the head's archive yet; null: nothing reported; absent from a hub of before it",
+            "description": "what an open start waits for (ADR-4463): head_not_synced, the CI controller's poll does not follow the head yet and is not made to for the start; null: nothing reported; absent from a hub of before it",
             "anyOf": [
               {
                 "type": "string",
                 "enum": [
-                  "head_not_synced",
-                  "archive_not_synced"
+                  "head_not_synced"
                 ]
               },
               {

@@ -772,10 +772,11 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/EveryOpenPull.tsx',
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
   ],
-  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their full list; the
-  // page itself builds the address of that list from its own, and `parts.tsx` holds the address
+  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their two list pages;
+  // the page itself builds the addresses of these lists from its own, and `parts.tsx` holds the address
   '/o/:org/repos/measuring': [
     'src/ui/screens/repos/AllMeasuringScreen.tsx',
+    'src/ui/screens/repos/AllNightsScreen.tsx',
     'src/ui/screens/repos/MeasuringScreen.tsx',
     'src/ui/screens/repos/ReposScreen.tsx',
     'src/ui/screens/repos/parts.tsx',
@@ -1564,6 +1565,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/repos/measuring/runs/all': {
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllMeasuringScreen.tsx',
+  },
+  // every night of the organization without a measuring run (ADR-2852)
+  '/o/:org/repos/measuring/nights/all': {
+    landing: '/o/:org/repos/measuring',
+    module: 'src/ui/screens/repos/AllNightsScreen.tsx',
   },
   '/o/:org/repos/:owner/:name': {
     landing: '/o/:org/repos',

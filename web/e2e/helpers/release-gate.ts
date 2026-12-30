@@ -303,6 +303,7 @@ const GREEN = {
   guard: 'missing',
   review2: 'missing',
   checks: 'success',
+  heavy_rows: 'success', // every build names the state of the rows; facts without it decide nothing (ADR-3478)
   migrations: 'undeclared',
   mergeable: true,
   changes_requested: false,

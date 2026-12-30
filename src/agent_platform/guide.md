@@ -1449,7 +1449,7 @@ The CI controller takes the start on its next poll, at most once.
 A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`, `not_from_session`, `pull_request_left`).
-`waiting=head_not_synced` or `waiting=archive_not_synced` means that the controller's regular poll has not brought the head or its code yet; it reads nothing at GitHub for such a start, and the line below the list says what brings it.
+`waiting=head_not_synced` means that the controller does not follow the head, a draft, and that a start does not make it; the line below the list says what does.
 `unserved` means that a CI controller does not serve the repository: start its own GitHub workflows instead.
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
@@ -1560,12 +1560,13 @@ agent-platform repo merge-owner set --org <org_id> --person <person_id> --merges
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
 The hub leads it from start to end; no session and no model takes part.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
-First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`).
+First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
+agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 

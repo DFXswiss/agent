@@ -869,6 +869,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
         # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
         "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # 20261230102058_measuring_nights: a night is opened, gets what its passes found and is closed
+        "measuring_night": (Kept(ORG, ("id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
         # responsible task changes them, once, never deleted
         "pull_note": (Kept(ORG, ("id",)),),

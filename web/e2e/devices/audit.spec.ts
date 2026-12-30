@@ -4,6 +4,7 @@
 // detail).
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { scrollToListEnd } from '../helpers/lists.ts';
 import { pick } from '../helpers/picker.ts';
 import { sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -54,7 +55,8 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   const all = page.getByTestId('audit.rows');
   await expect(rows.first()).toBeVisible();
   await expect(async () => {
-    await page.getByTestId('audit.rows.older').scrollIntoViewIfNeeded({ timeout: 1000 });
+    // the mark of the end is gone once every row is read and shown
+    await scrollToListEnd(page.locator('body'), 'audit.rows', 'older');
     expect(Number(await all.getAttribute('data-total'))).toBeGreaterThan(110);
   }).toPass();
 });

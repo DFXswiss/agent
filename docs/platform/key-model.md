@@ -1486,6 +1486,11 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-104](KONZEPT.md#e-104)
+  - Bearing on the key model: The implementer and Review 1 run on the same agent program: a rule on which program a subagent starts on, not on keys.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

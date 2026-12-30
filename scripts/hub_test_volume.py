@@ -108,6 +108,7 @@ from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.glance.check import flows as core_flows
 from agent_hub.http.context import HubContext
 from agent_hub.log.entries import entry_hash, sign_log_entry
+from agent_hub.measuring import nights
 from agent_hub.merging import requests as merge_requests
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
@@ -246,7 +247,8 @@ list page `/github/:owner/:repo/pull/:number/notes/:org` all, in more than one p
 `core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
 `measuring_runs`: the measuring runs of the core repository of `core_pulls` (ADR-2852), one a night, so the page
-`/o/:org/repos/measuring/runs/all` has a dozen pages of the hub.
+`/o/:org/repos/measuring/runs/all` has a dozen pages of the hub, and as many nights without one before them for
+`/o/:org/repos/measuring/nights/all`.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
@@ -2568,7 +2570,8 @@ class Seeder:
 
     def measuring_runs(self, org: Org, count: int) -> None:
         """`count` nightly measuring runs of the core repository of `core_pulls` (ADR-2852), the newest last night,
-        every tenth failed and the others done - rows without content, inserted directly like the core pull requests."""
+        every tenth failed and the others done, and before them `count` nights without a run, each reason in turn - rows
+        without content, inserted directly like the core pull requests."""
         start = now()
         rows: list[tuple[Any, ...]] = []
         for index in range(count):
@@ -2596,6 +2599,16 @@ class Seeder:
                 " created_at, ended_at) SELECT %s, %s, r.id, %s, %s, %s, %s, %s, %s, %s, %s FROM hub.core_repo r"
                 " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
                 rows,
+            )
+            silent = [start - timedelta(days=2 * count - index) for index in range(count)]
+            cursor.executemany(
+                "INSERT INTO hub.measuring_night (id, org_id, repo_id, night, reason, closed_at)"
+                " SELECT %s, %s, r.id, %s, %s, %s FROM hub.core_repo r"
+                " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
+                [
+                    (str(uuid7()), org.id, at.date(), nights.REASONS[index % len(nights.REASONS)], at, org.id)
+                    for index, at in enumerate(silent)
+                ],
             )
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
