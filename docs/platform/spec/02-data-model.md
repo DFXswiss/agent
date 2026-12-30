@@ -1064,12 +1064,15 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     partial indexes `pr_link_state_listed` (`wg_id`, `state`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `counted` AND `state` <> `ended`, `pr_link_state_live` (`wg_id`) WHERE `state` <> `ended` OR `obligated`, `pr_link_state_obligated` (`wg_id`, `opened_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `obligated`,
     `pr_link_state_watcher` (`watcher_id`) WHERE `watcher_id` is not null
   - Notes: a link gets its row from the trigger `pr_link_state_new` of `pr_link` (enabled always), as `unknown` with `not_tied` and not counted.
-    The job `contexts.link_states` (`agent_hub.contexts.linkstates`, every 10 s and after a member's change of a link or a device's report that changed one) works out every link that has not ended or owes an obligation, every closed one whose pull request the hub holds as open again, every one a request changed and did not store itself, and 1,000 others of a walk over all, and writes only rows that changed.
+    The job `contexts.link_states` (`agent_hub.contexts.linkstates`, every 10 s and after a member's change of a link or a device's report that changed one) works out every link that has not ended or owes an obligation and every closed one whose pull request the hub holds as open again.
+    It also works out every link a request changed and did not store itself, and 1,000 others of a walk over all, and writes only rows that changed.
     The job `contexts.link_states_fill` makes and works out the rows of the links of before the migration in short transactions before the hub serves its first request (`at_start`); a link without a row, or with `person_id` null, is what it still has to do.
     It waits for a pass or a fill of another process, tries a workgroup that failed again, and fails when a link stays unfilled: the hub does not start then.
     The lists of `GET /v1/workgroups/{wg}/pr-links` select and sort these rows
 - Table: `pr_link_figure` (the same migration)
-  - Columns: (`wg_id` → `wg` on delete cascade, `person_id`, `age_hours`, `figure`) PK, `links` integer
+  - Columns: (`wg_id` (no FK), `person_id`, `age_hours`, `figure`) PK, `links` integer
+  - Keys: no foreign key to `wg`, because `agent-hub rebuild-projections` deletes and writes the rows of `wg` again in one transaction: a cascade would delete the figures of every workgroup and wait for the job that writes them.
+    Every pass of the job `contexts.link_states` deletes the figures of a workgroup without a row in `wg` and works out none for it
   - Notes: one figure of the links of a workgroup: of one responsible person, or of everybody under the nil ID, that are open for longer than `age_hours` (0: whatever their age).
     `figure` is a state (`open`, `unknown`), a reason of `unknown`, a kept state (`conflict`, `checking`, `clean`, `unread`: none kept), `untold`, an auto-merge state, `obligation`, or `people`, the number of persons with an open link.
     The jobs write them in the transaction of the rows, from the rows, at most about 100 links at a time, and so do a member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and a device's report of an end, each under one lock per workgroup, so a list and its figure agree in every snapshot; a figure without a link falls to 0 and its row stays (E-66)

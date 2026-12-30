@@ -103,12 +103,13 @@ export function TaskSubLine({
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
   // three fixed places, the rest counted (module comment)
   const [first, second, third] = pulls;
-  // the number of all only where the hub stored one that covers the page: ten loaded rows are not all of them
+  // the number of all only where the hub stored one that covers the page: ten loaded rows are not all of them; a page
+  // that is the whole list counts at least what it holds, also while the stored number is behind
   const paged = glance === null && list.nextCursor !== null;
   const stored = glance === null ? (list.total ?? null) : null;
   const total = stored !== null && (!paged || stored > pulls.length) ? stored : null;
   const uncounted = paged && total === null;
-  const rest = uncounted ? 0 : Math.max(0, (total ?? pulls.length) - SHOWN_PULLS);
+  const rest = uncounted ? 0 : Math.max(0, Math.max(total ?? 0, pulls.length) - SHOWN_PULLS);
   const more = uncounted || rest > 0;
   return (
     <p

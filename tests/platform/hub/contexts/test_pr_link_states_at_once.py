@@ -17,6 +17,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import store as automerge
 from agent_hub.contexts import linkstates, same
 from agent_hub.contexts.linkstates import rows_of
 from agent_hub.crypto.ids import uuid7
@@ -32,7 +33,17 @@ from tests.platform.hub.contexts.support import (
     stored_states,
     tied,
 )
-from tests.platform.hub.contexts.test_pr_link_states import CORE, FACT, NOW, agreed, close, page, state_of, tags
+from tests.platform.hub.contexts.test_pr_link_states import (
+    CORE,
+    FACT,
+    NOW,
+    agreed,
+    close,
+    page,
+    state_of,
+    tags,
+    watched,
+)
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.contexts.test_pr_outcomes import item, report
@@ -498,6 +509,66 @@ def test_a_report_that_ends_and_opens_links_stores_both(
     unknown = page(checkpoints, state="unknown", total="true", limit="50")
     assert (sorted(tags(unknown)), unknown["total"]) == (sorted(links), len(links))
     assert {state_of(checkpoints, link) for link in going} == {("ended", "closed")}
+
+
+def test_everything_else_of_an_ended_link_follows_in_the_pass_the_report_wakes(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report stores the end of a link alone. One pass later, without the walk, the row also shows the auto-merge of
+    the ended link, and one nobody had worked out before has its task and counts in the total of its task's list."""
+    task, session = checkpoints.outbox.session()
+    known = linked(checkpoints, task, 1, session=session)
+    tied(checkpoints, known)
+    merge_account(checkpoints)
+    auto_state(checkpoints, known, "waiting", "checks")
+    link_pass(checkpoints)
+    without_walk(monkeypatch)
+    fresh = linked(checkpoints, task, 2, session=session)
+    desk, hub, wg = checkpoints.outbox.desk, checkpoints.outbox.hub, UUID(checkpoints.scene.wg)
+
+    def stored() -> dict[str, tuple[Any, Any]]:
+        query = "SELECT tag, task_id::text, shown->'auto_merge' FROM hub.pr_link_state"
+        return {row[0]: (row[1], row[2]) for row in desk.rows(query)}
+
+    assert report(checkpoints, *(item(session, "closed", tag=link) for link in (known, fresh)))[0] == 200
+    assert {state_of(checkpoints, link) for link in (known, fresh)} == {("ended", "closed")}
+    with hub.pool.connection() as connection:
+        views = automerge.views(connection, wg, [(1, known), (1, fresh)])
+    right = {link: (task, views[1, link]) for link in (known, fresh)}
+    assert all(stored()[link] != right[link] for link in (known, fresh))
+    assert total(checkpoints, task) == (1, 2)
+    link_pass(checkpoints)
+    assert stored() == right
+    assert total(checkpoints, task) == (2, 2)
+    assert linkstates.ASKED.take() == {}
+    assert link_pass(checkpoints) == 0
+
+
+def test_a_report_asks_the_pass_for_the_ended_links_and_not_for_those_worked_out(checkpoints: Checkpoints) -> None:
+    session, [again] = reported_ended(checkpoints, 1)
+    task = checkpoints.outbox.desk.rows("SELECT task_id::text FROM hub.pr_link LIMIT 1")[0][0]
+    going = linked(checkpoints, task, 31, session=session)
+    link_pass(checkpoints)
+    assert linkstates.ASKED.take() == {}
+    assert report(checkpoints, item(session, "open", tag=again), item(session, "closed", tag=going))[0] == 200
+    assert linkstates.ASKED.take() == {UUID(checkpoints.scene.wg): [(1, going)]}
+
+
+@pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])
+def test_a_reported_close_of_a_link_the_watch_kept_as_merged_stores_the_merge(
+    checkpoints: Checkpoints, grouped: bool
+) -> None:
+    """The end stored with the report is the one the pass works out: the kept merge is final for each link."""
+    session, desk = two_reported_links(checkpoints), checkpoints.outbox.desk
+    if grouped:
+        desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", TAG, OTHER)
+    watched(checkpoints, TAG, "merged")
+    ended, left = ((TAG, OTHER), []) if grouped else ((TAG,), [OTHER])
+    assert report(checkpoints, item(session, "closed"))[0] == 200
+    for _look in range(2):  # at once, and the same after a pass
+        assert {state_of(checkpoints, link) for link in ended} == {("ended", "merged")}
+        assert agreed(checkpoints) == left
+        link_pass(checkpoints)
 
 
 def test_a_reopening_the_lock_kept_from_its_state_is_stored_by_the_pass(

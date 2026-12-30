@@ -190,8 +190,9 @@ describe('the sub-line of the head', () => {
     expect(more).toHaveAccessibleName('more pull requests');
   });
 
-  it('counts the loaded links where the page is the whole list', async () => {
-    expect(await listed(null, null)).toHaveTextContent('+1');
+  // also with a stored total of before the newest link: a client never shows fewer than it loaded
+  it.each([null, 3])('counts the loaded links of a whole list while the hub counts %s', async (total) => {
+    expect(await listed(total, null)).toHaveTextContent('+1');
   });
 
   it('says "no pull request" when the glance has none', async () => {

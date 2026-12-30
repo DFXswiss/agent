@@ -53,6 +53,11 @@ same transaction, under one lock per workgroup (`hold`). The job does it for `CH
 transactions are short. A link a device made is counted by nothing until a pass worked it out, and an input that
 changes without a member's request moves row and figures together in a pass.
 
+**The figures of a workgroup that is gone** are deleted by the next pass (`_GONE`), which writes none for it. No foreign
+key does it: `rebuild-projections` deletes and writes the rows of `hub.wg` again in one transaction, so a cascade would
+take the figures of workgroups that stay, and a pass that stores a figure would wait for the rebuild's lock of `hub.wg`
+while the rebuild waits for the pass. A pass never sees the moment between the two.
+
 **A change of a request** is stored before the request is answered, so the read after it is right without a pass:
 
 - in its own transaction, right before its audit row: a link made or removed, its assigned person, links marked same
@@ -63,10 +68,12 @@ changes without a member's request moves row and figures together in a pass.
   the pass it wakes stores it.
 
 The share of a request is one batch (`BATCH` links, or one pull request with more), of a report every end and one batch
-of the links reported as open again: what a request names beyond it follows in the pass it wakes.
+of the links reported as open again: what a request names beyond it follows in the pass it wakes. Of an end a report
+stores the state and what is counted by it; what else the row holds and shows follows in that pass as well.
 
 **What is left to the pass** is asked of it by its keys (`ASKED`): a pass looks by itself at the links whose stored
-state goes on, and the state of before of a link reported as open again is an end. The keys are kept in the process
+state goes on, not at one just stored as ended, nor at one reported as open again, whose stored state is still the end.
+The keys are kept in the process
 until a pass of it took them; those of a failed pass of a workgroup are asked again. What a process that ends takes
 with it, the walk of the next one works out.
 
@@ -202,9 +209,10 @@ class Fact:
 
     @property
     def merged(self) -> bool:
-        """Whether anything the hub holds or a device reported says merged."""
+        """Whether anything the hub holds or a device reported says merged: each for itself, because `reported` shows
+        the outcome alone and an outcome `closed` leaves a kept `merged` of the watch as it is."""
         read = self.read == "merged" and self.read_error is None
-        return self.core == "merged" or read or self.reported == "merged"
+        return self.core == "merged" or read or self.outcome == "merged" or self.watch == "merged"
 
     @property
     def reported(self) -> str | None:
@@ -455,6 +463,8 @@ _WGS = (
     " UNION SELECT wg_id FROM hub.pr_link_figure WHERE person_id = %s AND links > 0"
 )
 """The workgroups with a link to look at, or with a figure that may have to fall to 0."""
+_GONE = "DELETE FROM hub.pr_link_figure f WHERE NOT EXISTS (SELECT 1 FROM hub.wg w WHERE w.id = f.wg_id)"
+"""The figures of workgroups that are gone (module docstring)."""
 _LIVE = (
     "SELECT epoch, tag FROM hub.pr_link_state WHERE wg_id = %(wg)s AND (state <> 'ended' OR obligated)"
     " UNION SELECT epoch, tag FROM hub.merge_obligation_open WHERE wg_id = %(wg)s"
@@ -785,26 +795,28 @@ def renew_auto(connection: Connection, wg: UUID) -> None:
 
 @functools.cache
 def _ended_sql() -> str:
-    """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge ends each of
-    its links, a close only where no link of it goes on. The outcome is the link's as it stands now, so an end another
-    report took back since is not stored. A row nobody worked out yet takes the link's person with it, for the figures
-    per person. What else the rows show follows in the next pass."""
+    """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge, reported or
+    kept by the watch of any of its links (`Fact.merged`), ends each of them, a close only where no link of it goes on.
+    The outcome is the link's as it stands now, so an end another report took back since is not stored. A row nobody
+    worked out yet takes the link's person with it, for the figures per person. What else the rows show and hold follows
+    in the pass the report wakes (`store_report`)."""
     return (
-        f"WITH told AS MATERIALIZED (SELECT l.epoch, l.tag, l.outcome FROM {_LINKS} l WHERE l.outcome IS NOT NULL),"
-        " members AS MATERIALIZED (SELECT DISTINCT ON (m.epoch, m.tag) m.epoch, m.tag, k.outcome, m.reported,"
+        f"WITH told AS MATERIALIZED (SELECT l.epoch, l.tag FROM {_LINKS} l WHERE l.outcome IS NOT NULL),"
+        " members AS MATERIALIZED (SELECT DISTINCT ON (m.epoch, m.tag) m.epoch, m.tag, m.merged, m.reported,"
         f" m.person_id FROM told k JOIN hub.pr_link s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
-        " CROSS JOIN LATERAL (SELECT m.epoch, m.tag, bool_and(m.outcome IS NOT NULL OR EXISTS (SELECT 1"
-        " FROM hub.pr_link_watch w WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag"
-        f" AND w.state IN ('merged', 'closed'))) OVER () AS reported, {store.responsible_sql('m')} AS person_id"
-        " FROM hub.pr_link m WHERE "
-        + same.members("m", "s")
-        + " OFFSET 0) m ORDER BY m.epoch, m.tag, k.outcome DESC)"  # `merged` first
-        " UPDATE hub.pr_link_state r SET state = 'ended', reason = m.outcome, kept = NULL, untold = false,"
+        " CROSS JOIN LATERAL (SELECT m.epoch, m.tag,"
+        " bool_or(coalesce(m.outcome = 'merged', false) OR coalesce(w.state = 'merged', false)) OVER () AS merged,"
+        " bool_and(m.outcome IS NOT NULL OR coalesce(w.state IN ('merged', 'closed'), false)) OVER () AS reported,"
+        f" {store.responsible_sql('m')} AS person_id FROM hub.pr_link m LEFT JOIN LATERAL (SELECT w.state"
+        " FROM hub.pr_link_watch w WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag LIMIT 1) w ON true"
+        " WHERE " + same.members("m", "s") + " OFFSET 0) m ORDER BY m.epoch, m.tag)"
+        " UPDATE hub.pr_link_state r SET state = 'ended', reason = CASE WHEN m.merged THEN 'merged' ELSE 'closed' END,"
+        " kept = NULL, untold = false,"
         " auto = NULL, rank = 5, stale = false, person_id = coalesce(r.person_id, m.person_id),"
         " obligated = EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = r.wg_id"
         " AND o.epoch = r.epoch AND o.tag = r.tag)"
-        f" FROM members m WHERE r.wg_id = {_WG} AND r.epoch = m.epoch AND r.tag = m.tag AND ((m.outcome = 'merged'"
-        " AND r.reason IS DISTINCT FROM 'merged') OR (m.outcome = 'closed' AND m.reported AND r.state <> 'ended'))"
+        f" FROM members m WHERE r.wg_id = {_WG} AND r.epoch = m.epoch AND r.tag = m.tag"
+        " AND ((m.merged AND r.reason IS DISTINCT FROM 'merged') OR (m.reported AND r.state <> 'ended'))"
     )
 
 
@@ -859,9 +871,9 @@ ASKED = Asked()
 def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connection], set[Key]], wait_ms: int) -> None:
     """`work` under `hold` in a transaction of its own, after the commit of the change of the links `keys` it stores; it
     holds no other lock while it waits, and waits for at most `wait_ms`. That change stands whatever happens here: the
-    pass woken here works out those of `keys` that `work` does not name as stored, and all of them when the lock stays
-    taken or the database fails. The rows are derived, so the commit does not wait for the disk: what a crash loses,
-    the passes after it work out again."""
+    pass woken here works out those of `keys` that `work` does not name as worked out in full, and all of them when the
+    lock stays taken or the database fails. The rows are derived, so the commit does not wait for the disk: what a crash
+    loses, the passes after it work out again."""
     left = dict.fromkeys(keys)
     try:
         with transaction(pool) as connection:
@@ -889,18 +901,20 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
     """Store the outcomes a device's committed report changed (`agent_hub.tasks.completion.report`), by workgroup one
     transaction: each link with whether it has an outcome now. The ends in one statement each with the figures and the
     totals of the tasks that watched such a link; the links reported as open again like a member's change (`renew`), so
-    of more than one batch of them the pass it wakes stores the rest. All workgroups share `HOLD_WAIT_MS`: those the
-    time does not reach are left to the pass."""
+    of more than one batch of them the pass it wakes stores the rest. An end stores the state and the figures alone, so
+    that pass also works out every ended link `renew` did not: what its row shows, its task and its totals. All
+    workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
 
     def work(connection: Connection, wg: UUID, ended: list[Key], again: list[Key]) -> set[Key]:
+        """Store both kinds; the links worked out in full."""
         if ended:
             params = _params(wg, ended)
             connection.execute(_ended_sql(), params, prepare=False)
             connection.execute(_LEFT, params, prepare=False)
         if again:
-            return renew(connection, wg, again, now=now, online=online).union(ended)
+            return renew(connection, wg, again, now=now, online=online)
         figures(connection, wg)
-        return set(ended)
+        return set()
 
     until = time.monotonic() + HOLD_WAIT_MS / 1000
     late = False
@@ -1021,6 +1035,8 @@ class LinkStates:
                 return 0
             try:
                 walked = self._ended(connection)
+                connection.execute(_GONE)
+                connection.commit()
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
                 connection.commit()
                 asked = ASKED.take()  # after the statements above: what they fail with leaves the links asked for
@@ -1038,7 +1054,11 @@ class LinkStates:
         return changed
 
     def _workgroup(self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime) -> int:
-        """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows."""
+        """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
+        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`)."""
+        if connection.execute("SELECT 1 FROM hub.wg WHERE id = %s", (wg,)).fetchone() is None:
+            connection.commit()
+            return 0
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
         online = context.config.device_online_seconds

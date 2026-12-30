@@ -128,6 +128,10 @@ def shown(*links: Fact) -> tuple[str, str | None]:
         (replace(CORE, outcome="closed", outcome_seen_at=LATER), ("ended", "closed")),
         (replace(CORE, watch="closed", watch_at=LATER), ("ended", "closed")),
         (replace(CORE, core_at=None, outcome="closed", outcome_seen_at=LATER), ("open", None)),
+        # a merge the watch kept is final behind an outcome `closed` as well, whatever the hub read later
+        (replace(FACT, outcome="closed", outcome_seen_at=NOW, watch="merged", watch_at=EARLIER), ("ended", "merged")),
+        (replace(CORE, outcome="closed", outcome_seen_at=EARLIER, watch="merged"), ("ended", "merged")),
+        (replace(NAMED, outcome="closed", outcome_seen_at=EARLIER, watch="merged"), ("ended", "merged")),
     ],
 )
 def test_the_state_of_a_link_and_its_reason(fact: Fact, expected: tuple[str, str | None]) -> None:
@@ -314,6 +318,52 @@ def test_the_wrong_stored_links_of_before_are_repaired_by_the_first_pass(checkpo
     outcomes = "SELECT DISTINCT outcome FROM hub.pr_link WHERE wg_id = %s"
     assert checkpoints.outbox.desk.rows(outcomes, checkpoints.scene.wg) == [(None,)]  # no outcome is booked (ADR-1153)
     assert link_pass(checkpoints) == 0  # nothing changed since
+
+
+@pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])
+def test_a_merge_the_watch_kept_stays_final_behind_a_reported_close(checkpoints: Checkpoints, grouped: bool) -> None:
+    """A device's outcome `closed` leaves the kept `merged` of the watch as it is (`tasks.completion`). Neither a newer
+    row of the hub that says open nor another link of the pull request opens it again: it is in no open figure."""
+    task, _session = checkpoints.outbox.session()
+    link, desk, now = linked(checkpoints, task, 1), checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    links = [link]
+    if grouped:
+        links.append(linked(checkpoints, task, 2))
+        desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", *links)
+    held_open(checkpoints)
+    desk.execute("UPDATE hub.pr_link_pull SET read_at = %s", now)
+    watched(checkpoints, link, "merged")
+    earlier = now - timedelta(minutes=30)
+    outcome = "UPDATE hub.pr_link SET outcome = 'closed', outcome_at = %s, outcome_seen_at = %s WHERE tag = %s"
+    desk.execute(outcome, earlier, earlier, link)
+    for _pass in range(2):
+        link_pass(checkpoints)
+        assert {state_of(checkpoints, each) for each in links} == {("ended", "merged")}
+        assert agreed(checkpoints) == []
+        counts = page(checkpoints, state="open")["counts"]
+        assert [counts[name] for name in ("open", "stale", "untold", "conflict", "waiting", "unknown")] == [0] * 6
+
+
+def test_the_figures_of_a_workgroup_that_is_gone_are_deleted_by_the_next_pass(checkpoints: Checkpoints) -> None:
+    """`hub.pr_link_figure` has no foreign key to `hub.wg` (`rebuild-projections`): the pass deletes the figures of a
+    workgroup without a row, writes none anew although its links stay, and leaves those of the others."""
+    task, _session = checkpoints.outbox.session()
+    linked(checkpoints, task, 1)
+    stored_states(checkpoints)
+    desk, wg, gone = checkpoints.outbox.desk, UUID(checkpoints.scene.wg), uuid4()
+    of = "SELECT person_id, age_hours, figure, links FROM hub.pr_link_figure WHERE wg_id = %s ORDER BY 1, 2, 3"
+    before = desk.rows(of, wg)
+    assert before
+    desk.execute(
+        "INSERT INTO hub.pr_link_figure SELECT %s, person_id, age_hours, figure, links FROM hub.pr_link_figure", gone
+    )
+    link_pass(checkpoints)
+    assert (desk.rows(of, gone), desk.rows(of, wg)) == ([], before)
+    desk.execute("DELETE FROM hub.wg WHERE id = %s", wg)
+    linkstates.ASKED.add(wg, desk.rows("SELECT epoch, tag FROM hub.pr_link WHERE wg_id = %s", wg))
+    for _pass in range(2):
+        link_pass(checkpoints)
+        assert desk.rows(of, wg) == []
 
 
 def test_an_open_tasks_ended_link_is_listed_as_ended_and_left_to_its_device(checkpoints: Checkpoints) -> None:
@@ -788,8 +838,8 @@ def test_the_walk_goes_over_the_ended_links_in_pieces(
     with checkpoints.outbox.hub.pool.connection() as connection:
         single = linked(checkpoints, task, 9)
         batches = list(linkstates._batches(connection, wg, [(1, links[0]), (1, single)]))
-    found = [[sorted(pull) for pull in batch] for batch in batches]
-    assert sorted(found) == sorted([[[(1, link) for link in links]], [[(1, single)]]])
+    pulls = [[sorted(pull) for pull in batch] for batch in batches]
+    assert sorted(pulls) == sorted([[[(1, link) for link in links]], [[(1, single)]]])
 
 
 def test_a_members_change_wakes_the_job(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

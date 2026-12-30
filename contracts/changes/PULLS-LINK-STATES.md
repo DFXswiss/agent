@@ -10,6 +10,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 
 - `open`: the hub holds the pull request of the link as open, in a row of its reader (`hub.core_pull`) or in its own read of a named pull request (`hub.pr_link_pull`).
 - `ended`: the hub holds it as merged or closed, or a device reported its end.
+  A merge is final whoever says it: also one the conflict watch kept for a link whose outcome a device reported as `closed`.
 - `unknown`: neither; the hub never read the pull request or cannot read it.
   An unknown link is in no open figure and in no open list.
 - Age: the time since GitHub opened the pull request, for a link whose opening the hub does not hold the time since the link was made.
@@ -111,7 +112,7 @@ Every change of a field is additive, so a client of before reads every answer: h
 - A member's change shows at once: a link made or removed, its assigned person, links marked same, a named pull request and an auto-merge setting store the states of the pull requests they touch, the figures and the task's total before they are answered.
   When a removed link stood for its pull request, one of the links left does from then on.
   One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
-- Every end a device reports ends the pull request in the lists and figures before the report is answered; the rest of an ended row follows in the next pass.
+- Every end a device reports ends the pull request in the lists and figures before the report is answered; the rest of an ended row (what it shows besides, its task and the task's total) follows in the pass the report wakes, which is asked for exactly these links.
 - Of the links a device reports as opened again, about 10 of a workgroup take their state before the report is answered.
   The others of the same report, which may name 50 links, stay ended until the pass the report wakes, which works out exactly these, usually below a second later.
 - A named pull request, a link's auto-merge setting and a device's report store the states right after their own commit.

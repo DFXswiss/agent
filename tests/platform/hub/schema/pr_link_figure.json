@@ -10,7 +10,7 @@
   "indexes": [
     "(wg_id, age_hours, links DESC, person_id) WHERE ((figure = 'open'::text) AND (links > 0) AND (person_id <> '00000000-0000-0000-0000-000000000000'::uuid))"
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "the links per workgroup, person (the nil ID: everybody), age bound and figure (migration 20261229143000_pr_link_state)"

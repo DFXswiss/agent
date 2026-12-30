@@ -27,7 +27,10 @@
 -- of unread pull requests. A row whose `person_id` is null, or a link without a row, is not worked out yet.
 --
 -- The three tables are derived (`agent_hub.storage.history` class 3c), no export carries them: a restore inserts the links,
--- the trigger their rows, and the job fills them. The previous hub code runs on this schema unchanged.
+-- the trigger their rows, and the job fills them. The figures have no foreign key to `hub.wg`: `agent-hub
+-- rebuild-projections` deletes and writes the rows of `hub.wg` again in one transaction, and a cascade would take the
+-- figures of every workgroup along and wait for the job that writes them. The job deletes the figures of a workgroup
+-- that is gone. The previous hub code runs on this schema unchanged.
 
 CREATE TABLE hub.pr_link_state (
   wg_id     uuid        NOT NULL,
@@ -67,7 +70,7 @@ CREATE INDEX pr_link_state_closed ON hub.pr_link_state (wg_id, epoch, tag) WHERE
 CREATE INDEX pr_link_state_watcher ON hub.pr_link_state (watcher_id) WHERE watcher_id IS NOT NULL;
 
 CREATE TABLE hub.pr_link_figure (
-  wg_id     uuid     NOT NULL REFERENCES hub.wg (id) ON DELETE CASCADE,
+  wg_id     uuid     NOT NULL,  -- no foreign key: see "The three tables are derived" above
   person_id uuid     NOT NULL,  -- the nil ID: the links of everybody
   age_hours smallint NOT NULL CHECK (age_hours IN (0, 24, 72, 168)),
   figure    text     NOT NULL,
@@ -96,5 +99,5 @@ ALTER TABLE hub.pr_link ENABLE ALWAYS TRIGGER pr_link_state_new;
 
 REVOKE ALL ON hub.pr_link_state, hub.pr_link_figure, hub.pr_link_task_total FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.pr_link_state TO {writer};
-GRANT SELECT, INSERT, UPDATE ON hub.pr_link_figure TO {writer};
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.pr_link_figure TO {writer};
 GRANT SELECT, INSERT, UPDATE ON hub.pr_link_task_total TO {writer};

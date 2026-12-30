@@ -476,7 +476,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pr_link_figure": (
             "latest",
-            "one row per workgroup, person with a link, age bound and figure (20261229143000_pr_link_state)",
+            "one row per workgroup, person with a link, age bound and figure; the job contexts.link_states deletes"
+            " those of a workgroup that is gone (20261229143000_pr_link_state)",
         ),
         "pr_link_task_total": (
             "latest",
