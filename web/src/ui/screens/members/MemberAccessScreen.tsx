@@ -1,18 +1,20 @@
 // Every passkey, connected agent or valid browser session of one member, the list page
 // `/o/:org/members/:member/access/:kind` (`kind`: `passkey`, `agent` or `session`) behind the member's dialog on the
 // page "Members" (06-web.md section 7.1, ADR-1811), for admins: the passkeys and agents in the order of their number,
-// the sessions newest first, read page by page as the list is scrolled, with the same cells as the dialog's table
-// (`AccessEntries.tsx`, `ColumnRow`). The hub names no more of an entry than its number and its times, so there is
-// nothing to search.
+// the sessions newest first, or by the hub the other way round (`useHubView`), read page by page as the list is
+// scrolled, with the same cells as the dialog's table (`AccessEntries.tsx`, `ColumnRow`). The hub names no more of an
+// entry than its number and, to its owner alone, its times: there is nothing to search and no order by a time.
 import '../../../core/i18n/lazy/members';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { type AccessEntry, ENTRY_KINDS } from '../../../core/org/access';
 import { canManage } from '../../../core/org/members';
+import { NEWEST, OLDEST } from '../../../core/lists/view';
 import { LIMIT } from '../../../core/org/pages';
 import { type ColumnItem, ColumnRow } from '../../calm/ColumnRow';
 import { FullListPage } from '../../calm/FullListPage';
 import { CLOCK_MS } from '../../calm/TimeLabel';
+import { useHubView } from '../../calm/useHubView';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { NotAvailable } from '../errors/pages';
@@ -44,7 +46,9 @@ export function MemberAccessScreen() {
   const admin = state !== null && userId !== null && state.member(userId) !== null && canManage(state, userId);
   const kind = ENTRY_KINDS.find((known) => known === named) ?? null;
   const now = useNow(admin, CLOCK_MS);
-  const { list, state: read } = useEntries(org, member, kind ?? 'passkey', LIMIT, admin && kind !== null);
+  // the order of the kind without a choice, as the dialog shows its first ten
+  const asked = useHubView<Item>(false, undefined, kind === 'session' ? NEWEST : OLDEST);
+  const { list, state: read } = useEntries(org, member, kind ?? 'passkey', LIMIT, admin && kind !== null, asked);
   const columns = useEntryColumns(kind ?? 'passkey', now);
   const { rows } = list;
   const items = useMemo(() => (rows ?? []).map((row): Item => ({ row, columns })), [rows, columns]);
@@ -57,6 +61,8 @@ export function MemberAccessScreen() {
   if (!admin || kind === null) return <NotAvailable testId="members.access-list.not-available" />;
   return (
     <FullListPage<Item>
+      {...asked.controls}
+      byHub={{ ...asked.controls.byHub, total: list.total }}
       listId="members.access"
       title={t(`members.accounts.all.${kind}`, { name: personName(t, directory, member) })}
       back={{ to: membersPath(org), label: t('members.title') }}

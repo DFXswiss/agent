@@ -13,8 +13,7 @@ import pytest
 
 from agent_hub.contexts import store
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.crypto.ids import uuid7
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, auto_state, error, waits
 from tests.platform.hub.contexts.test_merge_obligations import merged
 from tests.platform.hub.contexts.test_pr_outcomes import report
 from tests.platform.hub.contexts.test_pr_person_filter import ONE_PAGE_OFF, read, scene_of_links
@@ -35,21 +34,6 @@ def keep(checkpoints: Checkpoints, tag: str, state: str) -> None:
     )
 
 
-def merging(checkpoints: Checkpoints, tag: str, state: str) -> None:
-    """The stored auto-merge state of a link, `merging` with its attempt."""
-    attempt = state == "merging"
-    checkpoints.outbox.desk.execute(
-        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " updated_at) VALUES (%s, 1, %s, %s, NULL, %s, %s, %s, 0, now())",
-        checkpoints.scene.wg,
-        tag,
-        state,
-        "H" * 42 + "A" if attempt else None,
-        "F" * 42 + "Q" if attempt else None,
-        str(uuid7()) if attempt else None,
-    )
-
-
 def scene_of_facts(checkpoints: Checkpoints) -> str:
     """`scene_of_links` (a conflict, links past the bound, one set `off`, one of a closed task) and a link for every
     other fact: `clean` and `checking`, a stopped auto-merge - also one set `off`, which shows no state -, one that is
@@ -62,10 +46,10 @@ def scene_of_facts(checkpoints: Checkpoints) -> str:
     desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
     for number, state in ((31, "stopped"), (32, "merging")):
         keep(checkpoints, tags[number], "clean")
-        merging(checkpoints, tags[number], state)
+        auto_state(checkpoints, tags[number], state)
     off = linked(checkpoints, task, 33, age=FRESH)
     keep(checkpoints, off, "clean")
-    merging(checkpoints, off, "stopped")
+    auto_state(checkpoints, off, "stopped")
     desk.execute(
         "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
         " VALUES (%s, 1, %s, 'off', '{}', %s, now())",
@@ -96,7 +80,7 @@ def rank(row: dict[str, Any]) -> int:
 
 def passes(row: dict[str, Any], kept: str | None, auto: str | None) -> bool:
     """`matchesFilters` of the web client by the row alone."""
-    if auto is not None and row["auto_merge"]["state"] != auto:
+    if auto is not None and (row["auto_merge"]["state"] != auto or (auto == "waiting" and not waits(row))):
         return False
     if kept == "untold":
         return row["untold"] is not None
@@ -145,7 +129,8 @@ def test_every_order_and_filter_answers_the_rows_that_show_the_value(checkpoints
         expected = [row["tag"] for row in ordered(rows, sort) if passes(row, kept, auto)]
         first, found = every_page(checkpoints, 4, state="open", total="true", **chosen)
         assert [row["tag"] for row in found] == expected, chosen
-        assert first["total"] == len(expected), chosen
+        # a stored figure counts each filter alone; for both together none is stored (KONZEPT E-101: no count here)
+        assert first.get("total") == (None if kept and auto else len(expected)), chosen
         for name in ("counts", "stale_people", "open_people"):
             assert first[name] == whole[name], (chosen, name)
 
@@ -198,31 +183,30 @@ def test_what_the_parameters_refuse(checkpoints: Checkpoints) -> None:
         assert error(found) == refused, (name, value[:60])
     owed = {"state": "obligation"}
     for query in ({}, owed, {"state": "open", "task": plain}, {"task": plain}, {**owed, "task": plain}):
-        # the open obligations take the orders by time only
+        # the open obligations and the unknown links take the orders by time only
         sort = "need" if query == owed else "newest"
         for name, value in (("sort", sort), ("kept", "clean"), ("auto", "waiting"), ("people", "10")):
             found = reader.get(path(checkpoints), params={**query, name: value}, extensions=NOT_CONTRACT)
-            assert error(found) == (400, {"error": "request_invalid"}), (query, name)
+            refused = (400, {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}})
+            assert error(found) == refused, (query, name)
 
 
-def test_the_total_of_every_list(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`total` is the number of the rows of each list - every link, the open ones, a task's - on the first page alone,
-    also when the page holds them all; above `LINKS_TOTAL_MAX` it is one more than it."""
+def test_the_total_of_every_list(checkpoints: Checkpoints) -> None:
+    """`total` is the stored figure of a workgroup's list by state, on the first page alone, also when the page holds
+    every row, and the stored total of a task's list; the list of every link and a task's lists by state have no stored
+    number, so their answer has no `total`: a web client of before takes a null one for a broken answer."""
     plain = scene_of_links(checkpoints)[0]
-    lists: tuple[dict[str, str], ...] = ({}, {"state": "open"}, {"task": plain}, {"task": plain, "state": "open"})
-    sizes: list[int] = []
-    for query in lists:
-        whole, rows = every_page(checkpoints, 200, total="true", **query)
-        first, paged = every_page(checkpoints, 2, total="true", **query)
-        assert whole["total"] == first["total"] == len(rows) == len(paged), query
-        sizes.append(len(rows))
+    whole, rows = every_page(checkpoints, 200, total="true", state="open")
+    first, paged = every_page(checkpoints, 2, total="true", state="open")
+    assert whole["total"] == first["total"] == len(rows) == len(paged) > 3
+    of_task = read(checkpoints, total="true", task=plain, limit="200")[1]
+    assert of_task["total"] == len(of_task["items"]) > 0
+    for query in ({}, {"task": plain, "state": "open"}, {"task": plain, "state": "unknown"}):
+        assert "total" not in read(checkpoints, total="true", **query)[1], query
+    for query in ({}, {"state": "open"}, {"task": plain}):
         assert "total" not in read(checkpoints, **query)[1]
-    assert min(sizes) > 3
-    assert sizes[0] > sizes[1]  # the ended link
-    assert read(checkpoints, state="obligation", total="true")[1]["total"] == 0
-    monkeypatch.setattr(store, "LINKS_TOTAL_MAX", 3)
-    for query in lists:
-        assert read(checkpoints, limit="2", total="true", **query)[1]["total"] == 4, query
+    for state in ("obligation", "unknown"):
+        assert read(checkpoints, state=state, total="true")[1]["total"] == 0
 
 
 def test_the_total_and_the_pages_of_the_open_obligations(checkpoints: Checkpoints) -> None:
@@ -243,9 +227,9 @@ def test_the_total_and_the_pages_of_the_open_obligations(checkpoints: Checkpoint
         first, back = every_page(checkpoints, 2, state="obligation", total="true", sort="oldest", **query)
         assert (back, first["total"]) == (paged[::-1], count), query
     cursors = {
-        sort: read(checkpoints, state="obligation", limit="1", sort=sort)[1]["next_cursor"] for sort in store.OWED_SORTS
+        sort: read(checkpoints, state="obligation", limit="1", sort=sort)[1]["next_cursor"] for sort in store.TIME_SORTS
     }
-    for made, sort in itertools.product(store.OWED_SORTS, store.OWED_SORTS):
+    for made, sort in itertools.product(store.TIME_SORTS, store.TIME_SORTS):
         status = read(checkpoints, state="obligation", limit="1", sort=sort, cursor=cursors[made])[0]
         assert status == (200 if made == sort else 400), (made, sort)
     assert whole["total"] == 5

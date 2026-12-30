@@ -12,7 +12,8 @@ consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their ne
 indexes, and none of the closed reasons - it answers `too_many` before the rollup; one commit (`MATCH_SHA`) that a
 record of kind `delivery` names; one commit (`RECORDS_SHA`) that `RECORDS` such records name;
 and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
-settled GitHub Actions runs with their workflow run held and `ci.MAX_ROWS` statuses, in two shapes - every run of its
+settled GitHub Actions runs with their workflow run held in `ROLLUP_ATTEMPTS` attempts of one suite and
+`ci.MAX_ROWS` statuses, in two shapes - every run of its
 own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Every row is
 bound to its owner (ADR-2032 S3b): the consumer reads for `OWNER`, and another owner (`OTHER`) holds rows of the same
 IDs and commits around the middle commit and on the worst one, every third reason, and the only record of kind
@@ -175,10 +176,10 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
         )
         owner.execute(
             "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
-            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 1,"
-            " %s, 1, '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256('rollup'::bytea), 1, %s, %s,"
-            " 'delivery', %s)",
-            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER),
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT %s, 1, %s,"
+            " n, '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256(n::text::bytea), 1, %s, %s,"
+            " 'delivery', %s FROM generate_series(1, %s) n",
+            (30_000_001 + shape, sha, suite, NOW, NOW, OWNER, ROLLUP_ATTEMPTS),
         )
         owner.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
@@ -222,6 +223,9 @@ ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
 """The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
 runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
 all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+ROLLUP_ATTEMPTS = 51
+"""The attempts of the one workflow run of each commit of `ROLLUP`, all of one check suite: the first one and the 50
+re-runs GitHub allows a workflow run at most. The lookup of a run's workflow file (`ci.RUNS`) takes the newest alone."""
 FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS)
 """The volume the timed test measures at (module docstring)."""
 SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000)

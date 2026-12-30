@@ -12,6 +12,7 @@
 // A malformed answer is `unavailable`, like the other clients of src/core.
 import { b64uDecode } from '../encoding/b64u';
 import { parseTime } from '../encoding/time';
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 
@@ -106,20 +107,35 @@ export interface DeviceList {
   readonly total: number;
   /** The ID of this browser's own row, also when it is none of `items`; null without one. */
   readonly own: string | null;
+  /** Whether the hub took the order asked for (`core/lists/view.ts`); absent for a read without one. */
+  readonly viewed?: boolean;
 }
 
-/** `GET /v1/me/push-subscriptions` with `limit` (at most `DEVICES_MAX`): the newest ones, newest first; `endpoint`
- *  the SHA-256 of this browser's endpoint, by which the hub names its row (null without a subscription). */
-export async function listDevices(client: PushClient, limit: number, endpoint: string | null): Promise<DeviceList> {
-  const query = endpoint === null ? '' : `&endpoint_sha256=${endpoint}`;
-  const body = await client.request('GET', `/v1/me/push-subscriptions?limit=${limit}${query}`);
-  if (!isRecord(body) || !Array.isArray(body.subscriptions) || !Number.isSafeInteger(body.total)) malformed();
-  return {
-    items: body.subscriptions.map(parseDevice),
-    total: body.total as number,
-    own: body.own === null ? null : parseDevice(body.own).id,
-  };
-}
+const DEVICES = '/v1/me/push-subscriptions';
+
+/** `GET /v1/me/push-subscriptions` with `limit` (at most `DEVICES_MAX`): the newest ones, newest first, or in the
+ *  order of `view`; `endpoint` the SHA-256 of this browser's endpoint, by which the hub names its row (null without a
+ *  subscription). */
+export const listDevices = (
+  client: PushClient,
+  limit: number,
+  endpoint: string | null,
+  view?: HubView,
+): Promise<DeviceList> =>
+  readViewed(client, DEVICES, view, null, async (asked) => {
+    const query = new URLSearchParams({
+      limit: String(limit),
+      ...(endpoint !== null && { endpoint_sha256: endpoint }),
+      ...(asked !== null && { sort: asked.sort }),
+    });
+    const body = await client.request('GET', `${DEVICES}?${query.toString()}`);
+    if (!isRecord(body) || !Array.isArray(body.subscriptions) || !Number.isSafeInteger(body.total)) malformed();
+    return {
+      items: body.subscriptions.map(parseDevice),
+      total: body.total as number,
+      own: body.own === null ? null : parseDevice(body.own).id,
+    };
+  });
 
 /** `DELETE /v1/me/push-subscriptions/{id}`; `not_found` counts as deleted. */
 export async function deleteSubscription(client: PushClient, id: string): Promise<void> {

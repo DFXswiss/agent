@@ -823,6 +823,10 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     return closed
 
 
+Reported = dict[UUID, dict[tuple[int, str], bool]]
+"""The links whose outcome a report changed, by workgroup: `(epoch, tag)` with whether the link has an outcome now."""
+
+
 def report(
     connection: Connection,
     view: DeviceView,
@@ -833,6 +837,7 @@ def report(
     effects: Effects,
     root_key: bytes | None = None,
     booking: bool = False,
+    reported: Reported | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
     for sessions on platform devices (none: only the device's own sessions); `booking` (the switch `pr_outcomes_book`)
@@ -840,9 +845,16 @@ def report(
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
     not read (a kept row, an audit row, a notice) costs no wait of its own, and the reads that do not depend on one
     another go out together, so the page waits for the database a fixed number of times, whatever the number of its
-    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms)."""
+    items (ADR-1191: a page of `MAX_ITEMS` items within 100 ms). The links whose outcome changed go into `reported`:
+    the caller stores their states and the figures after the commit (`agent_hub.contexts.linkstates.store_report`), not
+    in this transaction, which holds the global audit lock from its first write on."""
     with connection.pipeline():
-        return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking)
+        body, changed = _report(
+            connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking
+        )
+    if reported is not None:
+        reported.update(changed)
+    return body
 
 
 def _report(
@@ -855,7 +867,8 @@ def _report(
     effects: Effects,
     root_key: bytes | None,
     booking: bool = False,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], Reported]:
+    """The answer of `report` and the links whose outcome it changed."""
     scopes, facts = _links(connection, view, device, items, root_key=root_key)
     every = sorted({scope[2] for scope in scopes if scope is not None})
     found = [(item, scope) for item, scope in zip(items, scopes, strict=True) if scope is not None]
@@ -910,7 +923,17 @@ def _report(
         answers[index]["read_reviews"] = True
         if index in fell_back:
             answers[index]["review2_fallback"] = fell_back[index]
-    return {"items": answers, **({"core_repos": core} if core else {})}
+    return {"items": answers, **({"core_repos": core} if core else {})}, _changed(changed, ordered)
+
+
+def _changed(audited: Sequence[AuditRow], ordered: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]) -> Reported:
+    """The links whose outcome this report changed (`Reported`); the last item of a link decides, as in `_record`."""
+    written = {(row.wg_id, row.detail["epoch"], row.target_id) for row in audited}
+    found: Reported = {}
+    for item, (_org, wg_id, _task) in ordered:
+        if (wg_id, item.epoch, item.tag) in written:
+            found.setdefault(wg_id, {})[(item.epoch, item.tag)] = item.outcome in FINAL_OUTCOMES
+    return found
 
 
 def _fallbacks(

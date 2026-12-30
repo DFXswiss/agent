@@ -1,4 +1,4 @@
 {
   "outcome": "taken",
-  "reason": "archive_not_synced"
+  "reason": "head_not_synced"
 }

@@ -22,7 +22,7 @@ mirror to the kept facts, and counts it once under these labels, all of them fix
   `mirrored.RECONCILED_S`), `rebuild`, `no_row`, `gap` (the ledger shows one, or did not compare every webhook in time),
   `open_reason`, `late` and `disagree` (the reader's row and the mirror's differ).
   For `part`, what lasts before what passes: `unopened` (no delivery opened the pull request), `floor`, `unlisted` and
-  `lost` (`mirrored._broken`), `behind` (the ledger did not look far enough beyond the
+  `lost` (`mirrored._broken`, `mirrored._lost`), `behind` (the ledger did not look far enough beyond the
   newest change yet) and `rows` (the ledger proves them, but the mirror's rows are not certain or not the reader's).
 - `missing`: for `part` what GitHub is asked for, joined by commas in the order of `PARTS`.
 - `outcome`: `kept`, `renewed` (kept without a build, `agent_hub.automerge.unchanged`), `superseded` (a build of a newer

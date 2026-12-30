@@ -142,7 +142,7 @@ describe('the section "Heavy checks"', () => {
       start({ state: 'not_open' }),
       start({ state: 'refused', reason: 'unknown_check', checks: ['nope'] }),
       start({ state: 'expired', ended_at: null, device_id: null }),
-      start({ state: 'open', waiting: 'archive_not_synced', ended_at: null, device_id: null }),
+      start({ state: 'open', waiting: 'head_not_synced', ended_at: null, device_id: null }),
       start(),
     ];
     const { router } = section(t, () => ({ starts, cut: true, total: 1234 }));
@@ -152,7 +152,7 @@ describe('the section "Heavy checks"', () => {
     expect(screen.getByText('Not started: the head was pushed over')).toBeVisible();
     expect(screen.getByText('Not started: the pull request is closed')).toBeVisible();
     const reasons = screen.getAllByTestId('ci.start.row.reason').map((item) => item.getAttribute('data-reason'));
-    expect(reasons).toEqual(['unknown_check', 'archive_not_synced']);
+    expect(reasons).toEqual(['unknown_check', 'head_not_synced']);
     // the section asks for the five it shows
     expect(t.client.of(`GET ${startsPath(t.wg)}`)[0]!.target).toMatch(/&limit=5$/);
     const all = screen.getByTestId('ci.start.overview.show-all');

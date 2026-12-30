@@ -2,7 +2,7 @@
 // adding on this device, another passkey answering the confirmation, refusals, a passkey without PRF, removal with a
 // failing reload, the dialog closed with Escape, the device key of this browser when IndexedDB refuses, and the
 // recovery code: created or renewed with one "Done" (KOR-01, KOR-22).
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -191,8 +191,10 @@ describe('passkeys section', () => {
       last_used_at: null,
       prf_seen: true,
     }));
+    const targetOf = () => hub.log.findLast((call) => call.target.startsWith('/v1/me/passkeys'))!.target;
     hub.override.set('GET /v1/me/passkeys', () => {
-      const { target } = hub.log.findLast((call) => call.target.startsWith('/v1/me/passkeys'))!;
+      const target = targetOf();
+      if (target.includes('sort=oldest')) return { passkeys: [...rows].reverse(), next_before: null, total: 12 };
       return target === '/v1/me/passkeys?limit=10'
         ? { passkeys: rows.slice(0, 10), next_before: 'next', total: 12 }
         : { passkeys: rows, next_before: null, total: 12 };
@@ -200,7 +202,14 @@ describe('passkeys section', () => {
     await act(async () => router.navigate('/settings/passkeys'));
     await waitFor(() => expect(screen.getAllByTestId('passkeys.item')).toHaveLength(12));
     // the newest has the highest number: the hub's total
-    expect(screen.getAllByTestId('passkeys.item')[0]).toHaveTextContent('12');
+    const names = () =>
+      screen.getAllByTestId('passkeys.item').map((item) => within(item).getByText(/^Passkey \d+$/).textContent);
+    const numbered = names();
+    expect(numbered[0]).toContain('12');
+    // the hub turns the list round; a passkey keeps its number
+    fireEvent.change(screen.getByTestId('passkeys.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(names()).toEqual([...numbered].reverse()));
+    expect(targetOf()).toBe('/v1/me/passkeys?sort=oldest&limit=100');
     fireEvent.click(screen.getByTestId('passkeys.all.back'));
     const link = await screen.findByTestId('passkeys.first.show-all');
     expect(link).toHaveAttribute('href', '/settings/passkeys');

@@ -152,6 +152,9 @@ export interface FullListPageProps<T> extends ShellProps {
    *  page states is the hub's `total` of the list without a search and a filter, also while further pages follow; it
    *  never counts the loaded rows. */
   readonly byHub?: ByHub & HubTotal;
+  /** The hub makes some of `sorts` and the shell the others: the control of the order stays while a chosen one is read,
+   *  as with `byHub`. */
+  readonly sortStays?: boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
   /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
@@ -300,7 +303,8 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           )}
           {props.body({ query, sort: chosen(props.sorts, sortValue)?.id ?? null, values })}
         </>
-      ) : props.ready === false && (props.byHub === undefined || props.sorts === undefined) ? (
+      ) : props.ready === false &&
+        ((props.byHub === undefined && props.sortStays !== true) || props.sorts === undefined) ? (
         props.empty
       ) : (
         <Listed {...props} query={query} values={values} filtered={filtered} />

@@ -4798,6 +4798,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md) and the packages RA-01 to RA-12 of [repository-access/specification.md](repository-access/specification.md).
   What is built today stands under [Offene Abweichungen](#d-offen).
 
+<a id="e-104"></a>
+
+### E-104 – The implementer and Review 1 always run on the same agent program
+
+- **Datum:** 2026-12-30
+- **Rule:**
+  1. The implementation and Review 1 of a pull request always run on the same agent program: Codex reviews what Codex implemented, Claude Code what Claude Code implemented.
+  2. A Review 1 requested without a model runs on the implementer's program by itself.
+     Where that program has no access, Review 1 does not run, and no other program takes its place.
+  3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
+- **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
+- **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
+- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull request #4487.
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -5235,7 +5249,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Hub speichert eine Meldung einer Prüfung, kann sie aber nicht einarbeiten, wenn ihr Inhalt kein JSON-Objekt ist oder keinen lesbaren Commit oder keine lesbare Repository-ID nennt.
     Eine solche Meldung macht keinen Commit `unknown`: Die eine Prüfung fehlt an ihrem Commit, bis eine neuere Meldung von ihr eintrifft.
     Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub; einen fehlenden Workflow-Lauf ohne eigene Prüfung zeigen diese Zahlen nicht.
-    Ebenso unbemerkt bleibt ein Workflow-Lauf des Heads, dessen Meldung mehr als drei Tage vor dem Öffnen des Pull Requests verloren ging (`mirrored.BEFORE_S`).
+    Diese Zahlen zeigen auch keine fehlgeschlagene Prüfung, die eine neuere bestandene gleichen Namens verdeckt.
+    Zeigt das Meldungsbuch, dass eine Meldung einer Prüfung verloren ging, liest der Bau die Prüfungen des Heads bei GitHub und beurteilt die Zeilen des Spiegels daneben (`mirrored._lost`, `hubfacts.check_lists`, #4451).
+    Bevor das Meldungsbuch danach gesehen hat, bleibt die fehlgeschlagene Prüfung an einem Head mit dem Eintrag der leichten Prüfungen unbemerkt.
+    Gesucht wird ab drei Tagen vor der ältesten gespeicherten Prüfung des Heads, oder vor dem Öffnen des Pull Requests, wenn das früher liegt (`mirrored.BEFORE_S`); ein Verlust noch davor bleibt unbemerkt.
     Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie unbemerkt, bis ein Bau GitHub fragt.
   - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
@@ -5449,6 +5466,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
     No complete list of such places exists yet.
+    Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,

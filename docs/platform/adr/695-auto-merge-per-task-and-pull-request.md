@@ -1032,6 +1032,20 @@ It holds while the head changes no file against its base (`agent_hub.automerge.h
 The card of the link and the conditions of the merge name the reason, and the planner's status says `no_change_yet` also when a review of the head was recorded before.
 Data: hub migration `20261229034628_auto_merge_no_change_yet` adds the reason to the reason check; no row changes.
 
+## Addendum of 2026-12-29: the figure "auto-merge waiting" counts what the hub can act on
+
+A link that is not set `off` shows `waiting` with its reason, as the owner decision "merge by default" says; that stays.
+The figure `waiting` of a workgroup's linked pull requests counted all of them, on 2026-12-29 also 66 links the hub knew no pull request of.
+
+It now counts a link only while the hub can act on it (contracts/changes/PULLS-LINK-STATES.md):
+
+- the hub holds its pull request as open, and the link's involvement rows tie it to a pull request the reader holds in a listed, coordinated repository, the tie `agent_hub.automerge.reads` decides by;
+- no device reported its end: a link with an outcome shows no `waiting` and no `stopped`, also after its pull request was opened again;
+- the auto-merge its row shows is `waiting` with a reason other than `not_tied`, `not_core`, `not_read_yet`, `workgroup_off` and `no_merge_account`, so the workgroup's switch is on and names a usable merge account.
+
+The filter `auto=waiting` of the list holds exactly these links.
+No decision about a merge reads the figure, and no condition changes.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

@@ -107,6 +107,9 @@ class Refused:
     """A review request the hub refuses (module docstring): `combination_unavailable` with its `detail`."""
 
     detail: str
+    program: str | None = None
+    """The implementer's agent program no device opens an access of, for a Review 1 (`agent_hub.agents.implementer`);
+    None for a Review 2."""
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,5 @@
-// Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
-// workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
+// Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 open links over the hub's cursor
+// pages, beside 160 of unknown state and 40 ended ones) – the workgroup's landing page, the full list of each (calm pages WP-6, ADR-796),
 // the sub-page of every responsible person of the old ones of each, the list of each of the merged pull requests whose
 // reviews or fixes are pending (ADR-1153), every approval key of the person (ADR-1821), and the "Pull requests" tab of
 // the big task (750 links).
@@ -57,7 +57,7 @@ test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
   });
 });
 
-// every person with open pull requests and the hub's numbers of each (half of the volume links are older than 24 hours)
+// every person with open pull requests and the hub's numbers of each (half of the open links are older than 24 hours)
 test('route:/o/:org/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls/people',

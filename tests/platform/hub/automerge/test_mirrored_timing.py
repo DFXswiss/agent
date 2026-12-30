@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub.automerge import buildhours, mirrored, standing, unchanged
 from agent_hub.deliveryledger import ledger
+from agent_hub.ghmirror import losses
 from agent_hub.http import timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
 from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, STORED, stored
@@ -120,6 +121,8 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
     def read() -> None:
         with scene.stored.desk.hub.pool.connection() as connection:
             assert len(standing.tips(connection, scene.stored.repo, scene.clock())) == BRANCHES
+            # asked of every head whose rows the reader counted too (`mirrored._lost`)
+            losses.lost(connection, github, losses.CHECK_EVENTS, scene.clock())
         held = scene.held()
         assert len(held.answer(f"{base}/issues/{NUMBER}/comments", ())) == OWN
         assert len(held.answer(f"{base}/pulls/{NUMBER}/reviews", ())) == OWN
@@ -152,7 +155,7 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
     for item in statements:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
     timed = {item.shape.digest for item in statements}
-    for statement in (*mirrored.STATEMENTS, unchanged._RENEW):
+    for statement in (*mirrored.STATEMENTS, losses.LOST, unchanged._RENEW):
         assert timing.shape_of(statement).digest in timed, statement
     assert len(timed) >= len(mirrored.STATEMENTS) + 3
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []

@@ -1966,6 +1966,12 @@ describe('the form "Use"', () => {
     expect(found.getByTestId('subuse.shared')).toBeChecked();
     expect(found.getByTestId('subuse.own-sessions')).toBeChecked();
     expect(found.getByTestId('subuse.save')).toBeDisabled();
+    // signed out below the open form: nobody's own sessions are left to name, and the form does not turn to "Only
+    // measure" by itself
+    flush(() => w.t.store.update('me', (me) => ({ ...me, userId: null })));
+    expect(found.queryByTestId('subuse.own-sessions')).toBeNull();
+    expect(found.getByTestId('subuse.measure')).not.toBeChecked();
+    expect(found.getByTestId('subuse.shared')).toBeChecked();
   });
 
   const TOO_MANY = {

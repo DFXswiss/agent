@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 93 | 24 | 93 | 210 |
 | total | 425 | 69 | 111 | 605 |
 
-605 items in 1069 modules; 549 modules decide nothing (their line in the module table names why).
+605 items in 1070 modules; 550 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -119,7 +119,8 @@ The figures were counted again with it, MQ-56 of #3714 and the module lines no c
 On 2026-12-29 the module line of `src/agent_runner/operations/ci_rerun.py`, which names no item, was added (ADR-889): 605 items, 1063 module lines, of which 544 name no item.
 On 2026-12-29 #4265 added the module lines of `src/agent_runner/quota/reading.py` and `src/agent_runner/quota/replaced.py`, neither of which names an item, and counted the module table again, with one line no count above included: 605 items, 1066 module lines, of which 546 name no item.
 On 2026-12-29 #4343 added the module line of `src/agent_runner/github/account_check.py` (ADR-3819), which names no item: 605 items, 1067 module lines, of which 547 name no item.
-On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1069 module lines, of which 549 name no item.
+On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_refusal.py` (ADR-4487), which names no item: 605 items, 1068 module lines, of which 548 name no item.
+On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6181,6 +6182,8 @@ covers that.
   - Items: none - empty
 - Module: `src/agent_runner/operations/checks.py`
   - Items: SE-40
+- Module: `src/agent_runner/operations/child_refusal.py`
+  - Items: none - format: the hub's reason for a refused `subagent.request` as the sentence the session reads; the hub decides (ADR-4487)
 - Module: `src/agent_runner/operations/cli.py`
   - Items: SE-51
 - Module: `src/agent_runner/operations/consumers.py`

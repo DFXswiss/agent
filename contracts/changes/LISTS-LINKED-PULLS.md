@@ -10,7 +10,7 @@ A request without the new parameters gets exactly the answer of before.
 
 - Contract: `api/workgroup-pr-links.request.json` (`GET /v1/workgroups/{wg}/pr-links`)
   - Added: `sort` (`newest`, `oldest`, `need`), `kept` (`conflict`, `untold`, `checking`, `clean`, `unknown`), `auto` (`waiting`, `merging`, `stopped`) and `people` (`1` to `50`), only with `state=open` and without `task`, else `400 request_invalid`.
-  - Added: `total` (`true`), with every list of the route.
+  - Added: `total` (`true`), with every list of the route; since PULLS-LINK-STATES.md it is answered only where a figure with exactly the filters of the list is stored.
   - A malformed value is `400 request_invalid` at the name of the parameter.
 - Contract: `api/workgroup-pr-links.response.json`
   - Added: the optional `total` on the first page of a request with `total`: the links of the list with all its filters, at most 10,001, which says more than 10,000.
@@ -41,6 +41,9 @@ The web part merges after its hub part.
 Both ship in one hub image and one release, so there is no separate deployment and no fallback.
 
 ## Hub
+
+Since PULLS-LINK-STATES.md (2026-12-29) the lists by state, `counts` and `total` read stored rows, so the first three points below describe the hub before it.
+`open_facts`, the count that ends at 10,001 links and `LINKS_TOTAL_MAX` are gone, and `total` is absent where no figure is stored.
 
 - `agent_hub.contexts.store.list_links` reads every open link once without its body, the facts of all of them in two statements (`open_facts`) and the bodies of the page's rows, on every page of a list with `sort`, `kept` or `auto`.
   The number of open links is bounded by the open work of a workgroup, not by its history.

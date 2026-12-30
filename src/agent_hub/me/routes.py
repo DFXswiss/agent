@@ -68,7 +68,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.events import ordered, paging
+from agent_hub.events import ordered, paging, views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me import passkeys, recovery_code
@@ -487,17 +487,23 @@ async def get_me(context: Context, principal: CurrentPrincipal, passkeys: str | 
     return await asyncio.to_thread(load_me, context, _user(principal), first)
 
 
-def _passkeys(context: HubContext, user_id: uuid.UUID, window: paging.Window) -> dict[str, Any]:
+def _passkeys(context: HubContext, user_id: uuid.UUID, window: paging.Window, asked: views.View) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return passkeys.page(connection, user_id, window)
+        return passkeys.page(connection, user_id, window, asked)
 
 
 @router.get("/v1/me/passkeys", auth="browser", right="user", read_resource="me.passkeys")
 async def get_passkeys(
-    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
-    window = paging.page(before, limit, passkeys.digest)
-    return await asyncio.to_thread(_passkeys, context, _user(principal), window)
+    asked = views.view(sort)
+    window = paging.page(before, limit, asked.key(passkeys.digest))
+    return await asyncio.to_thread(_passkeys, context, _user(principal), window, asked)
 
 
 @router.get("/v1/me/bundles/recovery", auth="browser", right="user", read_resource="me.bundles.recovery")
