@@ -220,7 +220,7 @@ def test_a_high_load_names_the_pool_the_threads_and_the_databases_activity(
     executor.busy, executor.queued = 4, 9
     executor.device_busy, executor.device_queued = 3, 7
     executor.report_busy, executor.report_queued = 1, 2
-    pool =FakePool({"pool_size": 10, "pool_available": 0, "requests_waiting": 7, "pool_max": 10}, row=(10, 1, 6, 2.81))
+    pool = FakePool({"pool_size": 10, "pool_available": 0, "requests_waiting": 7, "pool_max": 10}, row=(10, 1, 6, 2.81))
     watched = watch(loop, clock, executor=executor, pool=lambda: pool, connections=lambda: 63)
     watched.tick()
     executor.shutdown()

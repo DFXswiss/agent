@@ -674,10 +674,8 @@ class TimedExecutor(ThreadPoolExecutor):
                     self.report_busy -= report
 
         try:
-            if report:
-                future = self._report.submit(run)
-            else:
-                future = self._device.submit(run) if device else super().submit(run)
+            lane = self._report if report else self._device if device else None
+            future = super().submit(run) if lane is None else lane.submit(run)
         except BaseException:
             with self._counts:
                 self.queued -= 1

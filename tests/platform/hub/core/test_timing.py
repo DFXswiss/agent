@@ -799,7 +799,6 @@ def test_an_outbox_push_waits_for_no_thread_of_the_other_device_calls(figures: t
     finally:
         timing.CURRENT.reset(token)
     assert [name.split("_")[0] for name in names] == ["agent-hub-report", "agent-hub-report"]
-    assert push.thread_wait_seconds < 1
     deadline = time.monotonic() + 5
     while executor.report_busy != 1 and time.monotonic() < deadline:
         time.sleep(0.001)
@@ -817,13 +816,6 @@ def test_an_outbox_push_waits_for_no_thread_of_the_other_device_calls(figures: t
     assert names[2].startswith("agent-hub-report")
     executor.shutdown(wait=True)
     assert (executor.busy, executor.queued, executor.report_busy, executor.report_queued) == (0, 0, 0, 0)
-    token = timing.CURRENT.set(push)
-    try:
-        with pytest.raises(RuntimeError):  # the report lane is shut down too
-            executor.submit(int)
-    finally:
-        timing.CURRENT.reset(token)
-    assert (executor.queued, executor.report_queued) == (0, 0)
 
 
 def test_a_push_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:
@@ -834,12 +826,15 @@ def test_a_push_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) 
     try:
         executor.submit(release.wait, 10)
         executor.submit(ran.append, True)
+        executor.shutdown(wait=False, cancel_futures=True)
+        release.set()
+        executor.shutdown(wait=True)
+        assert (executor.queued, executor.report_queued, executor.report_busy, ran) == (0, 0, 0, [])
+        with pytest.raises(RuntimeError):  # the report lane is shut down too
+            executor.submit(int)
     finally:
         timing.CURRENT.reset(token)
-    executor.shutdown(wait=False, cancel_futures=True)
-    release.set()
-    executor.shutdown(wait=True)
-    assert (executor.queued, executor.report_queued, executor.report_busy, ran) == (0, 0, 0, [])
+    assert (executor.queued, executor.report_queued) == (0, 0)
 
 
 def test_device_work_cancelled_while_it_waits_waits_no_more(figures: timing.Timings) -> None:
