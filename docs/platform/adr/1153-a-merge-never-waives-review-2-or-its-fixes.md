@@ -312,7 +312,7 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   Each of the first two is `review1` (released) or `inherit`, the default, which leaves the word to the next level.
   No level can ask for both reviews against a rule of `review1`: a pull request is held back with auto-merge `off`, a hold or a draft.
   So the order changes no decision; it only says which release is named as the reason.
-- **One pull request**: `hub.core_pull_merge_release`, one row per repository and number (migration `20261230180001_merge_release`).
+- **One pull request**: `hub.core_pull_merge_release`, one row per repository and number (migration `20261230231200_merge_release`).
   It holds for every later head of that pull request too.
 - **One task**: `hub.task_merge_release`, one row per task.
   It holds for every pull request the task wrote to, those of today and those of later, while the release stands.

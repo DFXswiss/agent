@@ -563,7 +563,7 @@ CORE_SETTINGS = {
         "verified_rows",
         "database_notice",
     ),
-    # ADR-1153, amendment of 2026-12-30 (migration `20261230180001_merge_release`): one pull request an admin released
+    # ADR-1153, amendment of 2026-12-30 (migration `20261230231200_merge_release`): one pull request an admin released
     # to merge after Review 1, by its number, with who set it and when; no state of the pull request itself
     "core_pull_merge_release": ("repo_id", "number", "org_id", "released", "set_by", "set_at"),
 }

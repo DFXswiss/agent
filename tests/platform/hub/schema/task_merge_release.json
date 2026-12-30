@@ -11,7 +11,7 @@
   "notes": {
     "columns": [
       "a task whose pull requests an admin released to merge after a clean Review 1 (ADR-1153, amendment of 2026-12-30,",
-      "migration 20261230180001_merge_release); `released` false is taken back, the row is never deleted (E-66)"
+      "migration 20261230231200_merge_release); `released` false is taken back, the row is never deleted (E-66)"
     ]
   }
 }
