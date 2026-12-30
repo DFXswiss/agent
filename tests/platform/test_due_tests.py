@@ -1064,7 +1064,7 @@ def test_what_a_release_needs(
     del repository.rows[MERGE]
     repository.save()
     at = due.times.times.written(NOW - timedelta(hours=1))
-    text = f"endpoint,duration_ms,measured_at\nGET /a,1.0,{at}\nGET /b,0,0\n"
+    text = f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,1.0,{at},,500,\nGET /b,0,0,,500,\n"
     repository.write("docs/platform/measurements/response-times.csv", text)
     monkeypatch.setattr(due.times.times, "endpoints", lambda root: ["GET /a", "GET /b"])
     assert call(repository, "list", now=NOW) == 0

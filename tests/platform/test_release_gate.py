@@ -1559,8 +1559,8 @@ def sparse_checkout(into: Path) -> Path:
 @pytest.mark.parametrize(
     ("row", "state", "text"),
     [
-        (f"3.0,{in_hours(-1)}", "success", "All 1 routes measured within 72 h, 0 ignored; 0 over maximum"),
-        (f"3.0,{in_hours(-73)}", "failure", "Response times: 0 ignored, 1 too old; "),
+        (f"3.0,{in_hours(-1)},", "success", "All 1 routes measured within 72 h, 0 ignored; 0 over maximum"),
+        (f"3.0,{in_hours(-73)},", "failure", "Response times: 0 ignored, 1 too old; "),
         (f"0,0,{in_hours(2)}", "success", "0 of 1 routes measured within 72 h, 1 ignored; 0 over maximum"),
     ],
     ids=["fresh", "too-old", "ignored"],
@@ -1575,7 +1575,7 @@ def test_the_gate_with_both_real_checks_from_its_own_checkout(tmp_path: Path, ro
     source.write(f"{response_check.times.ROUTES}/GET_a.md", table)
     source.write(
         "docs/platform/measurements/response-times.csv",
-        f"endpoint,duration_ms,measured_at,ignored_until\nGET /a,{row}\n",
+        f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,{row},500,\n",
     )
     head = source.commit()
     runs, jobs = green_runs(head)

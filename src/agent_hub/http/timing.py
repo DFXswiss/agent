@@ -291,9 +291,7 @@ class Timings:
             found.largest = max(found.largest, seconds)
             found.recent = max(found.recent, seconds)
 
-    def statement(
-        self, owner: str, shape: Shape, seconds: float, limit: float = maximum.DEFAULT_SECONDS
-    ) -> None:
+    def statement(self, owner: str, shape: Shape, seconds: float, limit: float = maximum.DEFAULT_SECONDS) -> None:
         """Add one statement of the shape under the owner (`OVERFLOW` once `max_statements` pairs are kept), judged by
         `limit`, which is the same for every statement of an owner."""
         with self._lock:
@@ -337,9 +335,7 @@ class Timings:
                 for key, found in self._routes.items()
             ]
             kept_statements = [
-                StatementFigures(
-                    owner, shape, found.count, found.over, found.seconds, found.largest, found.limit
-                )
+                StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest, found.limit)
                 for (owner, shape), found in self._statements.items()
             ]
             failures = self.failures

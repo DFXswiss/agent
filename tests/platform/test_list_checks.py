@@ -53,8 +53,9 @@ def route(repository: Repository, name: str) -> None:
 
 
 def measured(repository: Repository, **rows: str) -> None:
-    lines = [f"GET /{name},3.0,{at}," for name, at in rows.items()]
-    repository.write(TIMES, "\n".join(["endpoint,duration_ms,measured_at,ignored_until", *lines]) + "\n")
+    lines = [f"GET /{name},3.0,{at},,500," for name, at in rows.items()]
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
+    repository.write(TIMES, "\n".join([header, *lines]) + "\n")
 
 
 @pytest.fixture

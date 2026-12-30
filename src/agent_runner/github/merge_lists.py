@@ -206,9 +206,10 @@ def _rows(text: str, form: Form) -> Rows | None:
     return rows
 
 
-def _until(at: int, ours: Row, old: str, theirs: Row, won: Row, good: bool) -> str:
-    """The `ignored_until`, the value at `at`, of the merged row (`kept_until` in `scripts/response_times.py`)."""
-    if good and ours[:at] != theirs[:at]:
+def _until(form: Form, ours: Row, old: str, theirs: Row, won: Row) -> str:
+    """The `ignored_until` of the merged row `won` (`kept_until` in `scripts/response_times.py`)."""
+    at = form.until
+    if form.good(won) and ours[:at] != theirs[:at]:
         return won[at]
     if ours[at] == old:
         return theirs[at]
@@ -247,7 +248,7 @@ def _merged(form: Form, old: Mapping[str, Row], ours: Rows, theirs: Rows, now: d
         chosen = mine if wins else held
         fixed = _fixed(mine[at + 1 :], () if before is None else before[at + 1 :], held[at + 1 :])
         won = (*chosen[: at + 1], *fixed)
-        until = _until(at, mine, "" if before is None else before[at], held, won, form.good(won))
+        until = _until(form, mine, "" if before is None else before[at], held, won)
         rows[name] = (*won[:at], until, *fixed)
     return rows
 

@@ -123,7 +123,7 @@ def test_an_endpoint_one_side_measured_merges_as_its_script_does() -> None:
             left += 1
         elif TIME_ROWS.index(old) <= min(TIME_ROWS.index(ours), TIME_ROWS.index(theirs)):
             rows = times.resolved(marked(*sides), names)
-            assert answer == times.text_of(rows), (ours, old, theirs)
+            assert answer == times.text_of(rows, header=TIMES.split(",")), (ours, old, theirs)
     assert left > 0
 
 
@@ -155,14 +155,15 @@ def test_the_maximum_of_an_endpoint_merges_as_its_script_does(row: str) -> None:
 
 
 def test_a_value_is_good_by_the_maximum_of_its_own_row() -> None:
-    """700 ms take the ignored time back under a maximum of 900 ms and keep it under the default."""
-    old = f"999.0,2026-12-24T10:00:00.000Z,{SOON}"
-    new = "700.0,2026-12-25T10:00:00.000Z,"
+    """One side ignored the old value, the other one measured 700 ms: that takes the ignored time back under a maximum of
+    900 ms and keeps it under the default."""
+    old, new = "999.0,2026-12-24T10:00:00.000Z", "700.0,2026-12-25T10:00:00.000Z"
     for maximum, until in (("900,why", ""), ("500,", SOON)):
-        before = listed(FULL, f"GET /v1/a,{old},{maximum}")
-        after = listed(FULL, f"GET /v1/a,{new},{maximum}")
-        want = listed(FULL, f"GET /v1/a,{new}{until},{maximum}")
-        assert merged(before, after, before) == want
+        before, ignored, after, want = (
+            listed(FULL, f"GET /v1/a,{value},{time},{maximum}")
+            for value, time in ((old, ""), (old, SOON), (new, ""), (new, until))
+        )
+        assert merged(before, ignored, after) == merged(before, after, ignored) == want
 
 
 def test_rows_of_one_side_stay_and_a_removed_one_goes() -> None:

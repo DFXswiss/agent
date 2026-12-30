@@ -989,9 +989,7 @@ def judge(path: Path, over: Collection[str]) -> list[str]:
             held = read(file.read_text(encoding="utf-8")) if file.exists() else {}
             if missing := sorted(stays - held.keys()):
                 raise ValueError(f"{name} has no value of {', '.join(missing)}")
-            gone = {
-                one for one, row in held.items() if one not in stays and within(limited(row, rows.get(one)))
-            }
+            gone = {one for one, row in held.items() if one not in stays and within(limited(row, rows.get(one)))}
             if gone:
                 kept = [row for one, row in held.items() if one not in gone]
                 put(file, text_of(sorted(kept, key=order), header=OLDER[1]))

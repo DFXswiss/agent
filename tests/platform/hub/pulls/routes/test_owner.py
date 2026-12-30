@@ -332,7 +332,7 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
 
 
 def test_a_row_is_slow_over_the_maximum_of_its_endpoint(desk: Desk, seed: Seed) -> None:
-    """One the hub waits in (`POST /v1/me/host/poll`, 20500 ms) is slow only over its own, any other over the default."""
+    """One the hub waits in (`POST /v1/me/host/poll`) is slow only over its own maximum, any other over the default."""
     one = repo(seed)
     held(seed, one, lists.TIMES)
     waiting = "POST /v1/me/host/poll"
