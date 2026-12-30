@@ -274,7 +274,7 @@ describe('the age filter on the list pages', () => {
   it.each([
     ['pulls/repos', 'open-pulls.all', 'open-pulls.all.row'],
     ['pulls/open', 'pulls.open', 'pulls.open.empty'],
-    ['w/:wg/pulls/all', 'pulls.all', 'pulls.item'],
+    ['w/:wg/pulls/all', 'pulls.all', 'pulls.empty'],
     ['w/:wg/pulls/obligations', 'pulls.obligations', 'pulls.empty'],
     ['w/:wg/pulls/people', 'pulls.people', 'pulls.people.row'],
   ])('counts no rows on %s, and a screen reader hears each age', async (path, testId, first) => {

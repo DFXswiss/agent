@@ -219,7 +219,7 @@ describe('the overview "Pull Requests" (switch on)', () => {
     expect(card('kinds')).toEqual({ feature: '77', release: '4', 'no-task': '5' });
     // the repositories follow no age, so their number stands in no card that names one
     const repos = screen.getByTestId('pulls.one.repos');
-    expect(repos).toHaveTextContent(/^Repositories of the setting: 14$/);
+    expect(repos).toHaveTextContent(/^Counted repositories: 14$/);
     expect(pathOf(repos.getAttribute('href'))).toBe(`/o/${t.org}/pulls/repos`);
     expect(paramsOf(repos.getAttribute('href'))).toEqual({ person: 'all', age: '3d' });
     for (const id of ['holds', 'next', 'kinds'])
@@ -492,8 +492,8 @@ describe('the addresses of the former page', () => {
       ostate: 'red',
       sort: 'oldest',
     });
-    // nothing of the overview was read on the way
-    expect(reads(t, '/open-counts')).toEqual([]);
+    // nothing of the overview was read on the way: the list reads the names of its filter "Repository" alone
+    expect(reads(t, '/open-counts?')).toEqual([]);
   });
 
   it('builds the address of a section and finds it again', () => {
@@ -585,7 +585,7 @@ describe('the states of the overview', () => {
     expect(within(screen.getByTestId('pulls.one.ages')).queryByRole('link')).toBeNull();
     expect(countRow('holds', 'red')).toHaveTextContent('–');
     expect(countRow('holds', 'red')).not.toHaveAttribute('data-count');
-    expect(screen.getByTestId('pulls.one.repos')).toHaveTextContent('Repositories of the setting: –');
+    expect(screen.getByTestId('pulls.one.repos')).toHaveTextContent('Counted repositories: –');
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('open-pulls.reload'));
