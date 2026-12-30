@@ -182,8 +182,32 @@ def test_a_slow_value_of_production_or_of_the_scenes_is_named_whatever_a_test_vm
         f"- `{A}`: 482.6 ms {where}, measured {LIMIT}\n- `{B}`: 482.6 ms {where}, measured {LIMIT}\n"
         in capsys.readouterr().out
     )
+    short = {"in production": "in production", "in the volume scenes": "at volume"}[where]
+    assert str(out(root)["message"]).endswith(f"; 1 over 100 ms, 2 {short}")
+    judged(root, ROWS[0], f"{B},0,0", ROWS[2])  # also while the check does not pass
+    assert str(out(root)["message"]).endswith(f"; 0 over 100 ms, 2 {short}")
     values.write_text(head + "broken\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2
+
+
+def test_an_overrun_of_the_scenes_alone_is_named_after_a_faster_measurement_replaced_its_row(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The way of the nightly measuring run: the kept row is over its time, so the small database's value enters it."""
+    judged(root, f"{A},250.0,{LIMIT}", *ROWS[1:])
+    path = root / "docs/platform/measurements/response-times.csv"
+    head = "endpoint,duration_ms,measured_at\n"
+    path.with_name(check.times.PRODUCTION).write_text(head, encoding="utf-8")
+    path.with_name(check.times.VOLUME_VALUES).write_text(f"{head}{A},250.0,{LIMIT}\n", encoding="utf-8")
+    line = f"{FRESH} INFO:     hub.request method=GET route=/a kind=plain status=200 ms=4.0 budget=ok"
+    check.times.update(path, [line], [A], keep=True, now=NOW)
+    capsys.readouterr()
+    assert check.main(["--root", str(root), "--json", str(root / "out.json")], NOW) == 0
+    assert out(root)["over_budget"] == {}
+    assert out(root)["volume_over_budget"] == {A: {"duration_ms": "250.0", "measured_at": LIMIT}}
+    printed = capsys.readouterr().out
+    assert printed.splitlines()[0].endswith("; 0 over 100 ms, 1 at volume")
+    assert f"- `{A}`: 250.0 ms in the volume scenes, measured {LIMIT}\n" in printed
 
 
 IN_30_DAYS = "2027-01-26T12:00:00Z"

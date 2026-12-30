@@ -288,7 +288,9 @@ def test_the_values_beside_the_response_times_count_on_both_sides(
     repository.write((beside / "volume-values.csv").as_posix(), values.replace("3.0", "180.0"))
     develop(repository)
     assert lists.times_before(repository.root, "base")[A].duration_ms == "3.0"
-    assert judged(repository, "all", 0)[1]["state"] == "success"
+    times = judged(repository, "all", 0)[1]
+    assert times["state"] == "success"
+    assert times["description"].endswith("; 0 over 100 ms, 1 in production, 1 at volume")
     assert f"- `{A}`: 180.0 ms in the volume scenes, measured {MEASURED}\n" in capsys.readouterr().out
 
 

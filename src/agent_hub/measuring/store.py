@@ -1,5 +1,5 @@
 """The rows of the measuring runs (ADR-2852, migrations `20261226105500_measuring_runs`,
-`20261226190000_measuring_placements` and `20261227073000_measuring_sources`).
+`20261226190000_measuring_placements`, `20261227073000_measuring_sources` and `20261230155500_measuring_refresh`).
 
 Every function writes in the transaction of its caller. **Locks:** what a device reports locks the row of its own job
 and nothing of the run, so the reports of one run never wait for each other; the job of the hub alone moves a run on
@@ -389,11 +389,22 @@ def published(connection: Connection, run_id: UUID, commit_sha: str, number: int
     return done.rowcount == 1
 
 
-def refreshed(connection: Connection, run_id: UUID, commit_sha: str) -> None:
+def refreshed(connection: Connection, run_id: UUID, commit_sha: str, *, follows: str, base: str) -> None:
     """Keep the newer commit the hub wrote for the open pull request of an ended run, before the branch moves to it: by
-    it the pull request stays the hub's own (`agent_hub.prflow.measured`)."""
+    it the pull request stays the hub's own (`agent_hub.prflow.measured`). `follows` is the head of the branch it
+    follows and `base` the head of develop it is written on; its text is open until `told`."""
     connection.execute(
-        "UPDATE hub.measuring_run SET commit_sha = %s WHERE id = %s AND state = 'done'", (commit_sha, run_id)
+        "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s"
+        " WHERE id = %s AND state = 'done'",
+        (commit_sha, follows, base, run_id),
+    )
+
+
+def told(connection: Connection, run_id: UUID, commit_sha: str) -> None:
+    """The text of the pull request says what this commit of the run holds."""
+    connection.execute(
+        "UPDATE hub.measuring_run SET text_base = NULL WHERE id = %s AND commit_sha = %s AND text_base IS NOT NULL",
+        (run_id, commit_sha),
     )
 
 

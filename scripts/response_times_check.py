@@ -25,8 +25,9 @@ row holds the slowest request of its last fed log. Every endpoint with a request
 more than one request fed for it (`request-counts.csv` beside the file, when it is there) is named with its counts as
 well, also when a later single measurement was within the bound. So is every endpoint with a value over the bound of
 production (`production-values.csv` beside the file) or of the volume scenes (`volume-values.csv`), whatever its row
-holds: a faster value of a test VM proves nothing about them, also one that is over the bound itself. A row without a
-route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
+holds: a faster value of a test VM proves nothing about them, also one that is over the bound itself. The first line
+counts both beside the rows over the bound. A row without a route decides nothing either and is named as well;
+`tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -185,9 +186,13 @@ def judge(
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound
-    and, while the check does not pass, the oldest one."""
-    over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
+    how many routes have a value over it of production and of the volume scenes, when any has, and, while the check does
+    not pass, the oldest measurement."""
+    kept = ((verdict.production, "in production"), (verdict.volume, "at volume"))
+    over = ", ".join(
+        [f"{len(verdict.over)} over {BUDGET_MS:.0f} ms", *(f"{len(values)} {where}" for values, where in kept if values)]
+    )
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
     ignored = f"{len(verdict.ignored)} ignored"
     if verdict.passed:

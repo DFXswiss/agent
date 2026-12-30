@@ -36,7 +36,8 @@ This page says what a row means where the row alone does not tell it; a note hol
   That holds for a step of `workitems.follow` over 100 ms whose statements each stayed within it too (`Steps.over`, pinned by `tests/platform/hub/volume/test_measured_whole.py`).
 - A value over 100 ms of the scenes also goes into [volume-values.csv](volume-values.csv), and a route the scenes measured within the bound leaves it; only such a run, or its marked output fed again, changes that file, and only with a measurement that would replace the route's row: an older one, or a faster one of the same time, leaves the value.
 - `--keep-production`, which the measuring run of develop uses, keeps such a row as it keeps a value of production and as long (next section).
-  The scenes are test runs of the list of heavy test runs too, so an overrun at volume stays red there every night, whatever the row here holds.
+  No row of the list of heavy test runs shows such an overrun, because a duration makes no test run red (ADR-3753).
+  So once the row holds a faster value, `volume-values.csv` alone keeps the overrun, and the check of the response times names it.
 - Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
 
 ## A slow value of production stays for a time
@@ -47,7 +48,8 @@ While the row is ignored it holds no release back, however old it is.
 Nobody renews such a row, so the measuring run leaves it only while it holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
 After that the run enters the value of the test VM, and a value within the bound ends the ignore as everywhere.
 `production-values.csv` keeps the slow value, and `scripts/response_times_check.py` names it with its time for as long as it stands there, whatever the row holds.
-It names the values of [volume-values.csv](volume-values.csv) the same way, and neither list decides its result.
+It names the values of [volume-values.csv](volume-values.csv) the same way, in the report and in the JSON of the check, and neither list decides its result.
+Its first line, which is also the commit status and the JSON entry of `scripts/list_checks.py`, counts both, such as `0 over 100 ms, 2 in production, 1 at volume`.
 
 A row that left the list and came back holds no run, except when its line in the CSV file is its value of `production-values.csv`: then it holds that one again ([ADR-3245](../adr/3245-two-branches-never-conflict-in-a-result-list.md) point 3).
 

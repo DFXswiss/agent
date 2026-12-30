@@ -2635,6 +2635,7 @@ The same job keeps, at any hour, every night that passed without a run of a meas
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
+   A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.2 Release `develop` → `main`

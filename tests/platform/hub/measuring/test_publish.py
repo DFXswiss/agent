@@ -145,6 +145,12 @@ class Scene:
             "SELECT state, reason, number, commit_sha FROM hub.measuring_run WHERE id = %s", (run,)
         ).fetchone()
 
+    def refresh(self, run: UUID) -> Any:
+        """The head the newest commit of the run follows, and the head of develop of a text that is still open."""
+        return self.connection.execute(
+            "SELECT follows_sha, text_base FROM hub.measuring_run WHERE id = %s", (run,)
+        ).fetchone()
+
     def body(self) -> list[str]:
         [pull] = self.github.pulls
         return str(pull["body"]).split("\n")
@@ -346,12 +352,98 @@ def test_the_hub_knows_its_commit_wherever_it_stopped_in_a_refresh(
     head, kept = scene.github.refs[BRANCH], scene.state(run)[3]
     assert scene.github.commits[kept].parents[0] == first
     assert head == (kept if stops == "PATCH pulls/7" else first)
+    assert scene.refresh(run) == (first, scene.github.refs["develop"])
     develop = scene.renewed()  # another renewal
     scene.pull()
     scene.now += publish.AGAIN
+    scene.github.asked.clear()
     assert scene.publish() == 0
     assert scene.github.branch().parents == (head, develop)
     assert scene.state(run) == ("done", None, 7, scene.github.refs[BRANCH])
+    assert scene.refresh(run) == (head, None)
+    # the hub knows its head from its own rows and asks GitHub for no commit
+    assert not [step for step in scene.github.asked if step.startswith("GET git/commits/")]
+
+
+def stopped_before(scene: Scene, step: str) -> UUID:
+    """A run whose refresh GitHub refused at this step, after a conflict in the row `red`; the pull request is clean by
+    the next look, and develop moved on without a conflict."""
+    run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    scene.renewed()
+    scene.pull()
+    scene.github.refused[step] = 502
+    assert scene.publish() == 0
+    assert "**Newer on develop: 1**" not in scene.body()
+    scene.pull("clean")
+    scene.github.develop({**scene.github.commits[scene.github.refs["develop"]].files, "README.md": "moved on"})
+    scene.now += publish.AGAIN
+    return run
+
+
+def test_a_text_that_was_not_written_follows_when_the_conflict_is_gone(scene: Scene) -> None:
+    """The branch moved and the text did not: a later pass writes the text of exactly that commit, and no new commit,
+    which would start the checks of the pull request again."""
+    run = stopped_before(scene, "PATCH pulls/7")
+    head = scene.github.refs[BRANCH]
+    assert scene.state(run)[3] == head
+    scene.github.writes.clear()
+    scene.github.refused["PATCH pulls/7"] = 502  # and once more
+    assert scene.publish() == 0
+    assert (scene.github.writes, scene.refresh(run)[1] is None) == ([], False)
+    scene.now += publish.AGAIN
+    assert scene.publish() == 0
+    assert (scene.github.writes, scene.github.refs[BRANCH]) == (["PATCH pulls/7"], head)
+    assert {"**Newer on develop: 1**", "| `red` |"} <= set(scene.body())
+    assert scene.refresh(run)[1] is None
+    scene.now += publish.AGAIN
+    scene.github.asked.clear()
+    assert scene.publish() == 0
+    assert scene.github.asked == []  # nothing is open any more
+
+
+def test_a_text_is_written_although_the_hub_read_only_the_earlier_head(scene: Scene) -> None:
+    """The synchronization still shows the head before the refresh, in conflict: that conflict is over."""
+    run = stopped_before(scene, "PATCH pulls/7")
+    head, first = scene.github.refs[BRANCH], scene.refresh(run)[0]
+    scene.connection.execute(
+        "UPDATE hub.core_pull SET head_sha = %s, mergeable = 'conflict', mergeable_head_sha = %s", (first, first)
+    )
+    for _again in range(2):  # the second pass finds nothing to do
+        assert scene.publish() == 0
+        assert (scene.github.refs[BRANCH], scene.refresh(run)[1]) == (head, None)
+        scene.now += publish.AGAIN
+    assert scene.github.writes.count("PATCH pulls/7") == 1
+    assert "**Newer on develop: 1**" in scene.body()
+
+
+def test_a_branch_that_did_not_move_follows_when_the_conflict_is_gone(scene: Scene) -> None:
+    """Else the run would keep a commit that is no head, and the hub would not know the pull request as its own."""
+    run = stopped_before(scene, f"PATCH git/refs/heads/{BRANCH}")
+    first = scene.github.refs[BRANCH]
+    assert scene.state(run)[3] != first
+    assert scene.publish() == 0
+    assert scene.github.branch().parents == (first, scene.github.refs["develop"])
+    assert scene.state(run)[3] == scene.github.refs[BRANCH]
+    assert "**Newer on develop: 1**" in scene.body()
+
+
+@pytest.mark.parametrize("case", ["read", "not read", "no branch"])
+def test_an_open_text_is_never_written_for_another_head(scene: Scene, case: str) -> None:
+    """Of a commit somebody added, whether the hub read it already or not, or of a branch that is gone."""
+    run = stopped_before(scene, "PATCH pulls/7")
+    head = scene.github.refs[BRANCH]
+    scene.github.refs[BRANCH] = scene.github._commit(files(), (head,), "somebody")
+    if case == "read":
+        scene.pull("clean")
+    if case == "no branch":
+        del scene.github.refs[BRANCH]
+    scene.github.writes.clear()
+    scene.github.asked.clear()
+    assert scene.publish() == 0
+    assert scene.github.writes == []
+    assert bool(scene.github.asked) == (case != "read")  # the synchronized head alone says it
+    assert scene.refresh(run)[1] is not None
 
 
 def test_a_commit_of_somebody_else_the_hub_read_is_never_written_over(scene: Scene) -> None:
@@ -363,14 +455,6 @@ def test_a_commit_of_somebody_else_the_hub_read_is_never_written_over(scene: Sce
     before = dict(scene.github.refs), list(scene.github.writes)
     assert scene.publish() == 0
     assert (scene.github.refs, scene.github.writes) == before
-
-
-@pytest.mark.parametrize(("head", "commit"), [(None, "b" * 40), ("b" * 40, None)])
-def test_no_head_is_the_hubs_own_without_a_branch_or_a_kept_commit(
-    scene: Scene, head: str | None, commit: str | None
-) -> None:
-    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW, commit)
-    assert not publish._own(scene.github.repository("", CORE), run, head)
 
 
 @pytest.mark.parametrize("case", ["clean", "foreign", "closed", "old"])

@@ -81,11 +81,12 @@ A small database is no proof against a volume like production's either: `volume-
 values over `BOUND_MS` that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
 `volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way and
 as long. Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and
-takes out each one it measured within it. The scenes are test runs of the other list as well, so an overrun at volume
-stays red there every night, whatever the row here holds. The lines of such a run replace a value of the file only as a
-row is replaced (`replaces`): an older measurement, or a faster one of the same time, leaves the value. The run's
-standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it into another checkout treats the routes
-of those lines as the run itself does, `volume-values.csv` included.
+takes out each one it measured within it. No run of the other list shows such an overrun, because a duration makes no
+test run red (ADR-3753): once the row holds a faster value, that file alone keeps it, and
+`scripts/response_times_check.py` names it. The lines of such a run replace a value of the file only as a row is
+replaced (`replaces`): an older measurement, or a faster one of the same time, leaves the value. The run's standard
+output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it into another checkout treats the routes of those
+lines as the run itself does, `volume-values.csv` included.
 
     python3 scripts/response_times.py --resolve
 
