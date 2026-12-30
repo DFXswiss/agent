@@ -17,8 +17,12 @@
 A refused transition leaves the runner's state unknown to the hub; the runner then reports its full current state
 (`session_transition` with `resync`, HOT-44), which `resync_step` takes from every state that has not begun to end.
 
-**Task state.** A `closed` task stays closed (only a user leaves it, by a follow-up prompt). Otherwise: any session
-`working` that is not interrupted ⇒ `working`; else by the main session (the newest session of depth 0): a live main
+**Task state.** A `closed` task stays closed (only a user leaves it, by a follow-up prompt). Otherwise the task works
+(`works_sql`, ADR-4581) ⇒ `working`: a session of it is `working` and not interrupted, a subagent of it is on its
+way to work (a start-up state or `resuming`, not interrupted), or an operation of one of its live sessions runs
+(`accepted`, `executing`), whose end wakes that session. So a task whose main session ended its turn while a
+subagent, a review, a test run or a wait for checks goes on is never `idle`. Else by the main session (the newest
+session of depth 0): a live main
 session interrupted because its device failed (ADR-087 section 2) ⇒ `scheduling` with the reason `device_failed`;
 `requested` without a device ⇒
 `scheduling` with the scheduler's reason, every other start-up state and `resuming` ⇒ `starting`, `idle`, `suspended`,
@@ -32,6 +36,13 @@ is `idle` like after any ended turn and its next prompt, or a conflict notice of
 A due run of the task's monitor starts one as well (`agent_hub.monitorops.placement`, ADR-940 section 3), unless a
 person stopped the session or the monitor itself had started it; no other wake-up starts one yet (the addendum lists
 the open kinds).
+
+**A stop by the model provider.** An `idle` task whose live session ended its last turn because the model provider
+refused the request carries that as its reason (`MODEL_STOP_REASONS`, `model_stop_sql`, ADR-4581): the runner
+reports the `idle` transition of such a turn with the reason `model_<class>` (`MODEL_STOPS`), and the stop holds
+until that session works again. The task's `state_at` is the time of the stop. While the runner continues the turn
+by itself the attention record names the time (`working/model_retry`); once it gave up the record is
+`blocked/model_refused` (`agent_hub.attention.derive`).
 """
 
 from __future__ import annotations
@@ -66,6 +77,57 @@ INTERRUPTED_SQL = (
     "(interrupted_at IS NOT NULL AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at))"
 )
 """SQL over a `hub.session` row: it is interrupted now (ADR-087 section 2)."""
+
+
+RUNNING_OPERATIONS = ("accepted", "executing")
+"""The states of an operation that runs; its end wakes the session that requested it."""
+MODEL_STOPS = {
+    "rate_limit": "model_rate_limit",
+    "overloaded": "model_overloaded",
+    "server_error": "model_server_error",
+    "authentication_failed": "model_authentication_failed",
+    "billing_error": "model_billing_error",
+}
+"""The error class of a turn the model provider refused (the guest's `stop_error`) → the reason of the session's
+`idle` transition and of its task while it is `idle` (a copy of `contracts/common.json` `model_stop_reason`; the
+runner's `agent_runner.sessions.journal.MODEL_STOPS` holds the same pairs)."""
+MODEL_STOP_REASONS = frozenset(MODEL_STOPS.values())
+
+
+def _quoted(values: tuple[str, ...] | frozenset[str]) -> str:
+    return ", ".join(f"'{value}'" for value in sorted(values))
+
+
+def works_sql(task: str) -> str:
+    """SQL, a boolean: the task whose ID is the SQL expression `task` works (module docstring). Two yes-or-no lookups
+    in the caller's statement, never a read per session: the task's sessions, and its running operations in the order
+    of the partial index `operation_task_running`, whose predicate names the same literal states (one row in the
+    order of an index, as `agent_hub.attention.store._RUNNING`: the plan reads only the task's running operations)."""
+    startup = _quoted((*STARTUP, RESUMING))
+    return (
+        f"(EXISTS (SELECT 1 FROM hub.session WHERE task_id = {task} AND NOT {INTERRUPTED_SQL}"
+        f" AND (state = '{WORKING}' OR (depth > 0 AND state IN ({startup}))))"
+        f" OR (SELECT true FROM hub.operation o WHERE o.task_id = {task}"
+        f" AND o.state IN ({', '.join(repr(state) for state in RUNNING_OPERATIONS)})"
+        f" AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id AND r.state NOT IN ({_quoted(FINAL)}))"
+        " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL)"
+    )
+
+
+def model_stop_sql(task: str) -> str:
+    """SQL, a text or NULL: the reason of the newest stop by the model provider that still holds a live session of the
+    task whose ID is the SQL expression `task` (module docstring). A session's stop holds while the newest of its
+    transitions that is `working` or an `idle` with a reason of `MODEL_STOP_REASONS` is such an `idle`: a pause or a
+    resume after the stop does not end it, the next turn does. Only the task's sessions that rest are looked at, each by
+    the newest entries of its own transitions (`session_transition_pkey`), in the caller's statement."""
+    stops = _quoted(MODEL_STOP_REASONS)
+    return (
+        "(SELECT x.reason FROM hub.session q CROSS JOIN LATERAL (SELECT n.state, n.reason, n.received_at"
+        f" FROM hub.session_transition n WHERE n.session_id = q.id AND (n.state = '{WORKING}'"
+        f" OR (n.state = '{IDLE}' AND n.reason IN ({stops}))) ORDER BY n.seq DESC LIMIT 1) x"
+        f" WHERE q.task_id = {task} AND q.state IN ('{IDLE}', '{SUSPENDED}') AND x.state = '{IDLE}'"
+        " ORDER BY x.received_at DESC, q.id DESC LIMIT 1)"
+    )
 
 
 def failover_cut_sql(failover_of: str) -> str:
@@ -165,9 +227,16 @@ class MainSession:
 
 
 def task_state(
-    *, closed: bool, any_working: bool, main: MainSession | None, scheduling_reason: str | None
+    *,
+    closed: bool,
+    any_working: bool,
+    main: MainSession | None,
+    scheduling_reason: str | None,
+    model_stop: str | None = None,
 ) -> tuple[str, str | None]:
-    """The derived `(state, state_reason)` of a task (module docstring)."""
+    """The derived `(state, state_reason)` of a task (module docstring). `any_working`: the task works (`works_sql`);
+    `model_stop`: the stop by the model provider that holds a live session of it (`model_stop_sql`), the reason of a
+    task that is `idle`."""
     if closed:
         return CLOSED, None
     if any_working:
@@ -183,4 +252,4 @@ def task_state(
         return STARTING, None
     if main.state == FAILED and not main.rests:
         return FAILED, main.state_reason
-    return IDLE, None
+    return IDLE, model_stop if model_stop in MODEL_STOP_REASONS else None

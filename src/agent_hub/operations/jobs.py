@@ -9,9 +9,12 @@
 Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot
 and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
 hub) and, after the commit, sends the `operation` frame and the signal `operation.finished`. After the expiries of a
-transaction the attention records of their tasks are refreshed, each once and all in one pass
-(`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and one refresh
-per operation held the audit lock longer than all other writes together (#3049). A later `operation_transition` of the
+transaction the states of their tasks follow (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: a task whose last
+running operation expired no longer works) and the attention records of their tasks are refreshed, each once and all
+in one pass (`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and
+one refresh per operation held the audit lock longer than all other writes together (#3049). The task rows are taken
+under the audit lock the job holds; only a transaction without that lock can hold one (a job that tries the lock, a
+work start, a placement), each for a bounded time and none of them waiting for this job. A later `operation_transition` of the
 runner for such an operation is answered by the outbox's state rules (`expired` again changes nothing; any other step is
 refused as `rejected`).
 
@@ -27,7 +30,7 @@ the operations that wait for their decision or their start, and takes the global
 (ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
 the same limits (`_expire`), since one may have started or ended meanwhile.
 
-It takes that lock only with a try (`audit.chain.try_audit_lock`), so no statement of the job waits for another writer.
+It takes that lock only with a try (`audit.chain.try_audit_lock`), so the job never waits for the audit lock.
 While another transaction holds the lock, the transaction is rolled back (`AuditHeld`) and the job searches and tries
 again after `RETRY_PAUSE_SECONDS`, for at most `RETRY_SECONDS` since the pass began or last expired a batch; the pause
 is no statement and holds no lock or connection. A pass that still finds the lock held is counted (`HELD`, the log line
@@ -52,7 +55,6 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
@@ -60,6 +62,7 @@ from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, settle_all
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -165,7 +168,8 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
                 org_id=ref.org_id,
                 state="expired",
             )
-        attention.refresh_all(connection, [row[3] for row in found], now, effects)  # each task once (`refresh_all`)
+        # each task once: its state follows its running operations, then its record is refreshed (ADR-4581)
+        settle_all(connection, [row[3] for row in found], now, HUB, effects)
     effects.flush()
     return {row[0] for row in found}
 

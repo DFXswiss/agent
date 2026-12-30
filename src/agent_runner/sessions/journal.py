@@ -118,6 +118,16 @@ _CLAUDE_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 _TOOL_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MODEL_STOPS = {
+    "rate_limit": "model_rate_limit",
+    "overloaded": "model_overloaded",
+    "server_error": "model_server_error",
+    "authentication_failed": "model_authentication_failed",
+    "billing_error": "model_billing_error",
+}
+"""The guest's error class of a turn the model provider refused (`stop_error`) → the reason the `idle` transition of
+that turn carries to the hub (ADR-4581; the hub's `agent_hub.sessions.derive.MODEL_STOPS` holds the same pairs). A
+turn that failed for another class, and a turn that ended normally, carries none."""
 STATE_SPECIAL = frozenset({"prompt_accepted", "prompt_refused"})
 REFUSED_REASONS = frozenset({"unregistered", "delivery_failed"})
 # Failure reasons a guest can know; the others (VM, capacity, device, assignment, model access) belong to the runner
@@ -437,6 +447,10 @@ async def _apply_state(
         elif session.depth == 0 and target in TURN_ENDS:
             # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
             moves_of(journal.env.context).turns.pop(session.id, None)
+        if target == "idle" and reason is None:
+            # ADR-4581: a turn the model provider refused is reported as such, so the hub names the stop on the
+            # session and on its task; the runner only carries the guest's error class
+            reason = MODEL_STOPS.get(str(record.body.get("stop_error")))
         outbox = journal.env.outbox
         if target == "failed":
             assert reason is not None

@@ -955,6 +955,11 @@ UserPromptSubmit hook).
 Task state is derived: any session `working` ⇒ task `working`; main session `idle`
 ⇒ `idle`; main session before `working` ⇒ `starting` (`scheduling` while no device chosen); `failed` if the
 main session failed and no retry is pending; `closed` only by user action.
+A task works also while something of it runs whose end wakes it (ADR-4581, `agent_hub.sessions.derive.works_sql`): a subagent that starts or resumes, or an operation in `accepted` or `executing` of a session that has not ended (a test run, a review, a wait for checks).
+So `idle` means that no session of the task works and nothing pending wakes it.
+The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.
+An `idle` task whose newest turn the model provider refused carries the stop as `state_reason` (`model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`; `contracts/common.json#/$defs/model_stop_reason`) and its time as `state_at`.
+The runner reports the class as the reason of the session's `idle` transition, so the session row carries the same reason while it is `idle`, and the hub reads it from the session's transitions for the task: the newest of a `working` transition and such an `idle` one of each resting session decides, so the next turn that works clears it.
 A main session that failed `agent_exited` after its turn had ended (it was `idle`, or `suspended` with `device_restart` or `vm_lost`) with nothing of it open leaves the task `idle`, not `failed` (`agent_hub.sessions.recovery.rests`, ADR-076 addendum of 2026-12-14).
 So does a main session the hub's watchdog ended `stalled` in a resume that began after its turn had ended (`idle` after its newest `working`, no cut) with nothing of it open (`agent_hub.sessions.recovery.resume_stalled`, task 01a29cae of 2026-12-22).
 Not one that was `suspended` after its turn for a reason other than the idle timer, `device_restart` or `vm_lost` (a credit, budget, model-quota or model-switch pause): its device resumes it for a continuation the hub cannot see.

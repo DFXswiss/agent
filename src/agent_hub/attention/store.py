@@ -80,6 +80,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
+from agent_hub.sessions.derive import RESUMING, STARTUP
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -167,6 +168,8 @@ _LINK_OPEN = (
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
 )
 """The task has a link of a session that is neither merged nor closed (`pr_link_task_open`)."""
+_SUBAGENT_WORKS = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
+"""The states of a subagent that works or is on its way to work (rule 5)."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -212,7 +215,8 @@ _INPUTS = (
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
-    " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
+    # a subagent works or is on its way to work (ADR-4581, as `agent_hub.sessions.derive.works_sql` counts it)
+    f" COALESCE(bool_or(depth > 0 AND state IN ({_SUBAGENT_WORKS})), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
     # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait

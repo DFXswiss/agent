@@ -1265,6 +1265,24 @@ While the task no longer works and waits for that answer (`next_action` `answer`
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
 While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
+What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581; the hub derives each of them once, the web shows the same values):
+- `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `idle`, `failed` or `closed`.
+- `working` holds as long as any session of the task works, a subagent of it starts or resumes, or an operation of it runs whose end wakes it (a test run, a review, a wait for checks).
+- `idle` means that nothing of the task works and nothing pending wakes it: only a new prompt, a person or an event from outside moves it on.
+- A main session that ended its turn while a subagent still works leaves the task `working`, never `idle`.
+- `task.state_reason` names why a `scheduling` task waits, why a `failed` task failed, and on an `idle` task the stop by the model provider.
+- `main_session.state` is the state of the main session alone (`idle` after its turn, also while the task still works for a subagent or an operation); never read it as the task's state.
+- `agent_state` is the one word a person reads on the task's card, and `agent_reason` the reason of the attention record behind it.
+- A task that works for its subagents has `agent_state` `working` with `agent_reason` `subagents`, one that works for an operation `operation`.
+- `stop` is null, or `{reason, at, retry_at, continues}` when the model provider refused the request.
+- `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
+- `stop.at` is the time of the stop.
+- `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
+- `stop.continues` false says that nothing continues it (`agent_state` `failed`, `agent_reason` `model_refused` or `model_access_missing`): a new prompt starts the next turn.
+- The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
+- It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
+- `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
+
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
 Add a fact as a new line or list entry, never as a clause appended inside an existing sentence: then two pull requests that change different sentences merge without conflict.

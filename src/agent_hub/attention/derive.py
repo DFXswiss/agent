@@ -61,12 +61,16 @@ that an open question (rule 3a) comes before the record of every other rule but 
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
-5. task `starting` → `working/starting`; task `working` → an operation of the task `accepted` or `executing` →
-   `working/operation`, no session of depth 0 `working` but a subagent `working` → `working/subagents`, else
-   `working/working`;
+5. task `starting` → `working/starting`; task `working` (ADR-4581: a session of it works, a subagent of it starts or
+   an operation of a live session of it runs, `agent_hub.sessions.derive.works_sql`) → an operation of the task
+   `accepted` or `executing` → `working/operation`, no session of depth 0 `working` but a subagent `working` or on its
+   way to work → `working/subagents`, else `working/working`;
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
-   (ref: the user it is assigned to); a task with a link in a stored conflict that no session was told of past the
+   (ref: the user it is assigned to); a task whose reason is a stop by the model provider
+   (`agent_hub.sessions.derive.MODEL_STOP_REASONS`, ADR-4581: a live session of it ended its last turn because the
+   provider refused the request, and rule 3d found no continuation due) → `blocked/model_refused` (ref: the main
+   session); a task with a link in a stored conflict that no session was told of past the
    bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
@@ -117,6 +121,8 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID
+
+from agent_hub.sessions.derive import MODEL_STOP_REASONS
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 ASCENDING, DESCENDING = "since_asc", "since_desc"
@@ -183,6 +189,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "conflict_untold",
                 "urgency_hold",
                 "pulls_unfinished",
+                "model_refused",
             ),
         ),
         WORKING: (
@@ -295,6 +302,11 @@ PULLS_UNFINISHED: Outcome = (BLOCKED, "pulls_unfinished")
 """Rule 6 (ADR-1490): an idle task whose main session stopped with pull request work of the newest instruction of a
 person unfinished, and which the hub's wake did not get going; it comes before the merge: such a pull request is not
 ready to be merged."""
+MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
+"""Rule 6 (ADR-4581): an idle task of which a live session ended its last turn because the model provider refused the
+request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
+platform is due (rule 3d comes first): nothing goes on by itself, so somebody must push it. It comes before the pull
+requests of the task: what they lack waits for the agent that stands still."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -737,6 +749,8 @@ def _idle(inputs: Inputs) -> Attention:
         return _session(credit, inputs.main_id)
     if inputs.assigned_to is not None and inputs.main_id is None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
+    if inputs.task_reason in MODEL_STOP_REASONS:
+        return _session(MODEL_REFUSED, inputs.main_id)
     held = _held_pulls(inputs)
     if held is not None:
         return _session(held, inputs.main_id)

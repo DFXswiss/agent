@@ -1,0 +1,96 @@
+# ADR-4581: A task works while anything of it works, and a stop by the model provider has its own reason
+
+Status: Proposed (2026-12-30).
+Amends [ADR-076](076-situation-view-and-attention-categories.md) (rule 5 for a task that works for a subagent on its way or an operation of a resting session, rule 6 with the reason `blocked/model_refused`).
+
+- [KONZEPT](../KONZEPT.md): [E-89](../KONZEPT.md#e-89)
+- Deviates from DESIGN.md: no
+- Summary: The hub stores a task as `working` as long as a session of it works, a subagent of it starts or resumes, or an operation of a live session of it runs, and as `idle` only when nothing of it works and nothing pending wakes it.
+  A turn the model provider refused leaves the task `idle` with the class of the refusal as `state_reason` and the time of the stop as `state_at`, and the attention record names it as `blocked/model_refused` once the platform continues nothing by itself.
+  There is no feature switch, no migration and no new field of the Agent API.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+A watcher that read `task.state` could not tell three cases apart on 2026-12-30.
+
+- A main session that ended its turn while its subagent was still on its way: the task showed `idle`, although the platform would wake the main session.
+- A main session that ended its turn while a test run, a review or a wait for checks of it ran: the same `idle`.
+- A main session whose turn the model provider refused with a rate limit (HTTP 429) and that nothing continued: the same `idle`.
+
+What the code did before this change:
+
+- `agent_hub.sessions.derive.task_state` answered `working` only when a session of the task was `working`, and otherwise followed the newest main session: `idle` once it rested.
+- `agent_hub.sessions.taskstate.refresh_task` read that with one `EXISTS` over the sessions of the task, so a subagent that was `working` already kept the task `working`.
+- A subagent in a state before `working` (`requested` to `prompt_delivering`) or `resuming` did not, and neither did an operation in `accepted` or `executing`.
+- The writers of an operation's state (`outbox/handlers_operation.py`, `operations/register.py`, `operations/jobs.py`) refreshed the attention record only, never the task state.
+- The guest classifies the end of a refused turn (`agent_guest.hook_addons.idle`, `stop_error`), and the runner used the class for its own continuation (`agent_runner.model.retry`), but reported the `idle` transition without a reason, so the hub never learned why the turn ended.
+- While a continuation of the runner was due, the attention record was `working/model_retry` (state word `paused`, with `wait_until`); once the runner gave up, the record fell back to `done/idle`, the record of a finished turn.
+
+What the platform does after a refusal (unchanged by this decision):
+
+- The runner continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes.
+- After a rate limit it then keeps probing for about eight days; after an overload or a server error it gives up after the third attempt, and nothing continues the turn.
+- It never continues a turn ended by a refused sign-in, a billing refusal or another class.
+- A session that got no model access at its start fails with `model_access_unavailable`; the hub continues its task only when the owner stores an access, never by time.
+
+## Decision
+
+### 1. One derivation of "the task works"
+
+- A task works (`agent_hub.sessions.derive.works_sql`) while a session of it is `working`, while a subagent of it is in a start-up state or `resuming`, or while an operation of it is `accepted` or `executing` and the session that requested it has not ended.
+- An operation of an ended session wakes nobody and does not count.
+- The stored `hub.task.state` is `working` then, whatever the main session's state; `idle` therefore means that nothing works and nothing pending wakes the task.
+- The states `scheduling`, `starting`, `failed` and `closed` stay the main session's, as before.
+- The hub writes the state where it can change: at every session transition, as before, and now also where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`, `settle_all`).
+- `settle` locks the task row and reads whether the task works in one statement, and derives the task again only when the stored state disagrees.
+- Every reader takes the stored state: the Agent API, the CLI (`task show`, `task wait`, `task list`), the task page, the attention lists and the notifications.
+- No client derives it again, and no read endpoint gets a new statement.
+
+### 2. A stop by the model provider
+
+- The runner reports the class of the refusal as the reason of the session's `idle` transition: `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` (`agent_runner.sessions.journal.MODEL_STOPS`).
+- The session row carries the reason while it is `idle`, and the transition keeps it with its time.
+- For the task the hub reads the transitions, not the session row: of each resting session the newest of a `working` transition and such an `idle` one decides, so a suspension keeps the stop and the next turn that works clears it (`model_stop_sql`).
+- An `idle` task carries the newest such stop of its sessions as `state_reason`, and `state_at` is the time of the stop.
+- The attention record is `working/model_retry` (state word `paused`, `wait_until`) while a continuation of the runner is due, as before, and `blocked/model_refused` (state word `failed`) once nothing continues the turn.
+- `blocked/model_refused` is a notification occasion like every record of `blocked`, and the task page shows it with its time.
+- A session without model access stays as it was: the task is `failed` with `model_access_unavailable` and the record `blocked/model_access_missing`.
+- The CLI names all of them in one field `stop` of `task show` and `task wait`: `{reason, at, retry_at, continues}`.
+- `task wait` goes on while a continuation is due and returns at once for a stop nothing continues.
+
+### 3. No automatic continuation is added
+
+- The classes the runner gives up on are those where a blind repetition costs money or cannot help (a refused sign-in, a billing refusal) or where three attempts already failed.
+- A continuation by the hub would need a new wake of a resting session with its own bounds, which is a decision of its own and not part of this one.
+
+### 4. Runner version
+
+- The runner version rises with `runner_raises/ADR-4581.json` of the kind `rule`.
+- The hub's minimum does not rise: an older runner reports no reason, and the hub then shows a plain `idle` as before.
+
+## Consequences for existing consumers
+
+- `agent_hub/sessions/taskstate.py` `refresh_task`: the booking of a task its agent reported done (`agent_done`) still runs when the task becomes `idle`; with an operation still running that is now the end of the operation, not the end of the turn.
+- `agent_hub/tasks/completion.py` `agent_done`: unchanged; it books only an `idle` task, and a stopped task is not done because its record is `blocked`.
+- `agent_hub/contexts/watch.py` `_refresh_tasks`: unchanged; it derives the records of `idle` tasks again, and a task that works for an operation is derived when the operation ends.
+- `agent_hub/attention/derive.py` rule 5: a task that works only for a subagent on its way is `working/subagents`, one that works for an operation of a resting session `working/operation`.
+- `agent_hub/attention/derive.py` rule 6: the records of a resting task (`done/idle`, `done/pull_…`, `needs_decision/merge`) appear when the last operation ended, no longer while one runs.
+- `agent_hub/attention/jobs.py`: unchanged; a `working/model_retry` record whose time passed is derived again and then becomes `blocked/model_refused` when no new continuation was reported.
+- The hub's own merge (auto-merge) and the coordinator read the attention record and the pull request's facts, not `task.state`; a task with a running operation was already no candidate through rule 6 only after its end, and stays so.
+- The wake of a main session after a subagent or an operation ended is the runner's and does not read `task.state`.
+- `agent_platform/tasks.py` `task_wait`: it settles on the task state as before, so it now waits through subagents on their way and running operations without a change of its own.
+- `web/src/ui/task-tabs/details/DetailsTab.tsx` and `consumption/ConsumptionTab.tsx` refresh the consumption while `row.state` is `working`: they now also refresh while only an operation or a starting subagent runs.
+
+## Bounds
+
+- `refresh_task` reads whether the task works and its stop in one statement, however many sessions the task has; before it read one `EXISTS`.
+- A registration, a reported step and an expiry of an operation add one statement (`settle`), which replaces nothing but precedes the refresh of the attention record they made before.
+- The statement reads the sessions of the task by the indexes of `hub.session` that lead with `task_id`, their transitions by the primary key from the newest, and the running operations by the partial index `operation_task_running`.
+- An operation that stays `executing` because its device never reports its end keeps the task `working` until the session ends; the hub expires `accepted` operations only.
+
+## Rollout
+
+- The hub and the runner are released together or the hub first; the CLI names `stop` as soon as it is released.
+- No migration and no backfill: a task stored `idle` with a running operation becomes `working` at the next step of that operation or the next transition of one of its sessions.
