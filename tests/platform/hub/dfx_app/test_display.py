@@ -112,6 +112,33 @@ def test_the_app_s_newest_own_run_reads_as_a_status_and_the_worse_of_both_counts
     assert other in merged
 
 
+@pytest.mark.parametrize(
+    ("app", "suite", "shown"),
+    [
+        ({"id": 6080269}, None, True),
+        ({"id": 6080269}, {"slug": "dfx-agent"}, True),
+        ({"slug": "dfx-agent"}, {"id": 6080269}, True),
+        (APP, APP, True),
+        ({"id": 6080269, "slug": "other-ci"}, None, False),
+        ({"id": 6080269, "slug": ""}, None, False),
+        ({"id": 777, "slug": "dfx-agent"}, None, False),
+        ({"id": "x", "slug": "dfx-agent"}, None, False),
+        ({"id": 6080269}, {"id": 6080269, "slug": "other-ci"}, False),
+        (APP, {"slug": "other-ci"}, False),
+        (APP, {"id": 777}, False),
+        (APP, ACTIONS, False),
+    ],
+)
+def test_a_check_run_that_names_another_app_anywhere_is_a_check(app: Run, suite: Run | None, shown: bool) -> None:
+    """The ID or the slug alone names the hub's App; what contradicts it, on the run or on its suite, makes a check, and
+    no verdict of the App."""
+    run = {"name": "test", "app": app, "check_suite": {"id": 5, "app": suite}}
+    assert display.is_display(run) is shown
+    assert merge.is_display(run) is shown
+    assert not display.is_verdict(run)
+    assert display.is_verdict({**run, "name": "agent/ci"}) is shown
+
+
 def test_the_device_and_the_command_line_know_the_one_app() -> None:
     from agent_cli import pr_lifecycle  # noqa: PLC0415 - the tool's own copy
 
@@ -119,7 +146,7 @@ def test_the_device_and_the_command_line_know_the_one_app() -> None:
     own = (found.app_id, found.slug)
     assert display.app() == own
     assert own == (merge.APP_ID, merge.APP_SLUG)
-    assert found.app_id == pr_lifecycle.DISPLAY_APP
+    assert own == (pr_lifecycle.DISPLAY_APP, pr_lifecycle.DISPLAY_SLUG)
 
 
 @pytest.mark.parametrize(

@@ -107,7 +107,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import hubfacts, metrics, owners, selfmerge, store, unlinked
+from agent_hub.automerge import heads, hubfacts, metrics, owners, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB
@@ -1168,6 +1168,8 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the hub's pool helper, as `hubfacts.build_due`
 
     now = clock()
+    with transaction(pool) as connection:  # the pass sees the age of each newest kept read itself (`heads.expire`)
+        heads.expire(connection, now)
     generation = _generation()  # before the candidates: a write after this read is never lost (`_settle`)
     # before the snapshot: what another pass settles after it is kept (`_settle`); a build's pass voids skipped links
     mark = _mark(() if pulls is None else pulls)

@@ -1031,7 +1031,7 @@ Git ancestry does not change: when a read found the base contained in its tip, a
 
 1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }` (`heads.wanted`, `heads.Ask`) for
    (a) the tip the newest kept read found (`hub.core_repo.ancestry_tip`), and
-   (b) at most `heads.BASES_PER_READ` = 16 bases without a valid answer whose time has come (`due_at`): a push's first, then by the lowest open pull request whose walk names it, never asked and asked longest ago first; a valid answer is never asked again;
+   (b) at most `heads.BASES_PER_READ` = 16 bases without a valid answer whose time has come (`due_at`): by the lowest open pull request whose walk names it, then those only a push named, never asked and asked longest ago first within each, so bases of pushes alone never hold the proof of an open pull request (Review 2 of #4457, point 4); a valid answer is never asked again;
    a base is wanted when a push of a merge owner's task names it (`heads.pushed`, by the same check of the task as the walk; a push of anybody else names none)
    or the walk of the open pull requests finds it (`heads.PULLS_PER_READ` = 5 open pull requests a read after `ancestry_cursor`, wrapping round, a round each time;
    at most `heads.DEPTH` + 1 = 201 probes of each one's way back, a probe that finds no row included, so at most 1005 probes a read whatever the boundaries);
@@ -1041,7 +1041,8 @@ Git ancestry does not change: when a read found the base contained in its tip, a
 2. `hub.core_default_answer` keeps one answer per repository and base: when a walk or a push last named it (`wanted_at`), the number of the lowest open pull request whose walk named it (`number`, null for a push alone) and the walk's round (`cycle`),
    the start of the newest kept read that asked it (`asked_at`) and of the newest that found it contained (`contained_at`, null after an answer outside, unchanged after no answer),
    and when it may be asked again (`due_at`: an answer of none or outside doubles the wait since it was asked before, from `heads.STALE_S` up to `heads.BACKOFF_MAX_S` = 3600 seconds, so one base GitHub cannot answer never holds the others);
-   at most `heads.ANSWERS_MAX` = 4000 rows per repository stay at every commit: every read and every push that names a base remove all beyond the 4000 that rank first, those a walk named in the last two rounds, then by the lowest pull request, a push's last;
+   at most `heads.ANSWERS_MAX` = 4000 rows per repository stay after every trim: every read and every push that names a base remove all beyond the 4000 that rank first, those a walk named in the last two rounds, then by the lowest pull request, a push's last;
+   a trim sees no row of a transaction that has not committed and no lock orders a push beside a read, so at a commit there are at most 4000 + 1005 (one read; two reads of a repository wait for each other) + one per push transaction open beside it, and the next trim removes them (Review 2 of #4457, point 6);
 3. `hub.core_repo` keeps the newest kept read: the hub's time before it asked (`ancestry_read_at`), GitHub's ID (`ancestry_github_id`), the default branch (`ancestry_branch`) and its tip (`ancestry_tip`), and where the walk goes on (`ancestry_cursor`, `ancestry_cycle`);
    a read **confirms** the chain when it began after that read, asked exactly that tip and found it contained in the tip it found (or the same tip): it becomes the newest kept read and keeps its answers;
    a read **breaks** the chain when the asked tip is outside the tip it found, or it names another GitHub ID or default branch than the hub kept, or none: every answer kept before is void for good (`ancestry_void_at`, the hub's time it keeps the read), the read becomes the newest kept read, keeps no answer and is a sign itself;
@@ -1052,12 +1053,13 @@ Git ancestry does not change: when a read found the base contained in its tip, a
    a sign is the hub's time of a push to the default branch that is not a plain forward push (forced, deleted, created), of any push whose repository has another GitHub ID than the hub keeps,
    of a row in doubt the hub of before still writes during the rollout (trigger `core_default_head_doubt`),
    of a read that broke the chain,
-   of the reader's pass once the newest kept read began more than `heads.MAX_AGE_S` = 600 seconds ago (`heads.expire`, set a minute before the pass), so reads that fail or confirm nothing hold the proofs after a bounded time,
-   and of every gap of a push the hub never stored (`hub.gh_delivery_gap`, by `listed_at`, live from a minute before the newest kept read) of the repository's GitHub ID or of none.
+   of the reader's pass and every pass of the hub's decision once the newest kept read began more than `heads.MAX_AGE_S` = 600 seconds ago (`heads.expire`, set a minute before the pass), so reads that fail or confirm nothing and a reader that stands still hold the proofs after a bounded time,
+   and of every gap of a push the hub never stored (`hub.gh_delivery_gap`, by `listed_at`, live from a minute before the newest kept read) of the repository's GitHub ID or of none, whatever its reason (hub migration `20261230180000_core_default_gap_any_reason`: a refusal `owner` cannot show whose delivery it was);
+   every delivery that names a listed core repository keeps its signs first, in a savepoint of its own, whatever its event or ref (a tag push of another GitHub ID too), and a read keeps what it proved of the kept tip, the ID and the branch in a transaction of its own before anything that can fail after it (Review 2 of #4457, points 1 and 3).
 
 A plain forward push voids nothing: it only adds ancestors.
 Nothing is derived from earlier rows, and only the hub's clock is compared with the hub's clock.
-A proof of more bases than one read asks is answered over several reads and keeps every answer through signs: a proof of 200 bases has all its answers after ceil(200 / 16) = 13 confirming reads.
+A proof of more bases than one read asks is answered over several reads and keeps every answer through signs: a proof of 200 bases has all its answers after ceil(200 / 16) = 13 confirming reads, and where GitHub takes no commit as `headRef` (only the at most 4 REST compares a read answer, the moved tip first) after at least ceil(200 / 4) = 50.
 25 open pull requests with ways back of 200 heads on distinct bases need 5000 answers, more than 4000: the pull requests are completed one after the other, the lowest first.
 The ones whose bases do not fit beside those of the lower ones wait until a lower one is merged or closed, and their bases asked meanwhile are removed again by the same read; the bounds only delay an exemption, never give one.
 
@@ -1085,9 +1087,10 @@ GitHub's `pushedAt` is no longer asked.
 
 **The window that remains.**
 From the moment GitHub applies a step back (a forced push, a deletion, another default branch, a repository created again) until the hub commits its first sign of it: the hand-off of a delivery it can recognise, the ledger's gap, the old hub's row in doubt, or a reconciliation that began a minute after the step back and could tell (it confirms or breaks the chain).
-At the longest `heads.STALE_S` + `heads.MAX_AGE_S` = 660 seconds and one pass of the reader (one second): the newest kept read began less than a minute after the step back (a later one answers it), and the reader's pass sets the sign once that read is 600 seconds old.
+At the longest `heads.STALE_S` + `heads.MAX_AGE_S` = 660 seconds by the clock of the process that decides: the newest kept read began less than a minute after the step back (a later one answers it), and it holds for at most 600 seconds after that.
+Once that read is 600 seconds old the reader's pass and every pass of the hub's decision set the sign, and the executor sets it itself right before it writes (`heads.expire`, `owners.holds`), whether the reader runs or not (Review 2 of #4457, point 5).
 A proof measured against a head the step back took away may count in that window, as before; the merge is written for exactly the decided head, and the executor asks the authority again right before it writes.
-Assumptions: GitHub's answer reflects every ref update committed more than a minute before the read began; a push GitHub delivers with `forced` false moved the branch forward; the clocks of the hub's processes do not go apart by more than a minute; the reader's pass runs while the hub decides.
+Assumptions: GitHub's answer reflects every ref update committed more than a minute before the read began; a push GitHub delivers with `forced` false moved the branch forward; the clocks of the hub's processes do not go apart by more than a minute, and each second the reader's clock is ahead of the deciding process's lengthens the window by one, to at most 720 seconds.
 
 **Rollout.**
 No row of `hub.core_default_head` is read any more, so no row of the old hub counts, whenever it was written; the table, `hub.core_default_line` and their rows stay until no hub of before runs.
@@ -1098,9 +1101,12 @@ A forced push only the hub of before took sets the doubt through the trigger.
 No GitHub request is added in the merge path or by the executor (E-93): the comparisons ride in the first page of the existing reconciliation (at most 17 instead of 50).
 A read adds REST compares only for what the first page left unanswered, at most 4; a first page that fails with the comparisons is asked once more without them.
 Per read: one first page with at most 17 comparisons, and at most 4 REST compares.
-A proof costs one primary key probe of `hub.core_repo`, one range of the gaps by `listed_at` (index `gh_delivery_gap_listed_push`) and per proven head one probe of its row and one of its answer;
-a read the walk of 5 open pull requests (at most 1005 probes of `core_head_write_head`, whatever number of pull requests are open, however long their ways are and however many boundaries each head names), one range of `core_default_answer_due`, and the updates by primary key, the insert of the found bases and one trim of the repository's rows (at most 4000 plus the ones the read added);
-a push of a merge owner's task one insert and the same trim; the reader's pass one update of the repositories whose newest kept read is too old; a delivery one update by primary key (`test_merge_owners_timing.py`, also with 500 open pull requests of 200 heads each, and with heads of four boundaries each).
+A proof costs one primary key probe of `hub.core_repo`, one range of the gaps by `listed_at` (index `gh_delivery_gap_listed_push`) and per proven head one probe of its rows and one of the answer of each;
+a read the walk of 5 open pull requests (at most 1005 rows, whatever number of pull requests are open and however long their ways are; where rows share boundaries each row probes each of its at most four, so up to about 4000 probes of `core_head_write_head`),
+one range of `core_default_answer_due`, and the updates by primary key, the insert of the found bases and one trim of the repository's rows (at most 4000 plus the ones the read added);
+a probe of the walk or of the proof reads every row of its head, as many as the head was written, since the index has no `at` (Review 2 of #4457, point 7: the true cost, measured with 1000 writes of one head and with shared boundaries);
+a push of a merge owner's task one insert and the same trim; the reader's pass, each pass of the hub's decision and each question of the executor one update of the repositories whose newest kept read is too old;
+a delivery one update by primary key per listed repository it names (`test_merge_owners_timing.py`, also with 500 open pull requests of 200 heads each, and with heads of four boundaries each).
 The tests run generated orders against a model of the real repository (`test_default_line.py`) and each finding through the hub's entry points (`test_default_line_entry_points.py`).
 There is no new feature switch; the owner asked for none.
 

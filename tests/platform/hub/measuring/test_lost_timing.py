@@ -1,0 +1,108 @@
+"""ADR-1191 section 6 for the two routes a device loses the VM of a measuring run on (ADR-2852): the start a restarted
+runner sends with a new claim, and the report of a loss. Both write the loss (`store._lose`) into `hub.measuring_job`,
+whose index `measuring_job_lost` takes the row then. `TRIES` requests run one after the other, beside the runs of
+`NIGHTS` nights of the same organization with `JOBS` VMs and `ROWS` rows each, as many as the five repositories have in
+one night. The device that reports the loss has finished all but one of the most rows a VM may have, each with the
+longest line. The tests judge no time: marked `timing`, they run only in a measuring run (CONTRIBUTING, "Tests marked
+`timing`"), whose script enters what the hub recorded and fails for a statement over the bound."""
+
+from __future__ import annotations
+
+import time
+from functools import partial
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.measuring import rules, store
+from tests.platform.hub import statement_budget
+from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measuring.test_place import line, run_of, scene, written
+from tests.platform.hub.quiet import quiet
+
+__all__ = ["scene"]
+TRIES = 10
+NIGHTS, JOBS, ROWS = 180, 420, 1900
+_RUNS = (
+    "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, state, reason, created_at, ended_at)"
+    " SELECT gen_random_uuid(), %(org)s, %(repo)s, repeat('a', 40), %(now)s::date - n, 'failed', 'nothing_measured',"
+    " %(now)s - make_interval(days => n), %(now)s - make_interval(days => n, hours => -5)"
+    " FROM generate_series(1, %(nights)s) AS n"
+)
+_JOBS = (
+    "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, attempts, cores, seconds, device_id, session_id,"
+    " placed_at, claim, started_at, lost_started_at, losses, waits_since, ended_at)"
+    " SELECT gen_random_uuid(), r.org_id, r.id, 'test', 'done', 1, 2, n, %(device)s, %(repo)s, r.created_at,"
+    " gen_random_uuid(), r.created_at, CASE WHEN n %% 10 = 0 THEN r.created_at END, (n %% 10 = 0)::integer,"
+    " r.created_at, r.ended_at FROM hub.measuring_run r, generate_series(1, %(jobs)s) AS n WHERE r.repo_id = %(repo)s"
+)
+_ROWS = (
+    "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
+    " SELECT j.org_id, j.run_id, 'response-times', 'GET /v1/' || j.n || '/' || k, j.id, repeat('x', 100), 'pass',"
+    " j.ended_at FROM (SELECT *, row_number() OVER (PARTITION BY run_id ORDER BY id) AS n FROM hub.measuring_job"
+    " WHERE session_id = %(repo)s) j, generate_series(1, %(rows)s) AS k WHERE (j.n - 1) * 5 + k <= %(rows)s AND k <= 5"
+)
+
+
+@pytest.fixture
+def lost(scene: Moves, migrated_db: HubDatabase) -> list[store.Placement]:
+    """`TRIES` started VMs of one run on the device `scene.room`, beside the volume (written without triggers)."""
+    entries = [[("response-times", f"GET /v1/{vm}/{n}") for n in range(rules.MAX_ROWS)] for vm in range(TRIES)]
+    run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(rows)) for rows in entries))
+    device, now = UUID(scene.room.id), scene.now()
+    values = {"org": UUID(scene.desk.org), "repo": UUID(uuid7()), "device": device, "now": now}
+    counts = {"nights": NIGHTS, "jobs": JOBS, "rows": ROWS}
+    with statement_budget.fixture_setup("lost"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        for statement in (_RUNS, _JOBS, _ROWS):
+            admin.execute(statement, {**values, **counts})
+
+    def begin(connection: store.Connection) -> list[store.Placement]:
+        found = []
+        for job in store.waiting(connection, TRIES):
+            placed = store.place(connection, job.id, device, now, UUID(uuid7()))
+            assert placed is not None
+            assert store.claim(connection, placed, UUID(uuid7()), now) == "first"
+            found.append(placed)
+        return found
+
+    placements = written(scene, begin)
+    assert len(placements) == TRIES
+    quiet(migrated_db, "hub.measuring_run", "hub.measuring_job", "hub.measuring_row")
+    return placements
+
+
+def answered(scene: Moves, path: str, placements: list[store.Placement], bodies: list[dict[str, Any]]) -> list[Any]:
+    """The answer of the device's request for each placement, the time of each printed."""
+    client, answers, durations = scene.fleet.client(scene.room), [], []
+    for placement, body in zip(placements, bodies, strict=True):
+        address = path.format(placement.job_id)
+        started = time.perf_counter()
+        response = client.post(address, json={"placement": placement.number, **body})
+        durations.append(time.perf_counter() - started)
+        assert response.status_code == 200, response.text
+        answers.append(response.json())
+    print("ADR-1191", path, "ms:", [round(seconds * 1000, 1) for seconds in durations])
+    reasons = "SELECT count(*) FROM hub.measuring_job WHERE state = 'waiting' AND lost_started_at IS NOT NULL"
+    assert scene.desk.rows(reasons) == [(TRIES,)]
+    return answers
+
+
+@pytest.mark.timing
+def test_the_start_of_a_restarted_runner_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
+    answers = answered(scene, "/v1/device/measuring-jobs/{}/start", lost, [{"claim": uuid7()} for _ in lost])
+    assert answers == [{"order": None}] * TRIES
+
+
+@pytest.mark.timing
+def test_the_report_of_a_lost_vm_at_volume(scene: Moves, lost: list[store.Placement]) -> None:
+    bodies = []
+    for placement in lost:
+        rows = written(scene, partial(store.open_rows, job_id=placement.job_id))
+        lines = [line(row, size=rules.MAX_LINE_BYTES) for row in rows[1:]]
+        bodies.append({"outcome": "lost", "reason": "vm_lost", "rows": lines})
+    answers = answered(scene, "/v1/device/measuring-jobs/{}/end", lost, bodies)
+    assert answers == [{"taken": True}] * TRIES

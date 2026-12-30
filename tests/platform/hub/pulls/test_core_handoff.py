@@ -712,6 +712,14 @@ def test_a_check_run_of_the_hub_that_only_shows_a_run_writes_nothing_and_reads_n
     verdict["check_run"]["app"] = app
     assert hand(writer, "check_run", verdict, 11) == [Read(Key.pull(repo, 12), "check", throttled=True)]
     assert row(writer)["ci"] == "failure"
+    # neither is one of the hub where a part of it names another App
+    suite["check_suite"]["app"] = {**app, "slug": "other-ci"}
+    assert hand(writer, "check_suite", suite, 12) == [Read(Key.pull(repo, 12), "check")]
+    build = gh.check_run(double(), CheckRun(21, "build", HEAD, "completed", "failure"), "completed", 1400, [12])
+    build["check_run"]["app"] = app
+    build["check_run"]["check_suite"] = {"id": 5, "app": {"slug": "other-ci"}}
+    hand(writer, "check_run", build, 13)
+    assert "build" in [item[3] for item in checks(writer)]
 
 
 def test_the_suites_of_one_app_on_one_head_share_one_row_and_leave_the_rollup(writer: Connection) -> None:

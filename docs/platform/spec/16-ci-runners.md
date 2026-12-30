@@ -2638,6 +2638,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
    A VM that started and was lost later counts with its start (`lost_started_at`).
    From the start of its run a VM that measures waits at most 20 hours and one that enters results at most 24, whatever else goes on; then it stays not finished (`too_late`).
    The hub moves the runs on before it ends such VMs, so a run past its limit places none, not even one that would only now enter the results.
+   The statement of every placement asks for that limit once more at its own time, so a run that passes it within a round gets no VM either, and the next round ends the job.
    The pull request names the reason beside each row of such a VM.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
