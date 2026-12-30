@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -551,12 +552,11 @@ def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(
     task, session = ops.session()
     repo = _repo(ops)
     verdicts, stored = [], []
-    for run in (1, 2, None):
+    # the third record stands a millisecond after its verdict's decision, so no verdict of the session gave it
+    for run, head, late in ((1, HEAD, 0), (2, HEAD, 0), (1, "b" * 40, 1)):
         operation, _answer = ops.decide(session, "review.verdict")
         at = ops.desk.rows("SELECT decided_at FROM hub.operation WHERE id = %s", operation)[0][0]
         ops.hub.clock.advance(1)
-        if run is None:
-            continue  # the session's newest verdict gave no record
         verdicts.append(operation)
         with ops.hub.app.state.hub.pool.connection() as connection:
             new = NewRecord(
@@ -565,10 +565,10 @@ def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(
                 repo=UUID(repo),
                 number=NUMBER,
                 kind="review",
-                head=HEAD,
+                head=head,
                 session=UUID(session),
                 task=UUID(task),
-                at=at,
+                at=at + timedelta(milliseconds=late),
                 run=run,
                 passes=1,
                 models=("model-one",),
@@ -578,15 +578,14 @@ def test_the_tasks_list_names_the_verdict_that_holds_the_words_of_a_review_todo(
     path = f"/v1/tasks/{task}/todos"
     expected = {
         record: {"operation_id": verdict, "wg_id": ops.desk.wg, "task_id": task}
-        for record, verdict in zip(stored, verdicts, strict=True)
+        for record, verdict in zip(stored[:2], verdicts[:2], strict=True)
     }
     assert ops.scene.reader.browser.get(path).json()["review_texts"] == expected
     _, asked = _register(ops, session, "task.todo_list", task_todo={"texts": True})
     assert asked["todo"]["review_texts"] == expected
     _, older = _register(ops, session, "task.todo_list", task_todo={})
     assert "review_texts" not in older["todo"]
-    ops.desk.execute("UPDATE hub.pull_record SET at = at + interval '1 millisecond' WHERE id = %s", stored[0])
-    assert ops.scene.reader.browser.get(path).json()["review_texts"] == {stored[1]: expected[stored[1]]}
+    assert {todo["record_id"] for todo in older["todo"]["todos"]} == set(stored)
 
 
 def test_the_tasks_list_answers_the_page_asked_for_and_its_total(ops: Ops) -> None:

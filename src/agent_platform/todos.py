@@ -124,7 +124,7 @@ Placed = tuple[dict[str, Any], todo_words.Place]
 
 
 def _may_hold(todo: dict[str, Any], event: dict[str, Any]) -> bool:
-    return todo_words.candidate(todo, event_id=event.get("id"), author=event.get("author"))
+    return todo_words.may_hold(todo, event_id=event.get("id"), author=event.get("author"))
 
 
 def _read(

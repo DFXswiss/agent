@@ -61,7 +61,7 @@ def _shown(todo: Mapping[str, Any], place: todo_words.Place, events: Opened) -> 
     """The words of the newest event that holds them; `locked` when that one does not open."""
     state = todo_words.shown(todo_words.NONE)
     for event, body in events:
-        if not todo_words.candidate(todo, event_id=event.event_id, author=event.author_id):
+        if not todo_words.may_hold(todo, event_id=event.event_id, author=event.author_id):
             continue
         if body is None:
             state = todo_words.shown(todo_words.LOCKED)

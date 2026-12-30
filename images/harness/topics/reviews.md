@@ -46,8 +46,7 @@ branch brought over; answer a platform job that asks for one earlier with the st
 - Check every to-do the pull request claims as done; one that is not done is a finding.
 <!-- switch end -->
 <!-- switch: pull_records finding_classes task_todos -->
-  In the record it is a `task_todo` with that ID in `reopens`; the platform enters each `task_todo` as a to-do
-  with the words of its `text`.
+  In the record it is a `task_todo` with that ID in `reopens`; each `task_todo` becomes a to-do that shows its `text`.
 <!-- switch end -->
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.

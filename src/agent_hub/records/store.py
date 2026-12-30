@@ -520,7 +520,7 @@ REVIEW_TEXTS: LiteralString = (
     " WHERE v.session_id = r.session_id AND v.created_at <= r.at + interval '2 minutes'"
     " AND v.created_at > r.at - interval '1 day' AND v.type = 'review.verdict' AND v.decided_at = r.at"
     " ORDER BY v.created_at DESC, v.id DESC LIMIT 1) o"
-    " WHERE r.id = ANY(%s) AND r.org_id = %s AND r.kind = 'review'"
+    " WHERE r.id = ANY(%s) AND r.org_id = %s"
 )
 """The `review.verdict` that gave each of the review records (`review_texts`): its registration stored the record and
 wrote its own decision at the same instant of the hub (`decided_at` = `at`), so no column names it. Per record of the

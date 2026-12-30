@@ -70,7 +70,7 @@ def place(todo: Mapping[str, Any], *, wg_id: str, task_id: str, review_texts: ob
     return Place(SESSION_KIND, str(found[0]), str(found[1]), str(found[2]))
 
 
-def candidate(todo: Mapping[str, Any], *, event_id: object, author: object) -> bool:
+def may_hold(todo: Mapping[str, Any], *, event_id: object, author: object) -> bool:
     """Whether the event may hold the to-do's words: for a to-do of an order only the one the hub names, by the author
     who signed the task's creation."""
     if todo.get("origin") != ORDER:
