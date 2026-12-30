@@ -3055,6 +3055,9 @@
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
   },
+  "src/agent_hub/merging/github_writer.py": {
+   "RATE_LIMIT_STATUSES": "external"
+  },
   "src/agent_hub/merging/grants.py": {
    "MAX_OPEN": "open"
   },
