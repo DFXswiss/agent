@@ -27,9 +27,12 @@ import pytest
 
 from agent_hub import features
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.operations import limits, review_records
 from agent_hub.records import review
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
@@ -398,11 +401,12 @@ def test_a_merge_is_known_after_the_key_of_the_workgroup_changed(ops: Ops) -> No
     assert marked(ops, stranger, todo)["todo"]["state"] == "done"
 
 
-def test_a_name_a_member_gave_a_link_makes_no_merge(ops: Ops) -> None:
+def test_only_a_devices_report_makes_the_merge_of_a_link(ops: Ops) -> None:
     """`todos.OUTSIDE_PULL`: the hub books a link's outcome and settles its watch from its read of the pull request the
-    link is named by. So neither says that the row's pull request is merged when a member gave the name, or when the
-    name is another pull request; the outcome of a link a device named by this one does."""
-    _task, session = ops.session()
+    link is named by and from the links marked as the same one, and the booking stays when the name or the mark is
+    gone. So an outcome the hub booked says nothing, with or without them; a device's report does, also of a link a
+    member named or marked, and also when the hub had booked the merge before."""
+    task, session = ops.session()
     _other, stranger = ops.session()
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
     device = ops.fleet.client(ops.device)
@@ -418,21 +422,21 @@ def test_a_name_a_member_gave_a_link_makes_no_merge(ops: Ops) -> None:
     )
     assert marked(ops, stranger, todo) == refusal  # the watch alone says nothing
     ops.hub.clock.advance(1)
-    item = {**link, "outcome": "merged", "at": format_time(ops.hub.clock())}
-    assert device.post("/v1/device/pr-outcomes", json={"items": [item]}).status_code == 200
+    now = ops.hub.clock()
+    with transaction(ops.hub.pool) as connection:
+        found = (UUID(ops.scene.wg), 1, TAG, UUID(task))
+        assert completion.watched_outcomes(connection) == [found]
+        completion.settle_watched(connection, found, now, Effects())
+    assert ops.desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", TAG) == [("merged",)]
+    assert marked(ops, stranger, todo) == refusal  # booked by the hub, no name and no mark (left)
+    # the device reports the same merge later: no change of the outcome, but its read of the review facts
+    item = {**link, "outcome": "merged", "at": format_time(now), "reviews": {"review1": "ok", "review2": "clean"}}
+    reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
+    assert reported.status_code == 200, reported.text
     named(ops, TAG, 545, "member")
-    for source, number in (("member", 545), ("member", 544), ("device", 545)):
-        ops.desk.execute("UPDATE hub.pr_link_pull SET source = %s, number = %s", source, number)
-        assert marked(ops, stranger, todo) == refusal, (source, number)
-    ops.desk.execute("UPDATE hub.pr_link_pull SET number = 544")
-    # marked as the same pull request as another link, in either direction: that one's merge may have settled this one
-    link["tag"] = OTHER
-    assert error(device.post("/v1/device/pr-links", json=link))[0] == 200
-    mark = "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE tag = %s"
-    for of, root in ((TAG, OTHER), (OTHER, TAG)):
-        ops.desk.execute(mark, 1, root, of)
-        assert marked(ops, stranger, todo) == refusal, of
-        ops.desk.execute(mark, None, None, of)
+    second = {**link, "tag": OTHER}
+    assert error(device.post("/v1/device/pr-links", json=second))[0] == 200
+    ops.desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", OTHER, TAG)
     assert marked(ops, stranger, todo)["todo"]["state"] == "done"
 
 
