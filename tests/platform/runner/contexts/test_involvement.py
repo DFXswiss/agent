@@ -1242,7 +1242,7 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
 
         async def answer(
             repo: str, branch: str, head_id: int, steps: list[Step]
-        ) -> tuple[tuple[int, tuple[str, ...]] | None, list[str]]:
+        ) -> tuple[tuple[int, tuple[str, ...], tuple[bool, bool, float, float]] | None, list[str]]:
             made: list[str] = []
             pushed = ""
             for step in steps:
@@ -1292,7 +1292,190 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
         assert (await answer("owner/case-third", "a", 5, third))[0] is None
         assert (await answer("owner/case-third-begun", "c", 9, third_begun))[0] is None
         proof, made = await answer("owner/case-found-again", "h", 5, found_again)
-        assert proof == (7, tuple(sorted(made[:2])))
+        assert proof is not None and proof[:2] == (7, tuple(sorted(made[:2])))
+
+    run(rig, body)
+
+
+TaskStep = tuple[str, str, dict[str, Any], dict[str, Any], int | None]
+"""A row of `test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_request`: task, type,
+params, result and the ID of the head's repository it names."""
+
+
+@pytest.mark.parametrize("case", ["shared", "recovered"])
+def test_a_row_two_pull_requests_may_hold_proves_neither_and_one_id_is_one_pull_request(rig: Rig, case: str) -> None:
+    """Findings A (`shared`) and D (`recovered`) of the review of #4532, each red at develop 7e0b2964.
+
+    (A) Task X read the old #1 of `a` in 5, task Y read #1 of `a` through the hub (no ID of the head's repository), X
+    read the new #1 of `a` in 7 (the repository made anew, its creation not on this device); Y pushed to `a` in 7 and
+    then opened #2. Y's read, which both may hold, made the new #1 a candidate of Y with Y's time, so the push took #1;
+    it takes #2 now, which Y opened after it. (D) Two creations of #7 that name the same ID of the pull request (the session's own one found again
+    after a lost answer, stored before `found_again`): the second one cut the rows of the pull request in two, so the
+    push proved only the second; both creations and the read between them prove the one pull request now."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        moments = iter(range(1, 100_000))
+        start = ck.contexts.now() - timedelta(days=1)
+        read = "github.get_pull_request"
+
+        async def answer(repo: str, branch: str, head_id: int, steps: list[TaskStep]) -> Any:
+            made: list[str] = []
+            pushed: tuple[str, datetime] | None = None
+            async with ck.contexts.sessions.transaction() as conn:
+                for task, op_type, params, result, head in steps:
+                    moment = next(moments)
+                    made.append(f"01930010-0000-7000-8000-{moment:012d}")
+                    at = start + timedelta(seconds=moment)
+                    stored = {**result, "head_repo_id": head} if op_type in IDENTIFIED and head is not None else result
+                    await conn.execute(
+                        "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params,"
+                        " result, created_at) VALUES (%s, %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)",
+                        (
+                            made[-1],
+                            session_id(1),
+                            task,
+                            WG,
+                            ORG,
+                            op_type,
+                            Jsonb({"repo": repo, **params}),
+                            Jsonb(stored),
+                            at,
+                        ),
+                    )
+                    pushed = (task, at) if op_type == "github.push" else pushed
+            assert pushed is not None
+            async with ck.contexts.sessions.transaction() as conn:
+                found = await store.proof_of_branch(
+                    conn, pushed[0], repo, branch, at=pushed[1], others=False, head_repo=repo, head_repo_id=head_id
+                )
+            return found, made
+
+        x, y = OTHER_TASK, TASK
+        if case == "shared":
+            shared: list[TaskStep] = [
+                (x, read, {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 5),
+                (y, read, {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, None),
+                (x, read, {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 7),
+                (y, "github.push", {"branch": "a"}, {"sha": "d" * 40}, 7),
+                (y, CREATE, {"head": "a"}, {"number": 2, "id": 2002}, 7),
+            ]
+            found, _made = await answer("owner/case-shared-read", "a", 7, shared)
+            assert found is not None and found[0] == 2
+            return
+        recovered: list[TaskStep] = [
+            (y, CREATE, {"head": "h"}, {"number": 7, "id": 70}, 5),
+            (y, read, {"number": 7}, {"head": {"ref": "h"}, "state": "open"}, 5),
+            (y, CREATE, {"head": "h"}, {"number": 7, "id": 70}, 5),
+            (y, "github.push", {"branch": "h"}, {"sha": "d" * 40}, 5),
+        ]
+        found, made = await answer("owner/case-recovered", "h", 5, recovered)
+        assert found is not None and found[:2] == (7, tuple(sorted(made[:3])))
+
+    run(rig, body)
+
+
+def test_the_pull_request_of_a_push_is_read_from_one_snapshot(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Finding B of the review of #4532, red at develop 7e0b2964: #1 of `b` with more reads than `store.ENOUGH` (read
+    as its classes, `store._reduced`) and a closing at 4; the push at 7, then #2 opened. Two rows stored late commit on
+    another connection after `_CLASSES` read the classes and before `_PICKED` read their rows: a read by another task
+    that found #1 closed at 6 (a class `_CLASSES` did not see), then a read of the task that found it open at 5 (a
+    class it saw). Each statement read its own snapshot, so the push saw #1 open at 5 and took it - an answer no state
+    of the store held: before both rows #1 was closed at 4, after both at 6. One snapshot for the whole resolution
+    (`store.snapshot`) sees neither, and the push takes #2."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        repo = "owner/case-snapshot"
+        start = ck.contexts.now() - timedelta(days=1)
+        rows: list[tuple[str, str, dict[str, Any], dict[str, Any], datetime]] = []
+        opened = {"head": {"ref": "b"}, "state": "open", "head_repo_id": 7}
+        read = "github.get_pull_request"
+        rows += [(TASK, read, {"number": 1}, opened, start + timedelta(milliseconds=n)) for n in range(store.ENOUGH + 8)]
+        rows.append((TASK, "github.update_issue", {"number": 1, "state": "closed"}, {}, start + timedelta(seconds=4)))
+        pushed = start + timedelta(seconds=7)
+        rows.append((TASK, "github.push", {"branch": "b", "commit_sha": "d" * 40}, {"sha": "d" * 40}, pushed))
+        made = {"number": 2, "id": 2002, "head_repo_id": 7}
+        rows.append((TASK, CREATE, {"head": "b", "base": "develop"}, made, start + timedelta(seconds=8)))
+        late = [
+            (OTHER_TASK, "github.get_issue", {"number": 1}, {"pull_request": True, "state": "closed"}, 6),
+            (TASK, read, {"number": 1}, opened, 5),
+        ]
+        insert = (
+            "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+            " created_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s) RETURNING id::text"
+        )
+        ids: list[str] = []
+        async with ck.contexts.sessions.transaction() as conn:
+            for task, op_type, params, result, at in rows:
+                stored = (Jsonb({"repo": repo, **params}), Jsonb(result), at)
+                cur = await conn.execute(insert, (session_id(1), task, WG, ORG, op_type, *stored))
+                found = await cur.fetchone()
+                assert found is not None
+                ids.append(found[0])
+        original = store._picked
+        committed: list[str] = []
+
+        async def delayed(conn: Any, *args: Any) -> Any:
+            if not committed:
+                for task, op_type, params, result, second in late:  # each on its own connection, committed at once
+                    async with ck.contexts.sessions.transaction() as other:
+                        await other.execute(
+                            insert,
+                            (
+                                session_id(1),
+                                task,
+                                WG,
+                                ORG,
+                                op_type,
+                                Jsonb({"repo": repo, **params}),
+                                Jsonb(result),
+                                start + timedelta(seconds=second),
+                            ),
+                        )
+                    committed.append(op_type)
+            return await original(conn, *args)
+
+        monkeypatch.setattr(store, "_picked", delayed)
+        touch = store.Touch(
+            operation_id=ids[-2],
+            session_id=session_id(1),
+            task_id=TASK,
+            wg_id=WG,
+            org_id=ORG,
+            type="github.push",
+            params={"repo": repo, "branch": "b", "commit_sha": "d" * 40},
+            result={"sha": "d" * 40, "head_repo_id": 7},
+            created_at=pushed,
+            attempts=0,
+            waits=0,
+        )
+        core: involvement.Core = (ORG, frozenset(), False, frozenset())
+        assert await involvement.target(ck.contexts, touch, core) == (repo, 2, "pushed")
+        assert len(committed) == 2  # the late rows came between the statements of the resolution
+
+    run(rig, body)
+
+
+def test_a_read_of_a_new_pull_request_of_an_old_number_is_no_read_before(rig: Rig) -> None:
+    """Finding C of the review of #4532, red at develop 7e0b2964: the session read #544 of `REPO`, which was made anew
+    under the same name, and then read the new #544 (another ID of its head's repository); name and number alone
+    took the second read for a read of the same pull request (`read_before`) and registered none for the new one. Now a
+    read that names another ID of the head's repository or another head branch is a read of another pull request; a
+    read of the new one again, or one that names neither, is a read before as ever."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        seen = {"head": {"ref": BRANCH, "sha": "a" * 40}}
+        old = await op(ck, "github.get_pull_request", pull(), seen)
+        new = await op(ck, "github.get_pull_request", pull(), seen, head=2002)
+        again = await op(ck, "github.get_pull_request", pull(), seen, head=2002)
+        other = await op(ck, "github.get_pull_request", pull(), {"head": {"ref": "other", "sha": "b" * 40}}, head=None)
+        listed = await op(ck, "github.list_commits", pull())  # names neither: a read before
+        assert await involvement.round(ck.contexts) == 5
+        assert roles(ck) == {key: (session_id(1), tag(), "read") for key in (old, new, other)}
+        found = await states(ck)
+        assert (found[again], found[listed]) == ("skipped", "skipped")
 
     run(rig, body)
 

@@ -1201,28 +1201,50 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
     return repo, rows, outcomes
 
 
-async def _both(conn: AsyncConnection[Any], asked: dict[str, Any]) -> tuple[int | None, int | None]:
-    """The answer of `store.pull_of_branch` by the reduced read (every number with a row read as its classes,
+Proof = tuple[int, tuple[str, ...], tuple[bool, bool, float, float]] | None
+"""The answer of `store.proof_of_branch`: the number, the operations of the chosen pull request and its place."""
+
+
+async def _both(conn: AsyncConnection[Any], asked: dict[str, Any]) -> tuple[Proof, Proof]:
+    """The answer of `store.proof_of_branch` by the reduced read (every number with a row read as its classes,
     `store._reduced`) and by the full read."""
-    answers: list[int | None] = []
+    answers: list[Proof] = []
     kept = store.ENOUGH
     try:
         for enough in (0, FULL):
             store.ENOUGH = enough
-            answers.append(await store.pull_of_branch(conn, **asked))
+            answers.append(await store.proof_of_branch(conn, **asked))
     finally:
         store.ENOUGH = kept
     return answers[0], answers[1]
 
 
+async def _identity(conn: AsyncConnection[Any], found: Proof) -> tuple[Any, ...] | None:
+    """What tells the chosen pull request and the evidence of the scope it was chosen by (finding F of the review of
+    #4532: not its number alone): the number, its creations - which both reads read whole - and its place among the
+    candidates (`store._judged`: opened after the write, the newest row of the scope at or before it, the first row
+    after it)."""
+    if found is None:
+        return None
+    cur = await conn.execute(
+        "SELECT id::text FROM runner.operation WHERE id = ANY(%s::uuid[])"
+        " AND type = 'github.create_pull_request' ORDER BY id",
+        (list(found[1]),),
+    )
+    return found[0], tuple(row[0] for row in await cur.fetchall()), found[2]
+
+
 async def _differ(conn: AsyncConnection[Any], asks: list[dict[str, Any]]) -> tuple[int, list[str]]:
-    """Of the asks, how many the full read links, and those whose reduced answer differs (`_both`)."""
+    """Of the asks, how many the full read links, and those whose reduced answer differs (`_both`): another pull
+    request, other creations of it, another place, or a row of its proof the full read does not place there."""
     linked = 0
     differ: list[str] = []
     for asked in asks:
         reduced, full = await _both(conn, asked)
         linked += full is not None
-        if reduced != full:
+        same = await _identity(conn, reduced) == await _identity(conn, full)
+        within = reduced is None or full is None or set(reduced[1]) <= set(full[1])
+        if not same or not within:
             differ.append(f"{asked['repo']} {asked['branch']} at {asked['at']}: {reduced} != {full}")
     return linked, differ
 

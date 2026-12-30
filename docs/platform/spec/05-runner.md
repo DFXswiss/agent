@@ -2935,11 +2935,13 @@ A hub that went back to a version from before them gets none: what waits is writ
   (`POST /v1/device/pr-links`, ADR-072 §8); the accepted epoch and tag are kept (`runner.context_pr_link`, HOT-53).
 - Who took part in them (`contexts.involvement`, ADR-650, runner migration `0071_pr_involvement`): every succeeded
   operation of the device that touched a pull request (opened or took over an open one - `adopted`, CI-02, never for
-  a session that finds its own pull request again -, pushed,
+  a session that finds its own pull request again, of equal pull request and head repository IDs where both name
+  one -, pushed,
   rebased, resolved conflicts, commented, reviewed, changed, merged or read it) is registered once with its role (`POST /v1/device/pr-involvement`), oldest first and at
   most 50 per round of a loop of its own (every 15 s, beside the exports, so the back-fill never delays a checkpoint) -
   after the update also every older one of the store (the back-fill).
-  A read counts once per session and pull request; outside the core repositories, while the hub keeps those, every
+  A read counts once per session and pull request (a read that names another head repository ID or head branch than
+  an earlier one is of another pull request); outside the core repositories, while the hub keeps those, every
   `github.get_pull_request` that showed a head is registered, never with the head, and without the repository or the
   number unless the installation of the core organization reaches the repository, as for every other operation
   ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
@@ -2950,11 +2952,12 @@ A hub that went back to a version from before them gets none: what waits is writ
   (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
   before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
-  find it open (the session's own pull request found again after a lost answer, `found_again`, is no such creation),
-  are never one pull request, and they follow each other: from the first row that proves a newer one begun after the
-  older one's last proof the older one is over, whichever pull requests of the number lie between (follow-up of
-  #4532), a newer one not known opened takes no push before the last proof of the ones before it, a row without an ID
-  that names no branch (or one both name) belongs to the one whose time it lies in, a recorded merge or closing of a
+  find it open (the session's own pull request found again after a lost answer, `found_again`, is no such creation,
+  nor one that names the pull request ID of an earlier opening), are never one pull request, and they follow each
+  other: from the first row that proves a newer one begun after the older one's last proof the older one is over,
+  whichever pull requests of the number lie between (follow-up of #4532), a newer one not known opened takes no push
+  before the last proof of the ones before it, a row without an ID that names no branch (or one both name) belongs to
+  the one whose time it lies in and gives every other one only its state, a recorded merge or closing of a
   creation reaches every other group of its part its facts do not exclude, and a closing without an ID or a branch
   counts against every one of its number that may be open then (begun by then and not ended by a newer one before it,
   or a newer one not known opened; Review 2 of #4461), and a reopening or a read that says open without them counts
@@ -2965,9 +2968,12 @@ A hub that went back to a version from before them gets none: what waits is writ
   and when each pull request begins and is last proven): at most two steps per class and stretch, 2K + 3 stretches for
   K openings and 2(K + 2P) + 3 for the classes placed by time with P pull requests of the number by their facts, so
   the steps grow with the classes times the openings and with the reads that name a branch without a head repository
-  ID times the pull requests of the number, never with the tasks of the rows that name neither (ADR-650, addendum of
-  2026-12-31); the head's repository only excludes, and one of which nothing is known counts only while none fits by
-  an ID or a name.
+  ID times the pull requests of the number, never with the tasks of the rows that name neither, a pair of a class and
+  a stretch is asked only where the stretch overlaps the time of the class's first to last row, and the pairs are read
+  in statements of at most `store._BATCH`, which bounds each statement while the work grows with the distinct spans
+  of the number (ADR-650, addendum of 2026-12-31); the head's repository only excludes, and one of which nothing is
+  known counts only while none fits by an ID or a name.
+  Both scopes of one push or rebase read one snapshot of the store (`REPEATABLE READ`, `store.snapshot`).
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries

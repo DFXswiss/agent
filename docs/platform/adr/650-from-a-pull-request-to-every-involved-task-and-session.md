@@ -252,3 +252,29 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   the rows that name neither.
   The timing fixture `tests/platform/runner/contexts/test_pull_of_branch_timing.py` measures that shape (`UNNAMED`)
   and the shapes with every creation an opening (`OPENINGS`).
+- A pair of a class and a stretch is asked only where the stretch overlaps the time from the first to the last row of
+  the class, which `_CLASSES` reads with the class (one more step each).
+  The pairs are made one after another and read in statements of at most `store._BATCH` pairs: that bounds one
+  statement, not the work of the call, which grows as stated above with the distinct spans of the number; more pairs
+  take more statements.
+- One snapshot: the resolution of a push or rebase, both task scopes and every statement of the reads above, runs in
+  one transaction at `REPEATABLE READ` (`store.snapshot`).
+  Under `READ COMMITTED` a row committed between `_CLASSES` and the read of the stretches was seen by the second but
+  its class not by the first, so the rule could take a pull request open that no state of the store showed open.
+- A row that two pull requests of a number may hold (a read without an ID or a branch, or with a branch both name,
+  placed by time) belongs to the one whose time it lies in; each other one that may be open then takes only its state.
+  Before, each took the whole row, so another task's read made a pull request a candidate of that task with that
+  task's time, and a push went to it instead of the pull request the task opened after the push.
+- Equal IDs of a pull request join, never cut: a creation that names GitHub's ID of a pull request an earlier opening
+  of the number named opened nothing then (the session's own one found again, stored before `found_again`).
+  Whether a session counts as its creator stays the role of its operation (`created` or `adopted`), apart from this
+  order of time.
+- The session's own creation (`OWN_CREATION`, CI-02 D-12) and the read a session made before (`read_before`) require
+  equal immutable IDs where both rows name one: the ID of the pull request and the ID of its head's repository, and
+  for a read also its head branch.
+  Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
+  its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
+  lost the adoption that should deny it.
+  A creation found again after a lost answer is the session's own only by the author and time window of
+  `github.pulls._own`; another session of the same GitHub account that opened the pull request inside that window
+  can still be taken for it, which this addendum does not close.
