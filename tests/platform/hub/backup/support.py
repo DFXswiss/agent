@@ -1198,8 +1198,9 @@ class Estate:
                 # an admin's start past the review rule that a controller does not serve
                 # (20261230054312_ci_start_past_review)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
-                " created_at, past_review, unserved_by) VALUES (%s, %s, %s, 'example-org/outside', 7, %s,"
-                " ARRAY['e2e'], %s, 'open', %s, true, %s)",
+                " created_at, past_review, unserved_by, by_admin, waiting)"
+                " VALUES (%s, %s, %s, 'example-org/outside', 7, %s, ARRAY['e2e'], %s, 'open', %s,"
+                " true, %s, true, 'archive_not_synced')",
                 (new_id(), org, wg, "b" * 40, writer.id, now, new_id()),
             ),
             (

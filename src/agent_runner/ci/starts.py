@@ -18,9 +18,11 @@ answers at once. The CI area relays the controller's two calls to the hub over t
   one (`session_reruns`) of the same form, which a controller from before the rule that a rerun never starts a heavy
   check for the first time does not read (`Controller._known_run`). An admin's starts past the review rule (ADR-4463)
   come in a fifth one (`past_review`), with their workgroup as the reruns and in no other list, so a controller from
-  before it never takes one and then holds its checks. The other starts of pull requests outside the core repositories
-  (ADR-4463) come in a sixth one (`outside`) of the same form and in no other list: the controller compares their
-  workgroup with the one that bears the head's run, which one from before the list would not do.
+  before it never takes one and then holds its checks. The other starts the hub refused before ADR-4463 come in a
+  sixth one (`poll_only`) of the same form and in no other list: those of pull requests outside the core repositories,
+  whose workgroup the controller compares with the one that bears the head's run, and those an admin gave in a workgroup
+  they hold no grant in (`by_admin`); a rerun among them says so (`rerun`). A controller that does not know the list
+  never takes one: it would read GitHub for it (KONZEPT E-93).
 - `HubStarts.end`: `POST /v1/device/ci-starts/{start}` with `taken`, or `refused` with one of `REASONS`; the hub ends an
   open start once (a conditional update), answers the same end again by the same device with the same state, and refuses
   every other (`409 conflict`: the start ended otherwise, expired, its head was pushed over or its pull request closed,
@@ -48,9 +50,22 @@ OFF_S = 300.0
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 """A start's ID, a UUIDv7 (the area refuses another one before it asks the hub)."""
 OUTCOMES = frozenset({"taken", "refused"})
-REASONS = frozenset({"unknown_check", "other_workgroup", "not_from_session", "repository_not_served"})
-"""What the controller refuses a start with; the head and the open pull request the hub judges itself. The last one ends
-nothing: the start stays `open` for a controller that serves the repository."""
+WAITING = ("head_not_synced", "archive_not_synced")
+"""What a start of ADR-4463 waits for of the controller's own regular poll (KONZEPT E-93): no read answers the start."""
+REASONS = frozenset(
+    {
+        "unknown_check",
+        "other_workgroup",
+        "not_from_session",
+        "pull_request_left",
+        "repository_not_served",
+        *WAITING,
+    }
+)
+"""What the controller refuses a start with; the head and the open pull request the hub judges itself, but a closure the
+controller saw ends an admin's start past the review rule for good (`pull_request_left`). `repository_not_served` and
+`WAITING` end nothing: the start stays `open`, for a controller that serves the repository or until the poll brought
+what is missing."""
 STARTS_MAX = 20
 """The most starts one answer of `starts` relays in its six lists (the hub's
 `agent_hub.cistart.store.DEVICE_SHOWN`). The answer is one line of the runner's socket, at most
@@ -125,6 +140,17 @@ def _reruns(found: object) -> list[dict[str, Any]]:
     return [start for start in _of_wg(found) if start["checks"]]
 
 
+def _polled(found: object) -> list[dict[str, Any]]:
+    """The starts of the list `poll_only` that fit (`_scoped`), each with whether it is a rerun, which names its checks,
+    and whether an admin gave it without a grant; none for an answer without the list."""
+    kept: list[dict[str, Any]] = []
+    for item in found if isinstance(found, list) else []:
+        start = _scoped(item)
+        if start is not None and (start["checks"] or item.get("rerun") is not True):
+            kept.append({**start, "rerun": item.get("rerun") is True, "by_admin": item.get("by_admin") is True})
+    return kept
+
+
 def _starts(found: object, *, automatic: bool = False) -> list[dict[str, Any]]:
     """The starts of one list of the hub's answer that fit (`_start`); none for an answer without the list."""
     items = found if isinstance(found, list) else []
@@ -151,8 +177,8 @@ class HubStarts:
     """The sessions' open reruns of the last `open` (module docstring), which the area relays as `session_reruns`."""
     past_review: list[dict[str, Any]] = field(default_factory=list)
     """The admins' open starts past the review rule of the last `open` (module docstring), relayed as `past_review`."""
-    outside: list[dict[str, Any]] = field(default_factory=list)
-    """The other open starts outside the core repositories of the last `open` (module docstring), as `outside`."""
+    poll_only: list[dict[str, Any]] = field(default_factory=list)
+    """The other open starts of ADR-4463 of the last `open` (module docstring), relayed as `poll_only`."""
 
     async def open(self, *, fresh: bool = False) -> list[dict[str, Any]]:
         """The open starts, the members' and the hub's own, in `automatic` the hub's own alone and in `reruns` the
@@ -160,7 +186,7 @@ class HubStarts:
         none while the hub has the switch off. `fresh` asks the hub also while the read rests: the controller asks so
         once before it accepts a comment command (`Controller._orders`), so a command right after the activation never
         starts checks beside the action."""
-        self.automatic, self.reruns, self.session_reruns, self.past_review, self.outside = [], [], [], [], []
+        self.automatic, self.reruns, self.session_reruns, self.past_review, self.poll_only = [], [], [], [], []
         if not fresh and self.clock() < self.off_until:
             return []
         try:
@@ -185,7 +211,7 @@ class HubStarts:
         self.session_reruns = _reruns(answer.get("session_reruns"))[: left - len(self.reruns)]
         left -= len(self.reruns) + len(self.session_reruns)
         self.past_review = _of_wg(answer.get("past_review"))[:left]
-        self.outside = _of_wg(answer.get("outside"))[: left - len(self.past_review)]
+        self.poll_only = _polled(answer.get("poll_only"))[: left - len(self.past_review)]
         return starts
 
     async def end(self, start_id: str, outcome: str, reason: str | None) -> tuple[str, bool | None]:

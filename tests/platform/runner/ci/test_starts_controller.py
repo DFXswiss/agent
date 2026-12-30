@@ -73,6 +73,8 @@ class Hub:
 
     unserved: list[tuple[str, str]] = field(default_factory=list)
     """`(start ID, device)` of each report of a controller that does not serve the repository."""
+    waiting: list[tuple[str, str]] = field(default_factory=list)
+    """`(start ID, reason)` of each report of what a start waits for (`agent_hub.cistart.store.WAITS`)."""
 
     def listed(self) -> list[dict[str, Any]]:
         gone = set(self.ended) | self.hidden
@@ -86,11 +88,14 @@ class Hub:
             if self.ended[ident] == (state, reason, device):
                 return state  # the same end again by the same device (a lost answer)
             raise LinkRefused("ended")
-        if ident in self.hidden:
+        if ident in self.hidden and reason != "pull_request_left":  # which ends a hidden one too (`END_LEFT`)
             raise LinkRefused("ended")  # `409 conflict` with the derived reason, as the runner relays it
         if reason == "repository_not_served":
             self.unserved.append((ident, device))
             return "open"  # it ends nothing (`agent_hub.cistart.store.UNSERVED`)
+        if reason in ("head_not_synced", "archive_not_synced"):
+            self.waiting.append((ident, reason))
+            return "open"
         self.ended[ident] = (state, reason, device)
         return state
 
@@ -118,11 +123,11 @@ class StartsLink(FakeLink):
         self.past: set[str] = set()
         """The starts an admin gave past the review rule, which the hub lists apart (`past_review`)."""
         self.beyond: set[str] = set()
-        """The ordinary starts of a pull request outside the core repositories, listed apart (`outside`)."""
+        """The other starts the hub refused before ADR-4463, reruns as well, which it lists apart (`poll_only`)."""
         self.keys: dict[str, str] = {}
         """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
         self.lose_check = False
-        """The runner takes each `check`, but its answer never comes back (`LinkDown`)."""
+        """The runner takes each `check`, but its answer never comes back (`LinkDown`), nor that of `joined`."""
         self.crash: str | None = None
         """The controller dies at its next `check`: `sent` before the runner has it, `taken` after."""
         self.schedule: dict[str, Any] | None = None
@@ -143,12 +148,17 @@ class StartsLink(FakeLink):
                 return {"starts": [{**item, "checks": list(self.mixed)} for item in listed], "automatic": None}
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
             past = [item for item in listed if item["id"] in self.past]
-            outside = [item for item in listed if item["id"] in self.beyond]
-            reruns = [item for item in listed if "wg_id" in item and item not in [*past, *outside]]
-            starts = [item for item in listed if "checks" in item and item not in [*reruns, *past, *outside]]
+            polled = [
+                {**item, "rerun": item.get("rerun", False), "by_admin": item.get("by_admin", False)}
+                for item in listed
+                if item["id"] in self.beyond
+            ]
+            listed = [item for item in listed if item["id"] not in self.past | self.beyond]
+            reruns = [item for item in listed if "wg_id" in item]
+            starts = [item for item in listed if "checks" in item and item not in reruns]
             by_session = [item for item in reruns if item["id"] in self.by_session]
             reruns = [item for item in reruns if item not in by_session]
-            apart = {"session_reruns": by_session, "past_review": past, "outside": outside}
+            apart = {"session_reruns": by_session, "past_review": past, "poll_only": polled}
             return {"starts": starts, "automatic": automatic, "reruns": reruns, **apart}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
@@ -160,7 +170,15 @@ class StartsLink(FakeLink):
         return {"state": state, "automatic": OWN in self.hub.starts[body["start_id"]]}
 
     async def _other(self, op: str, body: dict[str, Any]) -> dict[str, Any]:
-        """Every operation but those of the starts: a `check` of a known key joins that check."""
+        """Every operation but those of the starts: a `check` of a known key joins that check, and `joined` asks for it
+        alone."""
+        if op == "joined":
+            self.calls.append((op, body))
+            if self.fail.get(op):
+                raise self.fail[op].pop(0)
+            if self.lose_check:
+                raise LinkDown("ConnectionResetError")
+            return {"check_id": self.keys.get(body["key"])}
         if op == "check" and self.crash == "sent":
             raise Crash
         if op == "check" and body["key"] in self.keys and not self.fail.get(op):
@@ -199,10 +217,12 @@ MIXED = DEFINITION.replace(b'"lint", "kind": "light"', b'"lint", "kind": "heavy"
 """`unit` light and `lint` heavy."""
 
 
-def outside_start(ident: str = START, *, checks: tuple[str, ...] = ("lint",), wg: str = WG) -> dict[str, Any]:
+def outside_start(
+    ident: str = START, *, checks: tuple[str, ...] = ("lint",), wg: str = WG, **marks: bool
+) -> dict[str, Any]:
     """A start of a pull request outside the core repositories, as the runner relays it (ADR-4463): with its
-    workgroup."""
-    return {**start(ident, checks=checks), "wg_id": wg}
+    workgroup; `rerun` a rerun there, `by_admin` one an admin gave without a grant."""
+    return {**start(ident, checks=checks), "wg_id": wg, **marks}
 
 
 def _setup(
@@ -1885,9 +1905,10 @@ def test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_r
 
     - The controller dies before the write that spends the release: the release still waits for the first key; the rerun
       gives the check another key, so the release ends and nothing starts.
-    - After the write and before the runner has it (`sent`), and after the runner took and ended it (`taken`): the first
-      key alone is asked again, and the rerun's own key waits for the Review 1. Where that key runs only after the
-      rerun came, it is the run the rerun asked for, and the next rerun waits."""
+    - After the write and before the runner has it (`sent`): the runner says that nothing runs or ran under the key, so
+      the release is lost and nothing starts (Review 2 of #4463: a second `check` of the key is never sent).
+    - After the runner took and ended it (`taken`): the runner names that check, and the rerun's own key waits for the
+      Review 1."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.fits = dict(NO_ROOM)
     assert _pass_over(control, link, clock, past_start()) == ("taken", None)
@@ -1913,14 +1934,11 @@ def test_a_crash_at_the_start_of_a_released_check_never_gives_its_release_to_a_r
     assert link.hub.ended[THIRD][0] == "taken"
     link.fits = {}
     _ticks(control, clock, 5)
-    if when == "sent":
-        for check_id in link.keys.values():
-            link.finish(check_id, "failed")
-        _ticks(control, clock, 3)
+    if when == "sent":  # the lost run ended `error`: the next order queues the check again
         link.hub.starts[FOURTH] = rerun(FOURTH)
         _ticks(control, clock, 3)
         assert link.hub.ended[FOURTH][0] == "taken"
-    assert len(set(_lint_keys(link))) == (0 if when == "before the write" else 1)
+    assert len(_lint_keys(link)) == (1 if when == "taken" else 0)
     assert control.past_review == {}
     (run,) = [run for run in control.heads[KEY].runs if run.check.name == "lint"]
     assert (run.state, control.heads[KEY].held(run)) == ("queued", True)
@@ -1951,11 +1969,11 @@ def test_a_release_the_ledger_does_not_take_starts_nothing(tmp_path: Path, monke
 
 @pytest.mark.parametrize("ended", [True, False], ids=["ended there", "still runs"])
 @pytest.mark.parametrize("restart", [True, False])
-def test_a_released_start_without_an_answer_is_asked_again_under_its_key_alone(
+def test_a_released_start_without_an_answer_is_only_asked_for_under_its_key(
     tmp_path: Path, ended: bool, restart: bool
 ) -> None:
-    """The reconcile of the same start: the answer was lost, so the same key is asked again, also after a restart. A
-    member's rerun meanwhile gets no release."""
+    """The reconcile of the same start: the answer was lost, so the runner is asked which check it has under the key
+    (`joined`), also after a restart, and the check itself is sent once. A member's rerun meanwhile gets no release."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.lose_check = True
     assert _pass_over(control, link, clock, past_start()) == ("taken", None)
@@ -1969,7 +1987,8 @@ def test_a_released_start_without_an_answer_is_asked_again_under_its_key_alone(
     assert control.past_review == {KEY: _release(sent={"lint": 0})}
     link.lose_check = False
     _ticks(control, clock, 5)
-    assert (len(link.keys), len(set(_lint_keys(link))), control.past_review) == (1, 1, {})
+    assert (len(link.keys), len(_lint_keys(link)), control.past_review) == (1, 1, {})
+    assert {body["key"] for body in link.ops("joined")} == set(link.keys)
 
 
 @pytest.mark.parametrize("restart", ["after the end", "before the end"])
@@ -2293,6 +2312,7 @@ def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None
 
 def test_the_ledger_keeps_an_admins_start_with_its_workgroup() -> None:
     kept = StartIntent(*KEY, SHA, ("lint",), member=True, wg=WG, past=True, version=version_of(MIXED))
+    kept.poll_only = kept.seen = kept.over = True
     assert start_intent_of(kept.entry(OTHER)) == (OTHER, kept)
     for broken in ({"wg": None}, {"names": ["!lint"]}):
         assert start_intent_of({**kept.entry(OTHER), **broken}) is None

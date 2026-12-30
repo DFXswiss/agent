@@ -10,6 +10,9 @@ outside the core repositories, through the routes on a real PostgreSQL:
 - each start there is given in the workgroup whose session created the pull request, which bears its checks, and in
   another one refused `other_workgroup`; where the hub knows no creation, in the workgroup of the row's task;
 - a pull request the hub keeps is never `404`: the refusal names what is wrong;
+- the device reads a start the hub refused before ADR-4463 in `past_review` or `poll_only` alone, a start that waits for
+  the controller's regular poll says for what, and one whose pull request the controller saw leave has ended for good;
+- a duplicate names the workgroup of the open start to its readers alone;
 - a CI controller that does not serve the repository says so, and the start stays open for another one;
 - the hub before this change starts, reads and ends beside these rows (`BEFORE`, its own statements).
 
@@ -48,6 +51,11 @@ def _refusal(reason: str, **detail: str) -> tuple[int, dict[str, object]]:
     return 409, {"error": "conflict", "detail": {"reason": reason, **detail}}
 
 
+def _duplicate(checkpoints: Checkpoints, wg: str | None = None) -> tuple[int, dict[str, object]]:
+    """The refusal of a second start by whoever may read the workgroup of the first one."""
+    return _refusal("duplicate", wg_id=wg or str(checkpoints.scene.wg))
+
+
 def _forbidden(reason: str) -> tuple[int, dict[str, object]]:
     return 403, {"error": "forbidden", "detail": {"reason": reason}}
 
@@ -63,7 +71,7 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     assert ask(checkpoints, admin, 42) == _refusal("review1_missing")  # never without asking for it
     status, made = ask(checkpoints, admin, 42, checks=["e2e"], past_review=True)
     assert (status, made["past_review"], made["state"], made["actor_id"]) == (200, True, "open", admin.id), made
-    assert ask(checkpoints, admin, 42, past_review=True) == _refusal("duplicate")
+    assert ask(checkpoints, admin, 42, past_review=True) == _duplicate(checkpoints)
     assert _audited(checkpoints) == [
         ("refused", "review1_missing", None),
         ("requested", None, "review1_missing"),
@@ -125,7 +133,7 @@ def test_a_start_that_waits_for_the_review_does_not_hold_the_admins_one_up(check
     set_pull(checkpoints, 47, review1_result="defects")
     assert ask(checkpoints, admin, 47, past_review=True)[0] == 200
     set_pull(checkpoints, 47, review1_result="no_defect")
-    assert ask(checkpoints, writer, 47) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 47) == _duplicate(checkpoints)
 
 
 def _elsewhere(checkpoints: Checkpoints) -> str:
@@ -157,8 +165,9 @@ def test_an_admin_reaches_every_workgroup_of_the_organization(checkpoints: Check
     status, page = error(admin.browser.get(path, params=query))
     assert (status, [item["id"] for item in page["starts"]]) == (200, [made["id"]])
     assert audit_rows(desk, store.AUDIT)[-1][3]["by_admin"] is True
+    assert desk.rows("SELECT by_admin FROM hub.ci_start") == [(True,)]
     clock.advance(1)
-    assert error(admin.browser.post(path, json=body)) == _refusal("duplicate")
+    assert error(admin.browser.post(path, json=body)) == _duplicate(checkpoints, wg)
     assert audit_rows(desk, store.AUDIT)[-1][3]["by_admin"] is True
     clock.advance(1)
     desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", wg)
@@ -168,6 +177,45 @@ def test_an_admin_reaches_every_workgroup_of_the_organization(checkpoints: Check
     clock.advance(1)
     assert error(admin.browser.post(unknown, json=body)) == (404, {"error": "not_found"})
     assert error(admin.browser.get(unknown, params=query)) == (404, {"error": "not_found"})
+
+
+def test_the_device_reads_a_start_by_the_role_of_the_organization_apart(checkpoints: Checkpoints) -> None:
+    """The hub refused it before ADR-4463, so the controller must not read GitHub for it: it stands in `poll_only`
+    alone, which no controller from before knows. One given with a grant in the workgroup stays an ordinary one."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    reviewed(checkpoints, 71)
+    made = ask(checkpoints, scene.writer, 71, checks=["e2e"])[1]
+    found = device_open(checkpoints)[1]
+    assert ([item["id"] for item in found["starts"]], found["poll_only"]) == ([made["id"]], [])
+    desk.execute("UPDATE hub.ci_start SET by_admin = true")
+    for rerun in (False, True):
+        desk.execute("UPDATE hub.ci_start SET rerun = %s", rerun)
+        found = device_open(checkpoints)[1]
+        assert (found["starts"], found["reruns"], found["automatic"]) == ([], [], [])
+        [item] = found["poll_only"]
+        assert (item["id"], item["rerun"], item["by_admin"]) == (made["id"], rerun, True)
+
+
+def test_a_duplicate_names_the_workgroup_of_the_open_start_to_its_readers_alone(checkpoints: Checkpoints) -> None:
+    """The pull request is linked to tasks of two workgroups, and the start was given in the other one: the refusal
+    names that workgroup, whose list shows the start, to an admin, and tells a writer without a grant there nothing of
+    it. Red on the old state: neither answer said where the start stands."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    reviewed(checkpoints, 72)
+    assert ask(checkpoints, scene.writer, 72)[0] == 200
+    elsewhere = _elsewhere(checkpoints)
+    desk.execute("UPDATE hub.ci_start SET wg_id = %s", elsewhere)
+    assert ask(checkpoints, scene.writer, 72) == _refusal("duplicate")
+    assert ask(checkpoints, scene.admin, 72) == _duplicate(checkpoints, elsewhere)
+
+
+def test_a_member_learns_that_the_archive_holds_their_start(checkpoints: Checkpoints) -> None:
+    """A member with a write grant is told `wg_archived`; one who only reads still `wg_write`."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    reviewed(checkpoints, 73)
+    desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", str(scene.wg))
+    assert ask(checkpoints, scene.writer, 73) == _forbidden("wg_archived")
+    assert ask(checkpoints, scene.reader, 73) == _forbidden("wg_write")
 
 
 def test_a_reader_keeps_the_starts_of_their_own_archived_workgroup(checkpoints: Checkpoints) -> None:
@@ -259,15 +307,16 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
     assert ask(checkpoints, writer, 544, **named, head_sha=NEWER) == _refusal("not_the_head")
     status, made = ask(checkpoints, writer, 544, **named, checks=["ci"])
     assert (status, made["repo"], made["state"], made["past_review"]) == (200, OUTSIDE, "open", False), made
-    assert ask(checkpoints, writer, 544, **named) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 544, **named) == _duplicate(checkpoints)
     # with its workgroup and apart, so a controller that does not compare the workgroup never takes it
     found = device_open(checkpoints)[1]
-    [item] = found["outside"]
+    [item] = found["poll_only"]
     assert (item["id"], item["repo"], item["checks"]) == (made["id"], OUTSIDE, ["ci"])
-    assert (item["wg_id"], found["starts"]) == (str(checkpoints.scene.wg), [])
+    assert (item["wg_id"], item["rerun"], item["by_admin"]) == (str(checkpoints.scene.wg), False, False)
+    assert found["starts"] == []
     # the head pushed over: the start reads so, and its end names it, from the row
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", NEWER, row)
-    assert device_open(checkpoints)[1]["outside"] == []
+    assert device_open(checkpoints)[1]["poll_only"] == []
     assert listed(checkpoints, writer, 544, repo=OUTSIDE)[1]["starts"][0]["state"] == "not_the_head"
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", HEAD, row)
@@ -287,9 +336,9 @@ def test_an_admin_passes_the_review_rule_outside_too(checkpoints: Checkpoints, r
 
 
 KINDS: dict[str, tuple[str, dict[str, Any]]] = {
-    "ordinary": ("outside", {}),
+    "ordinary": ("poll_only", {}),
     "past review": ("past_review", {"past_review": True}),
-    "rerun": ("reruns", {"rerun": True}),
+    "rerun": ("poll_only", {"rerun": True}),
 }
 """The list of the device's read and the fields of each kind of start."""
 
@@ -316,6 +365,7 @@ def test_a_start_outside_is_given_in_the_workgroup_that_bears_the_checks(checkpo
     assert status == 200, made
     [item] = device_open(checkpoints)[1][name]
     assert (item["id"], item["wg_id"]) == (made["id"], str(scene.wg))
+    assert item.get("rerun", False) is (kind == "rerun")
 
 
 def test_a_row_without_a_creation_is_started_in_the_workgroup_of_its_task(checkpoints: Checkpoints) -> None:
@@ -361,9 +411,53 @@ def test_a_controller_that_does_not_serve_the_repository_says_so(checkpoints: Ch
     assert _audited(checkpoints)[1:] == [("refused", "repository_not_served", None)]
     [shown] = listed(checkpoints, writer, 552, repo=OUTSIDE)[1]["starts"]
     assert (shown["state"], shown["unserved"], shown["reason"], shown["device_id"]) == ("open", True, None, None)
-    assert [item["id"] for item in device_open(checkpoints)[1]["outside"]] == [made["id"]]
+    assert [item["id"] for item in device_open(checkpoints)[1]["poll_only"]] == [made["id"]]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "repository_not_served") == _refusal("ended")
+
+
+def test_a_start_that_waits_for_the_poll_says_for_what(checkpoints: Checkpoints) -> None:
+    """The controller reads nothing at GitHub for the start (KONZEPT E-93): it reports what it waits for, the start
+    stays open and reads so, the same report again changes nothing, and taking the start clears it."""
+    scene = checkpoints.scene
+    pull(checkpoints, 74)
+    made = ask(checkpoints, scene.admin, 74, past_review=True)[1]
+    assert made["waiting"] is None
+    opened = {"state": "open", "automatic": False}
+    for reason in (store.WAITING[0], store.WAITING[0], store.WAITING[1]):
+        assert device_end(checkpoints, made["id"], "refused", reason) == (200, opened)
+        [shown] = listed(checkpoints, scene.writer, 74)[1]["starts"]
+        assert (shown["state"], shown["waiting"], shown["reason"], shown["device_id"]) == ("open", reason, None, None)
+    assert _audited(checkpoints)[1:] == [("refused", reason, None) for reason in store.WAITING]
+    assert [item["id"] for item in device_open(checkpoints)[1]["past_review"]] == [made["id"]]
+    assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
+    [shown] = listed(checkpoints, scene.writer, 74)[1]["starts"]
+    assert (shown["state"], shown["waiting"]) == ("taken", None)
+    assert device_end(checkpoints, made["id"], "refused", store.WAITING[0]) == _refusal("ended")
+
+
+@pytest.mark.parametrize("now", ["closed", "pushed over", "back"])
+def test_a_pull_request_the_controller_saw_leave_ends_the_start_for_good(checkpoints: Checkpoints, now: str) -> None:
+    """Whatever the hub's records say of the pull request by then, also when it is open at the same head again: closing
+    ended what was passed over, so the start is never handed out again. Red on the old state: the reason was unknown,
+    and the reopened pull request got its start back."""
+    scene = checkpoints.scene
+    pull(checkpoints, 75)
+    made = ask(checkpoints, scene.admin, 75, past_review=True)[1]
+    if now == "closed":
+        set_pull(checkpoints, 75, state="closed")
+    elif now == "pushed over":
+        set_pull(checkpoints, 75, head_sha=NEWER)
+    ended = {"state": "refused", "automatic": False}
+    for _ in range(2):  # the second one repeats a lost answer
+        assert device_end(checkpoints, made["id"], "refused", store.PULL_LEFT) == (200, ended)
+    set_pull(checkpoints, 75, state="open", head_sha=HEAD)
+    assert device_end(checkpoints, made["id"], "refused", store.PULL_LEFT) == (200, ended)
+    assert device_open(checkpoints)[1]["past_review"] == []
+    [shown] = listed(checkpoints, scene.writer, 75)[1]["starts"]
+    assert (shown["state"], shown["reason"]) == ("refused", store.PULL_LEFT)
+    assert _audited(checkpoints)[-1] == ("refused", store.PULL_LEFT, None)
+    assert ask(checkpoints, scene.admin, 75, past_review=True)[0] == 200  # a new order starts it again
 
 
 def test_a_pull_request_the_hub_keeps_is_never_unknown(checkpoints: Checkpoints) -> None:

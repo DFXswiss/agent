@@ -35,8 +35,8 @@ calls GitHub and decides nothing (KONZEPT E-58).
 - **Refusals.** The hub's refusal comes with its `reason` (`REASONS`, `FORBIDDEN`, and for a code without one
   `ci_start_session` and `ci_start_unknown`), and `next` says what to do about it: the text of
   `errors.NEXT_FOR_REASON` for `ci_start_<reason>`, because the same reason means something else to another command. A
-  start the controller refused, or that no controller may serve, shows its reason and what to do in `pr ci-starts`
-  (`TOLD`).
+  start the controller refused, that no controller may serve, or that waits for the controller's regular poll
+  (`waiting`, ADR-4463) shows its reason and what to do in `pr ci-starts` (`TOLD`).
 """
 
 from __future__ import annotations
@@ -81,14 +81,29 @@ GITHUB = (
     "start the repository's own GitHub workflows on the pull request's page or at GitHub, or run one again with"
     " workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account"
 )
+FOLLOWED = (
+    "the label ci, Ready for review or a clean Review 1 record of the head makes the regular poll of a draft bring it;"
+    " until then nothing starts, and within an hour the start expires"
+)
 TOLD = {
+    "unknown_check": "a name is no check of .agent/ci.json on the base branch, or --rerun named a heavy check that"
+    " never ran on this head: take the names from `checks` of that file, and start a heavy check for the first time"
+    " without --rerun: pr ci-start {pull} --head <sha> --check <check>",
     ELSEWHERE: "the checks are borne by the workgroup whose session created the pull request: pr ci-start {pull}"
     " --head <sha> --wg <wg_id>",
     "not_from_session": f"no session of the platform created the pull request, so nobody bears its checks: {GITHUB}",
+    "pull_request_left": "the pull request closed or got another head before the CI controller took the start, which"
+    " ends what it passed over also when that head is back: start it again with pr ci-start {pull} --head <sha>"
+    " --past-review, or without it once the head has its Review 1",
+    "head_not_synced": "the CI controller reads nothing at GitHub for this start and does not follow the head yet:"
+    f" {FOLLOWED}",
+    "archive_not_synced": "the CI controller reads nothing at GitHub for this start, and its regular poll has not"
+    f" brought the head's code yet, usually with the next one: {FOLLOWED}",
     "unserved": f"a CI controller of the workgroup does not serve this repository; unless another one does, nothing"
     f" starts and the start expires within an hour: {GITHUB}",
 }
-"""What to do about a start of the list that starts nothing, by the controller's reason or `unserved`."""
+"""What to do about a start of the list that starts nothing, by the controller's reason, what it waits for (`waiting`)
+or `unserved`."""
 RERUN_WORDS = "ci rerun re-run retry again restart failed aborted jobs check wiederholen erneut neu starten"
 WORDS = "ci checks heavy schwer start starten prüfungen run agent-ci suite"
 
@@ -139,10 +154,10 @@ def _workgroup(account: Account, repo: str, number: int, wg: str | None) -> str:
         raise
 
 
-def refusal(error: PlatformError, place: str) -> PlatformError:
+def refusal(error: PlatformError) -> PlatformError:
     """The hub's refusal of a start with its `reason` and, as `next`, what to do about it (module docstring); any other
-    failure as it came. `wg_id`: the workgroup the hub names with `other_workgroup`, and with `duplicate` the one the
-    start was sent to (`place`), whose list shows the start that waits."""
+    failure as it came. `wg_id`: the workgroup the hub names, with `other_workgroup` the one that bears the checks and
+    with `duplicate` the one whose list shows the start that waits; the hub names neither to whoever may not read it."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
     known = {"conflict": REASONS, "forbidden": FORBIDDEN}.get(str(code), ())
     if reason not in known:
@@ -150,7 +165,7 @@ def refusal(error: PlatformError, place: str) -> PlatformError:
         if reason is None:
             return error
     step = NEXT_FOR_REASON[("hub_refused", f"ci_start_{str(reason).removeprefix('ci_start_')}")]
-    named = {ELSEWHERE: error.detail.get("wg_id"), "duplicate": place}.get(str(reason))
+    named = error.detail.get("wg_id") if reason in (ELSEWHERE, "duplicate") else None
     fields = {"wg_id": named} if isinstance(named, str) else {}
     return PlatformError(
         "hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason, next=step, **fields
@@ -161,7 +176,7 @@ def _send(account: Account, place: str, body: dict[str, Any]) -> dict[str, Any]:
     try:
         return account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
     except PlatformError as error:
-        raise refusal(error, place) from None
+        raise refusal(error) from None
 
 
 def ci_start(
@@ -196,7 +211,7 @@ def ci_start(
     try:
         start = _send(account, place, body)
     except PlatformError as error:
-        named = error.fields.get("wg_id")
+        named = error.fields.get("wg_id") if error.fields.get("reason") == ELSEWHERE else None
         if wg is not None or not isinstance(named, str) or named == place:
             raise
         place = named  # the hub knows whose session created the pull request; the task's workgroup was a guess
@@ -243,7 +258,13 @@ def _line(item: dict[str, Any]) -> str:
     reason = item.get("reason")
     shown = f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={names or 'heavy'}"
     shown += "".join(f" {flag}" for flag in ("rerun", "past_review", "unserved") if item.get(flag) is True)
-    return shown + (f" reason={reason}" if reason else "")
+    waiting = f" waiting={item['waiting']}" if _waits(item) else ""
+    return shown + waiting + (f" reason={reason}" if reason else "")
+
+
+def _waits(item: dict[str, Any]) -> bool:
+    """Whether the start still waits, or expired while it did, for what its `waiting` names (ADR-4463)."""
+    return isinstance(item.get("waiting"), str) and item.get("state") in ("open", "expired")
 
 
 def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None = None) -> dict[str, Any]:
@@ -262,6 +283,7 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
     lines = [_line(item) for item in starts]
     held = {str(item.get("reason")) for item in starts}
     held |= {"unserved" for item in starts if item.get("unserved") is True and item.get("state") in ("open", "expired")}
+    held |= {str(item["waiting"]) for item in starts if _waits(item)}
     lines += [f"  > {name}: {told.format(pull=f'{repo}#{number}')}" for name, told in TOLD.items() if name in held]
     cut = found.get("cut") is True
     following = str(starts[-1].get("id")) if cut and starts else None

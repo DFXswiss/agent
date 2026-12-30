@@ -50,13 +50,18 @@ from tests.platform.hub.tasks.support import audit_rows
 
 TAKEN = {"state": "taken", "automatic": False}
 """The answer to the end of a member's start."""
-LISTS = ("starts", "automatic", "reruns", "session_reruns", "past_review", "outside")
+LISTS = ("starts", "automatic", "reruns", "session_reruns", "past_review", "poll_only")
 NOTHING_OPEN: dict[str, object] = {**{name: [] for name in LISTS}, "cut": False}
 """The device's read without an open start."""
 
 
-def _refusal(reason: str) -> tuple[int, dict[str, object]]:
-    return 409, {"error": "conflict", "detail": {"reason": reason}}
+def _refusal(reason: str, **detail: str) -> tuple[int, dict[str, object]]:
+    return 409, {"error": "conflict", "detail": {"reason": reason, **detail}}
+
+
+def _duplicate(checkpoints: Checkpoints) -> tuple[int, dict[str, object]]:
+    """The refusal of a second start, which names the workgroup of the first one to its reader."""
+    return _refusal("duplicate", wg_id=str(checkpoints.scene.wg))
 
 
 def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Checkpoints) -> None:
@@ -97,7 +102,7 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     assert ask(checkpoints, writer, 42, head_sha="e" * 40) == _refusal("not_the_head")
     status, first = ask(checkpoints, writer, 42)
     assert status == 200, first
-    assert ask(checkpoints, writer, 42) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 42) == _duplicate(checkpoints)
     set_pull(checkpoints, 42, state="closed")
     assert ask(checkpoints, writer, 42) == _refusal("not_open")
     rows = audit_rows(desk, store.AUDIT)
@@ -132,7 +137,7 @@ def test_the_head_of_a_release_starts_without_a_review_1(
     status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
     assert status == 200, body
     assert (body["head_sha"], body["checks"], body["state"]) == (HEAD, ["coverage", "test"], "open")
-    assert ask(checkpoints, writer, 70) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 70) == _duplicate(checkpoints)
 
 
 @pytest.mark.parametrize(
@@ -600,10 +605,10 @@ def test_a_rerun_is_a_duplicate_only_of_an_open_one_of_the_same_check(checkpoint
     writer = checkpoints.scene.writer
     reviewed(checkpoints, 62)
     assert ask(checkpoints, writer, 62, checks=["coverage", "flow"], rerun=True)[0] == 200
-    assert ask(checkpoints, writer, 62, checks=["flow"], rerun=True) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 62, checks=["flow"], rerun=True) == _duplicate(checkpoints)
     assert ask(checkpoints, writer, 62, checks=["lint"], rerun=True)[0] == 200
     assert ask(checkpoints, writer, 62)[0] == 200  # a start of the heavy checks beside open reruns
-    assert ask(checkpoints, writer, 62) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 62) == _duplicate(checkpoints)
 
 
 def test_a_rerun_of_another_workgroup_holds_none_up(checkpoints: Checkpoints) -> None:
@@ -618,7 +623,7 @@ def test_a_rerun_of_another_workgroup_holds_none_up(checkpoints: Checkpoints) ->
     status, own = ask(checkpoints, writer, 68, checks=["flow"], rerun=True)
     assert status == 200, own
     assert [item["id"] for item in device_open(checkpoints)[1]["reruns"]] == [own["id"]]
-    assert ask(checkpoints, writer, 68, checks=["flow"], rerun=True) == _refusal("duplicate")
+    assert ask(checkpoints, writer, 68, checks=["flow"], rerun=True) == _duplicate(checkpoints)
 
 
 def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints) -> None:

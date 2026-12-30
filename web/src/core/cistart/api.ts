@@ -19,9 +19,12 @@ type Client = Pick<TasksContext, 'client'>;
  *  pull request it keeps (`not_the_head`, `not_open`) or its age (`expired`). */
 export const START_STATES = ['open', 'taken', 'refused', 'not_the_head', 'not_open', 'expired'] as const;
 export type StartState = (typeof START_STATES)[number];
+/** What an open start waits for of the CI controller's regular poll (ADR-4463): the head, or its archive. */
+export const START_WAITS = ['head_not_synced', 'archive_not_synced'] as const;
+export type StartWait = (typeof START_WAITS)[number];
 /** The reasons of a refused start: the hub's at once, the controller's on the stored start (`unknown_check`,
- *  `other_workgroup`, `not_from_session`); each has
- *  words in de and en (`ci.start.reason.<code>`). */
+ *  `other_workgroup`, `not_from_session`, `pull_request_left`), and what an open one waits for (`START_WAITS`); each
+ *  has words in de and en (`ci.start.reason.<code>`). */
 export const START_REASONS = [
   'not_open',
   'not_the_head',
@@ -32,6 +35,8 @@ export const START_REASONS = [
   'no_task',
   'other_workgroup',
   'not_from_session',
+  'pull_request_left',
+  ...START_WAITS,
   'expired',
   'forbidden',
   'mode_needs_instruction',
@@ -50,6 +55,8 @@ export interface CiStart {
   readonly actorId: string | null;
   readonly state: StartState;
   readonly reason: string | null;
+  /** What an open start waits for; null for every other one, and from a hub that names none. */
+  readonly waiting: StartWait | null;
   readonly createdAt: string;
   readonly endedAt: string | null;
 }
@@ -77,6 +84,7 @@ function startOf(value: unknown): CiStart | null {
     actorId: actor_id,
     state: state as StartState,
     reason: why,
+    waiting: (state === 'open' && START_WAITS.find((code) => code === value.waiting)) || null,
     createdAt: created_at,
     endedAt: ended,
   };

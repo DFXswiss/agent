@@ -2342,6 +2342,7 @@
   },
   "src/agent_runner/ci/controller.py": {
    "AUDIT_UNSENT_MAX": "answer",
+   "KEPT_ARCHIVES_MAX": "size",
    "LEFTOVER_MAX": "answer",
    "ORDERS_SEEN_MAX": "answer"
   },
@@ -6940,10 +6941,10 @@
   },
   "contracts/api/device-ci-starts.response.json": {
    "/properties/automatic/maxItems": "page",
-   "/properties/outside/maxItems": "page",
-   "/properties/outside/items/properties/checks/maxItems": "answer",
    "/properties/past_review/maxItems": "page",
    "/properties/past_review/items/properties/checks/maxItems": "answer",
+   "/properties/poll_only/maxItems": "page",
+   "/properties/poll_only/items/properties/checks/maxItems": "answer",
    "/properties/reruns/maxItems": "page",
    "/properties/reruns/items/properties/checks/maxItems": "answer",
    "/properties/session_reruns/maxItems": "page",

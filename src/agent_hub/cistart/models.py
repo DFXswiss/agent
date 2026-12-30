@@ -42,12 +42,26 @@ class EndRequest(BaseModel):
     """Body of `POST /v1/device/ci-starts/{start}`: the controller took the start (`taken`, `reason` null) or refused
     it with a reason only it can judge (`refused`: `unknown_check`, `other_workgroup` for a start of another workgroup
     than the one that bears the head's checks, `not_from_session` for a pull request no session of the platform
-    created); the head and the open pull request the hub judges itself (`store.state_of`). `repository_not_served` ends
-    nothing: another controller may serve the repository (`store.UNSERVED`)."""
+    created, `pull_request_left` for a start past the review rule whose pull request it saw closed or with another
+    head); the head and the open pull request the hub judges itself otherwise (`store.state_of`). Three reasons end
+    nothing: `repository_not_served`, since another controller may serve the repository (`store.UNSERVED`), and
+    `head_not_synced` and `archive_not_synced`, what the start waits for of the controller's regular poll
+    (`store.WAITS`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["taken", "refused"]
-    reason: Literal["unknown_check", "other_workgroup", "not_from_session", "repository_not_served"] | None
+    reason: (
+        Literal[
+            "unknown_check",
+            "other_workgroup",
+            "not_from_session",
+            "pull_request_left",
+            "repository_not_served",
+            "head_not_synced",
+            "archive_not_synced",
+        ]
+        | None
+    )
 
     @model_validator(mode="after")
     def _reason_with_refused(self) -> EndRequest:

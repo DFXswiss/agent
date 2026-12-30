@@ -228,7 +228,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": False,
     }
     clock[0] = OFF_S - 1
@@ -238,7 +238,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": False,
     }
     clock[0] = OFF_S
@@ -249,7 +249,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": True,
     }
     clock[0] = OFF_S + 1  # the way back: the hub answers `404` again
@@ -259,7 +259,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": False,
     }
 
@@ -277,7 +277,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": False,
     }
     clock[0] = 1.0  # the activation: the hub offers the starts from now on
@@ -288,7 +288,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": False,
     }
     assert len(hub.calls) == 1  # the plain read rests
@@ -298,7 +298,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
         "reruns": [],
         "session_reruns": [],
         "past_review": [],
-        "outside": [],
+        "poll_only": [],
         "action": True,
     }
     assert len(hub.calls) == 2
@@ -406,29 +406,43 @@ def test_the_starts_past_the_review_rule_are_relayed_apart() -> None:
     assert asyncio.run(area.handle("starts", {}))["past_review"] == []
 
 
-def test_the_starts_outside_the_core_repositories_are_relayed_apart() -> None:
-    """ADR-4463: an ordinary start of such a pull request never stands in `starts`, where a controller from before the
-    list would take it without comparing the workgroup; one without a workgroup is dropped."""
+def test_the_starts_the_hub_refused_before_are_relayed_apart() -> None:
+    """ADR-4463: such a start never stands in `starts` or `reruns`, where a controller from before the list would take
+    it without comparing the workgroup and read GitHub for it; one without a workgroup is dropped, and so is a rerun
+    without a name."""
     hub, clock = FakeHub(), [0.0]
     starts = _starts(hub, clock)
     area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
     given = {**ITEM, "id": START[:-1] + "5", "wg_id": START[:-1] + "9", "checks": []}
-    broken = [{**given, "head_sha": "nope"}, {**given, "wg_id": "nope"}, ITEM, "nope"]
+    again = {**given, "id": START[:-1] + "6", "checks": ["e2e"], "rerun": True, "by_admin": True}
+    broken = [{**given, "head_sha": "nope"}, {**given, "wg_id": "nope"}, {**given, "rerun": True}, ITEM, "nope"]
     hub.answers = [
-        {"starts": [ITEM], "automatic": [], "outside": [given, *broken], "cut": False},
-        {"starts": [ITEM], "automatic": [], "outside": [given] * 30, "cut": True},
+        {"starts": [ITEM], "automatic": [], "poll_only": [given, again, *broken], "cut": False},
+        {"starts": [ITEM], "automatic": [], "poll_only": [given] * 30, "cut": True},
         {"starts": [ITEM], "automatic": [], "cut": False},
     ]
     found = asyncio.run(area.handle("starts", {}))
     assert [start["id"] for start in found["starts"]] == [START]
-    assert [(start["id"], start["wg_id"], start["checks"]) for start in found["outside"]] == [
-        (given["id"], given["wg_id"], [])
+    names = ("id", "wg_id", "checks", "rerun", "by_admin")
+    assert [tuple(start[name] for name in names) for start in found["poll_only"]] == [
+        (given["id"], given["wg_id"], [], False, False),
+        (again["id"], given["wg_id"], ["e2e"], True, True),
     ]
-    assert len(asyncio.run(area.handle("starts", {}))["outside"]) == STARTS_MAX - 1
-    assert asyncio.run(area.handle("starts", {}))["outside"] == []
+    assert len(asyncio.run(area.handle("starts", {}))["poll_only"]) == STARTS_MAX - 1
+    assert asyncio.run(area.handle("starts", {}))["poll_only"] == []
 
 
-@pytest.mark.parametrize("reason", ["other_workgroup", "not_from_session", "repository_not_served"])
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "other_workgroup",
+        "not_from_session",
+        "pull_request_left",
+        "repository_not_served",
+        "head_not_synced",
+        "archive_not_synced",
+    ],
+)
 def test_every_reason_of_the_controller_reaches_the_hub(reason: str) -> None:
     hub, clock = FakeHub(), [0.0]
     hub.answers = [{"state": "refused", "automatic": False}]

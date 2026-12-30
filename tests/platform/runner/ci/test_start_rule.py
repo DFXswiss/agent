@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import TIME
 from agent_runner.ci.controller import HELD, PAUSED, TICK_S, WAIT_HEAVY, Controller, Head, Orphan, Run, light_allowed
 from agent_runner.ci.definition import Check, parse
@@ -750,15 +751,16 @@ def test_a_restart_never_starts_a_heavy_check_that_ended_again(tmp_path: Path, s
 
 
 @pytest.mark.usefixtures("tick_order")
-def test_a_command_not_applied_yet_survives_a_restart(tmp_path: Path) -> None:
+def test_a_command_not_applied_yet_survives_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A command whose checks could not be added yet (the archive failed) stays pending in the ledger: the restarted
     controller applies it once, though it skips the comment."""
+    monkeypatch.setattr(controller_module, "KEPT_ARCHIVES_MAX", 0)
     control, link, github, _clock, _logs, orders = _mixed(tmp_path)
     github.open = [Pull(7, SHA, "develop")]
     _tick(control)
     _tick(control)
     link.finish("ck-000000000001")
-    _tick(control, poll=False)  # every check of the head ended: its archive is gone
+    _tick(control, poll=False)  # every check of the head ended, and no archive is kept: it is gone
     github.fail["archive"] = ["server_error"]
     orders.append(Order(1, 7, SHA, ("suite",), WALL + 1))
     _tick(control)  # the followed head takes the command, its archive fails
@@ -1528,7 +1530,7 @@ def test_a_head_with_heavy_checks_only_is_followed_without_a_run(tmp_path: Path)
     _tick(control)
     assert link.ops("check") == []
     assert github.statuses == []
-    assert github.archives == []
+    assert len(github.archives) == 1  # the regular poll brings it once, for a start that comes later (ADR-4463)
     assert "ci.head_without_started_checks number=7 heavy=1 light=1" in logs
     orders.append(Order(1, 7, SHA, (), WALL + 1))
     _tick(control)

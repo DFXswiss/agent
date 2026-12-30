@@ -2255,7 +2255,7 @@
               "$ref": "#/$defs/uuid"
             },
             "wg_id": {
-              "description": "conflict other_workgroup of POST /v1/workgroups/{wg}/ci-starts: the workgroup that bears the checks of the pull request, only for a member who may read it (contracts/changes/CI-START.md)",
+              "description": "conflict other_workgroup of POST /v1/workgroups/{wg}/ci-starts: the workgroup that bears the checks of the pull request; conflict duplicate of it: the workgroup whose open start it repeats; only for a member who may read it (contracts/changes/CI-START.md)",
               "$ref": "#/$defs/uuid"
             }
           },

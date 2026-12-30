@@ -29,7 +29,8 @@ the owner's connection before the call and outside the timer (`Bench.resets`):
 - `GET /v1/device/ci-starts`: the oldest open starts of the current heads in the device's workgroups (`cut`);
 - `POST /v1/device/ci-starts/{start}`: the first end (`taken`), the same end again (the lost answer), and the end of a
   start whose head was pushed over (`409 not_the_head`, read by the second statement), and the report of a controller
-  that does not serve the repository (`unserved`).
+  that does not serve the repository (`unserved`), that waits for its poll (`waiting`) or saw the pull request leave
+  (`pull_request_left`).
 
 The plans of the statements on the hub's own table are asserted to read by its indexes, never by a sequential scan."""
 
@@ -151,6 +152,8 @@ ROUTES = {
     "POST /v1/device/ci-starts/{start} (repeated)": ("taken", "taken_before"),
     "POST /v1/device/ci-starts/{start} (not_the_head)": ("superseded_end", "pushed"),
     "POST /v1/device/ci-starts/{start} (unserved)": ("unserved", "opened"),
+    "POST /v1/device/ci-starts/{start} (waiting)": ("waiting", "opened"),
+    "POST /v1/device/ci-starts/{start} (pull_request_left)": ("left", "pushed"),
 }
 """Each measured path: its call (`calls`) and the state it starts from (`resets`)."""
 
@@ -196,7 +199,7 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
     """The measured calls by their names in `ROUTES`; `start` is the measured start of the head."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     writer, reader, device = scene_.writer.browser, scene_.reader.browser, checkpoints.client()
-    path, end = f"/v1/workgroups/{scene_.wg}/ci-starts", f"/v1/device/ci-starts/{start}"
+    path = f"/v1/workgroups/{scene_.wg}/ci-starts"
     deep = owner.execute(
         "SELECT id FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s ORDER BY created_at DESC, id DESC"
         " OFFSET %s LIMIT 1",
@@ -241,6 +244,15 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         page = ok(device.get("/v1/device/ci-starts", extensions=NOT_CONTRACT))
         assert (len(page["starts"]), page["cut"]) == (store.DEVICE_SHOWN, True)
 
+    named = (create, rerun, duplicate, listed, listed_before, listed_most, device_open)
+    others = (*device_ends(checkpoints, start), *other_starts(checkpoints))
+    return {call.__name__: call for call in (*named, *others)}
+
+
+def device_ends(checkpoints: Checkpoints, start: str) -> tuple[Callable[[], Any], ...]:
+    """The ends of the measured start and the reports about it by the scene's device."""
+    hub, device, end = checkpoints.outbox.hub, checkpoints.client(), f"/v1/device/ci-starts/{start}"
+
     def taken() -> Any:
         hub.clock.advance(1)
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
@@ -256,9 +268,17 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         body = {"outcome": "refused", "reason": store.NOT_SERVED}
         assert ok(device.post(end, json=body, extensions=NOT_CONTRACT))["state"] == "open"
 
-    ends = (taken, superseded_end, unserved)
-    named = (create, rerun, duplicate, listed, listed_before, listed_most, device_open, *ends)
-    return {call.__name__: call for call in (*named, *other_starts(checkpoints))}
+    def waiting() -> Any:
+        hub.clock.advance(1)
+        body = {"outcome": "refused", "reason": store.WAITING[0]}
+        assert ok(device.post(end, json=body, extensions=NOT_CONTRACT))["state"] == "open"
+
+    def left() -> Any:
+        hub.clock.advance(1)
+        body = {"outcome": "refused", "reason": store.PULL_LEFT}
+        assert ok(device.post(end, json=body, extensions=NOT_CONTRACT))["state"] == "refused"
+
+    return taken, superseded_end, unserved, waiting, left
 
 
 def other_starts(checkpoints: Checkpoints) -> tuple[Callable[[], Any], ...]:
@@ -306,8 +326,8 @@ def resets(
         """The measured start open again, as asked a moment ago."""
         ended_open()
         owner.execute(
-            "UPDATE hub.ci_start SET state = 'open', ended_at = NULL, device_id = NULL, unserved_by = NULL,"
-            " created_at = %s WHERE id = %s",
+            "UPDATE hub.ci_start SET state = 'open', ended_at = NULL, device_id = NULL, reason = NULL,"
+            " unserved_by = NULL, waiting = NULL, created_at = %s WHERE id = %s",
             (clock(), start),
         )
 

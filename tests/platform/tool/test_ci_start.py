@@ -156,7 +156,7 @@ STEPS = {
     "ci_start_not_open": ("Reopen it",),
     "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes"),
     "ci_start_review1_missing": ("review.verdict", "--past-review"),
-    "ci_start_duplicate": ("pr ci-starts <pull> --wg <wg_id>",),
+    "ci_start_duplicate": ("pr ci-starts <pull> --wg <wg_id>", "Where this answer has a `wg_id`", "run again"),
     "ci_start_session": ("ci.rerun", "local agent", "hosted orchestrator", "--past-review"),
     "ci_start_wg_write": ("admin", "write access"),
     "ci_start_org_admin": ("without `--past-review`", "an admin runs"),
@@ -173,20 +173,23 @@ def test_every_refusal_of_this_path_has_a_step_that_names_the_way() -> None:
         assert [word for word in words if word not in told] == [], reason
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["readable", "hidden"])
 @pytest.mark.parametrize("given", [False, True], ids=["found", "--wg"])
-def test_a_duplicate_names_the_workgroup_whose_list_shows_the_start(tool: Tool, scene: Scene, given: bool) -> None:
-    """Red on `9fa28bff`: the step named no workgroup, and without `--wg` the list is that of the pull request's
-    task."""
+def test_a_duplicate_names_the_workgroup_whose_list_shows_the_start(
+    tool: Tool, scene: Scene, given: bool, named: bool
+) -> None:
+    """A pull request linked in two workgroups: the start waits in the other one. The command shows the workgroup the
+    hub names and sends nothing there; without a name it guesses none. Red on `4fd86805`, which named the workgroup the
+    start was sent to, whose list is empty."""
     task, other = uuid7(), uuid7()
     tasked(scene, task)
     ref = _kept_outside(scene, task)
-    elsewhere = {"error": "conflict", "detail": {"reason": "other_workgroup", "wg_id": other}}
-    serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 409, elsewhere)
-    waits = {"error": "conflict", "detail": {"reason": "duplicate"}}
-    serve(scene.hub, "POST", f"/v1/workgroups/{other}/ci-starts", 409, waits)
-    found = tool.run("pr", "ci-start", ref, "--head", HEAD, *(("--wg", other) if given else ()))[1]
-    assert (found["ok"], found["reason"], found["wg_id"]) == (False, "duplicate", other)
+    detail = {"reason": "duplicate", **({"wg_id": other} if named else {})}
+    serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 409, {"error": "conflict", "detail": detail})
+    found = tool.run("pr", "ci-start", ref, "--head", HEAD, *(("--wg", scene.wg) if given else ()))[1]
+    assert (found["ok"], found["reason"], found.get("wg_id")) == (False, "duplicate", other if named else None)
     assert "pr ci-starts <pull> --wg <wg_id>" in found["next"]
+    assert len([r for r in scene.hub.requests if r.path.endswith("/ci-starts")]) == 1
 
 
 def test_the_help_of_the_start_names_the_admins_way() -> None:
@@ -221,6 +224,12 @@ def test_an_admins_start_past_the_review_rule(tool: Tool, hub: HubFake, wg: str)
     [
         ({"state": "refused", "reason": "other_workgroup"}, "reason=other_workgroup", "--wg <wg_id>"),
         ({"state": "refused", "reason": "not_from_session"}, "reason=not_from_session", "--own-account"),
+        ({"state": "refused", "reason": "unknown_check"}, "reason=unknown_check", ".agent/ci.json on the base branch"),
+        ({"state": "refused", "reason": "unknown_check"}, "reason=unknown_check", "for the first time without --rerun"),
+        ({"state": "refused", "reason": "pull_request_left"}, "reason=pull_request_left", "--past-review"),
+        ({"waiting": "head_not_synced"}, " waiting=head_not_synced", "the label ci"),
+        ({"waiting": "archive_not_synced"}, " waiting=archive_not_synced", "with the next one"),
+        ({"waiting": "archive_not_synced", "state": "expired"}, " waiting=archive_not_synced", "expires"),
         ({"unserved": True}, " unserved", "--own-account"),
         ({"unserved": True, "state": "expired"}, " unserved", "--own-account"),
     ],
@@ -235,7 +244,7 @@ def test_a_start_that_starts_nothing_says_what_to_do(
 
 
 def test_a_start_another_controller_took_needs_no_hint(tool: Tool, hub: HubFake, wg: str) -> None:
-    taken = start(unserved=True, state="taken")
+    taken = start(unserved=True, waiting="head_not_synced", state="taken")
     serve(hub, "GET", f"/v1/workgroups/{wg}/ci-starts", 200, {"starts": [taken], "cut": False})
     assert len(tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]["lines"]) == 1
 
@@ -245,7 +254,7 @@ def test_the_starts_are_listed_with_the_reason_of_a_refused_one(tool: Tool, hub:
     serve(hub, "GET", f"/v1/workgroups/{wg}/ci-starts", 200, {"starts": [refused, start()], "cut": False})
     found = tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]
     assert (found["ok"], found["cut"], len(found["starts"])) == (True, False, 2)
-    assert found["lines"] == [
+    assert found["lines"][:2] == [
         f"refused: {HEAD[:12]} checks=nope reason=unknown_check",
         f"open: {HEAD[:12]} checks=heavy",
     ]

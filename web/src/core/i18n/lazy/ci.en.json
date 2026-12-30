@@ -100,6 +100,9 @@
   "start.reason.no_task": "No task is linked to the pull request, so no workgroup bears its checks; a session of a task takes it over first.",
   "start.reason.other_workgroup": "Another workgroup bears the checks of this pull request; start them there.",
   "start.reason.not_from_session": "No session of the platform created the pull request, so nobody bears its checks; start the repository's own GitHub workflows at GitHub.",
+  "start.reason.pull_request_left": "The pull request closed or got another head before the CI controller took the start; start the checks again.",
+  "start.reason.head_not_synced": "The CI controller does not follow this head yet. For a draft the label ci, \"Ready for review\" or a clean Review 1 changes that.",
+  "start.reason.archive_not_synced": "The CI controller does not have this head's code yet; its next regular poll brings it.",
   "start.reason.expired": "No CI controller took the start in time.",
   "start.reason.forbidden": "You have no write rights in the workgroup, or it is archived.",
   "start.reason.mode_needs_instruction": "An agent acting as a session starts no checks here."
