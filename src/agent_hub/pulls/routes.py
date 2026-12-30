@@ -44,7 +44,8 @@ While the switch `pull_records` is on, the answer of one pull request also holds
 records at the head (`counts`, `head_records`, `agent_hub.records.store.pull_extension`, read in the same
 transaction); off, the answer is the one before. The routes of the records themselves are `agent_hub.records.routes`.
 Where the hub keeps the mirror of the checks, it also names the entries of the head that only show something
-(`displays`, `agent_hub.ghmirror.displays`, one more statement in the same transaction).
+(`displays`, `agent_hub.ghmirror.displays`, up to two more statements in the same transaction: `HEAD`, and `SENT` where
+there are some).
 
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
