@@ -374,7 +374,8 @@ def read_found(
     began = desk.hub.clock.advance(heads.STALE_S + 1)
     inside = tuple(dict.fromkeys((tip, *contained)))
     # the read asks the kept tip and the bases (`heads.wanted`), each named as wanted; GitHub's answer per commit
-    ask = heads.Ask(kept_tip, tuple(base for base in inside if base != kept_tip), 0, inside)
+    bases = tuple(base for base in inside if base != kept_tip)
+    ask = heads.Ask(kept_tip, bases, found=tuple((base, NUMBER) for base in inside))
     with storing(desk.hub.pool) as connection:
         found = heads.answered(
             connection,
@@ -452,16 +453,16 @@ def test_a_rewritten_default_branch_ends_the_proofs_measured_against_it(
         delivered(checkpoints, before=BASE, after=None)
     elif how == "created":
         delivered(checkpoints, before=None, after=NEXT)
-    elif how == "a new default branch":  # the read that names it is the doubt: the next one alone counts
-        assert read_found(checkpoints, NEXT, (BASE,), branch="trunk")
+    elif how == "a new default branch":  # the read that names it breaks the chain: the next one alone counts
+        assert not read_found(checkpoints, NEXT, (BASE,), branch="trunk")
     else:
         delivered(checkpoints, before=BASE, after=NEXT, github_id=4343)
     assert hub_pass(checkpoints) == merged
     assert requests(checkpoints) == merged
     if not merged:  # in doubt: the hub's reads alone give the proof back
         repository = 4343 if how == "another repository under the name" else None
-        if repository is not None:  # the read that names the new GitHub ID is a doubt itself: the next one counts
-            assert read_found(checkpoints, NEXT, (BASE,), github_id=repository)
+        if repository is not None:  # the read that names the new GitHub ID breaks the chain: the next one counts
+            assert not read_found(checkpoints, NEXT, (BASE,), github_id=repository)
             assert hub_pass(checkpoints) == 0
         assert read_found(checkpoints, NEXT, (BASE,), github_id=repository)
         assert hub_pass(checkpoints) == 1

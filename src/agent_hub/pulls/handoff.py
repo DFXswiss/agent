@@ -777,7 +777,7 @@ def _push(hand: Hand) -> list[Read]:
 
     branch, after = ref[11:], _sha(hand.payload.get("after"))
     before = _sha(hand.payload.get("before"))
-    # a step back of the default branch, or another repository under the name, voids GitHub's answer of the default
+    # a step back of the default branch, or another repository under the name, suspends GitHub's answers of the default
     # branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of 2026-12-30); a plain forward push does not
     forward = hand.payload.get("forced") is False and before is not None and after is not None
     github_id = _int(_obj(hand.payload.get("repository")).get("id"), GITHUB_ID_MAX)

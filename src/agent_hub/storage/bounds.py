@@ -789,8 +789,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_default_answer": (
             "entity",
-            "at most heads.ANSWERS_MAX (4,000) per listed core repository after every read: GitHub's answer per head of"
-            " its default branch a merge owner's proof rests on (ADR-695)",
+            "at most heads.ANSWERS_MAX (4,000) per listed core repository at every commit: GitHub's answer per head of"
+            " its default branch a merge owner's proof rests on; every read and every push that adds one removes all"
+            " beyond (ADR-695)",
         ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),

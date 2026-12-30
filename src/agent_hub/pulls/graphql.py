@@ -546,15 +546,25 @@ def ancestry(default: Any, bases: Sequence[str]) -> tuple[str | None, dict[str, 
     return tip, found
 
 
-def compared_rest(data: Any, tip: str) -> bool | None:
-    """GitHub's REST answer of `/repos/{repo}/compare/{tip}...{base}` (`agent_hub.pulls.reader`, where GitHub does not
-    take a commit as `headRef`) as `ancestry` reads a comparison: `behind` or `identical` with nothing ahead, `ahead` or
-    `diverged` with something ahead, each only for exactly `tip` as its base commit."""
+def _commit_sha(data: dict[str, Any], key: str) -> str | None:
+    """The full SHA of `data[key].sha` of a REST answer, None for anything else."""
+    commit = data.get(key)
+    return _oid({"commit": {"oid": commit.get("sha")}}, "commit") if isinstance(commit, dict) else None
+
+
+def compared_rest(data: Any, tip: str, commit: str) -> bool | None:
+    """GitHub's REST answer of `/repos/{repo}/compare/{tip}...{commit}` (`agent_hub.pulls.reader`, for what the first
+    page left unanswered) as `ancestry` reads a comparison: `behind` or `identical` with nothing ahead and exactly
+    `commit` as the merge base, `ahead` or `diverged` with something ahead, each only for exactly `tip` as its base
+    commit; anything else is no answer."""
     if not isinstance(data, dict):
         return None
-    status, commit = data.get("status"), data.get("base_commit")
-    named = _oid({"base": {"oid": commit.get("sha")}}, "base") if isinstance(commit, dict) else None
-    return _contained(status.upper() if isinstance(status, str) else None, data.get("ahead_by"), named, tip)
+    status = data.get("status")
+    named = status.upper() if isinstance(status, str) else None
+    found = _contained(named, data.get("ahead_by"), _commit_sha(data, "base_commit"), tip)
+    if found is True and _commit_sha(data, "merge_base_commit") != commit:
+        return None
+    return found
 
 
 @dataclass(frozen=True)

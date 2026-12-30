@@ -4,13 +4,18 @@
     ["repo_id", "uuid"],
     ["base", "text"],
     ["wanted_at", "timestamp with time zone"],
+    ["number", "integer"],
+    ["cycle", "integer"],
     ["asked_at", "timestamp with time zone"],
-    ["contained_at", "timestamp with time zone"]
+    ["contained_at", "timestamp with time zone"],
+    ["due_at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "base"],
+  "defaults": [
+    ["cycle", "0"]
+  ],
   "indexes": [
-    "(repo_id, asked_at NULLS FIRST, wanted_at, base) INCLUDE (contained_at)",
-    "(repo_id, wanted_at DESC, base)"
+    "(repo_id, number NULLS FIRST, due_at NULLS FIRST, base) INCLUDE (contained_at)"
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -20,21 +25,26 @@
     "columns": [
       "GitHub's answer per listed core repository and head of its default branch a merge owner's proof rests on (ADR-695",
       "addendum of 2026-12-30, migration 20261230100000_core_default_ancestry): when a walk of the open pull requests or",
-      "a push last named it, the start of the newest read that asked it and of the newest that found it contained (null",
-      "once a read found it outside); the repository's organization, as every core table names it (ADR-1137)"
+      "a push last named it, the lowest open pull request whose walk named it and the walk's round, the start of the",
+      "newest read that asked it and of the newest that found it contained (null once a read found it outside), and when",
+      "it may be asked again; the repository's organization, as every core table names it (ADR-1137)"
     ],
     "primary_key": [
       "one answer per repository and head"
+    ],
+    "defaults": [
+      "a row a push named before any walk of the repository belongs to round 0"
     ],
     "plaintext_allowed": [
       "the repository's row ID, as every core table names it in the clear (ADR-1137 section 8)"
     ],
     "indexes": [
-      "the heads without a valid answer, never asked first, and the renewals of a read (agent_hub.automerge.heads.wanted),",
-      "and the answers beyond the bound of a repository, named longest ago first (heads.answered)"
+      "the heads without a valid answer whose time has come, a push's first, then by the lowest pull request",
+      "(agent_hub.automerge.heads.wanted)"
     ],
     "writer": [
-      "derived from GitHub's answers: a read updates its answers and removes those beyond heads.ANSWERS_MAX"
+      "derived from GitHub's answers: a read updates its answers, a read and a push remove those beyond",
+      "heads.ANSWERS_MAX"
     ]
   }
 }

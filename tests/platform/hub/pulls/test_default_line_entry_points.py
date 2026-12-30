@@ -60,12 +60,12 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     ASKED[:] = [A, B, C]
     real = heads.wanted
 
-    def named(connection: Any, repo: UUID) -> heads.Ask:
-        found = real(connection, repo)
+    def named(connection: Any, repo: UUID, **options: Any) -> heads.Ask:
+        found = real(connection, repo, **options)
         if not ASKED:
             return found
         bases = tuple(base for base in ASKED if base != found.tip)
-        return replace(found, bases=bases, waiting=len(bases), found=tuple(ASKED))
+        return replace(found, bases=bases, found=tuple((base, 1) for base in ASKED))
 
     monkeypatch.setattr(heads, "wanted", named)
     yield ASKED
@@ -245,14 +245,15 @@ def test_finding_4_the_default_branch_renamed_to_a_branch_the_hub_does_not_list(
     core.branches = {"develop": FakeBranch(A), "trunk": FakeBranch(B)}
     core.default_tip, core.contained = B, {A}
     read(scene)
-    _began, _id, branch, tip, bases = answer(scene)
+    _began, _id, branch, tip, _bases = answer(scene)
     assert "trunk" not in scene.repo().branches
-    assert (branch, tip, sorted(bases)) == ("trunk", B, sorted([A, B])), "the tip of the unlisted default branch"
+    assert (branch, tip) == ("trunk", B), "the tip of the unlisted default branch"
     assert scene.one("SELECT default_branch FROM hub.core_repo WHERE id = %s", scene.repo().id)[0] == "trunk"
-    # the read that found another default branch is a doubt itself (a forced push of `trunk` delivered before it was
+    # the read that found another default branch breaks the chain (a forced push of `trunk` delivered before it was
     # compared with `develop`); the next read alone gives the proof
     assert proof(scene, B) is None
     read(scene)
+    assert sorted(answer(scene)[4]) == sorted([A, B])
     assert proof(scene, B, "0c" * 20) is not None
     delivered(scene, 9, B, C, forced=True)  # a forced push of develop, no longer the default branch
     assert proof(scene, A, "e6" * 20) is not None
@@ -290,10 +291,13 @@ def test_a_delivery_while_github_answers_voids_that_read(
 ) -> None:
     """The read keeps the hub's time before it asks GitHub (`began`); a forced push the hand-off commits while GitHub
     answers is newer than a minute before it, so that answer counts for nothing, and the next read alone gives the
-    proof back. A read that names a base has auto-merge decide again once after its commit."""
+    proof back. A read that confirms the chain has auto-merge decide again once after its commit; the first read,
+    which names the default branch the hub did not know yet, breaks it and decides nothing."""
     scene = Scene(writer, pool, key, github(B, A))
     again: list[UUID] = []
     monkeypatch.setattr(heads, "decide_again", again.append)
+    read(scene)
+    assert again == []
     read(scene)
     assert again == [scene.repo().id]
     original = scene.github._reconcile
@@ -324,17 +328,22 @@ def test_point_1_more_bases_than_a_read_asks_are_all_answered_through_the_reader
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
 ) -> None:
     """Second analysis of #4457, point 1 (HIGH, liveness), through the reader: 60 bases the owner's pushes named
-    (`heads.published` keeps each as wanted), more than one read asks (`heads.BASES_PER_READ`). On e237e300 the newest
-    50 were asked every time and the oldest never; now every base gets its answer within a bounded number of reads,
-    the oldest first, and keeps it while no sign comes."""
+    (`heads.pushed` keeps each as wanted), more than one read asks (`heads.BASES_PER_READ`). On e237e300 the newest
+    50 were asked every time and the oldest never; now every base gets its answer within a bounded number of reads
+    and keeps it while no sign comes: the first read breaks the chain (it names the default branch), each one after
+    it answers 16."""
     ASKED.clear()
     bases = [format(0xBA5E0000 + number, "040x") for number in range(60)]
     scene = Scene(writer, pool, key, github(B, A, *bases))
     repo = scene.repo().id
     with writer.transaction():
-        for number, base in enumerate(bases):  # the oldest push first
+        for number, base in enumerate(bases):  # the oldest push first, as `heads.pushed` keeps a base
             moment = scene.clock() - timedelta(seconds=600 - number)
-            writer.execute(heads._WANTED, {"repo": repo, "bases": [base], "now": moment})
+            writer.execute(
+                "INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at)"
+                " SELECT org_id, id, %s, %s FROM hub.core_repo WHERE id = %s",
+                (base, moment, repo),
+            )
 
     def proved(round_: int) -> list[int]:
         """The numbers of the bases a proof measured against counts now."""
@@ -362,11 +371,12 @@ def test_point_3_github_takes_no_commit_as_head_ref_the_reader_asks_rest(
     scene = Scene(writer, pool, key, github(B, A))
     scene.github.repos[NAME].commit_heads = False
     caplog.set_level("WARNING", logger="agent_hub.pulls")
-    known(scene)  # the first read has no kept tip yet; the second one probes it, switches and asks REST
+    known(scene)  # each read asks REST what the page left unanswered; the second one probes the kept tip and switches
     assert scene.reader.compare_rest
     assert proof(scene, A) is not None, "the REST answer did not give the proof"
     assert proof(scene, C, "e6" * 20) is None
-    assert scene.github.rest == [f"/repos/{NAME}/compare/{B}...{A}", f"/repos/{NAME}/compare/{B}...{C}"]
+    both = [f"/repos/{NAME}/compare/{B}...{A}", f"/repos/{NAME}/compare/{B}...{C}"]
+    assert scene.github.rest == both + both
     at(scene, C, A, B)  # a plain push: the tip moved
     scene.github.rest.clear()
     read(scene)
@@ -408,11 +418,61 @@ def test_point_4_a_first_page_that_fails_with_comparisons_is_asked_again_without
     assert compared(first[0])
     assert not compared(first[-1])
     assert scene.one("SELECT default_branch FROM hub.core_repo WHERE id = %s", scene.repo().id)[0] == "develop"
-    assert answer(scene)[0] is None, "a read that asked no comparison kept answers"
+    assert answer(scene)[4] == [], "the read that broke the chain kept answers"
     assert proof(scene, A) is None
     scene.github.compare_breaks = False
     known(scene)
     assert proof(scene, A, "e6" * 20) is not None
+
+
+def test_point_1_reads_that_cannot_tell_hold_the_proof_after_the_greatest_age(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Third analysis of #4457, point 1 (MEDIUM), through the reader: the default branch moves on and GitHub answers
+    nothing for the kept tip (its comparison null, the REST compare 404), so no read can tell whether the chain holds.
+    Such a read keeps nothing; the proof counts on until the newest kept read began more than `heads.MAX_AGE_S` seconds
+    ago, then the reader's pass holds it, and the first read that finds the kept tip contained again gives it back.
+    Red on 8952407e: the proof counted on without end."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    core = scene.github.repos[NAME]
+    core.unknown = {B}
+    line = [A, B]
+    for number in range(3):  # 3 x 301 seconds: past the greatest age
+        line.append(format(0xC0DE + number, "040x"))
+        at(scene, line[-1], *line[:-1])
+        read(scene)
+        assert answer(scene)[3] == B, "a read that could not tell moved the kept tip"
+        if number == 0:
+            assert proof(scene, A, format(0xE100 + number, "040x")) is not None, "held before the greatest age"
+    assert proof(scene, A, "e6" * 20) is None, "reads that could not tell kept the proof past the greatest age"
+    assert not scene.reader.compare_rest, "a moved tip without an answer switched to REST"
+    core.unknown = set()
+    read(scene)
+    assert answer(scene)[3] == line[-1]
+    assert proof(scene, A, "f7" * 20) is not None, "the read that confirmed the chain did not give the proof back"
+
+
+def test_point_5_github_takes_no_commit_as_head_ref_while_the_tip_moves_before_every_read(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Third analysis of #4457, point 5 (HIGH, liveness): the switch to GitHub's REST compare needed the asked tip to be
+    the tip found, which never happens while develop moves before every read, so no proof ever counted. Now the read
+    asks the REST compare for the kept tip first in the same read, confirms the chain with its answer and switches.
+    Red on 8952407e: no proof after six reads."""
+    scene = Scene(writer, pool, key, github(B, A))
+    core = scene.github.repos[NAME]
+    core.commit_heads = False
+    line = [A, B]
+    for number in range(6):
+        line.append(format(0xF1F0 + number, "040x"))
+        at(scene, line[-1], *line[:-1])
+        read(scene)
+        if number >= 1:
+            assert scene.reader.compare_rest
+            assert proof(scene, A, format(0xE200 + number, "040x")) is not None, f"read {number + 1}: no proof"
+    assert scene.github.rest[-4] == f"/repos/{NAME}/compare/{line[-1]}...{line[-2]}", "the kept tip is asked first"
 
 
 def waits(record: list[float], call: Callable[[], object]) -> None:
@@ -467,7 +527,7 @@ def test_the_hand_off_and_the_reader_of_one_repository_in_two_sessions(
                             return heads.answered(
                                 connection,
                                 repo,
-                                ask=heads.Ask(A, (B,), 1),
+                                ask=heads.Ask(A, (B,)),
                                 github_id=4242,
                                 branch="develop",
                                 tip=A,

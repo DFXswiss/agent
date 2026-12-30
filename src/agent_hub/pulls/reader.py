@@ -16,11 +16,13 @@ pass at a time. A pass:
    evenly over it (the first one at once), and after a throttled time every repository is due at once and read
    before any queued read (ADR-1137 section 3, "after the reset the reconciliation runs first"). A reconciliation
    reads every page of the repository's open pull requests and, on its first page, the repository's facts, its
-   listed branches, the default branch's tip compared with the heads the merge owner's proofs rest on (ADR-695,
-   addendum of 2026-12-30: `heads.wanted` before it asks, `heads.answered` with the answer, no request of its own)
-   and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
-   it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the
-   repository, no derived field reads it, ADR-1153); it puts every pull request
+   listed branches, the default branch's tip compared with the tip the hub kept and the heads the merge owner's proofs
+   rest on (ADR-695, addendum of 2026-12-30: `heads.wanted` before it asks, `heads.answered` with the answer; what the
+   page leaves unanswered, the kept tip first, GitHub's REST compare in the same read, at most `heads.REST_MAX`; every
+   pass first sets the sign of `heads.expire` on a repository whose newest kept read is too old) and (every 10
+   minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors` it writes to
+   `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the repository, no
+   derived field reads it, ADR-1153); it puts every pull request
    whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
    differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
    branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
@@ -173,8 +175,8 @@ class Reader:
     outside: GitHubApp | None = None
     """The client of the read outside the core repositories (`_outside`), None until a pass needs it."""
     compare_rest: bool = False
-    """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`heads.unsupported`): from
-    then on, for the life of the process, the reader asks the ancestry of the default branch over REST (`_ancestry`)."""
+    """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`_ancestry`): from then on,
+    for the life of the process, the first page asks no comparison and the REST compare answers them alone."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -187,9 +189,13 @@ class Reader:
         now = context.clock()
         if self.scope is not None:
             self.scope.refresh_installed()  # GitHub's word on the installation, outside the transaction (ADR-1778)
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
         with transaction(context.pool) as connection:
             if self.scope is not None:
                 self.scope.refresh(connection)
+            # before any hold: reads that fail, confirm nothing or do not run hold the proofs after a bounded time
+            heads.expire(connection, now)
             repos = store.listed(connection)
             changed = {repo.org_id for repo in repos if self._set_state(connection, repo, now)}
         from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
@@ -357,21 +363,24 @@ class Reader:
             store.set_read_failure(connection, repo, failure, now)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
-    def _stored(self, context: Any, repo: store.Repo, *, records: bool) -> tuple[dict[int, store.Stored], Any]:
+    def _stored(
+        self, context: Any, repo: store.Repo, now: datetime, *, records: bool
+    ) -> tuple[dict[int, store.Stored], Any]:
         """The stored rows of the repository's pull requests, and what the first page asks GitHub about the default
-        branch: the kept tip and the heads the merge owner's proofs rest on (`heads.wanted`, ADR-695 addendum of
-        2026-12-30), read before the reconciliation asks."""
+        branch: the kept tip and the heads the merge owner's proofs rest on whose time has come at `now`
+        (`heads.wanted`, ADR-695 addendum of 2026-12-30), read before the reconciliation asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         with transaction(context.pool) as connection:
-            return store.stored_pulls(connection, repo, records=records), heads.wanted(connection, repo.id)
+            return store.stored_pulls(connection, repo, records=records), heads.wanted(connection, repo.id, now=now)
 
     async def _page(
         self, repo: store.Repo, request: Any, *, first: bool, bases: tuple[str, ...]
     ) -> tuple[Any, tuple[str, ...]]:
         """GitHub's answer of one page of `request` (`first` with the comparisons of `bases`), and the commits it
         compared. The comparisons are not measured at GitHub: a first page that fails as a whole with them is asked
-        once more without them, and the bases stay unanswered (ADR-695 addendum of 2026-12-30)."""
+        once more without them; the REST compare then asks what it can of them in the same read (`_ancestry`, ADR-695
+        addendum of 2026-12-30)."""
         try:
             return await request(first, bases), bases
         except GitHubAppError as failure:
@@ -393,7 +402,7 @@ class Reader:
         # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal,
         # and review columns that rest on the source the switch does not count are read again (`Stored.stale_source`)
         records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
-        stored, ask = self._stored(context, repo, records=records)  # `now` is before the first page asks
+        stored, ask = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
         branches = _listed(repo, files)
@@ -429,8 +438,7 @@ class Reader:
 
         while True:
             first = cursor is None
-            answer, compared = await self._page(repo, ask_page, first=first, bases=bases)
-            asked_none, bases = compared != bases, compared
+            answer, bases = await self._page(repo, ask_page, first=first, bases=bases)
             error = repository_error(answer)
             if error is not None:
                 with transaction(context.pool) as connection:
@@ -439,7 +447,7 @@ class Reader:
                 answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
             )
             if first:
-                answers = None if asked_none else await self._ancestry(repo, ask, page)
+                answers = await self._ancestry(repo, ask, page, compared=bool(bases))
                 changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
@@ -461,39 +469,25 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    async def _ancestry(self, repo: store.Repo, ask: Any, page: Page) -> dict[str, bool | None]:
+    async def _ancestry(self, repo: store.Repo, ask: Any, page: Page, *, compared: bool) -> dict[str, bool | None]:
         """GitHub's answers of the default branch's ancestry for `ask` (`heads.Ask`, ADR-695 addendum of 2026-12-30):
-        the comparisons of the first page while GitHub takes a commit as `headRef`. The first answer that shows it does
-        not (`heads.unsupported`: the kept tip compared with itself is not `IDENTICAL`) switches the reader to GitHub's
-        REST compare for the life of the process, logged once: `/repos/{repo}/compare/{tip}...{commit}` for the kept tip
-        when the tip moved, then for the bases without a valid answer, the ones waiting longest first, at most
-        `heads.REST_MAX` requests a read; the executor never asks."""
+        the comparisons of the first page (`compared`: it asked them), and in the same read GitHub's REST compare
+        `/repos/{repo}/compare/{tip}...{commit}` for what they left unanswered, the kept tip first when the tip moved,
+        then the bases, at most `heads.REST_MAX` requests; a failed one leaves its commit unanswered and the next is
+        asked all the same. When the page shows that GitHub takes no commit as `headRef` (the kept tip's comparison is
+        null while it is the tip, or while the REST compare answers it), the first page asks no comparison any more for
+        the life of the process, logged once. The executor never asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         assert self.app is not None
-        if not self.compare_rest:
-            if not heads.unsupported(ask, page.default_tip, page.compared):
-                return dict(page.compared)
-            self.compare_rest = True
-            LOG.warning(
-                "pulls.read repo=%s GitHub compared the tip with itself as no commit: the ancestry is asked over REST"
-                " from now on, at most %d requests a read",
-                repo.id,
-                heads.REST_MAX,
-            )
+        found: dict[str, bool | None] = dict(page.compared) if compared else {}
         tip = page.default_tip
         if tip is None:
-            return dict.fromkeys(ask.asked)
-        found: dict[str, bool | None] = {}
-        wanted = [*([] if ask.tip is None else [ask.tip]), *ask.bases[: ask.waiting]]
-        asked = 0
-        for commit in wanted:
-            if commit == tip:
-                found[commit] = True  # the tip itself, unmoved: identical without a request
-                continue
-            if asked >= heads.REST_MAX:
-                break
-            asked += 1
+            return found
+        moved = ask.tip is not None and ask.tip != tip
+        wanted = [ask.tip] if moved and found.get(ask.tip) is None else []
+        wanted += [base for base in ask.bases if base != tip and found.get(base) is None]
+        for commit in wanted[: heads.REST_MAX]:
             try:
                 answer = await self.app.rest(
                     f"/repos/{repo.full_name}/compare/{tip}...{commit}", {"per_page": 1}, keep=False
@@ -501,9 +495,18 @@ class Reader:
             except GitHubAppError as error:
                 if error.code in HOLDING:
                     raise
-                found[commit] = None  # no answer; the next commit waits for the next read
-                break
-            found[commit] = compared_rest(answer.data, tip)
+                found[commit] = None  # no answer; it is asked again later (`heads.answered`), the others now
+                continue
+            found[commit] = compared_rest(answer.data, tip, commit)
+        unanswered = compared and ask.tip is not None and page.compared.get(ask.tip) is None
+        if unanswered and not self.compare_rest and (not moved or found.get(ask.tip) is not None):
+            self.compare_rest = True
+            LOG.warning(
+                "pulls.read repo=%s GitHub compared no commit as headRef: the ancestry is asked over REST from now on,"
+                " at most %d requests a read",
+                repo.id,
+                heads.REST_MAX,
+            )
         return found
 
     def _write_first(
@@ -514,11 +517,10 @@ class Reader:
         now: datetime,
         *,
         ask: Any,
-        answers: Mapping[str, bool | None] | None,
+        answers: Mapping[str, bool | None],
     ) -> bool:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
-        branch's ancestry for `ask` (`heads.answered`, None when the read asked none); `now` is the hub's time before
-        the read asked GitHub."""
+        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:

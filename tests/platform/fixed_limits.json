@@ -2923,7 +2923,9 @@
   },
   "src/agent_hub/automerge/heads.py": {
    "ANSWERS_MAX": "size",
+   "BACKOFF_MAX_S": "time",
    "FOUND_MAX": "size",
+   "MAX_AGE_S": "time",
    "REST_MAX": "size"
   },
   "src/agent_hub/automerge/owners.py": {

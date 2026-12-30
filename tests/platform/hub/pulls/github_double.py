@@ -229,6 +229,8 @@ class GitHub:
         status = "identical" if head == base else "behind" if inside else "diverged"
         commit = {"sha": base}
         answer: dict[str, Any] = {"status": status, "ahead_by": 0 if inside else 1, "base_commit": commit}
+        # the merge base: the commit itself when the tip contains it, else a commit below both
+        answer["merge_base_commit"] = {"sha": head if inside else "0f" * 20}
         answer["commits"] = []
         return httpx.Response(200, json=answer)
 

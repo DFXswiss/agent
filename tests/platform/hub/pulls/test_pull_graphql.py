@@ -481,23 +481,28 @@ def test_the_first_page_names_what_github_says_the_default_branch_contains() -> 
 
 
 def test_github_s_rest_compare_reads_as_the_comparison_of_the_first_page() -> None:
-    """Second analysis of #4457, point 3: where GitHub takes no commit as `headRef`, the reader asks the REST compare
-    `/repos/{repo}/compare/{tip}...{commit}`, read as `ancestry` reads a comparison: contained for `behind` or
-    `identical` with nothing ahead, outside for `ahead` or `diverged` with something ahead, each only when GitHub
-    compared exactly the tip; anything else no answer."""
+    """Second analysis of #4457, point 3, and the third, point 5: for what the first page left unanswered the reader
+    asks the REST compare `/repos/{repo}/compare/{tip}...{commit}`, read as `ancestry` reads a comparison: contained for
+    `behind` or `identical` with nothing ahead and exactly the asked commit as the merge base, outside for `ahead` or
+    `diverged` with something ahead, each only when GitHub compared exactly the tip; anything else no answer."""
+    commit = "d" * 40
 
-    def rest(status: Any, ahead: Any = 0, base: Any = SHA) -> dict[str, Any]:
-        return {"status": status, "ahead_by": ahead, "base_commit": {"sha": base}, "commits": []}
+    def rest(status: Any, ahead: Any = 0, base: Any = SHA, merge: Any = commit) -> dict[str, Any]:
+        answer = {"status": status, "ahead_by": ahead, "base_commit": {"sha": base}, "commits": []}
+        return answer | {"merge_base_commit": {"sha": merge}}
 
-    assert graphql.compared_rest(rest("behind"), SHA) is True
-    assert graphql.compared_rest(rest("identical"), SHA) is True
-    assert graphql.compared_rest(rest("diverged", 3), SHA) is False
-    assert graphql.compared_rest(rest("ahead", 1), SHA) is False
-    assert graphql.compared_rest(rest("behind", base="c" * 40), SHA) is None, "another tip than asked"
-    assert graphql.compared_rest(rest("behind", ahead=True), SHA) is None
-    assert graphql.compared_rest(rest("diverged", 0), SHA) is None
-    assert graphql.compared_rest({"status": "behind", "ahead_by": 0}, SHA) is None
-    assert graphql.compared_rest(None, SHA) is None
+    assert graphql.compared_rest(rest("behind"), SHA, commit) is True
+    assert graphql.compared_rest(rest("identical", merge=SHA), SHA, SHA) is True
+    assert graphql.compared_rest(rest("diverged", 3, merge="e" * 40), SHA, commit) is False
+    assert graphql.compared_rest(rest("ahead", 1, merge=SHA), SHA, commit) is False
+    assert graphql.compared_rest(rest("behind", base="c" * 40), SHA, commit) is None, "another tip than asked"
+    assert graphql.compared_rest(rest("behind", merge="e" * 40), SHA, commit) is None, "another merge base"
+    assert graphql.compared_rest(rest("behind", merge=None), SHA, commit) is None, "no merge base"
+    assert graphql.compared_rest(rest("identical", merge=SHA), SHA, commit) is None, "the tip is not the commit"
+    assert graphql.compared_rest(rest("behind", ahead=True), SHA, commit) is None
+    assert graphql.compared_rest(rest("diverged", 0), SHA, commit) is None
+    assert graphql.compared_rest({"status": "behind", "ahead_by": 0}, SHA, commit) is None
+    assert graphql.compared_rest(None, SHA, commit) is None
 
 
 @pytest.mark.parametrize(

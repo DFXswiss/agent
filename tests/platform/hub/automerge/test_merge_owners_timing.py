@@ -144,7 +144,15 @@ WALK_PULLS = 500
 """The open pull requests of the repository the walk of `heads.wanted` goes over (`WALKED`)."""
 WALK_DEPTH = 200
 """The heads of the way back of each of them, each measured against another head of the default branch."""
-WALKED = f"""
+
+
+def walked(pulls: int, misses: int) -> str:
+    """A repository of `pulls` open pull requests, each with a way back of `WALK_DEPTH` heads of a merge owner's task,
+    each measured against another head of the default branch, and `misses` boundaries of each head besides the next one
+    that no row names (a commit of somebody else)."""
+    miss = ", md5(%(key)s::text || '-' || n || '-' || a || '-miss-{}') || repeat('0', 8)"
+    others = "".join(miss.format(number) for number in range(misses))
+    return f"""
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
 SELECT %(task)s, %(org)s, (SELECT w.id FROM hub.wg w WHERE w.org_id = %(org)s ORDER BY w.id LIMIT 1), %(org)s,
   'working', %(now)s, %(now)s, %(now)s;
@@ -152,25 +160,30 @@ INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%(or
   ON CONFLICT DO NOTHING;
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues, reader, reconcile_seconds,
   github_id, default_branch)
-VALUES (%(repo)s, %(org)s, 'dfxswiss/walked', %(now)s, %(now)s, 0, 'ok', 60, 990001, 'develop');
+VALUES (%(repo)s, %(org)s, 'dfxswiss/walked-{misses}', %(now)s, %(now)s, 0, 'ok', 60, 990001, 'develop');
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
 SELECT {V7}, %(org)s, %(repo)s, n, 'Pull ' || n, 'author', false, ARRAY['label'], 'open', 'develop', 'walk-' || n,
   md5(%(key)s::text || '-' || n || '-1') || repeat('0', 8), %(now)s, %(now)s, 'clean',
   md5(%(key)s::text || '-' || n || '-1') || repeat('0', 8), 'success', 'waiting', true, false, false, %(now)s,
   'reconcile'
-FROM generate_series(1, {WALK_PULLS}) n;
+FROM generate_series(1, {pulls}) n;
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
 SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-' || n,
   md5(%(key)s::text || '-' || n || '-' || a) || repeat('0', 8), NULL,
-  false, CASE WHEN a < {WALK_DEPTH} THEN ARRAY[md5(%(key)s::text || '-' || n || '-' || (a + 1)) || repeat('0', 8)]
-  ELSE '{{}}' END, md5(%(key)s::text || '-' || n || '-base-' || a) || repeat('0', 8),
+  false, CASE WHEN a < {WALK_DEPTH} THEN ARRAY[md5(%(key)s::text || '-' || n || '-' || (a + 1)) || repeat('0', 8)
+  {others}] ELSE '{{}}' END, md5(%(key)s::text || '-' || n || '-base-' || a) || repeat('0', 8),
   %(now)s - make_interval(secs => a)
-FROM generate_series(1, {WALK_PULLS}) n CROSS JOIN generate_series(1, {WALK_DEPTH}) a
+FROM generate_series(1, {pulls}) n CROSS JOIN generate_series(1, {WALK_DEPTH}) a
 """
-"""A repository of `WALK_PULLS` open pull requests, each with a way back of `WALK_DEPTH` heads of a merge owner's task,
-each measured against another head of the default branch (second analysis of #4457, point 5)."""
+
+
+WALKED = walked(WALK_PULLS, 0)
+"""`walked`: `WALK_PULLS` open pull requests with one boundary of each head (second analysis of #4457, point 5)."""
+WIDE = walked(heads.PULLS_PER_READ, 3)
+"""`walked`: one slice of open pull requests whose heads each name four boundaries, three of them without a row, the
+most probes the walk takes (third analysis of #4457, point 7)."""
 KEPT = f"""
 INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
 SELECT %(org)s, %(repo)s, md5(%(key)s::text || '-answer-' || g) || repeat('0', 8), %(now)s - make_interval(secs => g),
@@ -203,6 +216,8 @@ WORKS = (
     ("requests.owner_hold", "merge_owners.owner_hold"),
     ("heads.published", "merge_owners.heads_published"),
     ("heads.wanted", "merge_owners.heads_published"),
+    ("heads.pushed", "merge_owners.heads_published"),
+    ("heads.expire", "merge_owners.default_pushed"),
     ("heads.answered", "merge_owners.default_pushed"),
     ("heads.doubted", "merge_owners.default_pushed"),
     ("hub.core_head_chain", "merge_owners.default_pushed"),
@@ -702,7 +717,42 @@ def test_the_walk_of_the_open_pull_requests_is_measured(
         measured["heads.answered, the walk's 1,000 bases kept and the answers trimmed, rolled back"] = every_call(
             answered
         )
+
+        def pushed() -> None:
+            with connection.transaction(force_rollback=True):
+                assert heads.pushed(connection, UUID(str(repo)), base="f" * 40, task=task, now=now)
+
+        measured["heads.pushed, a base named and the answers trimmed, rolled back"] = every_call(pushed)
+
+        def expired() -> None:
+            with connection.transaction(force_rollback=True):
+                heads.expire(connection, now + timedelta(hours=1))
+
+        measured["heads.expire, every repository of the hub, rolled back"] = every_call(expired)
     report(measured)
+
+
+@pytest.mark.timing
+def test_the_walk_of_heads_with_four_boundaries_is_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Third analysis of #4457, point 7 (MEDIUM): the stated bound of 1,005 probes was wrong where each head names four
+    boundaries (up to 3,985). Now each head's way stops after `heads.DEPTH` + 1 probes, a probe that finds no row
+    included, so a slice takes at most `heads.FOUND_MAX` probes whatever the boundaries (`WIDE`: three of the four
+    without a row, the case that took the most); measured. A way such a slice cuts short proves nothing anyway: a
+    boundary without a row stops the proof, and a way whose every boundary has a row takes one probe per row."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
+    for statement in WIDE.split(";"):
+        owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
+    with hub.pool.connection() as connection:
+        ask = heads.wanted(connection, UUID(str(repo)))
+        assert len(ask.found) <= heads.FOUND_MAX
+        walk = "heads.wanted, 5 open pull requests with ways back of 200 heads of four boundaries each"
+        report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+    print("bases the walk of four boundaries named", len(ask.found))
 
 
 def report(measured: dict[str, list[float]]) -> None:
