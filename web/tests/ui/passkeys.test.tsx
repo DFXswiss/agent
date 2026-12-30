@@ -208,35 +208,6 @@ describe('passkeys section', () => {
     expect(screen.getAllByTestId('passkeys.item')).toHaveLength(10);
   });
 
-  it('orders and searches every passkey, not only the ones read so far', async () => {
-    const { hub, router } = await settingsPage();
-    const used = [null, '2026-12-01T10:00:00.000Z', '2026-12-03T10:00:00.000Z', '2026-12-02T10:00:00.000Z'];
-    const rows = used.map((last_used_at, at) => ({
-      credential_id: `credential-${at}`,
-      created_at: new Date(Date.parse('2026-12-01T09:30:00.000Z') - at * 60_000).toISOString(),
-      last_used_at,
-      prf_seen: at !== 3,
-    }));
-    hub.override.set('GET /v1/me/passkeys', () => {
-      const { target } = hub.log.findLast((call) => call.target.startsWith('/v1/me/passkeys'))!;
-      return target.includes('before=')
-        ? { passkeys: rows.slice(2), next_before: null, total: 4 }
-        : { passkeys: rows.slice(0, 2), next_before: 'next', total: 4 };
-    });
-    await act(async () => router.navigate('/settings/passkeys'));
-    const shown = () =>
-      screen.getAllByTestId('passkeys.item').map((item) => Number(/Passkey (\d)/.exec(item.textContent!)![1]));
-    await waitFor(() => expect(shown()).toEqual([4, 3]));
-    const sort = screen.getByTestId('passkeys.all.sort');
-    fireEvent.change(sort, { target: { value: 'oldest' } });
-    await waitFor(() => expect(shown()).toEqual([1, 2, 3, 4]));
-    // the last used first, one that was never used last
-    fireEvent.change(sort, { target: { value: 'used' } });
-    await waitFor(() => expect(shown()).toEqual([2, 1, 3, 4]));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'passkey 2' } });
-    await waitFor(() => expect(shown()).toEqual([2]));
-  });
-
   it('says on the list page that the passkeys do not load, and reads them again', async () => {
     const { hub, router } = await settingsPage();
     hub.override.set('GET /v1/me/passkeys', UNAVAILABLE);

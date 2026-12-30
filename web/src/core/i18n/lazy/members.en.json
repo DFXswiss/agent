@@ -146,8 +146,6 @@
   "accounts.entry.access": "Access",
   "accounts.entry.set-up": "Set up",
   "accounts.entry.last-used": "Last used",
-  "accounts.sort.number": "By number",
-  "accounts.sort.number-desc": "Highest number first",
   "accounts.passkey": "Passkey {number}",
   "accounts.agent": "Agent {number}",
   "accounts.paired-local": "Connected locally",

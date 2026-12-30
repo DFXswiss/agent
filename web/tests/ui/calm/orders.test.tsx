@@ -4,7 +4,7 @@
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { asGiven, byLatest, byText, useWholeList } from '../../../src/ui/calm/orders';
+import { asGiven, byText, useWholeList } from '../../../src/ui/calm/orders';
 
 const SORTS = [
   { id: 'newest', label: 'Newest first', compare: asGiven },
@@ -17,8 +17,8 @@ interface Read {
   readonly failed: boolean;
 }
 
-function Page({ read, loadMore }: { readonly read: Read; readonly loadMore: () => void }) {
-  useWholeList(SORTS, { ...read, loadMore });
+function Page(props: { readonly read: Read; readonly loadMore: () => void; readonly also?: boolean }) {
+  useWholeList(SORTS, { ...props.read, loadMore: props.loadMore }, props.also);
   return null;
 }
 
@@ -26,10 +26,6 @@ describe('the orders of a list page', () => {
   it('keeps the order of the hub, and sorts by a text with the rows without one last', () => {
     expect(['b', '', 'a'].sort(asGiven)).toEqual(['b', '', 'a']);
     expect(['Zug', '', 'Ä', 'b', ''].sort(byText((name) => name, 'de'))).toEqual(['Ä', 'b', 'Zug', '', '']);
-  });
-
-  it('sorts by a time with the latest first and the rows without one last', () => {
-    expect([null, 2, 3, null, 1].sort(byLatest((time) => time))).toEqual([3, 2, 1, null, null]);
   });
 
   it('reads on for another order than the first, never beside a running read, after a failure or past the end', () => {
@@ -52,5 +48,16 @@ describe('the orders of a list page', () => {
     view.rerender(at({ ...idle, failed: true }));
     view.rerender(at({ ...idle, hasMore: false }));
     expect(loadMore).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads on in the first order as well while the caller needs the whole list', () => {
+    const loadMore = vi.fn();
+    const read = { hasMore: true, loading: false, failed: false };
+    render(
+      <MemoryRouter initialEntries={['/page']}>
+        <Page read={read} loadMore={loadMore} also />
+      </MemoryRouter>,
+    );
+    expect(loadMore).toHaveBeenCalledTimes(1);
   });
 });

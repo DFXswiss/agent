@@ -1072,24 +1072,34 @@ function Landing(props: {
           )}
         </div>
         {/* the first `LANDING_ROWS` of the rows in their order, at every size (the table renders no more); "Show all"
-            reaches the rest */}
-        <ResponsiveTable
-          label={t('platform-fleet.devices')}
-          columns={columns}
-          rows={rows}
-          limit={LANDING_ROWS}
-          getKey={deviceKey}
-          rowAttributes={deviceAttributes}
-          empty={narrowed ? t('platform-fleet.filter.none') : t('platform-fleet.empty')}
-          {...(sort !== null && { sort })}
-          onSort={(column) =>
-            setSort({
-              column,
-              direction: sort?.column === column ? (sort.direction === 'asc' ? 'desc' : 'asc') : firstOf(column),
-            })
-          }
-          testId="platform-fleet.devices"
-        />
+            reaches the rest. While the hub has not answered the choice (a slow or a failed read), the rows are marked as
+            busy and said to be those of the choice before; without a row nothing is said of the matches yet */}
+        <div className="min-w-0" aria-busy={pending} data-testid="platform-fleet.devices.body">
+          {pending && rows.length > 0 && (
+            <p className="px-4 pb-2 text-sm text-gray-600" role="status" data-testid="platform-fleet.devices.pending">
+              {t('platform-fleet.filter.pending')}
+            </p>
+          )}
+          <ResponsiveTable
+            label={t('platform-fleet.devices')}
+            columns={columns}
+            rows={rows}
+            limit={LANDING_ROWS}
+            getKey={deviceKey}
+            rowAttributes={deviceAttributes}
+            empty={t(
+              pending ? 'platform-fleet.loading' : narrowed ? 'platform-fleet.filter.none' : 'platform-fleet.empty',
+            )}
+            {...(sort !== null && { sort })}
+            onSort={(column) =>
+              setSort({
+                column,
+                direction: sort?.column === column ? (sort.direction === 'asc' ? 'desc' : 'asc') : firstOf(column),
+              })
+            }
+            testId="platform-fleet.devices"
+          />
+        </div>
         {/* the way to the full list at every size of the fleet, taking the typed search, the state, the kind and the
             order along, so it opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
             shows (`more`), so every device stays reachable; else "Open the full list", the way to its filter "needs

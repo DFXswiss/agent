@@ -3,6 +3,8 @@
   "loading": "Verbundene Agenten werden geladen…",
   "load-failed": "Die Agenten konnten nicht geladen werden: {reason}",
   "retry": "Erneut versuchen",
+  "all.search": "Nach Name oder Computer suchen",
+  "all.reading": "Die Reihenfolge nach Name und die Suche gelten, sobald alle Agenten geladen sind…",
   "empty": "Kein KI-Agent ist verbunden.",
   "unknown": "Unbekannter Agent",
   "host": "auf {host}",

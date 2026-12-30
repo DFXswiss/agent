@@ -32,7 +32,6 @@
   "col.device": "Device",
   "col.added": "Added",
   "col.last": "Last notification",
-  "sort.last": "Latest notification first",
   "col.actions": "Actions",
   "remove.name": "{device}, added {time}"
 }

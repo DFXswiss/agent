@@ -1004,7 +1004,6 @@ existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, th
 device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`).
 The section reads the ten newest passkeys with the hub's total (`GET /v1/me/passkeys?limit=10`), which also numbers them; "Show all {n}" leads to the list page `/settings/passkeys` (list `settings.passkeys`, §12.3c C3) with the same cells and the same "Remove".
-Its search covers what a row says; its orders are the newest first (the hub's), the oldest first and the last used first.
 `GET /v1/me` still names every passkey: the browser confirms an addition with any of them.
 With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
@@ -4556,8 +4555,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, and the organization's devices (with a link to §7.3) stay closed until asked for (C6); why other members' times are private stands behind the (i) of the card's title; the time of the count stands below, and before the first count the card says the totals are being counted.
   The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions"; on a phone the cell names itself ("Access").
   The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, the first ten passkeys and the first ten agents with how each is connected and its times, and, in a disclosure, the ten newest valid browser sessions with the number of their passkey.
-  Each of these lists is asked for on its own (`GET /v1/orgs/{org}/access/{user}/entries?kind=&limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/members/:member/access/:kind` (list `members.access`).
-  The search of that page covers the words of a row (its number, how it is connected, its number of sessions); the sessions stand newest or oldest first, the passkeys and agents by number in both directions and, where the hub gives the member's times, the last used first.
+  Each of these lists is asked for on its own (`GET /v1/orgs/{org}/access/{user}/entries?kind=&limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/members/:member/access/:kind` (list `members.access`), which has no search, since the hub names only numbers and times.
   The page "Members" asks for the figures of the ten members its table shows (`?members=&detail=false`) and again when the order brings others.
   The member whose access is open is asked for as well when the table no longer shows them.
   Its table is not ordered by the permanent access, since that needs the figures of every member; the list page `/o/:org/members/all` reads them all, 50 at a time, and offers that order.
@@ -4707,8 +4705,6 @@ The measured values open by themselves only for the warnings of the host beside 
 - List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
   The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the list page `/o/:org/devices/:device/vms` (`?vm=` for one VM), which lists every one.
   The list page reads the hub's pages of the device's VMs (`part=device`) or, with `?vm=`, of the sessions of that VM (`part=vm`) with its cursor, so it also reaches sessions the bounded overview of the organization leaves out.
-  Its search and its orders are those of the entries it lists - VMs, sessions or work VMs -, each of which stays with the rows below it (`monitoring/tree-list.ts`): an entry is found by what its own row says, never by a row below it, of which the page may hold the first ones only.
-  VMs stand newest first, oldest first or by name, sessions by their last activity in both directions or by name, work VMs by ID in both directions.
   With `?session=` it lists every work VM of that session (`part=session`), by ID; the link below the work VMs of a session leads there, on the page of the sessions of a VM only below a session with more than the 100 its page holds.
   A read that failed for one opened VM stays named until that VM is read or closed; the answer for another VM does not take it away.
   The retired devices are the organization's own ones (`?retired=only&kind=org`), so their number is the number of the list; the page of one device asks for that device alone (`?device=&limit=1`).
@@ -4829,7 +4825,7 @@ The page
 "Invitations" is in the category "Platform" of the main navigation, shown only to these users
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
-list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1), with a search by ID and state and the orders newest first, oldest first and by state; revoke.
+list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
 
 ### 7.5 Org switcher
 
@@ -4972,6 +4968,7 @@ all still shown, in these places:
   What the hub cut stands above the rows.
   The i symbol of the card of the rows names their source: each row is a physical host with its one state and its free capacity, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
+  Until the hub has answered the filter or the order just chosen, also after a failed read, the rows are marked as busy and "These devices still belong to the previous selection." / "Diese Geräte gehören noch zur vorherigen Auswahl." stands above them (`platform-fleet.devices.pending`); without a row the list says that it is loading, never that no device matches.
   The page holds the first ten of the hub's order, the newest enrolment first until an order is chosen – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (the hub's `waiting_total`, no total of the page's own).
   Opened, it lists the at most ten devices of the hub's `waiting`, the oldest wait first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
@@ -5769,7 +5766,8 @@ read names no source and says so).
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
   The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
-  The list page has a search over what a row says and the orders newest first, oldest first, by name and last used first.
+  The list page also has an order by name and a search over the name and the computer of an agent, both made in the browser, because the hub holds them only sealed (E-58).
+  Both are of the whole list: while one is chosen the page reads on to the last page, and until then it keeps the hub's order, shows no result of a search, never says that nothing matches, and names what it waits for.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
@@ -5781,7 +5779,6 @@ read names no source and says so).
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
   "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
-  The list page is searched by the step, the agent and the target, and stands newest or oldest first.
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
 
 ### 8.4 Telegram (ADR-706)
@@ -6014,8 +6011,8 @@ the client shows nothing of this section and sends no `handling`.
   without a listed device", with the same rows, charts and live values and a link back.
   It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
   (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
-  Its search and its orders - the VMs first (the hub's), the sessions first, by name - are those of §7.3's list of VMs.
   When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
+  It states no number of its rows: a VM stands with the rows of its sessions.
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
   View type of the UI health report:
@@ -6476,7 +6473,6 @@ No page has a footer link to it: the app shell has no footer, and the footer of 
   hub (`limit=10` with `endpoint_sha256`, by which the hub names this browser's own row; rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on
   the device), and "Show all {n}" with the hub's total leads to every one of them, `/settings/preferences/push`; any of
   them is removed in both places.
-  That page is searched by the service, and stands newest first, oldest first, by name or with the last notified first.
   On an iPhone, push works only in the app added to the home screen; the section says so in
   Safari.
   The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page
@@ -8164,8 +8160,7 @@ of them (`14-community.md` §4.2).
   whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
   per query its text, start, outcome, number of entries and task by its title, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
-  The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled, newest or oldest first.
-  Its search covers the text and the outcome of a query and stays in the page, never in the address, because the text of a query may name a person.
+  The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
   The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.

@@ -58,9 +58,6 @@ function useInviteColumns(busy: boolean, onRevoke: (id: string) => void): readon
         id: 'state',
         header: t('platform-invites.column.state'),
         kind: 'status',
-        // an order of the list page alone (`columnSorts`): the landing table takes no order
-        sortable: true,
-        sortValue: (row) => t(`platform-invites.state.${row.state}`),
         cell: (row) => (
           <span className="inline-flex flex-wrap items-center gap-x-2">
             <StateLabel

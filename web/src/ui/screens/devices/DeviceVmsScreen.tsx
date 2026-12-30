@@ -2,8 +2,7 @@
 // (06-web.md section 7.3): each opens its first ten sessions and their work VMs (`monitoring/tree.ts`), and "Show all"
 // below them leads to `?vm=`, every session of that VM, or to `?session=`, every work VM of that session. Each list is
 // read from the hub page by page (`core/monitoring/device.ts`): the overview of the organization names its most
-// recently active sessions alone, so an older session and its work VMs would be on no page. The search and the orders
-// are those of the VMs, sessions or work VMs the page lists (`monitoring/tree-list.ts`).
+// recently active sessions alone, so an older session and its work VMs would be on no page.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useMemo, useState } from 'react';
@@ -33,7 +32,6 @@ import { useAppEnv } from '../../shell/context';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { TreeContext, TreeRowView, treeRowAttributes } from '../monitoring/rows';
 import { type Cut, rowKey, sameRow, treeBuilder, type TreeInput, type TreeRow } from '../monitoring/tree';
-import { useTreeList } from '../monitoring/tree-list';
 import { POLL_MS, type TreeData } from '../monitoring/view';
 import { DeviceGone, type DeviceOrg, DevicesClosed, HubFailure, useDeviceOrg, useOneDevice } from './device-org';
 import { deviceName } from './parts';
@@ -66,8 +64,6 @@ interface Shown {
   readonly pages: Pick<PagedList<unknown>, 'rows' | 'code' | 'paging'>;
   readonly data: TreeData;
   readonly items: readonly TreeRow[];
-  /** The search and the orders of the entries (`useTreeList`). */
-  readonly tools: ReturnType<typeof useTreeList>;
   /** Why the sessions of an opened VM could not be read. */
   readonly openFailed: string | null;
   /** Why the hub's list of the devices could not be read. */
@@ -104,7 +100,6 @@ function TreePage(props: Shown) {
         Row={TreeRowView}
         same={sameRow}
         rowAttributes={treeRowAttributes}
-        {...props.tools}
         // a VM stands with the rows of its opened sessions, so the rows are no number of either
         uncounted
         ready={pages.rows !== null && data.input !== null}
@@ -170,7 +165,6 @@ function VmsOfDevice({ org, device, name, deviceFailed }: PageProps) {
         : vmRows(input, { most: OVERVIEW_LIMIT, to: (vm, session) => deviceVmsPath(org, device, vm, session) }),
     [input, org, device],
   );
-  const tools = useTreeList(items, 1, { given: 'newest', back: true, named: true }, pages.paging);
   const reads: OpenVmReads = { openVms, turn, onSessions, onFailed };
   return (
     <>
@@ -183,7 +177,6 @@ function VmsOfDevice({ org, device, name, deviceFailed }: PageProps) {
         pages={pages}
         data={data}
         items={items}
-        tools={tools}
         openFailed={openCode(openVms, codes)}
         deviceFailed={deviceFailed}
         none={t('monitoring.vms.none')}
@@ -221,15 +214,8 @@ function SessionsOfVm({ org, device, vm, name, deviceFailed }: PageProps & { rea
         : sessionRows(input, { most: LIMIT, to: (on, session) => deviceVmsPath(org, device, on, session) }),
     [input, org, device],
   );
-  const tools = useTreeList(
-    items,
-    1,
-    { given: { label: t('monitoring.sort.active') }, back: { label: t('monitoring.sort.inactive') }, named: true },
-    pages.paging,
-  );
   return (
     <TreePage
-      tools={tools}
       title={t('devices.vms.sessions', { vm })}
       back={{ to: deviceVmsPath(org, device, null), label: t('devices.vms.title', { name }) }}
       pages={pages}
@@ -264,16 +250,8 @@ function WorkvmsOfSession(props: PageProps & { readonly vm: string | null; reado
   const data = useShownTree(org, entities);
   const { input } = data;
   const items = useMemo(() => (input === null ? [] : sessionRows(input)), [input]);
-  // the session itself heads the list: its work VMs are the entries
-  const tools = useTreeList(
-    items,
-    2,
-    { given: { label: t('monitoring.sort.id') }, back: { label: t('monitoring.sort.id-desc') }, named: false },
-    pages.paging,
-  );
   return (
     <TreePage
-      tools={tools}
       title={t('devices.vms.workvms')}
       back={{
         to: deviceVmsPath(org, device, vm),

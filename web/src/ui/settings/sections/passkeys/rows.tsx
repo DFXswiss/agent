@@ -44,8 +44,6 @@ export function usePasskeyPages(limit: number, turn = 0): PagedList<PasskeyRow> 
 export interface PasskeyRows {
   readonly list: PagedList<PasskeyRow>;
   readonly columns: readonly Column<PasskeyRow>[];
-  /** What a row says of a passkey, for the search: its name, "this session" and whether it unlocks the keys. */
-  readonly text: (row: PasskeyRow) => string;
   /** What came of a removal, a failed read with "Try again", and the dialog of a removal. */
   readonly notice: ReactNode;
   readonly dialog: ReactNode;
@@ -98,12 +96,6 @@ export function usePasskeys(limit: number): PasskeyRows {
   // the newest passkey has the highest number, the hub's total; only a page of the list is held here
   const total = list.total ?? passkeys.length;
   const name = (row: PasskeyRow) => t('passkeys.item.name', { n: total - passkeys.indexOf(row) });
-  const text = (row: PasskeyRow) =>
-    [
-      name(row),
-      row.credentialId === app.credentialId ? t('passkeys.item.current') : '',
-      t(row.prfSeen ? 'passkeys.item.prf' : 'passkeys.item.no-prf'),
-    ].join(' ');
   const columns: readonly Column<PasskeyRow>[] = [
     {
       id: 'name',
@@ -178,7 +170,6 @@ export function usePasskeys(limit: number): PasskeyRows {
   return {
     list,
     columns,
-    text,
     notice:
       notice === null && list.code === null ? null : (
         <>

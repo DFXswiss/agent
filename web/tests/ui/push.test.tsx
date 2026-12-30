@@ -255,36 +255,6 @@ describe('settings section "Push notifications"', () => {
     await waitFor(() => expect(screen.getAllByTestId('push.devices.item')).toHaveLength(11));
   });
 
-  it('orders and searches every device on its page', async () => {
-    const t = world();
-    t.container.registered = true;
-    const mine = t.manager.existing(t.hub.key, 'https://push.example/send/mine');
-    const at = (day: number) => `2026-11-2${day}T09:30:00.000Z`;
-    t.hub.rows.push(
-      { ...ROW, subscription_id: 'm', service: 'mozilla', endpoint: 'https://push.example/m', last_used_at: at(2) },
-      { ...ROW, subscription_id: 'mine', service: 'google', endpoint: mine.endpoint, last_used_at: null },
-      { ...ROW, subscription_id: 'w', service: 'microsoft', endpoint: 'https://push.example/w', last_used_at: at(4) },
-    );
-    mount(t.env, t.hub, 'en', <PushDevicesScreen env={t.env} />);
-    await screen.findAllByTestId('push.devices.item');
-    const shown = () => screen.getAllByTestId('push.devices.item').map((item) => item.getAttribute('data-id'));
-    expect(shown()).toEqual(['w', 'mine', 'm']);
-    const sort = screen.getByTestId('push.all.sort');
-    for (const [value, order] of [
-      ['oldest', ['m', 'mine', 'w']],
-      ['last', ['w', 'm', 'mine']],
-      // Chrome, Edge, Firefox
-      ['name', ['mine', 'w', 'm']],
-    ] as const) {
-      fireEvent.change(sort, { target: { value } });
-      await waitFor(() => expect(shown(), value).toEqual(order));
-    }
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'this device' } });
-    await waitFor(() => expect(shown()).toEqual(['mine']));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'firefox' } });
-    await waitFor(() => expect(shown()).toEqual(['m']));
-  });
-
   it('removing this device switches it off here', async () => {
     const t = world();
     t.container.registered = true;

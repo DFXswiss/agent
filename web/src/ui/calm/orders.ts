@@ -17,13 +17,8 @@ export const byText =
     return Number(one === '') - Number(other === '') || one.localeCompare(other, locale);
   };
 
-/** By a stored time (Unix ms), the latest first, the rows without one last. */
-export const byLatest =
-  <T>(time: (item: T) => number | null) =>
-  (a: T, b: T): number =>
-    (time(b) ?? 0) - (time(a) ?? 0);
-
-/** Reads on while the address names another order than the first of `sorts`; `read` undefined: the list is whole. */
+/** Reads on while the address names another order than the first of `sorts`, or while the caller needs the whole list for
+ *  something else (`also`: a search over it); `read` undefined: the list is whole. */
 export function useWholeList(
   sorts: readonly SortChoice[],
   read:
@@ -34,10 +29,11 @@ export function useWholeList(
         readonly loadMore: () => void;
       }
     | undefined,
+  also = false,
 ): void {
   const [chosen] = useQueryParam(SORT_KEY);
   const other = sorts.slice(1).some(({ id }) => id === chosen);
-  const further = read !== undefined && other && read.hasMore && !read.loading && !read.failed;
+  const further = read !== undefined && (other || also) && read.hasMore && !read.loading && !read.failed;
   const loadMore = read?.loadMore;
   useEffect(() => {
     if (further) loadMore!();

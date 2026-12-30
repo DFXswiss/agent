@@ -548,7 +548,9 @@ describe('monitoring screen', () => {
     expect(screen.queryByTestId('monitoring.unassigned.link')).toBeNull();
     expect(screen.getAllByTestId('monitoring.vm').map((node) => node.dataset.vm)).toEqual(['vm-00000003']);
     expect(screen.getAllByTestId('monitoring.session').map((node) => node.dataset.session)).toEqual([S2, S3]);
+    // everything is read, and still no number: the rows are VMs with their sessions, no count of the entries
     expect(screen.getByTestId('monitoring.unassigned.rows')).toHaveAttribute('data-total', '3');
+    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     // the page asks for these entries alone, never for the whole overview again
     const asked = t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
     expect(asked.at(-1)).toBe(`/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`);
@@ -1511,13 +1513,11 @@ describe('monitoring tree volume', () => {
     const ROWS = 'monitoring.unassigned.rows';
     const list = await screen.findByTestId(ROWS);
     expect(list.children).toHaveLength(50);
-    // more entries follow: the page states no number of the ones it has read
-    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     toEnd(ROWS);
     readOn(ROWS);
-    await waitFor(() =>
-      expect(screen.getByTestId('monitoring.unassigned.count')).toHaveAttribute('data-count', String(LARGE)),
-    );
+    await waitFor(() => expect(screen.getByTestId(ROWS)).toHaveAttribute('data-total', String(LARGE)));
+    // the page states no number of the entries, also once it has read them all
+    expect(screen.queryByTestId('monitoring.unassigned.count')).toBeNull();
     toEnd(ROWS);
     expect(screen.getAllByTestId('monitoring.session').at(-1)!.dataset.session).toBe(
       `01930000-0000-7000-8000-${String(LARGE - 1).padStart(12, '0')}`,
@@ -1526,20 +1526,6 @@ describe('monitoring tree volume', () => {
       `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&limit=100`,
       `/v1/monitoring/overview?org=${t.w.org}&part=unassigned&before=100&limit=100`,
     ]);
-  });
-
-  it('orders and searches the unassigned entries, also those of the pages not read yet', async () => {
-    const wg = 'other';
-    const lone = { vm_id: 'vm-00000003', device_id: GONE, wg_id: wg, state: 'stopped' as const, latest: null };
-    await setup({ body: () => ({ ...many(130), vms: [lone] }), path: unassignedPath });
-    await screen.findByTestId('monitoring.unassigned.rows');
-    const first = () => screen.getByTestId('monitoring.unassigned.rows').querySelector<HTMLElement>('[data-session]');
-    expect(vm('vm-00000003')).toBeDefined();
-    fireEvent.change(screen.getByTestId('monitoring.unassigned.sort'), { target: { value: 'reverse' } });
-    await waitFor(() => expect(first()?.dataset.session).toBe('01930000-0000-7000-8000-000000000129'));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'vm-00000003' } });
-    await waitFor(() => expect(screen.queryByTestId('monitoring.session')).toBeNull());
-    expect(vm('vm-00000003')).toBeDefined();
   });
 
   /** The page is shown again: it reads what it shows once more. */
@@ -1584,12 +1570,6 @@ describe('monitoring tree volume', () => {
     expect(listed()).toEqual(['vm-00000001', 'vm-00000002']);
     readOn('devices.vms.rows');
     await waitFor(() => expect(listed()).toEqual(['vm-00000001', 'vm-00000002', 'vm-00000003']));
-    const sort = screen.getByTestId('devices.vms.sort') as HTMLSelectElement;
-    expect([...sort.options].map((option) => option.value)).toEqual(['newest', 'oldest', 'name']);
-    fireEvent.change(sort, { target: { value: 'oldest' } });
-    await waitFor(() => expect(listed()).toEqual(['vm-00000003', 'vm-00000002', 'vm-00000001']));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '0002' } });
-    await waitFor(() => expect(listed()).toEqual(['vm-00000002']));
   });
 
   it('says why the sessions of an opened VM were not read, then shows ten of them and the link to all', async () => {
@@ -1679,9 +1659,6 @@ describe('monitoring tree volume', () => {
       .of('GET /v1/monitoring/overview')
       .map((call) => new URL(call.target, 'https://hub.example').searchParams.get('part'));
     expect(parts).not.toContain(null);
-    // the hub's order is the one of the last activity: the other way round the oldest session comes first
-    fireEvent.change(screen.getByTestId('devices.vms.sort'), { target: { value: 'reverse' } });
-    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')[0]!.dataset.session).toBe(sessionId(11)));
   });
 
   it('leads from a session with more work VMs than its page holds to the list of all of them', async () => {
@@ -1734,10 +1711,6 @@ describe('monitoring tree volume', () => {
       toEnd('devices.vms.rows');
       expect(screen.getAllByTestId('monitoring.workvm').map((row) => row.dataset.workvm)).toContain('wvm-00000100');
     });
-    // the session stays the head of the list of its work VMs
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'wvm-00000100' } });
-    await waitFor(() => expect(screen.getAllByTestId('monitoring.workvm')).toHaveLength(1));
-    expect(session(id)).toBeDefined();
   });
 
   it('keeps the failure of one open VM when the sessions of another are read', async () => {

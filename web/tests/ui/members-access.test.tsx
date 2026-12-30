@@ -437,69 +437,6 @@ describe('accounts and access', () => {
     );
   });
 
-  it('orders and searches every entry of a member, not only the ones read so far', async () => {
-    const w = await accessWorld();
-    const { ada } = w.others;
-    const used = ['2026-01-06T09:00:00.000Z', null, '2026-01-08T09:00:00.000Z'];
-    const passkeys = used.map((last_used_at, at) => ({ number: at + 1, created_at: T, last_used_at, sessions: at }));
-    const session = (passkey: number) => ({ passkey, started_at: T, expires_at: '2026-02-04T09:00:00.000Z' });
-    w.client.on(`GET /v1/orgs/${w.org}/access/${ada.id}/entries`, (_body, target) => {
-      const query = new URL(`https://hub.invalid${target}`).searchParams;
-      const kind = query.get('kind');
-      const rows = kind === 'session' ? [3, 1, 2].map(session) : passkeys;
-      return {
-        user_id: ada.id,
-        kind,
-        restricted: [],
-        entries: query.has('before') ? rows.slice(2) : rows.slice(0, 2),
-        next_before: query.has('before') ? null : 'next',
-        total: 3,
-      };
-    });
-    for (const [kind, orders] of [
-      [
-        'passkey',
-        [
-          ['given', [1, 2]],
-          ['reverse', [3, 2, 1]],
-          ['used', [3, 1, 2]],
-        ],
-      ],
-      [
-        'session',
-        [
-          ['newest', [3, 1]],
-          ['oldest', [2, 1, 3]],
-        ],
-      ],
-    ] as const) {
-      mount(w, at, `/o/${w.org}/members/${ada.id}/access/${kind}`);
-      const shown = () =>
-        screen
-          .getAllByTestId(`members.accounts.detail.${kind}`)
-          .map((node) => Number(/Passkey (\d)/.exec(node.textContent!)![1]));
-      await screen.findAllByTestId(`members.accounts.detail.${kind}`);
-      const sort = screen.getByTestId('members.access-list.sort') as HTMLSelectElement;
-      expect([...sort.options].map((option) => option.value)).toEqual(orders.map(([id]) => id));
-      for (const [id, order] of orders) {
-        fireEvent.change(sort, { target: { value: id } });
-        await waitFor(() => expect(shown(), id).toEqual(order));
-      }
-      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'passkey 2' } });
-      await waitFor(() => expect(shown()).toEqual([2]));
-      cleanup();
-    }
-  });
-
-  it('offers no order by last use of a member whose times the hub withheld', async () => {
-    const w = await accessWorld();
-    answer(w);
-    mount(w, at, `/o/${w.org}/members/${w.others.bob.id}/access/agent`);
-    await screen.findAllByTestId('members.accounts.detail.agent');
-    const sort = screen.getByTestId('members.access-list.sort') as HTMLSelectElement;
-    expect([...sort.options].map((option) => option.textContent)).toEqual(['By number', 'Highest number first']);
-  });
-
   it('says above every member why the figures did not load, and reads them again', async () => {
     const w = await accessWorld();
     w.client.on(ROUTE(w), () => {
