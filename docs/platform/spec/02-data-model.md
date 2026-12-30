@@ -1810,14 +1810,16 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
-- Table: `measuring_night` (migration `20261230102058_measuring_nights`)
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL
+- Table: `measuring_night` (migration `20261230102058_measuring_nights`; `left_at` since `20261230123852_measuring_night_left`)
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL, `left_at` timestamptz NULL
   - Keys: UNIQUE (`repo_id`, `night`); index (`repo_id`) WHERE `closed_at` IS NULL; index (`org_id`, `night` DESC, `id` DESC) WHERE `reason` IS NOT NULL
   - Notes: one row per measured repository and night, kept by the job `measuring.night` in production alone (`agent_hub.measuring.nights`).
     The row of the coming night is open; it closes once its window has passed, with a `reason` only when the night had no run.
     `waits` is what the last pass within the window found: `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved` or `start_failed`; without any pass the reason is `no_pass`.
     After an outage of the hub every missed night gets its row, at most 30 per repository and pass, the oldest first; until then the newest one added stays open beside the coming night, and the next pass goes on after it with the nights that have no row.
-    A closed row never changes.
+    `left_at` is when a pass found the repository of the coming night not measured any more; a pass that finds it measured again before the window ended empties it.
+    A night that closes with `left_at` has a reason only when a pass within the window had found one, and no night after it is added as missed.
+    A closed row of a night that has passed never changes, nor does one with a `reason`; the row of a coming night that is closed without a `reason`, as the hub before `left_at` left it, opens again once the repository is measured.
 - Table: `measuring_row` (migration `20261226105500_measuring_runs`; the last four columns since `20261227030000_measuring_changes`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none), `enter_job_id` NULL → `measuring_job`, `was` NULL, `becomes` NULL (both or none), `milliseconds` NULL
   - Keys: index (`job_id`); index (`enter_job_id`) WHERE `enter_job_id` IS NOT NULL

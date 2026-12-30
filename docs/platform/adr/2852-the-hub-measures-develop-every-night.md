@@ -35,6 +35,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, at most 30 per repository and pass, the oldest first.
    A pass starts the runs before it records anything: a record that fails is logged, leaves its night open for the next pass and takes no start away.
    A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
+   A repository that leaves the measured ones before a night and is back only after its window has no such night: the pass that finds it gone keeps the time with the coming night, and only a pass that finds it back before the window ended takes that away.
    A night whose run failed or was stopped has a run and is no night without one; an environment without a night keeps none.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.

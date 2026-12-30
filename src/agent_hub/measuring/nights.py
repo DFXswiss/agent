@@ -1,6 +1,6 @@
-"""The nights a measured repository got no measuring run (ADR-2852 point 2, migration
-`20261230102058_measuring_nights`), kept by the job `measuring.night` with a reason of the fixed list `REASONS`, so that
-a silent night is seen.
+"""The nights a measured repository got no measuring run (ADR-2852 point 2, migrations
+`20261230102058_measuring_nights` and `20261230123852_measuring_night_left`), kept by the job `measuring.night` with a
+reason of the fixed list `REASONS`, so that a silent night is seen.
 
 - The row of the coming night is open. Whoever finds it open after its window knows that the repository was measured, so
   a night in which the hub never ran is named afterwards, as is every night between.
@@ -9,9 +9,12 @@ a silent night is seen.
   their row already, until every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
-- A closed night never changes: no statement opens it again, and the marker is always a row of the same pass.
-- The coming night of a repository that is not measured any more stays open until its window has passed, so one that is
-  back before finds it as it was.
+- A night that has passed and is closed never changes, nor does one with a reason: the marker is always a row of the
+  same pass. Only a coming night closed without a reason opens again for a measured repository: the hub before
+  `left_at` closed the coming night of a repository that left.
+- The coming night of a repository that is not measured any more stays open and keeps since when (`left_at`). One a pass
+  finds back before the window ended has its night again. One that is back later has only the reason a pass within the
+  window found, and none of the nights between, which begin again with the coming one.
 - A night begins with the row the hub opened for it: the nights before a repository was measured have none.
 """
 
@@ -45,19 +48,33 @@ _DAY = timedelta(days=1)
 
 _MISSING = (
     "SELECT g.repo_id, m.night FROM unnest(%(repos)s::uuid[], %(oldest)s::date[]) AS g(repo_id, oldest),"
-    " LATERAL (SELECT g.oldest + s.n AS night FROM generate_series(1, %(over)s::date - g.oldest) AS s(n)"
+    " LATERAL (SELECT g.oldest + s.n AS night FROM generate_series(1, LEAST(%(over)s::date - g.oldest,"
+    " %(limit)s + (SELECT count(*)::integer FROM hub.measuring_night h WHERE h.repo_id = g.repo_id"
+    " AND h.night > g.oldest AND h.night <= %(over)s))) AS s(n)"
     " WHERE NOT EXISTS (SELECT FROM hub.measuring_night n WHERE n.repo_id = g.repo_id AND n.night = g.oldest + s.n)"
     " ORDER BY s.n LIMIT %(limit)s) m ORDER BY m.night"
 )
-"""The nights without a row after the oldest open one of a repository, the oldest first."""
+"""The nights without a row after the oldest open one of a repository, the oldest first. It looks at `limit` nights and
+one more per row that is there already, whatever the length of the outage: so many always hold `limit` nights without a
+row, or reach the last one. The rows there are the coming nights of passes that added `PER_PASS` nights of the gap each,
+so they are one per `PER_PASS` nights of the gap at most."""
 _OPEN = (
-    "INSERT INTO hub.measuring_night (id, org_id, repo_id, night)"
-    " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::date[]) ON CONFLICT (repo_id, night) DO NOTHING"
+    "INSERT INTO hub.measuring_night AS n (id, org_id, repo_id, night)"
+    " SELECT * FROM unnest(%(ids)s::uuid[], %(orgs)s::uuid[], %(repos)s::uuid[], %(nights)s::date[])"
+    " ON CONFLICT (repo_id, night) DO UPDATE SET closed_at = NULL"
+    " WHERE n.closed_at IS NOT NULL AND n.reason IS NULL AND n.night > %(over)s"
 )
-"""A row that is there already stays as it is."""
+"""A row that is there already stays as it is, but for a coming night that is closed without a reason."""
+_SEEN = (
+    "UPDATE hub.measuring_night SET left_at = CASE WHEN repo_id = ANY(%(measured)s::uuid[]) THEN NULL"
+    " ELSE %(now)s::timestamptz END WHERE closed_at IS NULL AND night > %(over)s"
+    " AND (repo_id = ANY(%(measured)s::uuid[])) = (left_at IS NOT NULL)"
+)
+"""The coming nights of the repositories that left since the last pass, and of those that are back."""
 _CLOSE = (
     "UPDATE hub.measuring_night n SET closed_at = %(now)s, reason = CASE"
     " WHEN EXISTS (SELECT FROM hub.measuring_run m WHERE m.repo_id = n.repo_id AND m.night = n.night) THEN NULL"
+    " WHEN n.left_at IS NOT NULL THEN n.waits"
     " WHEN n.repo_id = ANY(%(measured)s::uuid[])"
     " OR EXISTS (SELECT FROM hub.measuring_night l WHERE l.repo_id = n.repo_id AND l.night > n.night)"
     " THEN COALESCE(n.waits, %(no_pass)s) ELSE n.waits END"
@@ -65,24 +82,30 @@ _CLOSE = (
     " AND NOT EXISTS (SELECT FROM unnest(%(behind)s::uuid[], %(reached)s::date[]) AS b(repo_id, night)"
     " WHERE b.repo_id = n.repo_id AND b.night = n.night)"
 )
-"""The coming night of a repository that is not measured any more has no reason, unless a pass within the window found
-why no run began. A row with a later one is a missed night all the same: the hub added it while the repository was
-measured. The marker of a gap (`behind`, `reached`) stays open for the next pass."""
+"""The night of a repository that left before it passed (`left_at`), or that no pass finds measured since, has no reason
+unless a pass within the window found why no run began. A row with a later one is a missed night all the same: the hub
+added it while the repository was measured. The marker of a gap (`behind`, `reached`) stays open for the next pass."""
 
 
 def keep(connection: store.Connection, measured: Sequence[tuple[UUID, UUID]], over: date, now: datetime) -> None:
     """Close the nights up to `over`, the last one whose window has passed, and open the coming one of every measured
-    repository `(organization, repository)`; one read and nothing else while each has that night open and no night waits
-    to be closed."""
-    rows = connection.execute("SELECT repo_id, night FROM hub.measuring_night WHERE closed_at IS NULL").fetchall()
+    repository `(organization, repository)`; one read and nothing else while each has that night open, no night waits to
+    be closed and no repository left or came back."""
+    rows = connection.execute(
+        "SELECT repo_id, night, left_at IS NOT NULL FROM hub.measuring_night WHERE closed_at IS NULL"
+    ).fetchall()
+    here = [repo_id for _org, repo_id in measured]
+    if any(night > over and left == (repo_id in here) for repo_id, night, left in rows):
+        connection.execute(_SEEN, {"measured": here, "now": now, "over": over})
     known: dict[UUID, list[date]] = {}
-    for repo_id, night in rows:
-        known.setdefault(repo_id, []).append(night)
+    for repo_id, night, left in rows:
+        if night > over or not left:  # no night is missed after one the repository left before
+            known.setdefault(repo_id, []).append(night)
     coming = over + _DAY
-    if all(night > over for _repo, night in rows) and all(coming in known.get(repo, []) for _org, repo in measured):
+    if all(night > over for _repo, night, _left in rows) and all(coming in known.get(repo, []) for repo in here):
         return
     # the nights of a repository without an open row begin with the coming one
-    missing = _missing(connection, {repo: min(known[repo]) for _org, repo in measured if repo in known}, over)
+    missing = _missing(connection, {repo: min(known[repo]) for repo in here if repo in known}, over)
     opened: list[tuple[UUID, UUID, date]] = []
     behind: list[tuple[UUID, date]] = []
     for org_id, repo_id in measured:
@@ -93,19 +116,20 @@ def keep(connection: store.Connection, measured: Sequence[tuple[UUID, UUID]], ov
         opened += [(org_id, repo_id, night) for night in (*added, coming)]
     connection.execute(
         _OPEN,
-        (
-            [uuid7() for _row in opened],
-            [org_id for org_id, _repo, _night in opened],
-            [repo_id for _org, repo_id, _night in opened],
-            [night for _org, _repo, night in opened],
-        ),
+        {
+            "ids": [uuid7() for _row in opened],
+            "orgs": [org_id for org_id, _repo, _night in opened],
+            "repos": [repo_id for _org, repo_id, _night in opened],
+            "nights": [night for _org, _repo, night in opened],
+            "over": over,
+        },
     )
     connection.execute(
         _CLOSE,
         {
             "now": now,
             "over": over,
-            "measured": [repo_id for _org, repo_id in measured],
+            "measured": here,
             "no_pass": NO_PASS,
             "behind": [repo_id for repo_id, _night in behind],
             "reached": [night for _repo, night in behind],

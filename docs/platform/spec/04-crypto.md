@@ -2383,7 +2383,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
-- Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, and the reason code when it passed without a measuring run
+- Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, the reason code when it passed without a measuring run, and since when the repository was not measured any more when it left before
   - Purpose: naming the nights without a run on the page of the runs and in `measure list`
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
   - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub

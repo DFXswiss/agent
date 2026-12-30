@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import night, nights, plan, repositories
 from tests.platform.hub.credentials.support import Desk
@@ -329,8 +330,115 @@ def test_a_repository_that_is_back_before_the_night_has_it(
     begun(desk, EVENING.replace(hour=20))
     assert kept(desk) == [(date(2027, 1, 14), None, None, True)]
     measure(monkeypatch, CORE)
+    begun(desk, EVENING.replace(hour=21))
+    assert kept(desk) == [(date(2027, 1, 14), None, None, True)]
     begun(desk, MORNING)
     assert silent(desk) == [(CORE, DAY, nights.NO_PASS)]
+
+
+@pytest.mark.parametrize(
+    ("back", "expected"),
+    [
+        (EVENING.replace(hour=21), [(CORE, DAY, nights.NO_PASS)]),
+        (NIGHT.replace(hour=3, minute=30), [(CORE, DAY, plan.NOT_READ)]),
+        (MORNING, []),
+        (MORNING.replace(minute=1), []),
+    ],
+)
+def test_only_a_repository_back_before_the_window_ended_has_the_night(
+    desk: Desk,
+    seed: Seed,
+    monkeypatch: pytest.MonkeyPatch,
+    back: datetime,
+    expected: list[tuple[str, str, str]],
+) -> None:
+    """It left before the night: whether it was measured in it is kept, not asked when the night closes."""
+    seed.run(NO_HEAD, {})
+    begun(desk, EVENING)
+    measure(monkeypatch)
+    begun(desk, EVENING.replace(hour=20))
+    if back > NIGHT:
+        begun(desk, NIGHT)  # not measured within the window either
+    assert silent(desk) == []
+    measure(monkeypatch, CORE)
+    begun(desk, back)
+    assert silent(desk) == []
+    for minute in (2, 3):
+        begun(desk, MORNING.replace(minute=minute))
+        assert silent(desk) == expected
+    begun(desk, noon(1))
+    assert silent(desk) == [(CORE, "2027-01-15", nights.NO_PASS), *expected]
+
+
+def test_the_nights_after_a_repository_left_are_not_missed(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It left within the window, after a pass had found a reason, and is back days later without a pass between."""
+    seed.run(NO_HEAD, {})
+    begun(desk)
+    measure(monkeypatch)
+    begun(desk, NIGHT.replace(minute=1))
+    measure(monkeypatch, CORE)
+    for minute in (0, 1):
+        begun(desk, noon(3, minute))
+        assert silent(desk) == [(CORE, DAY, plan.NOT_READ)]
+    assert [row[0] for row in kept(desk) if row[3]] == [noon(4).date()]
+
+
+def test_a_coming_night_the_hub_before_closed_opens_again(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub before `left_at` closed the coming night of a repository that left, without a reason."""
+    begun(desk, EVENING)
+    seed.run("UPDATE hub.measuring_night SET closed_at = %(now)s", {"now": EVENING})
+    measure(monkeypatch)
+    begun(desk, EVENING.replace(hour=20))
+    assert kept(desk) == [(date(2027, 1, 14), None, None, False)]
+    measure(monkeypatch, CORE)
+    begun(desk, EVENING.replace(hour=21))
+    assert kept(desk) == [(date(2027, 1, 14), None, None, True)]
+    seed.run(NO_SETTING, {})
+    begun(desk)
+    assert silent(desk) == []
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, plan.NO_TASK)]
+
+
+@pytest.mark.parametrize(
+    ("reason", "back"),
+    [
+        (None, MORNING),  # the night has passed
+        (plan.NOT_READ, EVENING.replace(hour=20)),  # it is named already
+    ],
+)
+def test_a_night_that_has_passed_or_has_a_reason_never_opens_again(
+    desk: Desk, seed: Seed, reason: str | None, back: datetime
+) -> None:
+    begun(desk, EVENING)
+    seed.run(
+        "UPDATE hub.measuring_night SET closed_at = %(now)s, reason = %(reason)s", {"now": EVENING, "reason": reason}
+    )
+    before = closed(desk)
+    named = [] if reason is None else [(CORE, DAY, reason)]
+    for moment in (back, MORNING.replace(minute=1), MORNING.replace(minute=2)):
+        begun(desk, moment)
+        assert before <= closed(desk)
+        assert silent(desk) == named
+
+
+def test_a_gap_behind_many_nights_that_have_their_row_is_found(desk: Desk, seed: Seed) -> None:
+    """The rows after the marker are more than one pass looks for."""
+    begun(desk, EVENING)
+    seed.run(
+        "INSERT INTO hub.measuring_night (id, org_id, repo_id, night, reason, closed_at)"
+        " SELECT a.id, org_id, repo_id, night + a.n::integer, 'no_pass', %(now)s"
+        " FROM hub.measuring_night, unnest(%(ids)s::uuid[]) WITH ORDINALITY AS a(id, n)",
+        {"now": EVENING, "ids": [uuid7() for _night in range(40)]},
+    )
+    begun(desk, noon(80))
+    assert every(desk) == missed(0, 69)
+    begun(desk, noon(80, 1))
+    assert every(desk) == missed(0, 80)
 
 
 def test_a_repository_that_left_after_a_pass_of_the_night_keeps_its_reason(
