@@ -18,11 +18,11 @@ import pytest
 
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.area import Area, Check
-from agent_runner.ci.controller import HELD, LEDGER, UNRELEASED, Controller
+from agent_runner.ci.controller import HELD, LEDGER, PULL_LEFT, UNRELEASED, Controller
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 
-from .kit import SHA
+from .kit import SHA, WG
 from .test_controller import HEAVY_DEFINITION, NEW, _statuses
 from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_starts_controller import (
@@ -251,9 +251,9 @@ def test_a_lost_answer_to_taken_releases_nothing_once_the_pull_request_left(
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.hub.starts[OTHER], link.past, link.lose = past_start(), {OTHER}, 9
     _ticks(control, clock, 2)
-    assert (link.hub.ended[OTHER][0], control.start_intents[OTHER].over) == ("taken", False)
+    assert (link.hub.ended[OTHER][0], control.start_intents[OTHER].end) == ("taken", "taken")
     _leaves(control, github, clock, how)
-    assert control.start_intents[OTHER].over is True
+    assert OTHER not in control.start_intents or control.start_intents[OTHER].end == PULL_LEFT
     if restart:
         control, clock = _restarted(tmp_path, link, github)
     link.lose = 0
@@ -283,15 +283,18 @@ def test_a_start_not_taken_yet_ends_for_good_once_the_pull_request_left(tmp_path
     assert (control.start_intents, control.past_review, _started(link)) == ({}, {}, [])
 
 
-def test_a_head_the_hub_knows_before_the_controller_is_no_closure(tmp_path: Path) -> None:
-    """The hub stores a start for a head this controller's list does not show yet: the start waits for the next one."""
+def test_a_start_of_a_head_the_younger_list_does_not_show_is_over(tmp_path: Path) -> None:
+    """A poll reads the starts before the pull requests, so a list without the start's head says that the head left,
+    also when no poll saw it before: `taken` is never asked, and the head that comes needs a new start."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.hub.starts[OTHER], link.past = past_start() | {"head_sha": NEW}, {OTHER}
-    _ticks(control, clock, 2)
-    assert (link.ops("start_end"), control.start_intents[OTHER].seen) == ([], False)
+    _ticks(control, clock, 1)
+    assert link.ops("start_end") == [{"start_id": OTHER, "outcome": "refused", "reason": PULL_LEFT}]
     github.open = [replace(github.open[0], head_sha=NEW)]
     _ticks(control, clock, 3)
-    assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, NEW, "lint")])
+    assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+    assert _pass_over(control, link, clock, past_start(FOURTH) | {"head_sha": NEW}) == ("taken", None)
+    assert _started(link) == [(7, NEW, "lint")]
 
 
 def test_a_spent_release_ends_with_the_pull_request(tmp_path: Path) -> None:
@@ -382,7 +385,7 @@ ADMITTED = {
     "outside, every heavy one": outside_start(OTHER, checks=()),
     "outside, a rerun": outside_start(OTHER, rerun=True),
     "past review": past_start(),
-    "by an admin": outside_start(OTHER, by_admin=True, wg=THIRD),
+    "by an admin": outside_start(OTHER, by_admin=True, outside=False, wg=THIRD),
 }
 """Every kind of start the hub refused before ADR-4463."""
 
@@ -441,22 +444,31 @@ def test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordina
     """KONZEPT E-93, Reviews of #4463: the same polls read the same facts at GitHub with the start and without it, and
     on a followed head the code of the check is fetched exactly as often as for an ordinary start. At `4fd86805` the
     start of an unlabelled draft read the definition; at `c7e3b180` the poll fetched the code of every head ahead. A
-    draft nobody follows stays so, and the hub is told what the start waits for."""
+    draft nobody follows stays so, and the hub is told what the start waits for. A restart ends an admin's start past
+    the review rule in every case."""
     past = kind == "past review"
+    revoked = past and "restart" in case
     with_it, link = _reads(tmp_path / "with", ADMITTED[kind], case, definition, past=past)
     twin = {**ADMITTED[kind], "head_sha": "f" * 40}  # of a head the pull request does not have: it starts nothing
     without, other = _reads(tmp_path / "without", twin, case, definition, past=past)
-    assert (_facts(with_it), other.ops("start_end")) == (_facts(without), [])
+    assert _facts(with_it) == _facts(without)
+    assert [body["reason"] for body in other.ops("start_end")] == ([PULL_LEFT] if past else [])
     if "draft" in case:
-        assert (with_it, _started(link), link.hub.ended) == (without, [], {})
+        assert (with_it, _started(link)) == (without, [])
+        assert {ident: end[:2] for ident, end in link.hub.ended.items()} == (
+            {OTHER: ("refused", PULL_LEFT)} if revoked else {}
+        )
         assert set(link.hub.waiting) == {(OTHER, "head_not_synced")}
-        assert len(link.hub.waiting) == (2 if "restart" in case else 1)  # said once by each controller
+        # said once by each controller that waits for it
+        assert len(link.hub.waiting) == (2 if "restart" in case and not past else 1)
         return
     ordinary, usual = _reads(tmp_path / "ordinary", ORDINARY[kind], case, definition, past=False, added=False)
     assert _transfers(with_it) == _transfers(ordinary)
     assert link.hub.ended[OTHER][:2] == usual.hub.ended[START][:2]
     if kind == "outside, a rerun":
         assert link.hub.ended[OTHER][:2] == ("refused", "unknown_check")  # no heavy check for the first time
+    elif revoked:
+        assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [])  # the restart ended what waited for room
     else:
         assert link.hub.ended[OTHER][0] == "taken"
         assert "lint" in {name for _number, _sha, name in _started(link)} or "every" in kind
@@ -578,11 +590,33 @@ def test_the_check_of_such_a_start_waits_in_the_ledger_until_the_poll_follows_th
 
 
 def test_an_admins_start_in_a_core_repository_needs_no_comparison_of_the_workgroup(tmp_path: Path) -> None:
-    """The hub judged the workgroup itself, as for every member's start there."""
+    """The hub judged the workgroup itself, as for every member's start there, and says that it did (`outside`)."""
     control, link, _github, clock, _logs = _setup(tmp_path)
-    link.hub.starts[OTHER], link.beyond = outside_start(OTHER, by_admin=True, wg=THIRD), {OTHER}
+    given = outside_start(OTHER, by_admin=True, outside=False, wg=THIRD)
+    link.hub.starts[OTHER], link.beyond = given, {OTHER}
     _ticks(control, clock, 4)
     assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+
+
+@pytest.mark.parametrize("wg", [WG, THIRD], ids=["the bearer's", "another's"])
+@pytest.mark.parametrize(
+    "marks",
+    [{"outside": True, "by_admin": False}, {"outside": True, "by_admin": True}, {"by_admin": True}],
+    ids=["this hub", "both words", "a hub that does not say where"],
+)
+def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workgroup_that_bears_the_run(
+    tmp_path: Path, marks: dict[str, Any], wg: str
+) -> None:
+    """Review 2 of #4470, a security defect at `21c95d3e`: the hub takes an admin's start there in the workgroup it
+    believes to bear the checks, and marked it `by_admin`; the controller then dropped the workgroup, so the checks ran
+    on the account of the workgroup whose session had created the pull request, which nobody had asked for."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.hub.starts[OTHER], link.beyond = outside_start(OTHER, wg=wg, **marks), {OTHER}
+    _ticks(control, clock, 4)
+    if wg == WG:
+        assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+    else:
+        assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", "other_workgroup"), [])
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:
