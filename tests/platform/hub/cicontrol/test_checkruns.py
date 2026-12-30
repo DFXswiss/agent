@@ -12,7 +12,6 @@ from agent_hub.cicontrol import checkruns, jobs, lead, statuses, texts
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, document, github, scene
-from tests.platform.hub.cistart.support import device_open
 from tests.platform.hub.merging.support import HEAD
 
 __all__ = ["github", "scene"]
@@ -38,7 +37,7 @@ def running(scene: Scene) -> dict[str, dict[str, Any]]:
 
 
 def device_leads(scene: Scene) -> None:
-    assert device_open(scene.checkpoints)[0] == 200
+    scene.asks()
     assert not jobs.leads(scene.context)
 
 
@@ -502,6 +501,41 @@ def test_with_little_room_the_ends_go_first(scene: Scene, monkeypatch: pytest.Mo
     before = len(scene.github.sent)
     assert scene.write() == 3
     assert {status for _method, _name, status, _conclusion in scene.github.sent[before:]} == {"completed"}
+    assert scene.github.unfinished() == []
+
+
+def test_an_end_on_a_later_page_goes_before_the_new_phases_on_the_first(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every page of the due heads is read before the first write. One head a page: the new head is on the first, the
+    one it pushed over, with three ends, on the second, and there is room for three writes only."""
+    running(scene)
+    scene.set(head_sha=NEXT)
+    jobs.plan(scene.context)
+    scene.desk.execute(
+        "UPDATE hub.ci_head SET post_after = %s::timestamptz"
+        " - CASE WHEN head_sha = %s THEN interval '1 hour' ELSE interval '0' END",
+        scene.hub.clock(),
+        NEXT,
+    )
+    paced(monkeypatch, 3)
+    monkeypatch.setattr(statuses, "HEADS", 1)
+    steps: list[tuple[str, Any]] = []
+    due, send = statuses._due, scene.github.send
+
+    def read(*args: Any) -> Any:
+        found = due(*args)
+        steps.append(("read", [head.sha for head, _turn, _rank in found]))
+        return found
+
+    def wrote(org: str, repo: str, ident: int | None, body: dict[str, Any]) -> tuple[str, int | None]:
+        steps.append(("write", body["status"]))
+        return send(org, repo, ident, body)
+
+    monkeypatch.setattr(statuses, "_due", read)
+    monkeypatch.setattr(scene.github, "send", wrote)
+    assert scene.write() == 3
+    assert steps == [("read", [NEXT]), ("read", [HEAD]), ("read", []), *[("write", "completed")] * 3]
     assert scene.github.unfinished() == []
 
 

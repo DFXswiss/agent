@@ -2,7 +2,7 @@
 call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes, a multiple of the real one.
 
 Seeded beside it: a head of the hub's queue for each of the `PULLS` open and `CLOSED` closed pull requests, with
-`CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, and a pass reads `HEADS` of them.
+`CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, and one read takes `HEADS` of them.
 The mirror holds every one of those check runs, `WAITING` entries of the light checks that wait for good, and `LEFT`
 check runs a device's controller left unfinished on heads that are over.
 
@@ -107,11 +107,16 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     def plan(statement: str, params: Any) -> str:
         return " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + statement, params).fetchall())
 
-    # what one pass reads of the most heads it takes
-    due = (now, HEADS)
-    heads = [row[0] for row in fetched(statuses._DUE, due)]
+    # what one read takes of the most heads, from the start and behind the first page
+    due = (now, *statuses.FIRST, HEADS)
+    page = fetched(statuses._DUE, due)
+    heads = [row[0] for row in page]
     assert len(heads) == HEADS
     _each_call("the heads that are due", lambda: fetched(statuses._DUE, due))
+    behind = (now, page[-1][10], page[-1][0], HEADS)
+    later = {row[0] for row in fetched(statuses._DUE, behind)}
+    assert (len(later), later & set(heads)) == (HEADS, set())
+    _each_call("the heads behind the first page", lambda: fetched(statuses._DUE, behind))
     for label, statement, params, rows in (
         ("their checks", statuses._CHECKS, (heads,), HEADS * CHECKS),
         ("their check runs", checkruns.RUNS, (heads,), HEADS * len(NAMES)),
