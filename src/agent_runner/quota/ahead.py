@@ -8,10 +8,10 @@ due (one after a `401` does). Their times stay as they are, so the next regular 
 
 Notices that follow each other without a pause cannot hold the other logins up for good: after `MOST_ROUNDS` rounds in a
 row that passed something over, counted from the last one that also made something, the next one (`begin_round`,
-`end_round`) makes one read or renewal that is due (`takes`) and passes over the others; it makes none when what waited
-longest is no longer due, and the next round makes one instead. The round after one that made something makes none of
-them, so a login noticed during that one read is the next to be read; one whose own round makes up waits for that one
-read as well.
+`end_round`) makes one read or renewal that is due (`takes`) and passes over the others while a new login waits; it
+makes none when what waited longest is no longer due, and the next round makes one instead. The round after one that
+made something makes none of them, so a login noticed during that one read is the next to be read; one whose own round
+makes up waits for that one read as well.
 
 What is due stands in a queue (`Pass.queue`), filled by the round before the one that makes up and by that one, and the
 one that waits longest goes first, also when no new login waits as the round begins: neither a renewal that fails again
