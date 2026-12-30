@@ -629,9 +629,11 @@ def test_a_check_that_runs_again_is_not_read_as_its_old_green_result(
 def test_a_check_the_ledger_has_not_reached_leaves_the_workflow_runs_to_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
-    scene = Scene(stored, monkeypatch, State())
+    # of GitHub Actions, as the workflow run of its suite says: only then the other run of its name replaces it
+    lint = checks.run(1, "completed", 4, conclusion="success", app=ci.ACTIONS)
+    scene = Scene(stored, monkeypatch, State(runs=[lint]))
     scene.clock.advance(100)
-    news = {"check_run": GREEN[0], "status": checks.status(9, "success", 6), "workflow_run": DONE}
+    news = {"check_run": lint, "status": checks.status(9, "success", 6), "workflow_run": DONE}
     # another run of the same name, a context the counts then hold, another workflow run
     sent = json.loads(json.dumps(news[event]))
     if event != "status":
@@ -865,7 +867,7 @@ def test_a_merge_commit_the_mirror_is_unsure_of_is_asked_at_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a run of GitHub Actions whose workflow run is not held
-    unknown = failed("integration", 9, sha=MERGE, suite=777, app=(15368, ci.ACTIONS_SLUG))
+    unknown = failed("integration", 9, sha=MERGE, suite=777, app=ci.ACTIONS)
     found = Scene(stored, monkeypatch, State(merged=[unknown])).held()
     assert found.merge_of(MERGE) is None
 

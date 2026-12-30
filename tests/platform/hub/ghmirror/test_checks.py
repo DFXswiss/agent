@@ -11,7 +11,10 @@ owner's hook changes nothing of an owner's checks) are each checked."""
 from __future__ import annotations
 
 import itertools
+import random
 import sys
+from collections import Counter
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -660,16 +663,28 @@ ADD_RUNS = (
 )
 
 
-def add_runs(writer: Connection, first: int, count: int, name: str, app: tuple[int | None, str], **values: Any) -> None:
+def add_runs(
+    writer: Connection, first: int, count: int, name: str, app: tuple[int | None, str | None], **values: Any
+) -> None:
     """`count` completed runs `name-<n>` (all `name` with `one`) of `app`, their IDs `first` + 10, 20, ..."""
     params = {"first": first, "count": count, "name": name, "app": app[0], "slug": app[1], "one": False}
     params |= {"repo": REPO_ID, "sha": HEAD, "now": NOW, "owner": OWNER, "result": "success", **values}
     writer.execute(ADD_RUNS, params)
 
 
-@pytest.mark.parametrize("app", [(6080269, "dfx-agent"), (None, "dfx-agent")])
+def add_flow(writer: Connection, flow_id: int, suite: int, workflow_file: str | None) -> None:
+    """A stored workflow run of the check suite `suite`."""
+    writer.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
+        " conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner, created_at) VALUES (%s, %s,"
+        " %s, 1, %s, %s, 'completed', 'success', '{}', sha256('flow'), 1, %s, %s, 'delivery', %s, %s)",
+        (flow_id, REPO_ID, HEAD, workflow_file, suite, NOW, NOW, OWNER, NOW),
+    )
+
+
+@pytest.mark.parametrize("app", [(6080269, "dfx-agent"), (None, "dfx-agent"), (6080269, None)])
 @pytest.mark.parametrize("first", [0, 1000, 5000], ids=["older", "between", "newer"])
-def test_displays_take_no_place_of_a_check(writer: Connection, first: int, app: tuple[int | None, str]) -> None:
+def test_displays_take_no_place_of_a_check(writer: Connection, first: int, app: tuple[int | None, str | None]) -> None:
     """The bound counts the checks alone, wherever the displays stand among them and however many attempts one name has:
     300 checks beside displays stay known, the 301st check does not."""
     with writer.transaction(force_rollback=True):
@@ -693,6 +708,9 @@ def test_more_displays_than_read_leave_the_checks_known(writer: Connection) -> N
         add_runs(writer, 1000, 2 * ci.MAX_ROWS, "shown", (6080269, "dfx-agent"))
         found = head(writer)
         assert (found.state, found.counts) == ("failure", {"failure": 1})
+        shown = [item.id for item in found.runs if item.name != "lint"]
+        assert shown == [1000 + 10 * n for n in range(2 * ci.MAX_ROWS, ci.MAX_ROWS, -1)]  # the newest, at the bound
+        assert len(found.runs) == ci.MAX_ROWS + 1
 
 
 SPACES = "".join(char for char in map(chr, range(1, sys.maxunicode + 1)) if not char.strip())
@@ -738,7 +756,7 @@ def test_the_displays_the_database_reads_apart_are_displays(writer: Connection) 
     found = writer.execute(
         "SELECT r.name, " + ci._SHOWN + " IS TRUE FROM (SELECT unnest(%s::text[]) AS name, %s::bigint AS app_id,"
         " %s::text AS app_slug) r",
-        (*display.app(), sorted(names), *OWN_APP),
+        (*OWN_APP, OWN_APP[1], sorted(names), *OWN_APP),
     ).fetchall()
     assert len(found) == len(names) > 1_000
     apart = {name for name, by_sql in found if by_sql}
@@ -769,17 +787,30 @@ def add_status(writer: Connection, status_id: int, state: str, context: str, log
         (INVENTED, (778, "other-ci")),
         ((None, "invented-ci"), (None, "other-ci")),
         (INVENTED, (None, "invented-ci")),
-        ((None, None), (None, None)),
-        ((None, None), INVENTED),
-        (INVENTED, (None, None)),
+        ((None, "invented-ci"), (None, "invented-ci")),
+        (INVENTED, (777, None)),
+        ((777, "other-ci"), INVENTED),
+        (INVENTED, (778, "invented-ci")),
+        (INVENTED, (6080269, "invented-ci")),
+        (INVENTED, (777, "dfx-agent")),
     ],
-    ids=["two IDs", "two slugs", "an ID and a slug", "both unknown", "the older unknown", "the newer unknown"],
+    ids=[
+        "two IDs",
+        "two slugs",
+        "an ID and a slug",
+        "one slug alone",
+        "the slug missing",
+        "one ID with two slugs",
+        "one slug with two IDs",
+        "the hub's ID with another slug",
+        "the hub's slug with another ID",
+    ],
 )
 def test_a_newer_run_of_another_app_replaces_no_failure(
     writer: Connection, older: tuple[Any, Any], newer: tuple[Any, Any], shown: int
 ) -> None:
     """Up to the bound of 300 checks, with a display beside them or not: two Apps may use one name, each in a suite of
-    its own, and a run whose App is not known proves nothing about another."""
+    its own, and a run whose App is not known for certain proves nothing about another."""
     with writer.transaction(force_rollback=True):
         add_runs(writer, 1001, ci.MAX_ROWS - 2, "check", INVENTED)
         add_runs(writer, 1, 1, "build", older, one=True, result="failure")
@@ -792,15 +823,201 @@ def test_a_newer_run_of_another_app_replaces_no_failure(
         assert len(found.runs) == ci.MAX_ROWS + shown
 
 
-@pytest.mark.parametrize("app", [INVENTED, (None, "invented-ci")])
-def test_a_newer_run_of_the_same_app_replaces_the_failure(writer: Connection, app: tuple[Any, Any]) -> None:
-    """A repeated run holds no head, whether its App is known by its ID or by its slug alone."""
+def test_a_newer_run_of_the_same_app_replaces_the_failure(writer: Connection) -> None:
+    """A repeated run holds no head."""
     with writer.transaction(force_rollback=True):
-        add_runs(writer, 1, 1, "build", app, one=True, result="failure")
-        add_runs(writer, 2001, 1, "build", app, one=True)
+        add_runs(writer, 1, 1, "build", INVENTED, one=True, result="failure")
+        add_runs(writer, 2001, 1, "build", INVENTED, one=True)
         writer.execute("UPDATE hub.gh_check_run SET suite_id = id")
         found = head(writer)
         assert (found.state, found.counts) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize(
+    "app",
+    [ACTIONS, (15368, None), (None, "github-actions"), (15368, "other-ci"), (777, "github-actions"), (None, None)],
+)
+@pytest.mark.parametrize("shown", [0, 1], ids=["alone", "beside a display"])
+def test_a_run_that_may_be_of_github_actions_waits_for_its_workflow(
+    writer: Connection, app: tuple[Any, Any], shown: int
+) -> None:
+    """At the bound of 300 checks: a newer pass of an unknown workflow hides no failure, however its App is named. With
+    the workflow known the failure of the other one counts; with it repeated in its own workflow the head is green."""
+    with writer.transaction(force_rollback=True):
+        add_runs(writer, 1001, ci.MAX_ROWS - 2, "check", INVENTED)
+        add_runs(writer, 1, 1, "build", ACTIONS, one=True, result="failure")
+        add_runs(writer, 9001, 1, "build", app, one=True)
+        add_runs(writer, 9102, shown, "due tests", OWN_APP)
+        writer.execute(
+            "UPDATE hub.gh_check_run SET suite_id = CASE id WHEN 11 THEN 501 ELSE 777 END WHERE name = 'build'"
+        )
+        add_flow(writer, 901, 501, "ci.yml")
+        assert (head(writer).state, head(writer).reasons) == ("unknown", ("unsettled",))
+        add_flow(writer, 902, 777, None)
+        assert (head(writer).state, head(writer).reasons) == ("unknown", ("unsettled",))
+        add_flow(writer, 903, 777, "rel.yml")
+        assert (head(writer).state, head(writer).counts) == ("failure", {"success": ci.MAX_ROWS - 1, "failure": 1})
+        add_flow(writer, 904, 777, "ci.yml")  # one suite of two workflows
+        assert (head(writer).state, head(writer).reasons) == ("unknown", ("unsettled",))
+        writer.execute("DELETE FROM hub.gh_workflow_run WHERE id = 903")
+        assert head(writer).state == ("success" if app == ACTIONS else "failure")
+
+
+OTHER_APP = (778, "other-ci")
+RESULTS = ["success", "neutral", "skipped", "failure", "timed_out", "cancelled", "action_required", "stale", None]
+
+
+@dataclass(frozen=True)
+class Drawn:
+    """A check run as it is (`app`, `workflow`) and as the mirror's rows show it (`seen`, `suite`, `files`)."""
+
+    id: int
+    name: str
+    app: tuple[int, str]
+    workflow: str | None
+    status: str
+    conclusion: str | None
+    seen: tuple[int | None, str | None]
+    suite: int | None
+    files: tuple[str | None, ...]
+    """The files the held workflow runs of its suite name."""
+
+    @property
+    def passed(self) -> bool:
+        return self.status == "completed" and self.conclusion in ("success", "neutral", "skipped")
+
+
+def drawn(draw: random.Random, github_id: int, contradicts: str) -> Drawn:
+    """A run of one of three Apps; its rows are whole or miss or contradict any part. In one draw of a head only the ID
+    or only the slug is wrong: two rows wrong in different parts could look alike in both, which nothing tells apart."""
+    app = draw.choice([ci.ACTIONS, ci.ACTIONS, INVENTED, OTHER_APP])
+    workflow = draw.choice(["ci.yml", "rel.yml"]) if app == ci.ACTIONS else None
+    status = draw.choice(["completed"] * 5 + ["in_progress", "queued"])
+    conclusion = draw.choice(["success"] * 8 + RESULTS)
+    fault = draw.choice(["id", "slug", "both", "wrong"] + ["none"] * draw.choice([1, 8, 60]))
+    other = draw.choice([one for one in (ci.ACTIONS, INVENTED, OTHER_APP, OWN_APP) if one != app])
+    seen: tuple[int | None, str | None] = {
+        "none": app,
+        "id": (None, app[1]),
+        "slug": (app[0], None),
+        "both": (None, None),
+        "wrong": (other[0], app[1]) if contradicts == "id" else (app[0], other[1]),
+    }[fault]
+    files: tuple[str | None, ...] = ()
+    suite: int | None = 100_000 + github_id
+    if workflow is not None:
+        whole = [(workflow,)] * draw.choice([1, 8, 60])
+        files = draw.choice([(), (None,), ("ci.yml", "rel.yml"), (workflow, None), (workflow, workflow), *whole])
+        if draw.random() < 0.02:
+            suite, files = None, ()
+    name = draw.choice(["build", "test"])
+    return Drawn(github_id, name, app, workflow, status, conclusion, seen, suite, files)
+
+
+def expected(rows: list[Drawn]) -> str:
+    """The state by the rules as they are written, every run against every other, from what the rows show alone."""
+
+    def workflow(row: Drawn) -> str | None:
+        """The one file its suite names, "" for a run surely of no workflow, None where it is not known."""
+        files = {one for one in row.files if one is not None}
+        if row.files:
+            return files.pop() if len(files) == 1 else None
+        surely_other = {15368, "github-actions"}.isdisjoint(row.seen) and row.seen != (None, None)
+        return "" if surely_other else None
+
+    def replaced(row: Drawn, by: Drawn) -> bool:
+        known = row.seen in (ci.ACTIONS, INVENTED, OTHER_APP) and (row.seen == ci.ACTIONS) == bool(row.files)
+        same = (row.name, row.seen, workflow(row)) == (by.name, by.seen, workflow(by))
+        return known and same and by.id > row.id and bool(row.files) == bool(by.files)
+
+    if not rows or len(rows) > ci.MAX_ROWS or any(workflow(row) is None for row in rows):
+        return "unknown"
+    found = [row for row in rows if not any(replaced(row, by) for by in rows)]
+    ended = [row.conclusion if row.status == "completed" else None for row in found]
+    if set(ended) & {"failure", "timed_out", "cancelled", "action_required"}:
+        return "failure"
+    return "success" if all(row.passed for row in found) else "pending"
+
+
+def put(writer: Connection, rows: list[Drawn]) -> None:
+    for row in rows:
+        app = (row.seen[0], row.seen[1])
+        add_runs(writer, row.id - 10, 1, row.name, app, one=True, result=row.conclusion)
+        writer.execute(
+            "UPDATE hub.gh_check_run SET suite_id = %s, status = %s WHERE id = %s", (row.suite, row.status, row.id)
+        )
+        for n, name in enumerate(row.files):
+            assert row.suite is not None
+            add_flow(writer, 10 * row.id + n + 1, row.suite, name)
+
+
+@pytest.mark.parametrize("checks_held", [0, 299, 300, 301], ids=["few", "below the bound", "at it", "beyond it"])
+def test_no_head_is_green_while_the_newest_run_of_any_producer_did_not_pass(
+    writer: Connection, checks_held: int
+) -> None:
+    """Heads drawn at random, each part of each row missing or contradicting: the state is the one the written rules
+    give, and `success` only if, by what the runs truly are, the newest run of every App, workflow and name passed.
+    Displays, one of them failed, change nothing."""
+    states: Counter[str] = Counter()
+    for seed in range(250 if checks_held == 0 else 80):
+        draw = random.Random(f"{checks_held}-{seed}")
+        contradicts = draw.choice(["id", "slug"])
+        ids = draw.sample(range(40, 3_000), draw.randint(1, 9))
+        rows = [drawn(draw, github_id, contradicts) for github_id in ids]
+        with writer.transaction(force_rollback=True):
+            put(writer, rows)
+            fill = max(checks_held - len(rows), 0)
+            add_runs(writer, 5_001, fill, "check", INVENTED)
+            add_runs(writer, draw.choice([1, 20_001]), draw.randint(0, 3), "due tests", OWN_APP, result="failure")
+            found = head(writer)
+        filled = replace(rows[0], name="check", seen=INVENTED, suite=None, files=(), status="completed")
+        beside = [replace(filled, id=5_001 + n, name=f"check-{n}", conclusion="success") for n in range(fill)]
+        assert found.state == expected([*rows, *beside]), (seed, rows)
+        newest: dict[tuple[Any, ...], Drawn] = {}
+        for row in sorted(rows, key=lambda one: one.id):
+            newest[row.app, row.workflow, row.name] = row
+        if found.state == "success":
+            assert all(row.passed for row in newest.values()), (seed, rows)
+        states[found.state] += 1
+    if checks_held > ci.MAX_ROWS:
+        assert set(states) == {"unknown"}
+    else:
+        assert min(states[one] for one in ("success", "failure", "pending", "unknown")) >= 2, states
+
+
+@pytest.mark.parametrize("checks_held", [0, 299, 300])
+@pytest.mark.parametrize("seed", range(12))
+def test_an_ordinary_head_is_judged_by_its_newest_runs_and_not_held(
+    writer: Connection, seed: int, checks_held: int
+) -> None:
+    """As GitHub sends them: several workflows with the same job names, beside another App, each job repeated in its own
+    suite or a new one after a failure, a cancel or a run that never ended. Whatever came before, the head is green when
+    the newest of each passed or was skipped, and red when one of them failed."""
+    draw = random.Random(seed)
+    producers: list[tuple[tuple[int, str], str | None, str]] = [
+        (ci.ACTIONS, workflow, name) for workflow in ("ci.yml", "rel.yml") for name in ("build", "test")
+    ]
+    producers += [(INVENTED, None, "build"), (OTHER_APP, None, "build")]
+    ids = iter(sorted(draw.sample(range(20, 3_000), 40)))
+    rows = []
+    for attempt in range(3):
+        for number, (app, workflow, name) in enumerate(producers):
+            if attempt < 2 and draw.random() < 0.4:
+                continue
+            ended = draw.choice(["success", "failure", "cancelled", None]) if attempt < 2 else "success"
+            suite = 700 + number + (100 * attempt if draw.random() < 0.5 else 0)
+            files = () if workflow is None else (workflow,)
+            status = "in_progress" if ended is None else "completed"
+            if attempt == 2 and draw.random() < 0.3:
+                ended = "skipped"
+            rows.append(Drawn(next(ids), name, app, workflow, status, ended, app, suite, files))
+    with writer.transaction(force_rollback=True):
+        put(writer, rows)
+        add_runs(writer, 5_001, max(checks_held - len(rows), 0), "check", INVENTED)
+        add_runs(writer, 20_001, 3, "due tests", OWN_APP, result="failure")
+        assert (head(writer).state, head(writer).reasons) == ("success", ())
+        writer.execute("UPDATE hub.gh_check_run SET conclusion = 'failure' WHERE id = %s", (rows[-1].id,))
+        assert head(writer).state == "failure"
 
 
 @pytest.mark.parametrize("login", FOREIGN)
@@ -1277,9 +1494,10 @@ def test_deliveries_projected_between_the_reads_of_a_head_are_unknown(writer: Co
 @pytest.mark.parametrize("table", ["gh_check_run", "gh_status", "gh_workflow_run"])
 def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table: str) -> None:
     rows = {
-        "gh_check_run": "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion,"
-        " fact_digest, seq, as_of, written_at, source, owner) SELECT 1000 + n, %s, %s, 'check-' || n, 'completed',"
-        " 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n",
+        "gh_check_run": "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status,"
+        " conclusion, fact_digest, seq, as_of, written_at, source, owner) SELECT 1000 + n, %s, %s, 'check-' || n, 777,"
+        " 'invented-ci', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s"
+        " FROM generate_series(1, %s) n",
         "gh_status": "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, seq, as_of, written_at,"
         " source, owner) SELECT 1000 + n, %s, %s, 'context-' || n, 'success', 1, %s, %s, 'delivery', %s"
         " FROM generate_series(1, %s) n",
@@ -1484,35 +1702,24 @@ def test_a_replayed_newer_fact_closes_only_the_reasons_up_to_its_delivery(writer
         assert _rebuild_on(writer) == rows
 
 
-@pytest.mark.parametrize("apps", [1, 3], ids=["one App", "several Apps"])
-@pytest.mark.parametrize("seed", range(40))
-def test_the_linear_rule_of_the_runs_equals_the_pull_reader_s_within_an_app(seed: int, apps: int) -> None:
-    """`ci.counted_runs` answers what `derive.counted_results` answers over the runs of each App alone, in the order of
-    the runs: names shared or not, workflows the same, different or empty, IDs in any order. A run of no known App
-    counts by itself."""
-    import random  # noqa: PLC0415 - only this test draws cases
-
+@pytest.mark.parametrize("workflows", [[""], ["ci.yml", "rel.yml"]], ids=["another App", "GitHub Actions"])
+@pytest.mark.parametrize("seed", range(20))
+def test_the_rule_of_the_runs_equals_the_pull_reader_s_within_an_app(seed: int, workflows: list[str]) -> None:
+    """Over the runs of one known App `ci.counted_runs` answers what `derive.counted_results` answers, in the order of
+    the runs, whatever that order is."""
     draw = random.Random(seed)
     rows = [
         derive.CheckRow(
             "check_run",
-            draw.choice(["", "", "ci.yml", "rel.yml"]),
+            draw.choice(workflows),
             draw.choice(["build", "test", "lint"]),
             github_id,
             draw.choice(["success", "failure", None]),
         )
         for github_id in draw.sample(range(1, 1_000), draw.randint(0, 30))
     ]
-    known = [("id", 15368), ("slug", "invented-ci"), None][:apps]
-    of = [draw.choice(known) for _row in rows]
-    expected = []
-    for app, row in zip(of, rows, strict=True):
-        beside = [other for one, other in zip(of, rows, strict=True) if one == app is not None or other is row]
-        if not any(derive._superseded(row, other) for other in beside):
-            expected.append(row.conclusion)
-    assert ci.counted_runs(rows, of) == expected
-    if apps == 1:
-        assert expected == derive.counted_results(rows)
+    app = INVENTED if workflows == [""] else ci.ACTIONS
+    assert ci.counted_runs(rows, [app] * len(rows)) == derive.counted_results(rows)
 
 
 def test_the_readers_of_a_payload_at_their_edges() -> None:

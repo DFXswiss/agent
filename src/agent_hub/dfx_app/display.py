@@ -68,10 +68,20 @@ def app() -> tuple[int, str]:
     return found.app_id, found.slug
 
 
+def same_app(one: tuple[object, object], other: tuple[object, object]) -> bool | None:
+    """Whether two pairs of an App's ID and slug, each part possibly missing, name the same App: True or False only
+    where the parts both know say so, None where they contradict each other or none is known to both. A caller takes
+    None for whatever holds a head back, never for what lets it pass."""
+    ids, slugs = (None if not a or not b else a == b for a, b in zip(one, other, strict=True))
+    if ids is None or slugs is None:
+        return slugs if ids is None else ids
+    return ids if ids == slugs else None
+
+
 def shown(app_id: object, app_slug: object, name: object) -> bool:
-    """Whether a check run is a display of the hub and so no check of the head (module docstring)."""
-    own_id, own_slug = app()
-    if app_id != own_id and not (app_id is None and app_slug == own_slug):
+    """Whether a check run is a display of the hub and so no check of the head (module docstring); one whose ID and slug
+    contradict each other is none."""
+    if same_app(app(), (app_id, app_slug)) is not True:
         return False
     text = str(name).strip().lower()
     return text == LIGHT_STATUS or not text.startswith(OWN_PREFIX)

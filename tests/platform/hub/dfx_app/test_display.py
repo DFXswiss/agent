@@ -47,6 +47,9 @@ def run_(name: str, conclusion: str | None = "success", app: Run | None = None) 
         (APP, "Agent/Approval ", False),
         (APP, "agent/ci", False),
         ({"slug": "dfx-agent"}, "test", True),
+        ({"id": 6080269}, "test", True),
+        ({"id": 6080269, "slug": "other-ci"}, "test", False),
+        ({"id": 777, "slug": "dfx-agent"}, "test", False),
         (ACTIONS, "test", False),
         (ACTIONS, "agent/light-checks", False),
         ({}, "test", False),
@@ -57,6 +60,31 @@ def test_a_display_is_a_check_run_of_the_app_without_a_verdict_s_name(app: Run |
     run = {"name": name, "app": app}
     assert display.is_display(run) is shown
     assert merge.is_display(run) is shown
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ((1, "a"), (1, "a"), True),
+        ((1, "a"), (1, None), True),
+        ((1, None), (1, None), True),
+        ((1, "a"), (None, "a"), True),
+        ((None, "a"), (None, "a"), True),
+        ((1, "a"), (2, "b"), False),
+        ((1, None), (2, "b"), False),
+        ((None, "a"), (2, "b"), False),
+        ((1, "a"), (1, "b"), None),
+        ((1, "a"), (2, "a"), None),
+        ((1, None), (None, "a"), None),
+        ((1, "a"), (None, None), None),
+        ((None, None), (None, None), None),
+        ((1, "a"), (1, ""), True),
+    ],
+)
+def test_two_apps_are_the_same_only_where_nothing_contradicts_it(
+    one: tuple[Any, Any], other: tuple[Any, Any], same: bool | None
+) -> None:
+    assert display.same_app(one, other) is display.same_app(other, one) is same
 
 
 def test_the_device_and_the_command_line_know_the_one_app() -> None:

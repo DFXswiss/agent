@@ -15,22 +15,22 @@ reason without an owner (of a delivery that names none) still keeps the commit i
 status and conclusion, the statuses with their context, state and the account that posted them, the workflow runs
 with their file, check suite, status, conclusion and the pull requests they name.
 
-**The state** (`state`) is the pull reader's own rollup (`agent_hub.pulls.derive.rollup`) over every
-status context once at its newest status, and every check run but one a newer run of the same App and name
-supersedes in the same workflow or where either run's workflow is unknown (empty; `counted_runs`), the workflow being
-the file of the run's check suite (`gh_workflow_run.check_suite_id`), empty when the mirror holds no workflow run of
-that suite. An empty workflow could let a newer run of one workflow hide a failing older run of another, so a
-GitHub Actions run (App `github-actions`, whose suite always belongs to a workflow run) whose workflow run the
-mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held, and so does one
-whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
-`path` as none), until a workflow run of the suite with a file is held; a run of
-another App has no workflow, as the pull reader keeps it too. The hub's own statuses - a context of
-`derive.HUB_STATUSES` posted by the hub's App (`_own`) - are in the list of the statuses and never count (ADR-2915). One
-that another or an unknown account posted counts beside them at its newest, but proves no check by itself. A check
-run of the hub's App that only shows a run (`agent_hub.dfx_app.display`, ADR-3794) is in the list of the runs, once per
-name at its newest, and never counts either: not in the state, the counts, the times or the reasons. A run's
-result is its conclusion and none before it completed, a status's its state and none while `pending`. The state is
-`success`, `failure` or `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the
+**The state** (`state`) is the pull reader's own rollup (`agent_hub.pulls.derive.rollup`) over every status context
+once at its newest status, and every check run but one a newer run of the same App and name supersedes in the same
+workflow (`counted_runs`), the workflow being the file of the run's check suite (`gh_workflow_run.check_suite_id`).
+Which App a run is of is asked in one place, `display.same_app`, of its ID and its slug: where one is missing or both
+contradict each other the App is not known for certain, and such a run supersedes nothing and is superseded by nothing;
+a display is only a run whose known parts all name the hub's App. The suite of a GitHub Actions run always belongs to a
+workflow run, so a run that may be one (`ACTIONS`: by its ID, its slug, or neither known) whose workflow run the mirror
+does not hold makes the state `unknown` (`unsettled`) until that workflow run is held. So does a run of any App whose
+suite's held workflow runs name no readable file (`checks._workflow_run` keeps a missing, empty or too long `path` as
+none) or different ones; a run of another App has no workflow, as the pull reader keeps it too. The hub's own statuses,
+a context of `derive.HUB_STATUSES` posted by the hub's App (`_own`), are in the list of the statuses and never count
+(ADR-2915). One that another or an unknown account posted counts beside them at its newest, but proves no check by
+itself. A check run of the hub's App that only shows a run (`agent_hub.dfx_app.display`, ADR-3794) is in the list of
+the runs, once per name at its newest, and never counts either: not in the state, the counts, the times or the reasons.
+A run's result is its conclusion and none before it completed, a status's its state and none while `pending`. The state
+is `success`, `failure` or `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the
 lists then empty:
 
 - `switch_off`: the switches `github_mirror` and `github_mirror_checks_model` are not both on (`enabled`, `enabled_in`);
@@ -52,7 +52,7 @@ lists then empty:
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
-  not be read names it, or a GitHub Actions run's workflow run is not held or names no readable file (above);
+  not be read names it, or the workflow of a run that may be one of GitHub Actions is not known (above);
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs; the displays are not among them,
   but for one whose name holds the prefix of the verdicts (`_SHOWN`).
 
@@ -130,7 +130,7 @@ the rows of one state.
 transaction the caller supplies, since a reader cannot in general change the isolation of a caller's established
 transaction."""
 _SHOWN = (
-    "((r.app_id = %s OR (r.app_id IS NULL AND r.app_slug = %s))"
+    "(((r.app_id = %s AND (r.app_slug IS NULL OR r.app_slug = %s)) OR (r.app_id IS NULL AND r.app_slug = %s))"
     f" AND (r.name = '{derive.LIGHT_STATUS}' OR strpos(lower(r.name), '{display.OWN_PREFIX}') = 0))"
 )
 """The rows of the hub's App that are displays whatever stands before a verdict's prefix: a part of `display.shown`,
@@ -141,8 +141,9 @@ the displays, and an odd name of a display can only make the head `too_many`."""
 _RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
-    + ", (SELECT COALESCE(w.workflow_file, '') FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
-    " AND w.check_suite_id = r.suite_id AND w.owner = r.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
+    + ", (SELECT CASE WHEN count(*) = 0 THEN NULL WHEN min(w.workflow_file) = max(w.workflow_file)"
+    " THEN min(w.workflow_file) ELSE '' END FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
+    " AND w.check_suite_id = r.suite_id AND w.owner = r.owner)"
     " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s AND r.owner = %s"
     f" AND {_SHOWN} IS "
 )
@@ -152,12 +153,12 @@ no number of displays takes a check's place. Beyond `MAX_ROWS` the older ones ar
 nothing."""
 RUNS = _RUNS + "NOT TRUE ORDER BY r.id DESC LIMIT %s"
 """The commit's other runs of the owner, every check among them; the last column is the workflow file of the run's
-suite in a workflow run of the same owner, `''` for a held workflow run without a file and NULL when the mirror holds
-no workflow run of the suite for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
+suite in the workflow runs of the same owner, `''` where the held ones name no file or several and NULL when the mirror
+holds no workflow run of the suite for that owner (`_workflow_missing`).
 The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
 is found, whether GitHub keeps the suite across a re-run's attempts or gives each attempt a new one; a suite belongs to
-one commit, so the lookup reads the index `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`,
-`attempt`) backward and stops at its first entry; the runs are read by the index `gh_check_run_head`
+one commit and one workflow run, so the lookup reads the few entries of the suite in the index `gh_workflow_run_suite`
+(`repository_id`, `check_suite_id`, `owner`, `id`, `attempt`); the runs are read by the index `gh_check_run_head`
 (`repository_id`, `head_sha`, `owner`, `id`)."""
 STATUSES = (
     "SELECT t.id, t.context, t.state, t.creator_login, t.as_of, "
@@ -176,7 +177,7 @@ open reason of a check run, a status or a workflow run, or the record of a deliv
 names none), which holds for every owner. Another owner's reason never holds. The predicate is written as the partial
 index `gh_sync_reason_head` writes it, so the read touches only the rows of that index for the commit, never the closed
 reasons of other kinds."""
-ACTIONS_SLUG = "github-actions"
+ACTIONS = (15368, "github-actions")
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
@@ -249,46 +250,48 @@ def enabled_in(features: Any) -> bool:
 
 def run_params(repository_id: int, owner: str, sha: str) -> tuple[Any, ...]:
     """The parameters of `RUNS` and of `DISPLAYS`: at most `MAX_ROWS + 1` rows of each."""
-    return (repository_id, sha, owner, *display.app(), MAX_ROWS + 1)
+    app_id, slug = display.app()
+    return (repository_id, sha, owner, app_id, slug, slug, MAX_ROWS + 1)
 
 
-def _app(app_id: object, app_slug: object) -> tuple[str, object] | None:
-    """The App a check run is of: its ID, else its slug; None for a run that names neither."""
-    if app_id is not None:
-        return "id", app_id
-    return ("slug", app_slug) if app_slug else None
+def _workflow_missing(app: tuple[object, object], workflow_file: str | None) -> bool:
+    """Whether the workflow the rule of the runs needs is not known: the run may be one of GitHub Actions and no
+    workflow run of its suite is held, or, for whatever App, the ones held name no file or several."""
+    return workflow_file == "" or (workflow_file is None and display.same_app(ACTIONS, app) is not False)
 
 
-def counted_runs(rows: Sequence[derive.CheckRow], apps: Sequence[tuple[str, object] | None]) -> list[str | None]:
-    """The results of the check runs that count, in their order, in linear time; `apps` names the App of each (`_app`).
+def _app_certain(app: tuple[object, object], workflow: str) -> bool:
+    """Whether a run's App is known beyond doubt: its ID and its slug, and a workflow exactly where it is GitHub
+    Actions."""
+    return all(app) and display.same_app(ACTIONS, app) is bool(workflow)
 
-    A run is superseded only by a run of the same App and name with a higher ID whose workflow is the same or where
-    either workflow is empty: a name says nothing across Apps, so a newer run of one never hides the failure of
-    another, and a run whose App is unknown neither supersedes nor is superseded. Within one App this is the pull
-    reader's rule (`derive.counted_results`), whose rows keep no App (ADR-2032, amendment of 2026-12-30).
 
-    So a run with a workflow `w` is superseded exactly when the highest ID among its App's and name's runs of workflow
-    `w` or of the empty workflow is above its own, and a run with the empty workflow exactly when the highest ID among
-    all of them is above its own; both highest IDs are found in one pass (a run's own ID is among them and never above
-    itself)."""
-    by_workflow: dict[tuple[object, str, str], int] = {}
-    by_name: dict[tuple[object, str], int] = {}
-    keyed = list(zip(apps, rows, strict=True))
-    for app, row in keyed:
-        key = (app, row.name, row.workflow)
-        by_workflow[key] = max(by_workflow.get(key, 0), row.github_id)
-        by_name[app, row.name] = max(by_name.get((app, row.name), 0), row.github_id)
-    results: list[str | None] = []
-    for app, row in keyed:
-        if app is None:
-            newest = row.github_id
-        elif row.workflow:
-            newest = max(by_workflow[app, row.name, row.workflow], by_workflow.get((app, row.name, ""), 0))
-        else:
-            newest = by_name[app, row.name]
-        if newest <= row.github_id:
-            results.append(row.conclusion)
-    return results
+def counted_runs(rows: Sequence[derive.CheckRow], apps: Sequence[tuple[object, object]]) -> list[str | None]:
+    """The results of the check runs that count, in their order; `apps` holds the ID and the slug of the App of each.
+
+    A run is superseded only by a run with a higher ID of the same name, the same workflow and beyond doubt the same
+    App: both name its ID and its slug, and `display.same_app` says so. A name says nothing across Apps, so a newer run
+    of one never hides the failure of another, and a run whose App is not known for certain neither supersedes nor is
+    superseded: one that misses its ID or slug, or one whose workflow contradicts them, since the runs of GitHub Actions
+    have a workflow and those of every other App none.
+
+    Each run is compared with the newest run of each App under its name and workflow, not with every run; the pull
+    reader's rule (`derive.counted_results`) differs, since its rows keep no App (ADR-2032, amendment of 2026-12-30)."""
+    newest: dict[tuple[str, str], dict[tuple[object, object], int]] = {}
+    keyed = [((row.name, row.workflow), app, row) for app, row in zip(apps, rows, strict=True)]
+    for key, app, row in keyed:
+        if _app_certain(app, row.workflow):
+            of = newest.setdefault(key, {})
+            of[app] = max(of.get(app, 0), row.github_id)
+    return [
+        row.conclusion
+        for key, app, row in keyed
+        if not _app_certain(app, row.workflow)
+        or not any(
+            github_id > row.github_id and display.same_app(app, other) is True
+            for other, github_id in newest[key].items()
+        )
+    ]
 
 
 def _own(context: str, creator_login: object) -> bool:
@@ -307,7 +310,7 @@ def head_checks(
     assert position is not None  # the projector's row is seeded by the migration
     rebuilding, since, waiting, rebuilds, seq = position
     checks = connection.execute(RUNS, run_params(repository_id, login, sha)).fetchall()
-    displays = connection.execute(DISPLAYS, run_params(repository_id, login, sha)).fetchall()
+    displays = connection.execute(DISPLAYS, run_params(repository_id, login, sha)).fetchall()[:MAX_ROWS]
     statuses = connection.execute(STATUSES, (repository_id, sha, login, limit)).fetchall()
     unheld = connection.execute(UNHELD, (repository_id, sha, login)).fetchone()[0]
     flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, login, limit)).fetchall()
@@ -329,9 +332,7 @@ def head_checks(
     counted = [row for (_context, own), row in newest_statuses.items() if not own]
     # a status in a context of the hub's own proves no check, whoever posted it
     proven = bool(runs) or any(derive.counts_as_check("status", row[1]) for row in counted)
-    # no workflow run of the suite held (NULL), or one held without a readable file (`''`): either way the workflow
-    # the pull reader's rule needs is unknown
-    flow_missing = any(row[2] == ACTIONS_SLUG and not row[9] for row in runs)
+    flow_missing = any(_workflow_missing((row[1], row[2]), row[9]) for row in runs)
     times = [row[7] for row in runs] + [row[4] for row in counted]
     unsettled = unheld or flow_missing or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
     reasons = [
@@ -361,7 +362,7 @@ def head_checks(
             )
             for row in runs
         ],
-        [_app(*row[1:3]) for row in runs],
+        [(row[1], row[2]) for row in runs],
     )
     results += [None if row[2] == "pending" else row[2] for row in counted]
     state, counts = derive.rollup(results)
