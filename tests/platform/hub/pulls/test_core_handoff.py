@@ -13,11 +13,12 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
-from agent_hub.pulls import device_pull, handoff, sync, told
+from agent_hub.pulls import device_pull, handoff, leftovers, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -567,6 +568,57 @@ def test_the_rollup_counts_only_the_newest_run_of_a_name(writer: Connection) -> 
     stored_check(writer, repo, ("Nightly", "build", "failure", 6))
     stored_check(writer, repo, ("CI", "build", "success", 7))
     assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"success": 3, "failure": 1})
+
+
+def kept_facts(writer: Connection, repo: UUID, number: int, heavy: list[str] | None, head: str = HEAD) -> None:
+    """The kept facts of `head` with the heavy checks the base's definition names, None for a build that read none."""
+    writer.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s) ON CONFLICT (repo_id, number)"
+        " DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        (repo, number, ORG, head, Jsonb({} if heavy is None else {leftovers.KEY: heavy}), FIXED_NOW, FIXED_NOW),
+    )
+
+
+def test_what_a_heavy_check_left_does_not_count_in_the_ci(writer: Connection) -> None:
+    """ADR-4552: a red status of a heavy check of the base's definition is no check of the head. It counts while the
+    hub does not know that it is one: without facts of exactly this head, or without the definition."""
+    repo = listed(writer)
+    opened(writer)
+    stored_check(writer, repo, ("CI", "lint", "success", 1))
+    stored_check(writer, repo, ("", "agent/coverage", "error", 2), "status")
+    red = ("failure", {"success": 1, "error": 1})
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 12, ["agent/coverage"], NEW_HEAD)
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 12, None)
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+    # another open pull request of the same head has no facts yet: its CI is written with the same state
+    opened(writer, 13, seq=2)
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 13, ["agent/coverage", "agent/test"])
+    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize("name", ["agent/format", "agent/ci", "agent/unknown", "heavy test rows"])
+def test_every_other_red_status_still_counts_in_the_ci(writer: Connection, name: str) -> None:
+    repo = listed(writer)
+    opened(writer)
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    stored_check(writer, repo, ("", "agent/coverage", "failure", 1), "status")
+    stored_check(writer, repo, ("", name, "failure", 2), "status")
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
+
+
+def test_a_check_run_of_a_heavy_check_s_name_still_counts(writer: Connection) -> None:
+    """The CI controller posts statuses alone, so a check run of that name is somebody's check."""
+    repo = listed(writer)
+    opened(writer)
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    stored_check(writer, repo, ("CI", "agent/coverage", "failure", 1))
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(

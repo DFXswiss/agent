@@ -24,7 +24,10 @@ mirror does not hold makes the state `unknown` (`unsettled`) until that workflow
 whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
 `path` as none), until a workflow run of the suite with a file is held; a run of
 another App has no workflow, as the pull reader keeps it too. The hub's own statuses (`derive.HUB_STATUSES`) are in the
-list of the statuses and never count, as the pull reader leaves them out (`derive.counts_as_check`, ADR-2915). A check
+list of the statuses and never count, as the pull reader leaves them out (`derive.counts_as_check`, ADR-2915). The
+status a heavy check of an earlier CI controller left (`agent_hub.pulls.leftovers`, ADR-4552) does count here: the
+mirror keeps heads, not the base's definition. On such a head its counts differ from the stored ones, so whoever
+compares the two asks GitHub instead, as after any difference. A check
 run of the hub's App that only shows a run (`agent_hub.dfx_app.display`, ADR-3794) is in the list of the runs, once per
 name at its newest, and never counts either: not in the state, the counts, the times or the reasons. A run's
 result is its conclusion and none before it completed, a status's its state and none while `pending`. The state is

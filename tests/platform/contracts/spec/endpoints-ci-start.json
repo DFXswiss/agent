@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by the start of heavy checks as a platform action (docs/platform/pull-request-records.md, \"The comments end\"; contracts/changes/CI-START.md; feature ci_start_action): a person's start and the starts of a pull request (03-api.md section 4.5), and the hand-over of the open starts to the CI controller of a device (03-api.md section 6.1).",
+  "description": "Endpoints added by the start of checks as a platform action (docs/platform/pull-request-records.md, \"The comments end\"; contracts/changes/CI-START.md; feature ci_start_action): a person's start and the starts of a pull request (03-api.md section 4.5), and the hand-over of the open starts to the CI controller of a device (03-api.md section 6.1).",
   "rights": [
     "wg:read",
     "wg:write",

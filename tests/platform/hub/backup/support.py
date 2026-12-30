@@ -1211,7 +1211,7 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now, new_id()),
             ),
             (
-                # a refused start of heavy checks, every column filled (migrations 20261223180000_ci_start and
+                # a refused start of checks, every column filled (migrations 20261223180000_ci_start and
                 # 20261228231658_ci_start_rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
                 " created_at, ended_at, device_id, rerun) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'],"

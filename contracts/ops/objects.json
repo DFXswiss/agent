@@ -9336,7 +9336,7 @@
       "minItems": 1,
       "maxItems": 20,
       "uniqueItems": true,
-      "description": "the names of the checks that run again, light or heavy"
+      "description": "the names of the light checks that run again; a heavy check never runs in the CI (ADR-4552)"
     },
     "params_ci_rerun": {
       "type": "object",
