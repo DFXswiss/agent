@@ -37,7 +37,7 @@ Anker werden nie umbenannt oder neu vergeben.
 | Teil | Inhalt |
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
-| [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
+| [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Rules E-01 … with date, reference and implementation |
 | [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A25 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
@@ -424,10 +424,9 @@ Dieses Dokument beschreibt die vereinbarten Produktanforderungen; es behauptet n
 ## Teil B – Regeln und Entscheide des Auftraggebers
 
 Jünger als das Konzept; bei Widerspruch gilt die jüngere ausdrückliche Aussage.
-Jede Regel hat eine feste Kennung,
-das Datum (Uhrzeit in mitteleuropäischer Zeit, wo bekannt), die Regel in einem Satz, den Wortlaut des Auftraggebers
-(Kleinschreibung und Tippfehler wie im Original; „[…]“ markiert eine Kürzung, meist eines internen Namens), den
-Bezug zum Konzept und wo sie umgesetzt ist.
+Every rule has a fixed ID, its date (with the time in Central European Time where known), the rule in one sentence, its reference to the concept and where it is implemented.
+A new entry quotes nobody ([Teil D](#teil-d--pflege) point 1).
+Older entries still have a field `Wortlaut`, where „[…]“ marks a shortening, mostly of an internal name; they are no model for a new entry.
 „Gebaut“ heißt: auf dem Integrationsstand vorhanden; „offen“ heißt:
 das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
@@ -2329,8 +2328,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
-  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
-  Since 2026-12-30 a restart of the runner hands its checks over to the next runner, and one it still cuts runs again each time (`ci_retry.uncounted`, second amendment of the ADR).
+  Since 2026-12-30 a restart of the runner hands its checks over to the next runner, and a light check it still cuts runs again each time (`ci_retry.uncounted`, second amendment of the ADR).
+  No heavy check runs again by itself any more (the owner's rule of 2026-12-30, third amendment of the ADR; it ends the repetition of 2026-12-28).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
@@ -2391,6 +2390,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Einen fertigen Entwurf nimmt der Hub selbst aus dem Draft, sobald beide Reviews an seinem Head festgehalten sind und keine Session eines Tasks mehr daran arbeitet; ein neuer Commit beginnt die Bedingungen von vorn.
   Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
   Seit dem Entscheid vom 2026-12-27 hält ein Merge-Blocker, den irgendein Review am selben Head eingetragen hat, den Merge auch dort („Amendment (2026-12-27)“).
+  Die Sätze oben zu den Reviews geben den Stand ihres Datums wieder: Welche Reviews Ready und ein Merge heute brauchen und was darüber entscheidet, steht allein in [der A38-Methode](../a38.md#which-reviews-ready-and-a-merge-need).
   Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
   Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
 - **Nachtrag (Entscheid des Owners vom 2026-12-26):** Zum Satz „Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet“: „das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.“
@@ -3795,6 +3795,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      ([ADR-1905](adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): das frühere „nie selbst
      ‚Ready‘“ gilt nicht mehr; die Session nimmt ihren fertigen Draft selbst aus dem Draft, sobald Review 1 und ein
      mängelfreier Review 2 genau den aktuellen Head nennen (ADR-1298), und bittet den Hub um den Merge.
+     Welche Reviews Ready heute braucht, steht allein in [der A38-Methode](../a38.md#which-reviews-ready-and-a-merge-need).
   4. **Fail-closed.**
      Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
      Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
@@ -4223,7 +4224,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
   Zum Mergen erhält der Hub eine zweite App nur für sich, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83): Entscheid D-1 des Auftraggebers vom 2026-12-18 (ADR-1316, ADR-1660); der Auftraggeber legt die App und ihren Schlüssel selbst an.
-  Schreibrechte für Checks, Status und Actions (P10, P11a) bleiben offen.
+  Schreibrechte für Checks, Status und Actions: für P11a hat der Auftraggeber sie am 2026-12-30 entschieden und bestätigt; für P10 bleiben sie offen.
 - **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 vom Auftraggeber am 2026-12-18 für den Merge entschieden); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md);
   die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Am 2026-12-21 hat der Auftraggeber D-1 vom Merge auf die Schreibvorgänge des Pull-Request-Prozesses erweitert (Review-Kommentare, Label `ci`, Abschlusskommentar, Ready; [ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
@@ -4429,6 +4430,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
   Den Rest von E-93 schließen die Arbeitspakete von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md); die übrigen Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
   Ergänzt am 2026-12-22: Die Bestandsaufnahme jeder Anfrage an GitHub mit dem Entscheid je Lesung und der Aufteilung in Pakete liegt als Vorschlag vor: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) und [github-request-inventory.md](github-request-inventory.md).
+- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload has to order a comparison with the source, which the central synchronizer must carry out at once in the background (not built yet); every other on-demand read stays excluded.
+  The periodic reassessment of point 5 may only be a safety net beside the prompt one.
 
 <a id="e-94"></a>
 
@@ -4689,6 +4692,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
+- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload has to order a comparison with the source in the background, while the page keeps showing the stored state and shows that the comparison runs (not built yet).
 
 <a id="e-102"></a>
 
@@ -4812,6 +4816,36 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
 - **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
 - **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull requests #4487 and #4517.
+
+<a id="e-105"></a>
+
+### E-105 – Every event reaches the user in under one second, event-based
+
+- **Datum:** 2026-12-30
+- **Rule:**
+  1. **Instant.**
+     Anything that alters what the user sees must appear in the open app within one second of the moment the platform is able to know of it.
+  2. **Pushed from end to end.**
+     The source has to announce the event, the hub has to forward it immediately, and the app has to take it from a connection of the Agent API it keeps open.
+  3. **Never by an interval.**
+     No event may arrive in the hub or on a page through a scheduled job, a timer or repeated polling, however short the interval.
+  4. **Reload compares for real.**
+     A user's Reload must start a fresh comparison with the source immediately, and the page has to show that it is in progress until its result has arrived.
+     The hub has to carry it out in the background, for GitHub through the central synchronizer; the request must not wait for it, and the page has to keep the stored state meanwhile.
+  5. **Reconnect and catch up.**
+     A broken connection must come back without any action of the user and deliver immediately what was missed.
+  6. **Periodic comparison only as a safety net.**
+     It is allowed solely as an extra that detects lost events, and each one it detects must be logged as a defect of the event path.
+  7. **No silent exception.**
+     If a source provably provides no events, the pull request has to state the source, the evidence and the fastest way that remains, and the owner decides before the merge.
+  8. **Violations are defects, old and new.**
+     An existing one awaits repair and justifies nothing; an added or changed path that breaks the rule is a merge blocker of every review.
+- **Bezug:** The full text is `CONTRIBUTING.md`, "Hard rule: every event reaches the user in under one second, event-based".
+  Changes [E-93](#e-93) point 3 and [E-101](#e-101) point 3 in one place: the comparison a user orders with Reload is the one read a person's action may cause, and only the hub may make it in the background, for GitHub the central synchronizer; no request, check, release or merge may.
+  Keeps the rest of both rules, the periodic reassessment of E-93 point 5 included, which may only be a safety net beside the prompt one.
+  Keeps [E-87](#e-87): the hub times an open stream to the start of its response, and `GET /v1/stream` stands in the [list of the response times](measurements/response-times.csv).
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md`, `REVIEW.md` ("Hard rule: every event reaches the user in under one second") and `README.md`.
+  What the built state still does by an interval stands under [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5062,11 +5096,9 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 ## Teil D – Pflege
 
 1. **Zuerst hier.**
-   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
-   (nächste freie Nummer `E-NN`, nie wiederverwendet), Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
-   Satz, der Wortlaut (gekürzt nur um interne Namen, Adressen, Konten oder Personen; jede Kürzung als „[…]“
-   kenntlich), Bezug (welche Idee oder welchen Absatz sie ersetzt oder ergänzt, mit Anker) und Umsetzung (Paket, ADR;
-   „offen“, solange nicht gebaut).
+   Every new rule of the client comes into this file first, on the same day.
+   Its entry has a new ID (the next free number `E-NN`, never reused), the date (and the time where known), the rule in one clear sentence, the reference (`Bezug`: which idea or paragraph it replaces or amends, with its anchor) and the implementation (`Umsetzung`: package, ADR; „offen“ while it is not built).
+   The rule is stated in English in the writer's own words: a new entry has no field `Wortlaut` and quotes nobody, also when the order asks for it ([A38, "Language"](../a38.md#language)).
    Ausnahme: Die Regel [zu den Einträgen eines Pull Requests](#regel-pull-request-records) trägt auf Entscheid des Auftraggebers vom 2026-12-23 keine Nummer, sondern einen Anker mit Namen; sie nennt ihr Datum als „Entschieden am“ und hat keine Zeile im Block R-E.
    Die vergebenen Kennungen bleiben.
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
@@ -5173,6 +5205,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die vollständige Liste steht in [repository-access/inventory.md](repository-access/inventory.md)
   - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md).
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
+- Regel / Stelle: [E-105](#e-105) Events in under one second
+  - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    A Reload reads what the hub stored last and orders no comparison with the source.
+    A periodic comparison does not log an event it finds as a defect of the event path everywhere.
+    [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
+    `AGENTS.md` does not name the rule yet
+  - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
@@ -5184,7 +5223,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
   - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
     Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
-    D-1 hat der Auftraggeber am 2026-12-18 für den Merge entschieden und am 2026-12-19 festgelegt (P6: die eine bestehende App von DFX Agent über den gemeinsamen Credential-Provider des Hubs, keine eigene Merge-App, ADR-1660); P10 und P11a warten weiter auf ihn, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    D-1 hat der Auftraggeber am 2026-12-18 für den Merge entschieden und am 2026-12-19 festgelegt (P6: die eine bestehende App von DFX Agent über den gemeinsamen Credential-Provider des Hubs, keine eigene Merge-App, ADR-1660);
+    P11a und P11b sind mit seinem Auftrag vom 2026-12-30 gebaut (#4534: CI-Steuerung und Warteschlange laufen auf dem Hub); P10 wartet weiter auf ihn, und dafür entsteht kein Code, keine App und kein Schlüssel.
     Am 2026-12-21 hat der Auftraggeber D-1 auf die Schreibvorgänge des Pull-Request-Prozesses im Arbeitsmodus `coordinator` erweitert: Review-Kommentare, Label `ci`, Abschlusskommentar und Ready ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
     Die folgende Empfehlung zu D-1 vom 2026-12-15 ist durch den Entscheid des Auftraggebers vom 2026-12-19 abgelöst (die eine App von DFX Agent, keine zweite App).
     Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
@@ -5237,7 +5277,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Zeigen sie den Merge nach 10 Minuten nicht, endet er `failed` mit `merge_unconfirmed`, nie `refused` (Review 1 von #4332 bei c75779de): Der Hub kennt nur die Zeit, zu der er die Daten schrieb, nicht die, zu der er GitHub fragte, also schliesst kein Lesestand einen Merge aus; Auto-Merge zählt das als unklar gegen den Head und fragt den offenen Head erneut an, höchstens `MAX_REFUSALS`-mal.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
-    `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen.
+    `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen mit dem Verzeichnis, in dem jede steht.
+    Steht der Commit eines Laufs, dessen Pull Request noch fehlt, nach einem abgebrochenen Durchgang schon am Zweig, liest er auch diesen einen Commit.
+    Ist der offene Pull Request in Konflikt oder fehlt sein Text noch, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
@@ -5590,7 +5632,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts
   - Schließt: Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist
 - Regel / Stelle: [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster
-  - Gebauter Stand heute: Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben;
+  - Gebauter Stand heute: Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft noch als eigener Dienst auf einem bestimmten Gerät, bis er dort nach [ci-controller.md §8.1](runbooks/ci-controller.md#81-hand-the-controller-over-to-the-hub-and-switch-the-device-off) entfernt ist;
+    der Hub übernimmt seine Aufgaben von selbst, sobald er schweigt (#4534), und Prüfungen, Image-Builds und Messläufe nimmt jedes Gerät;
     scheitert der Start einer Arbeits-VM oder einer Kind-Session, gibt der Hub sie keinem anderen Gerät (der Fehlstart zählt aber für das Gerät);
     scheitert das Fortsetzen einer Session, die schon gearbeitet hat, mit einem Grund, den der Runner selbst meldet, gibt der Hub sie keinem anderen Gerät und zählt es nicht;
     beendet dagegen der Watchdog des Hubs ein Fortsetzen, das nicht zurückkommt (`stalled`), geht der nächste Versuch an ein anderes Gerät, ohne dass es zählt ([ADR-371](adr/371-stuck-tasks-the-platform-repairs-itself.md), Nachtrag vom 2026-12-22, `health.STALLED_RESUME`)
@@ -5631,7 +5674,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: dort genannt
 - Regel / Stelle: [Einträge eines Pull Requests](#regel-pull-request-records) – Reviews, Merge-Bedingung und To-dos
   - Gebauter Stand heute: Ein Review ist ein Kommentar auf GitHub, den der Hub liest (`agent_hub.pulls.a38_reviews`).
-    Ein Merge verlangt einen Review 2 ohne Mangel am gemergten Commit ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), ebenso der Schritt aus dem Draft einen mängelfreien Review 2 am aktuellen Head ([ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md)), und die Qualitätsregeln in `docs/a38.md` verlangen, dass jeder Fund im Pull Request behoben wird.
+    Welche Reviews der Schritt aus dem Draft ([ADR-1298](adr/1298-no-ready-before-review-1-and-review-2.md)) und ein Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)) brauchen, steht allein in [der A38-Methode](../a38.md#which-reviews-ready-and-a-merge-need).
+    Die Qualitätsregeln in `docs/a38.md` verlangen, dass ein Merge-Blocker im Pull Request selbst behoben wird.
     Ein Task hat keine Liste von To-dos.
     Die Texte der Pull Requests tragen keine Zeile mit der Adresse ihrer Seite.
     Der lokale CI-Bericht, der visuelle Review, der Release-Datensatz, der Abschlusskommentar und die Hinweise werden weiter auf GitHub gepostet.

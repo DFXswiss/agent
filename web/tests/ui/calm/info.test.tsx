@@ -103,10 +103,15 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/repos/ReposScreen.tsx', 'repos.info', 'repos.intro'],
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.info', 'repos.open.intro'],
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.person.info', 'repos.open.person.hint'],
-  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'open-pulls.section.info', 'pulls.one.differ'],
-  ['src/ui/screens/open-pulls/LinkedPulls.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
-  ['src/ui/screens/open-pulls/LinkedPulls.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
-  ['src/ui/screens/open-pulls/EveryOpenPull.tsx', 'pulls.every.release.info', 'pulls.every.release.intro'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'open-pulls.info', 'pulls.one.info'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'open-pulls.info', 'pulls.one.info.person'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.info', 'pulls.one.linked.info'],
+  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.info', 'pulls.unknown.intro'],
+  ['src/ui/screens/open-pulls/EveryOpenScreen.tsx', 'pulls.open.info', 'pulls.every.info'],
+  ['src/ui/screens/open-pulls/EveryOpenScreen.tsx', 'pulls.open.info', 'pulls.every.release.intro'],
+  ['src/ui/screens/pulls/PullsHubLists.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
+  ['src/ui/screens/pulls/PullsHubLists.tsx', 'pulls.all.info', 'pulls.unknown.intro'],
+  ['src/ui/screens/pulls/PullsHubLists.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/screens/pulls/PullsObligationsScreen.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
@@ -234,8 +239,8 @@ const SHARED: Readonly<Record<string, string>> = {
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': 'ValueInfo',
 };
 
-/** The file whose previews hand their text to the one (i) of their shared frame (`Preview`, `info`). */
-const PREVIEWS = 'src/ui/screens/open-pulls/LinkedPulls.tsx';
+/** The file whose list pages hand their text to the one (i) of their shared frame (`LinkListPage`, `info`). */
+const FRAMED = 'src/ui/screens/pulls/PullsHubLists.tsx';
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */
 function Probe({ textKey }: { readonly textKey: string }) {
@@ -352,11 +357,12 @@ describe('Info', () => {
 describe('the restored explanations', () => {
   it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
     const text = readSource(source);
-    if (source === PREVIEWS) {
-      const frames = text.split('<Preview\n').slice(1);
-      const frame = frames.find((part) => part.includes(`testId="${testId.replace(/\.info$/, '')}"`));
-      expect(frame, `${testId} in ${source}`).toContain(`info={t('${key}')}`);
-      expect(text).toMatch(/<Info topic=\{title\} testId=\{`\$\{testId\}\.info`\}>\s*\{info\}\s*<\/Info>/);
+    if (source === FRAMED) {
+      const page = testId.split('.')[1]!;
+      const frames = text.split('<LinkListPage\n').slice(1);
+      const frame = frames.find((part) => part.includes(`info={t('${key}')}`));
+      expect(frame, `${key} in ${source}`).toContain(`page="${page}"`);
+      expect(text).toMatch(/<Info topic=\{title\} testId=\{`pulls\.\$\{page\}\.info`\}>\s*\{info\}\s*<\/Info>/);
       return;
     }
     // the text is a child of the (i) of its place, not a sentence of the page

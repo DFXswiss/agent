@@ -49,10 +49,13 @@ DUE = (
     " AND r.coordinated"
     " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
     " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = m.number AND g.merged"
-    " AND g.owner = split_part(r.full_name, '/', 1)"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = m.head_sha"
     " WHERE m.person_act IS NOT NULL AND m.state = 'queued' ORDER BY m.id LIMIT %s FOR UPDATE OF m SKIP LOCKED"
 )
-"""The waiting requests (`merge_request_person_act`, a few at most), each with its act and the facts by their keys."""
+"""The waiting requests (`merge_request_person_act`, a few at most), each with its act and the facts by their keys: the
+merge commit only where the reader keeps the pull request merged at exactly the request's pinned head and the mirror
+names that commit for the same head (`executor._MERGED_KNOWN` alike), so a merge of another head is never recorded for
+this one (Review 2 of #4452, finding 4)."""
 _MERGED = (
     "UPDATE hub.merge_request SET state = 'merged', reason = NULL, merge_sha = %s, updated_at = %s, ended_at = %s"
     f" WHERE id = %s RETURNING {requests.COLUMNS}"

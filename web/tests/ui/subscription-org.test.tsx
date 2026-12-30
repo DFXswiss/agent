@@ -434,27 +434,25 @@ describe('while the list of the organization is read again', () => {
   it.each(OPEN)('does the same in the full list, where the $provider card passes the filter', async ({ id }) => {
     const w = await page({}, (org) => `/subscriptions/manage/all?org=${org}&state=logged_in`, eight);
     await screen.findByTestId('orgmanage.all.rows');
-    const count = () => screen.queryByTestId('orgmanage.all.count');
-    expect(count()).toHaveTextContent(/^7 of 8 entries$/);
+    expect(rows('orgmanage.all.rows')).toHaveLength(7);
+    expect(screen.queryByTestId('orgmanage.all.count')).toBeNull();
     const open = await act(id, 'edit');
     fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
     const answers = held(w);
     fireEvent.click((await act(P1, 'edit')).getByTestId('subcard.save'));
     expect(await screen.findByTestId('orgmanage.loading')).toBeVisible();
-    expect(count()).toBeNull();
     answers.fail();
     expect(await screen.findByTestId('orgmanage.failed')).toHaveAttribute('data-code', 'unavailable');
-    expect(count()).toBeNull();
     expect(rows('orgmanage.all.rows')).toHaveLength(7);
     // the next read says that its login has to be renewed: the filter leaves it out only once the form is closed
     w.needs.set(id, { cause: 'token_refused', blocker: 'manual', since: '2026-01-01T00:00:00.000Z' });
     answers.restore();
     fireEvent.click(screen.getByTestId('orgmanage.retry'));
-    await waitFor(() => expect(count()).toHaveTextContent(/^7 of 8 entries$/));
-    expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
+    await waitFor(() => expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/));
+    expect(rows('orgmanage.all.rows')).toHaveLength(7);
     expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
     fireEvent.click(open.getByTestId('subcard.cancel'));
-    await waitFor(() => expect(count()).toHaveTextContent(/^6 of 8 entries$/));
+    await waitFor(() => expect(rows('orgmanage.all.rows')).toHaveLength(6));
     expect(rows('orgmanage.all.rows')).not.toContain(id);
   });
 
@@ -1806,20 +1804,28 @@ describe("the actions of the organization's subscriptions", () => {
       expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', SEAT);
       await router.navigate(ALL);
       await waitFor(() => expect(bare()).toHaveLength(2));
-      const region = screen.getByTestId('subscriptions.unfigured.status');
-      expect(region).toBeEmptyDOMElement();
-      expect(region).toHaveAttribute('role', 'status');
+      expect(screen.getByTestId('subscriptions.unfigured.status')).toBeEmptyDOMElement();
+      const region = screen.getByTestId('subscriptions.unfigured.changed');
+      expect(region).toHaveAttribute('aria-live', 'polite');
+      // no number of the rows, to a screen reader neither: the hub names none
+      expect(bare()[0]!.closest('[aria-setsize]')).toHaveAttribute('aria-setsize', '-1');
       choose('openai');
       await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([MINE]));
       expect(router.state.location.search).toBe('?provider=openai');
+      const heard = region.firstElementChild;
+      expect(heard).toHaveTextContent(/^The list was updated\.$/);
       choose('claude');
       await waitFor(() => expect(bare().map((found) => found.dataset.key)).toEqual([SEAT]));
+      // the same words for the next choice stand in a node of their own, so they are heard again
+      expect(region).toHaveTextContent(/^The list was updated\.$/);
+      expect(region.firstElementChild).not.toBe(heard);
       // which category one counts in is the hub's word
       await router.navigate(`${ALL}?category=view`);
       await waitFor(() => expect(bare()).toHaveLength(0));
       expect(screen.getByTestId('subscriptions.unfigured.none')).toHaveTextContent('No entry loaded so far');
       // said in the live region that stood there before
-      expect(screen.getByTestId('subscriptions.unfigured.none').parentElement).toBe(region);
+      expect(screen.getByTestId('subscriptions.unfigured.changed')).toBe(region);
+      expect(region).toHaveTextContent(/^No entry loaded so far matches this selection\.$/);
       await router.navigate(ALL);
       await waitFor(() => expect(bare()).toHaveLength(2));
       const search = screen.getByRole('searchbox');
@@ -1882,7 +1888,11 @@ describe("the actions of the organization's subscriptions", () => {
       await waitFor(() => expect(shown()).toEqual([MINE]));
       // which category a new one counts in and how many wait the hub has not said yet
       await w.router.navigate(`${ALL}?category=view`);
-      expect(await screen.findByText('No entry loaded so far matches this selection.')).toBeVisible();
+      await waitFor(() =>
+        expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent(
+          'No entry loaded so far matches this selection.',
+        ),
+      );
       await w.router.navigate(`${ALL}?waiting=1`);
       await waitFor(() => expect(shown()).toEqual([A]));
       expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent('It is not known');

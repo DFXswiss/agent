@@ -122,6 +122,14 @@
         "pull_requests": "write"
       }
     },
+    "pull.release": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read",
+        "pull_requests": "write"
+      }
+    },
     "measuring.results": {
       "role": "coordinator",
       "permissions": {

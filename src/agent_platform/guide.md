@@ -1276,6 +1276,7 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 The one exception is `.agent/ci.json`: a value from 5281 to 21600, the maximum before that limit, is read as 5280.
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+A session of the same task on that device can also bring them into its workspace (`workvm_sync` with direction `from_run`), for example to commit rendered images (ADR-4574).
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
@@ -1399,7 +1400,7 @@ It reads the pull request as the hub keeps it, asks for exactly that head and ba
 It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
-The hub checks every condition at the current head itself - not a draft, Review 1 and Review 2 of the head without defects, the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1410,7 +1411,7 @@ A `merged` answer carries `verified`: true only once the hub's own row of the pu
 When your user orders "merge every pull request that is ready", run `pr merge --all --repo <owner>/<name>` for each repository they name and pass on its `lines`.
 
 The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
-`pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
+`pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with the reviews its merge needs at that head and no person's draft hold.
 A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, given for this pull request or as a standing order, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
 Green light checks alone are not enough: a red `heavy test rows` on the head holds the merge as well, and so does one without a result while the change owes a heavy run (ADR-3478); it is no light check, so a list of the light checks does not show it.
 Carry a standing order out through the hub only, never with `gh pr merge` or another call to GitHub: GitHub requires none of these checks on `develop`, so such a merge passes over a red one without a word.
@@ -1463,12 +1464,13 @@ agent-platform pr ci-starts <owner>/<name>#<n>                              # on
 ```
 
 **Start and re-run GitHub workflows** (contracts/changes/WORKFLOW-RUNS.md): `workflow-run start` has the hub start a permitted workflow, `workflow-run rerun` has it run a finished run again (the failed jobs; `--all`: every job).
-Use them for what a task cannot start itself: a missing heavy suite on the head of develop, staging or main, or a red run there whose cause is gone.
+Use them for what a task cannot start itself, such as a red light check on develop, staging or main whose cause is gone.
+No heavy suite starts this way, on no branch and on no order: heavy runs never happen in the CI (ADR-4554), which only checks their rows.
 `workflow-run list` shows which workflows of a repository are permitted on which branches (`pull`: the branch of an open pull request) and the newest runs the hub keeps.
 No workflow whose name holds deploy, release, prd, prod, production or publish is ever permitted.
 On develop, staging and main you need your user's admin right in the organization; on the branch of a pull request write rights in a workgroup of its task are enough.
 On the branch of a pull request nothing starts or runs again before a clean Review 1 of its current head (`review1_missing`), nor while another orchestrator of your user leads the pull request (`led_by_other`).
-One heavy run at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
+One run that is no light check at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
 `runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
 A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
 The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
@@ -1479,7 +1481,7 @@ In a repository the hub does not coordinate but its GitHub installation reaches,
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
-agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
+agent-platform workflow-run start --repo <owner>/<name> --workflow platform-static.yml --branch <branch>  # one start; --key <key> repeats a request, --org <org_id>
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account  # with your user's own GitHub account, in every repository; they confirm it with their passkey
 agent-platform workflow-run show <request_id>                               # state, reason and the run it made
@@ -1525,8 +1527,7 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 ```
 
 **When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
-With `review1` the hub merges a finished pull request after a clean Review 1 and Review 2 follows; with `both`, and without a rule, after both reviews.
-`--pulls admins` lets `review1` hold only for the pull requests of the organization's admins.
+What `review1`, `both`, no rule and `--pulls` mean for the reviews of a pull request is in `docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need", alone.
 A change counts with the hub's next decision; a merge blocker recorded at the head, conflicts, checks, protected paths, `staging` and `main` keep their conditions.
 For `main` a rule only adds one: with `--base main --merge-after release_gate` a release waits until the status `release gate` passed on its head, from the hub's next build of its facts on; `both` takes that rule back.
 
@@ -1577,10 +1578,10 @@ agent-platform measure stop --org <org_id> <run_id>                   # org admi
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
-approval gate's `agent/approval`, a second review without defects, the checks, no
+approval gate's `agent/approval`, the reviews the merge needs, the checks, no
 conflict, the merge criteria).
 Since the owner decision of 2026-12-14 it is on by default: the hub merges every finished pull request into `develop`
-by itself (Review 1 and Review 2 without defects on the head, the checks green, no conflict, a valid pull request
+by itself (the reviews the merge needs, the checks green, no conflict, a valid pull request
 text), with the method the base allows, and tells the task's session when it merged and why a finished one cannot be
 merged; a person keeps one pull request out with `pr auto-merge ... off`.
 Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a head in a class

@@ -342,7 +342,6 @@ function All({ org }: { readonly org: string }) {
       searchLabel={t('repos.all.search')}
       sorts={sorts}
       filters={filters}
-      filteredByHub
       ready={status.kind === 'ready'}
       intro={
         // no note of the blocked ones here: each row names its red branch, and the filter shows them alone

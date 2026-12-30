@@ -985,7 +985,7 @@ def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT r.id, m.number, r.org_id, m.head_sha, m.base,"
-        " jsonb_build_object('heavy_rows', 'success'), true, %s,"
+        " jsonb_build_object('heavy_rows_v2', 'success'), true, %s,"
         " GREATEST(%s, p.read_at) FROM hub.merge_request m"
         " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
         " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s"
@@ -1039,10 +1039,20 @@ def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_ro
     assert writer.calls == []
 
 
-def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize(
+    ("platform", "outdated"),
+    [(False, [(94,), (96,)]), (True, [(94,), (95,), (96,)])],
+    ids=["GitHub runs the light checks", "the platform runs them"],
+)
+def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, platform: bool, outdated: list[tuple[int]]
+) -> None:
     """Review 2 of #2914: two pull requests that add the same number are each sound on the base before the merge.
     Red on the old state: the second one's facts stayed fresh until GitHub's push event came. Now the merge itself
-    makes them old, so the second one waits for a build on the new base; a head without a migration keeps its facts."""
+    makes them old, so the second one waits for a build on the new base; a head without a migration keeps its facts.
+    Where the platform runs the light checks it loses them as well: the merge may have changed the definition of the
+    checks the head passed under (#4579)."""
+    monkeypatch.setattr(executor, "light", SimpleNamespace(platform_runs=lambda _repo: platform))
     engine, writer = Engine(), Writer()
     first = queued(checkpoints, 93, engine)
     checkpoints.outbox.hub.clock.advance(1)
@@ -1062,7 +1072,7 @@ def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(c
     run(checkpoints, engine, writer)
     assert state(checkpoints, first)[0] == "merged"
     assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
-    assert desk.rows(old) == [(94,), (96,)]
+    assert desk.rows(old) == outdated
 
 
 @dataclass
@@ -1248,8 +1258,10 @@ def test_the_job_wires_the_shared_provider_once_and_stays_fail_closed_without_it
 
 def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(checkpoints: Checkpoints) -> None:
     """After an unclear write, the read whether GitHub merged it fails (the App cannot see the repository): each failed
-    read counts an attempt and waits a minute instead of holding its base, a cancel ends it, and after `MAX_ATTEMPTS`
-    it ends `failed` - by its own passes."""
+    read counts an attempt and waits a minute instead of holding its base, and after `MAX_ATTEMPTS` it ends `failed` -
+    by its own passes. A cancel stops it: its write may have merged, so it waits for the hub's facts and ends
+    `cancelled` only after `CONFIRM_SECONDS` without them (follow-up of #4452, point 2: before, the cancel ended it at
+    once without looking at the proof)."""
     hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
     engine, writer = Engine(), Writer(answer="unclear")
     ident = queued(checkpoints, 95, engine)
@@ -1271,13 +1283,17 @@ def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(c
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("failed", executor.READ_FAILED, executor.MAX_ATTEMPTS)
     assert len(writer.calls) == 1  # never written again blindly
-    # a cancel that came while it ran ends it at its next look
+    # a cancel that came while it ran stops it at its next look; without the facts it ends after the wait
     other = queued(checkpoints, 96, engine)
     run(checkpoints, engine, writer)
     desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", other)
     hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer)
+    assert state(checkpoints, other)[:2] == ("queued", executor.MERGE_UNCONFIRMED)
+    hub.clock.advance(executor.CONFIRM_SECONDS + 1)
+    run(checkpoints, engine, writer)
     assert state(checkpoints, other)[:2] == ("cancelled", "cancelled")
+    assert len(writer.calls) == 2  # each request written once
 
 
 def test_a_failed_read_whose_claim_was_taken_over_writes_nothing(checkpoints: Checkpoints) -> None:

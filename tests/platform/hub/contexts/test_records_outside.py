@@ -401,7 +401,18 @@ def test_a_merge_is_known_after_the_key_of_the_workgroup_changed(ops: Ops) -> No
     assert marked(ops, stranger, todo)["todo"]["state"] == "done"
 
 
-def test_only_a_devices_report_makes_the_merge_of_a_link(ops: Ops) -> None:
+@pytest.mark.parametrize(
+    ("reviews", "rows"),
+    [
+        ({}, [(1, None, None), (2, None, None)]),
+        ({"reviews": {"review1": "unread", "review2": "unread"}}, [(1, None, None), (2, None, None)]),
+        ({"reviews": {"review1": "ok", "review2": "clean"}}, [(1, None, None), (2, "ok", "clean")]),
+    ],
+    ids=["none", "unread", "read"],
+)
+def test_only_a_devices_report_makes_the_merge_of_a_link(
+    ops: Ops, reviews: dict[str, Any], rows: list[tuple[Any, ...]]
+) -> None:
     """`todos.OUTSIDE_PULL`: the hub books a link's outcome and settles its watch from its read of the pull request the
     link is named by and from the links marked as the same one, and the booking stays when the name or the mark is
     gone. So an outcome the hub booked says nothing, with or without them; a device's report does, also of a link a
@@ -429,10 +440,15 @@ def test_only_a_devices_report_makes_the_merge_of_a_link(ops: Ops) -> None:
         completion.settle_watched(connection, found, now, Effects())
     assert ops.desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", TAG) == [("merged",)]
     assert marked(ops, stranger, todo) == refusal  # booked by the hub, no name and no mark (left)
-    # the device reports the same merge later: no change of the outcome, but its read of the review facts
-    item = {**link, "outcome": "merged", "at": format_time(now), "reviews": {"review1": "ok", "review2": "clean"}}
-    reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
-    assert reported.status_code == 200, reported.text
+    kept = "SELECT seq, review1, review2 FROM hub.merge_review WHERE tag = %s ORDER BY seq"
+    assert ops.desk.rows(kept, TAG) == [(1, None, None)]
+    # the device reports the same merge later, its review facts not read or, by an older one, not named: no change of
+    # the outcome, but the hub keeps once that a device reported it
+    item = {**link, "outcome": "merged", "at": format_time(now), **reviews}
+    for _ in range(2):
+        reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
+        assert reported.status_code == 200, reported.text
+    assert ops.desk.rows(kept, TAG) == rows
     named(ops, TAG, 545, "member")
     second = {**link, "tag": OTHER}
     assert error(device.post("/v1/device/pr-links", json=second))[0] == 200

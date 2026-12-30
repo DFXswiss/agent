@@ -48,6 +48,19 @@ def path(checkpoints: Checkpoints, wg: Any = None) -> str:
     return f"/v1/workgroups/{wg or checkpoints.scene.wg}/release-approvals"
 
 
+def forget_gestures(owner: Any) -> None:
+    """Remove the gestures whose approval a reset of a timing test removed (outside the timer, the owner's connection):
+    a measured call gives the same signature again, which the hub refuses `key_used` while its gesture is kept
+    (`hub.release_gesture`, Review 2 of #4452, finding 1)."""
+    owner.execute("ALTER TABLE hub.release_gesture DISABLE TRIGGER release_gesture_no_change")
+    owner.execute(
+        "DELETE FROM hub.release_gesture g WHERE NOT EXISTS (SELECT 1 FROM hub.release_approval a"
+        " WHERE a.id = g.approval_id) AND NOT EXISTS (SELECT 1 FROM hub.release_approval_again a"
+        " WHERE a.id = g.approval_id)"
+    )
+    owner.execute("ALTER TABLE hub.release_gesture ENABLE ALWAYS TRIGGER release_gesture_no_change")
+
+
 def release_text(now: datetime, *, base: str = BASE, head: str = HEAD, tree: str = TREE, hours: int = 12) -> str:
     """A fresh release text of the release pull request, issued at `now`, valid `hours`, with a new nonce."""
     return text.render(
@@ -397,7 +410,7 @@ def github_facts(checkpoints: Checkpoints, kept: dict[str, Any] | None = None, *
         " GREATEST(%s, p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.number = %s"
         " ON CONFLICT (repo_id, number) DO UPDATE SET facts = EXCLUDED.facts, built_at = EXCLUDED.built_at,"
         " source_read_at = EXCLUDED.source_read_at",
-        Jsonb({"heavy_rows": "success", **({"approvals": approvals} if kept is None else kept)}),
+        Jsonb({"heavy_rows_v2": "success", **({"approvals": approvals} if kept is None else kept)}),
         now,
         now,
         NUMBER,
@@ -451,7 +464,7 @@ def pull_facts(
         NUMBER,
         checkpoints.outbox.desk.org,
         head,
-        json.dumps({"heavy_rows": "success", **data}),
+        json.dumps({"heavy_rows_v2": "success", **data}),
         now,
         now,
     )

@@ -115,6 +115,6 @@ def test_a_run_ends_while_nothing_but_github_answers(
 def test_the_text_and_the_commit_are_the_same_for_the_same_run() -> None:
     """Made from a template: the words of the pull request depend on the facts of the run alone."""
     source = (Path(agent_hub.measuring.__path__[0]) / "text.py").read_text("utf-8")
-    assert imports(f"{OWN}.text") == set()
+    assert imports(f"{OWN}.text") == {OWN, f"{OWN}.rules"}  # the names and the bounds of the run
     assert "random" not in source
     assert "now(" not in source

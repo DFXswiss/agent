@@ -4,6 +4,7 @@ Status: Accepted (2026-12-26), decision of the owner of that day.
 It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) and the start of a run by [ADR-2663](2663-one-row-per-heavy-test-run.md): beside `test.run`, a workflow starts single heavy test runs.
 Its point 1 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request the workflow starts only after a Review 1 without a defect and once every light check of the head is green.
 Its points 1 and 6 are amended by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): the workflow refuses every ref that is not the head branch of an open pull request of this repository, and reads that with `pull-requests: read`.
+Superseded by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): the workflow `due-tests.yml` is removed; `scripts/due_tests.py run` starts the runs a branch touches in a test VM.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

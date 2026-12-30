@@ -14,6 +14,8 @@ Actions (§13, plan in §18)**; stage 0 documented ([ci/stage0-inventory.md](../
 > Behind the switch `ci_check_anywhere`; while it is off, a check still waits on its controller's device.
 > §6.6 point 4, §17.3, §18.1 and §18.6 say so in their place.
 
+> Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state or an older plan; that place is a defect against the rule, not the intended design.
+
 This document is the complete concept for running the self-hosted GitHub Actions jobs of the DFX organisations
 through agent.dfx.swiss, on the same devices as its work VMs ([E-35](../KONZEPT.md#e-35) and
 [E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)).
@@ -2247,7 +2249,6 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
    The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
-   A heavy check that a restart of the runner cut (`runner_restarted`) runs again by itself, on the same head, each time (`heavy` and `uncounted` of `ci_retry`).
    The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
@@ -2261,7 +2262,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
-   the bound the hub's); a heavy check runs again by itself only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 1/2 after runner_restarted"; such an end counts as no run, [ADR-1929, amendments](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
+   the bound the hub's); a light check that a restart of the runner cut uses up no run by it (`ci_retry.uncounted`).
+   No heavy check runs again by itself, whatever ended it: the hub sends no `ci_retry.heavy` ([ADR-1929, last amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment
@@ -2280,19 +2282,26 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    same poll (`superseded`, step 6).
    A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)) lifts step 5's hold for exactly the checks it orders, at its head and for the workgroup that bears the head's run, once the hub confirmed it.
    A release starts one check under one key, once, and never moves; `controller.Exemption` states the rule and its three places.
-   The ledger keeps the release (`controller.Controller.past_review`) with its head, its workgroup, the version of the definition it was given for, the checks whose order still waits, and per check the one run it belongs to.
+   A release that was not spent lives only in the memory of the controller (`controller.Controller.past_review`), with its head, its workgroup and the version of the definition it was given for.
+   The ledger names its checks as ended, so a restart ends it: the check waits, its status says why, and an admin starts it again (`Controller.cut`).
    Before the start of that run goes to the runner the ledger, its file and its directory on the disk, says that the release is spent on its key (`Controller._spend`); while the ledger cannot be written the check waits (`ledger`) and nothing starts.
    While the runner's answer is missing the controller asks for the check under that key alone (op `joined`), also after a restart, and never sends `check` for it again; the answer ends the release.
    Where the runner knows none, it closes the key and the release is lost (`ci.release_lost`): the check ends `error` `runner_restarted`.
    A head that left and came back may use the closed key again; the runner refuses it (`key_closed`), and the check takes the next one (`Controller._reopen`).
    Every new key of the check has none: the hub's own retry, a rerun and any later start need Review 1 or a new start of an admin; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
-   A start past the review rule whose pull request closed, or got another head, before the hub's confirmation came releases nothing any more (`Controller._leave_starts`): one not taken ends `pull_request_left`.
+   A start past the review rule is live only in the memory of the controller that read it (`controller.StartIntent`); the ledger holds it as revoked from the first note on.
+   `Controller._revoke` alone revokes one: its pull request closed or got another head, the definition changed while the hub's answer was missing, or the hub refused its `taken`.
+   A revoked start releases nothing any more and is ended `pull_request_left` at the hub, also by a restarted controller.
+   It stays noted while the hub lists it or its list cannot be read, and for two hours after it was noted (`BYPASS_KEEP_S`, the monotonic clock).
+   One list of the open pull requests without the start's head revokes it, whether or not a poll saw that head before.
+   A start older than what this controller itself saw of the head without a break, by the hub's time of it, is revoked too (`controller.Controller._stands`).
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.
    While the poll does not follow the head by itself the start stays open, and the hub shows `head_not_synced` (`Controller._start_lacks`).
    On a followed head its check causes the fetch of the archive that every queued check causes, and no other (the table of every call is in ADR-4463).
    The ledger keeps for each ordered check the workgroup it was ordered for (`Controller.bearers`), and that check alone waits (`owner`) while the head is attributed to another.
+   Such a check looks for no room and asks GitHub for no download link, and one that a release alone lets start gets the link only after the release was spent (`Controller._start`).
    A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
 5. **Run** (`area.py`, op `check`).
    A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
@@ -2329,7 +2338,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
-   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
+   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`); one its controller had cancelled ends `cancelled` instead.
+   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); a heavy one keeps that end.
+   A check handed to the hub whose placement was not kept has its ticket settled at the hub (section 18.1a step 2): it starts here only when no device claimed it, and a claimed one is followed.
+   Of several kept records that name the same run, VM or placement, of whatever queue, only one is taken up; the others are forgotten.
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
@@ -2436,7 +2448,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Otherwise `rights_denied`, whatever the workgroup's
    criteria say; GitHub's required checks are not available on
    the Free plan for private repositories (D-9), so the gate is the platform's. **The gate stays off until R3 holds**;
-   until then the owner's rule applies: one review is enough, green checks are not required.
+   until then it holds no merge.
+   Which reviews a merge needs is in `docs/a38.md`, "Which reviews Ready and a merge need", alone.
 8. **Migration numbers** (`migrations.py`, HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md)
    §2): every open pull request of a base that declares `.agent/migrations.json` - also one refused in step 2, since
    this reads names and runs nothing - gets the status `agent/migrations` on its head: `failure` "not mergeable: …"
@@ -2554,6 +2567,12 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
+   After a lost answer neither a refusal nor the time that passed proves that no placement exists.
+   Then, after a cancel, and after a restart that kept no placement, the area settles the ticket at the hub (`cancel` with the ticket instead of the ID), which the hub answers whatever the switch says.
+   A row no device claimed ends there, and a ticket the hub does not know gets an ended row, so a request still on its way is never placed: the check runs on the controller's device, or ends `cancelled`.
+   A row a device claimed stays as it is and is followed.
+   Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
+   A hub that does not know this form is asked with the order again, and its row is followed.
    No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
@@ -2573,6 +2592,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The job decides each row in a transaction of its own under the row's lock (`FOR UPDATE SKIP LOCKED`) and checks the bound again under that lock, and every report and cancel locks the row too, so a report of the target that came in between is never overwritten.
 4. **Result**: The controller's area follows the placement (`POST /v1/device/ci-placements/poll`, a read), opens the result and answers `result`, `cancel` and `report` exactly as for a check of its own device, so the statuses, the audit rows `ci.job` and the events `ci.check` are written where they were before.
    A cancel of the controller reaches the target through the order (`POST /v1/device/ci-placements/cancel`).
+   A cancelled check ends `cancelled` also when the hub falls silent, its placement is `gone` or its target reports `error`, so nothing runs it again.
    A cancelled check whose VM the target then refuses ends `ended` with `cancelled` and its controller is told; it is never requested again, and the job ends a `requested` row that carries a cancel at once the same way, so a cancelled check is never placed again.
    A check whose order the hub no longer lists is cancelled in the target's area first, so its VM is deleted, and then forgotten; a device state without `ci_placements` (the switch off and no placement on the device open) counts as an empty list while the target still keeps a check or an end.
 
@@ -2644,7 +2664,31 @@ A pass starts the runs first and records the nights afterwards, so a record that
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
+   A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
+
+### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
+
+Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
+The rules of the steps of section 18.1 hold for the light checks: which heads are checked, the definition from the base branch, the Review 1 before the checks, the statuses and their words.
+The hub runs no heavy check, on a release head and on an order neither (the owner's decision of 2026-12-30): a start that names one, or none, ends `refused` with `unknown_check`.
+
+1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
+   The question counts only from a platform device with a workgroup in an organization whose repository the platform checks; an organization's own device never silences the hub.
+   No switch decides that, so stopping the service or losing its device hands over by itself.
+   Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
+   A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so no status stays pending.
+   That holds at once, also in the middle of a pass: the hub takes each head and each start only while it still leads, and a controller's question waits for that one step.
+2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
+   Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
+3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
+   A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
+   A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
+4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
+   The output goes to the task of the pull request as before and never into the queue.
+   A restart of the device's runner hands the check over to the next one (step 5 of section 18.1); one it still cuts runs again each time and counts as no run (`ci_retry.UNCOUNTED`).
+5. **Write**: the statuses `agent/<check>`, `agent/ci` and `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
+   `agent/migrations` is written only as `success`; a head whose migrations do not fit gets none, and the merge refuses it by the hub's own judgement, also beside a green status.
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

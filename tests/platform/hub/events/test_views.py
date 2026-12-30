@@ -142,6 +142,16 @@ def test_a_cursor_belongs_to_its_view(hub: HubHarness) -> None:
     assert read(hub, views.PLAIN, size=9, before=plain) == read(hub, views.view("newest"), size=9, before=plain)
 
 
+def test_an_older_filter_marks_the_cursors_of_the_other_order_alone() -> None:
+    """The list's own order keeps the cursor of before, and a filter that is not asked for marks nothing."""
+    for own in (views.PLAIN, views.view("newest")):
+        assert own.bound_to(state="live").mark == ""
+    oldest = views.view("oldest")
+    assert oldest.bound_to(state=None).mark == oldest.mark
+    assert len({oldest.mark, *(oldest.bound_to(state=one).mark for one in ("live", "ended"))}) == 3
+    assert oldest.bound_to(state="live").key(str)(f"{oldest.bound_to(state='live').mark}x") == "x"
+
+
 def test_a_parameter_of_the_view_asks_for_a_page() -> None:
     assert views.window(views.PLAIN, None, None, 9) == paging.Window(paged=False, limit=9)
     asked = (views.view("newest"), views.view("oldest"), views.view(None, "x"))

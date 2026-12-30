@@ -193,12 +193,16 @@ What existed before this decision:
   The states: `W` waits `queued` with `merge_unconfirmed` or `merge_unconfirmed_workflows` (the rows above); `S` is `W` that a cancel marked.
   `P` is the request of a person's own account (ADR-3726) that took the place of `S` or of another `P` and carries their uncertainty on (`unconfirmed_at`), its act not written.
   `P+c` is `P` that a cancel marked; `Pw` is `P` whose act was written, with GitHub's answer.
+  `L` is an ordinary request of the executor whose lease was taken back after its worker stopped (`lease_expired`, an attempt counted), or that went back after another attempt (an unclear answer, a failed read): GitHub may have merged it before the worker recorded that.
+  `R` is a running request of the executor that a cancel marked while it ran and whose worker stopped before its lease was taken back.
   The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
-  Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)); nothing else ever ends a request `merged`.
+  Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)): the reader's row of the pull request merged at that head and the mirror's merge commit for that same head; a merge commit the mirror names for another head is no proof (note 7).
+  GitHub's own answer is read only for a request the executor takes again after an attempt (`executor._retried`), never for one that waits; nothing else ever ends a request `merged`.
+  Next to each request stands the approval that ordered it (`hub.release_request`): `ordered` while the request decides; no row of this table changes it, also not a refused approval after the proof.
 
   | State | Event | The one outcome |
   | --- | --- | --- |
-  | `W`, `S`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the next pass no lease of its base holds (note 1) |
+  | `W`, `S`, `L`, `P`, `P+c`, `Pw` | proof, before the request ended | `merged` with that commit at the next pass no lease of its base holds, `L` also without a writer (notes 1 and 12) |
   | `W` | the wait passed without proof | `failed` with `merge_unconfirmed` |
   | `S` | the wait passed without proof | `cancelled` with `cancelled` |
   | `W` | a cancel | `S`; nothing ends before the wait |
@@ -206,25 +210,87 @@ What existed before this decision:
   | `W`, `S` | the hub stops while it holds the claim, the lease runs out, the hub starts | back with its waiting reason and no attempt, then the rows above |
   | `W`, `S` | another request of its base runs under a lease that holds | waits until that request ends or its lease runs out (120 seconds at most) |
   | `W`, `S` | another request of its base crashed and its lease ran out | the next pass takes the lease back, also without a writer (`_EXPIRED`, note 3) |
-  | `W` | a person's own merge of the pull request is ordered | refused `duplicate`; `W` stays |
+  | `W` | a person's own merge of the pull request is ordered | refused `key_used` (same key) or `request_ordered`; `duplicate` as a merge request of its own; `W` stays (note 11) |
   | `S` | a person's own merge is ordered, also by approving the same release text again | `S` ends `cancelled` with `superseded`; `P` takes its place (note 4) |
   | `P` | a cancel before the act is written | `P+c`: only marked; the act is never written (note 5) |
   | `P+c` | the wait passed without proof | `cancelled` with `cancelled` |
   | `P+c` | the person orders their own merge again | `cancelled` with `superseded`; the new `P` carries the uncertainty on (note 5) |
   | `Pw` refused by GitHub | the person orders their own merge again | `refused` with GitHub's reason; the new `P` carries the uncertainty on |
-  | `P`, unwritten and not marked | the person orders again | refused `duplicate`: the act may still be written |
+  | `P`, unwritten and not marked | the person orders again | refused - `key_used` with the same key, `request_ordered` with another (note 11): the act may still be written |
   | `Pw` refused or unclear | the wait passed without proof | `refused` with GitHub's reason (`act_refused`, `act_unclear`, ...) |
   | `Pw` reported merged | `settle.CONFIRM` passed without proof | `refused` with `act_unconfirmed` |
   | `P` | no answer of the act within `store.ANSWER_WITHIN` | the wait from then, then `refused` with `act_unanswered` |
   | `Pw` | a cancel | only marked; the rows of `Pw` decide |
+  | `P+c` | the executor reports an outcome after the cancel (`act_stale`, ...) | still `P+c`: nothing was written; the person's next own order ends it `cancelled` with `superseded` (note 9) |
+  | `L` | a cancel | `S`: only marked, it waits from the cancel for the facts, also without a writer (note 6) |
+  | `L` | a writer is available | the next claim reads GitHub's answer first and ends it `merged` where GitHub merged it, never a second write |
+  | `L` | no writer is available, no cancel, no proof | waits like every ordinary request; the proof ends it `merged` (first row, note 12) |
+  | `L` marked by a cancel, also while the read runs | the claim's read of GitHub fails, or the writer does not know the scope yet (`scope_unknown`) | `merged` where the proof is there; else `S`, from then (notes 12 and 16) |
+  | `R` | the lease is taken back, with or without a writer | `S`: it waits from then for the facts, `merged` with them, `cancelled` after the wait, never read at GitHub (note 12) |
+  | a request a cancel marked while it ran | the write's answer is unclear | `S` with one more attempt, from then; never written again (note 12) |
+  | any | the reader shows the merge at the pinned head, the mirror a merge commit of another head | no proof: nothing ends `merged` from it (note 7) |
+  | `S`, `P+c`, `Pw` refused | proof, then the person's own order before any settlement | refused, nothing written and the approval stays `ordered`; the facts end the waiting request `merged` |
+  | `S`, `P+c`, `Pw` refused | proof, then the rollout of that merge before any settlement | the waiting request ends `merged` with that commit now and is the rollout's record; no second request (note 8) |
+  | `S`, `P+c`, `Pw` refused | proof, then the rollout, while the settlement commits that merge between the rollout's read and its insert | the settled request is the rollout's record; no second request (note 13) |
+  | `L`, `W`, `S`, a queued one, `P`, `P+c`, `Pw` or a merged one, ordered by text A | proof, then the rollout with another valid text B | A valid: refused `request_ordered`, nothing written; A expired: one record, B refers to it (note 14) |
+  | a running request of the head | proof, then the rollout with any text | refused `duplicate` for now, nothing written; its end gives the record (note 13) |
+  | `P` unwritten and not marked, `Pw` unanswered, a merged request | proof, then the rollout with the same text | refused (`request_ordered`, `key_used`); the facts end a waiting request `merged` |
+  | the last request ended without a merge | proof, then the rollout | one new request, `merged` from the start: the one record |
+  | any | the same approval gesture again, in any encoding | refused `key_used`, nothing written (note 10) |
 
   Note 1: the proof ends the request through a freeze, without a writer and after a cancel alike.
   Note 2: new for `W` without a cancel with Review 2 of #4445; before, it waited for ever without a writer.
   Note 3: before Review 2 of #4445 such a lease held the base for ever without a writer.
   Note 4: also the text and with the key whose order `S` is; before Review 2 of #4445 that approval was refused `key_used` or `request_ordered`.
   Note 5: new with Review 2 of #4445; before, a cancel ended `P` at once and the uncertainty was lost.
+  Note 6: new with Review 2 of #4452 (finding 3); before, a cancel ended `L` at once although its worker may have merged it (`requests._tried`).
+  Note 7: new with Review 2 of #4452 (finding 4); before, the settlement of `P` and the rollout took the mirror's merge commit of any head; the rollout is now refused `facts_missing`.
+  Note 8: new with Review 2 of #4452 (finding 2); before, the rollout inserted a `merged` request of its own and the waiting one ended `merged` as well, two records of one merge (`requests._end_proven`).
+  Note 9: new with Review 2 of #4452 (finding 5); before, the next order ended it `refused` with the executor's outcome.
+  Note 10: new with Review 2 of #4452 (finding 1): a gesture is its key and the ECDSA value `r` of its assertion, which no encoding changes (`hub.release_gesture`); before, another encoding of a stored signature counted as a new gesture.
+  Note 11: corrected with Review 2 of #4452; the table said `duplicate`, the refusal of a merge request of its own, but the release approval refuses the key or the ordered request first.
+  Note 12: new with the follow-up of #4452 (point 2).
+  Before, `R` went back as `L` with its mark (`lease_expired`) and waited for a writer for ever, a failed read ended it `cancelled` at once without looking at the proof, and `L` with proof but without a writer stayed open; the table permitted the last.
+  Now `executor._EXPIRED` stops `R` (`merge_unconfirmed`, `unconfirmed_at`), `executor._unread` and `executor._back` look at the facts and stop a marked request instead of ending it, and every pass ends `L` `merged` from the proof (`executor._settle_tried`).
+  `executor._unread` reads the cancel from the request as it stands after the failed read (`_fresh`), not from the claim, so a cancel that came while the read ran stops it as well.
+  Note 13: new with the follow-up of #4452 (point 1), corrected with its second analysis (points 1 and 2).
+  The rollout locks the live request of the pull request before it decides (`requests._LIVE_LOCK`).
+  It ends every queued request the facts prove at its head `merged` as the one record, whatever it waits for (`requests._PROVEN_WAITING`), and reads a merge a settlement committed before that lock as the one record (`requests._MERGED_AT`).
+  A running request of the rollout's head refuses it `duplicate` for the moment, since its worker decides it.
+  The one lock order: an advisory lock of the pull request or its base first, then the rows of merge requests (and the approval's own rows), the global audit lock last.
+  The settlements take a request's row (`personacts.settle` skips a locked one) and then audit; the release approval keeps every audit row back until its order took its row locks (`audit.chain.held`, also the rows of the device request, the exception and the person's act), so no wait closes a circle.
+  Before, the settlement could commit between the rollout's reads and its insert, and the rollout wrote a second `merged` record.
+  Before the second analysis, the rollout did not end a request whose lease was taken back, an uncancelled `W`, an ordinary queued one or a `P` that may still be written, and wrote a second record beside them.
+  And the approval held the audit lock from its first audit row while it waited for the request's row, which a settlement held while it waited for the audit lock: a deadlock.
+  Until Review 1 of #4464 the same circle stayed open where the approval's device request expired an older request of the person or replaced an unwritten one: their rows were appended at once (`requests.store.audit_state`), and now they are kept back as well.
+  Note 14: new with the follow-up of #4452 (point 3), decided anew with its second analysis (point 3).
+  Decision: one merge has exactly one record, owned by exactly one release text (the unique index `release_request_merge` over the owners, `merge_owner`); a later valid text of the same pull request and head that rolls the merge out refers to that record without owning it (`merge_owner` false, migration `20261230120000_release_request_refers`).
+  It is refused `request_ordered` only while the owning text can still be carried out: its merge still decides, or its text is still valid for the rollout of the merge (`approvals._order`, `_OWNED`); the release page offers the rollout again once every text that ordered it expired (`personacts.release._ORDERED`).
+  Reason: the device refuses an update under an expired approval and the stale sweep voids only open requests, so with a refusal for ever a merge whose rollout did not end within its text's validity could never be rolled out again.
+  Referring keeps both texts' records true and the merge's record single, and the device updates under the valid text that ordered the rollout (`release.update`).
+  The refusal rolls the approval back whole.
+  Before, the approval failed with the database's unique violation of `release_request_merge`, and then every later text was refused for ever.
+  Note 15: decided with the second analysis of the follow-up of #4452 (point 1): no unique index on the `merged` requests of a pull request and head.
+  The rows of earlier hub code may already hold two records of one merge (the defects of notes 8 and 13), and such an index would stop the migration and with it the start of the hub; a partial one over new rows alone would not hold either, since an older live request may end `merged` after a newer one.
+  The rule above is the safety: one transaction decides under the pull request's advisory lock and the live request's row lock, ends that request or refuses, and reads the record a settlement committed first (`merge_request_merged_head`, an index that is not unique).
+  Note 16: new with the second analysis of the follow-up of #4452 (point 4); before, `executor._back` put a request whose writer did not know the scope yet back without an attempt before it looked at the cancel, and the request never ended.
+  Note 17: new with the second analysis of the follow-up of #4452 (point 5): the work of a pass and of an approval is bounded.
+  A pass looks at `executor.TRIED_WINDOW` (200) requests with an attempt for their proof, a window that moves on from pass to pass (`_TRIED_AFTER`, index `merge_request_tried` in its order).
+  An approval reads at most `approvals.UNPARSED_BOUND` (16) stored signatures of the key the database could not read and refuses the key `key_used` beyond them.
+  The record of a merge at a head is read by `merge_request_merged_head`; `tests/platform/hub/merging/test_volume_timing.py` measures all three at volume.
 
-  Properties that hold for every order of these events: a merge proven before the request ended is recorded `merged` on exactly one request of the pull request; without proof no request is ever recorded `merged`; every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze; the executor sends no second write for a request that may have merged.
+  Properties that hold for every order of these events:
+
+  - a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again, and where the settlement and the approval run at the same moment;
+  - without proof no request is ever recorded `merged`;
+  - the uncertainty of a request ends only by the proof, by its deadline or by the person's next own order, never at once by a cancel, also one that came while its worker ran, with or without a writer;
+  - every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze;
+  - the executor sends no second write for a request that may have merged;
+  - no approval gesture counts twice, in no encoding;
+  - a valid release text can always roll a recorded merge out once every text that ordered it expired, and it adds no record;
+  - no wait of a rollout and a settlement closes a circle (one lock order, note 13).
+
+
   The person's own write in place of `S` is the person's own act through their own account, which the owner's rule of 2026-12-28 allows wherever GitHub does: GitHub's expected head and its refusal of a merged pull request judge it, so a pull request is never merged twice.
   A proof that arrives only after the request ended is no longer recorded on a request: the reader keeps the pull request merged, and auto-merge orders nothing for it (above).
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.

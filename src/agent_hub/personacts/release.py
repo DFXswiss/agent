@@ -60,16 +60,20 @@ _MERGED = (
     "SELECT p.state, p.base, p.head, p.head_sha, g.merge_sha, f.head_sha, f.parent_base, f.tree"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = p.number AND g.merged"
-    " AND g.owner = split_part(r.full_name, '/', 1)"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = p.head_sha"
     " LEFT JOIN hub.release_fact f ON f.org_id = r.org_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The pull request, GitHub's merge commit of it and the last facts read while it was open, each by its key."""
+"""The pull request, GitHub's merge commit of it and the last facts read while it was open, each by its key: the merge
+commit only where the mirror names it for the head the reader keeps, so the rollout never records the merge of another
+head (Review 2 of #4452, finding 4, `settle.DUE` alike)."""
 _ORDERED = (
     "SELECT 1 FROM hub.release_request q JOIN hub.merge_request m ON m.id = q.merge_request_id"
-    " WHERE q.wg_id = %s AND q.number = %s AND q.head = %s AND m.state = 'merged' LIMIT 1"
+    " WHERE q.wg_id = %s AND q.number = %s AND q.head = %s AND m.state = 'merged' AND q.not_after > %s LIMIT 1"
 )
-"""The release of this head was ordered already, by whichever way."""
+"""The release of this head was ordered already, by whichever way, under a text that is still valid: once every such
+text expired, a new valid text may roll the recorded merge out again (`approvals._order`, follow-up of #4452, point 3
+of the second analysis). The release requests of one number and head of a workgroup: a handful."""
 _REFUSED = "SELECT 1 FROM hub.merge_request WHERE id = %s AND state IN ('refused', 'cancelled', 'failed')"
 _HELD = (
     "SELECT q.text, q.wg_id, m.cancel_requested, a.passed_over, m.id FROM hub.person_act a"
@@ -189,7 +193,14 @@ def _unready(pull: store.Pull | None) -> bool:
 
 
 def offer(
-    connection: Connection, org: UUID, number: int, shown: Shown, found: exception.Found | None, *, wg: UUID
+    connection: Connection,
+    org: UUID,
+    number: int,
+    shown: Shown,
+    found: exception.Found | None,
+    *,
+    wg: UUID,
+    now: datetime,
 ) -> dict[str, Any]:
     """What the release page offers every kind of person (`rights.KINDS`): the act, what is passed over with it, and one
     refusal per kind, also with a confirmed account (`rights.CONFIRMED`) and for a rollout with a merge grant of `main`
@@ -203,7 +214,7 @@ def offer(
     sha, unmerged = merged_as(connection, org, number)
     if sha is None:
         return _offer(store.ROLLOUT, unmerged, (), head=head)
-    ordered = pull is not None and connection.execute(_ORDERED, (wg, number, pull.head_sha)).fetchone() is not None
+    ordered = pull is not None and connection.execute(_ORDERED, (wg, number, pull.head_sha, now)).fetchone() is not None
     return _offer(store.ROLLOUT, "request_ordered" if ordered else None, (ON_GITHUB,), head=head)
 
 

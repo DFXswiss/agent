@@ -111,11 +111,6 @@ class Repository:
         found = self._ask("commit", "GET", f"git/commits/{commit}")
         return bool(found["tree"]["sha"] == tree and [parent["sha"] for parent in found["parents"]][-1:] == [base])
 
-    def follows(self, commit: str, head: str) -> bool:
-        """Whether the commit the hub wrote is the one it made to follow this head of the branch (`_commit`)."""
-        found = self._ask("commit", "GET", f"git/commits/{commit}")
-        return [parent["sha"] for parent in found["parents"]][:-1] == [head]
-
     def _list(self, path: str, ref: str) -> tuple[str, bool]:
         """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
         names them in one request."""
@@ -142,14 +137,10 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        files, newer = [], {}
-        for path, lines in changes.items():
-            held, entries = self._list(path, standing.base)
-            carried = carry(held, lines, entries=entries)
-            newer[path] = carried.newer
-            files.append({"path": path, "mode": "100644", "type": "blob", "content": carried.text})
+        texts, newer = self._carried(standing.base, changes)
         if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
             raise NotWritten(NOTHING_CHANGED)
+        files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
         commit = self._commit(standing, tree, proposal)
         title, body = proposal.text(newer)
@@ -159,6 +150,23 @@ class Repository:
             return Written(commit, standing.number)
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
         return Written(commit, int(opened["number"]))
+
+    def tell(self, number: int, base: str, changes: Mapping[str, Sequence[Change]], text: Text) -> None:
+        """Write only the text of the open pull request `number`, whose head is the hub's own commit with these changed
+        lines on `base`, a head of develop: it says what that commit holds, wherever develop is by now."""
+        title, body = text(self._carried(base, changes)[1])
+        self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
+
+    def _carried(
+        self, base: str, changes: Mapping[str, Sequence[Change]]
+    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        """The text of each file with its changed lines on this head of develop, and the rows that are newer there."""
+        texts, newer = {}, {}
+        for path, lines in changes.items():
+            held, entries = self._list(path, base)
+            carried = carry(held, lines, entries=entries)
+            texts[path], newer[path] = carried.text, carried.newer
+        return texts, newer
 
     def _commit(self, standing: Standing, tree: str, proposal: Proposal) -> str:
         """The commit with these files at the head of the branch, written unless the one of this run stands there."""

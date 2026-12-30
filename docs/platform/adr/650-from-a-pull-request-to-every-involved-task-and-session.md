@@ -157,9 +157,10 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   of the head's repository, are two pull requests, joined only by these facts.
   The pull requests of one number follow each other in time: from the first row that proves the newer one, the older
   one is over for every later push (where no row proves the older one after it; rows that interleave show no order), and a newer one not known opened counts for no push before the older one's last
-  proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in; a
-  closing after the older one's last proof and before a newer one not known opened counts against both, since no link
-  is better than a wrong one.
+  proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in.
+  A closing without an ID or a branch counts against every pull request of its number that may be open then (Review 2
+  of #4461, addendum below), since no link is better than a wrong one, and a reopening or a read that says open
+  without them counts for the same ones.
   That a repository known replaced (another ID of its own head repository) also ends its older pull requests of other
   numbers does not follow from this rule and is not part of it.
 - Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
@@ -174,3 +175,39 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
 - Unchanged from `develop` and not part of this addendum: the rows of other tasks on the same device count without
   regard to their workgroup, and runner migration `20261230062000_operation_pull_branch` builds its two indexes with a
   plain `CREATE INDEX` at the runner's start, as `20261224091000_operation_pull_state` does.
+
+## Addendum (2026-12-30, Review 2 of #4461): a closing and a long history
+
+- Rows of one number that interleave in time (a read of the old pull request from the cache between reads of the new
+  one, or an adoption stored without an ID of its head's repository between reads that name one) are two groups that
+  do not follow each other, and no row tells which of them a closing without an ID or a branch closed.
+  Such a closing counts against every pull request of its number that may be open then: each begun by then that no
+  newer one ended before it, and, as before, a newer one not known opened after the older one's last proof.
+  A link once registered is not looked at again, so where the rows do not decide, no link is better than a wrong one:
+  the push waits for, and takes, the pull request opened next, else it is skipped.
+  Interleaved groups without a closing (#544: a fork's adoption between reads of the upstream head) stay one after the
+  other as before: neither ends the other.
+  A reopening of the device, or a read that says open, without an ID or a branch reaches exactly the pull requests a
+  closing at that moment would (Review 1 of #4532): otherwise a closing reached both groups and the reopening only the
+  one begun last, and the open one took no push.
+  It never opens one again that is known merged (a merge stays final) or over (one a newer one ended by then is not
+  among them).
+- The rows of a number are read bounded, without changing the answer: up to `store.ENOUGH` closings, reads and merge
+  preparations of a number as they are; a number with more as its classes (type, branch, state, ID of the head's
+  repository, task), the first and the last row of each class in each stretch of time between the moments the rule
+  compares with: the openings (creations that did not find it open) and the push, and for rows that name no branch or
+  no ID of the head's repository also the moment each pull request of the number begins (when the one before it ends)
+  and its last proof.
+  The first and the last row of each class between the openings already tell these moments, so the second read cuts
+  only there, never at the time of every row found, whose count grows with the classes (Review 1 of #4532: the steps
+  of the index grew with the square of the classes).
+  An adoption is no cut: its time counts only through the first and the last proof of its pull request and the newest
+  state at the push, which these rows keep (the steps grew with the classes times the creations).
+  A row in the middle of such a stretch is placed like the first and the last of its class there and tells nothing they
+  do not.
+  Runner migration `20261230131500_operation_pull_seen` adds the indexes `operation_pull_named` and
+  `operation_pull_seen` for it, with a plain `CREATE INDEX` as the migrations before it.
+- Remaining undecidable: which of two interleaved pull requests a closing closed; the rule closes both and links
+  nothing rather than a wrong one, so a push to the one still open after such a closing waits for a pull request opened
+  later or is skipped.
+  Creations of a number (openings and adoptions) are still read in full: each is one creating call of a session.

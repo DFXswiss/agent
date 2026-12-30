@@ -154,7 +154,6 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "runner_restarted",
         ],
         "uncounted": ["runner_restarted"],
-        "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     },
 }
 EMPTY_SECTIONS["subscriptions"]["family_elected"] = True  # the elected device reads both programs (ADR-1027)
