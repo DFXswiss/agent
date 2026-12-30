@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-21, the owner's decision of that day); amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) ("heavy suites only by hand") for the checks of the platform CI controller on exactly one kind of head; [ADR-863](863-heavy-suites-only-by-manual-start.md) and the GitHub workflows of this repository stay as they are.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the rule never serves `DFXswiss/agent`; its controller entry does not name `release=staging>main`.
 Amended 2026-12-28 (section "Amendment: a heavy check a restart cut runs again once"): point 2 and the second consequence no longer hold for a check a restart of the runner cut.
+Amended 2026-12-30 (section "Amendment: a check goes on over a restart of the runner"): a restart hands the checks over, and one it still cuts runs again each time.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -79,3 +80,31 @@ Decision:
 
 Rejected: a restart that waits for the running checks.
 The VM of a check may live for 90 minutes, a drain lasts at most 20 ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)), so every release of the platform would wait for the longest check, and a crash or a reboot would cut the checks all the same.
+
+## Amendment: a check goes on over a restart of the runner
+
+2026-12-30, by the task owner's order of that day to repair it; replaces "once" in points 1 and 2 of the amendment of 2026-12-28.
+
+Context: on 2026-12-30 the runner of one device restarted twice within twelve minutes.
+The restarts cut `coverage` after 40 minutes and `projection` after 11 minutes on DFXswiss/backend#7169, and the light check `hook-tests` of DFXswiss/tools#235.
+A check of up to 45 minutes never ends while its runner restarts more often than that, and one more run is used up by the next restart.
+
+Decision:
+
+1. A restart of the runner hands its checks over to the next runner; this decides D-14 of [spec 16](../spec/16-ci-runners.md) for the checks of §18 as takeover.
+   A running check goes on in its VM, under the same `check_id`, with its time limit and its VM's life counted over the restart.
+2. A check of which nothing ran yet starts in the next runner once that has judged the VMs left over and has read its first device state, an ended one keeps its result, and one placed on another device is followed at the hub again.
+   A device that runs a check of another device's controller takes it up the same way, and reports its end.
+3. What this needs lies sealed in `<runner home>/run-files`, like the records of a test run ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)); it names no output and no credential in clear.
+4. Only a check that did not outlive the restart ends `error` (`runner_restarted`): the device rebooted, its VM or its job is gone, or its VM never answered the next runner.
+   A check whose time ran out meanwhile is asked once: a job that ended in time keeps its result, one that still runs is `timed_out`.
+   A record that cannot be written changes nothing for the check; it then ends with its runner as before.
+5. The hub's schedule runs such a check again by itself, light or heavy, each time.
+   `uncounted` of `ci_retry` names the reasons that use up no run, so a restart never takes a run from a check that has a real fault, and no number of restarts leaves a check in a final `error`.
+6. A controller that does not know `uncounted` counts every run, as before; the handover needs no newer controller, because the runner answers it as if it had never restarted.
+
+Rejected:
+
+- A drain that waits for the checks, for the reasons above.
+- More runs in `heavy`: any number is used up by enough restarts, and it also repeats real faults more often.
+- An endless repetition of every reason: a VM that is lost each time is a fault that must show.

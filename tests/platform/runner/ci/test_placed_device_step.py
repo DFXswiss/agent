@@ -16,6 +16,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.ci import placed
+from agent_runner.ci.area import Area
 from agent_runner.credentials import cache
 from agent_runner.reconcile.engine import Run
 from agent_runner.sessions import service as sessions_service
@@ -90,6 +91,7 @@ def _devices(monkeypatch: pytest.MonkeyPatch, *, workvms: Any, service: Any) -> 
         return _keys
 
     monkeypatch.setattr(workvm_service, "workvms_for", lambda context: workvms)
+    monkeypatch.setattr(workvm_service, "kept_files", lambda context, found: None)
     monkeypatch.setattr(sessions_service, "service_for", lambda context: service)
     monkeypatch.setattr(placed, "keys_of", keys_of)
     return made
@@ -169,6 +171,56 @@ def test_the_first_order_makes_the_area_once_and_a_later_pass_starts_nothing_twi
     assert kept.area.workvms is workvms
     assert kept.area.enqueue_audit is placed._no_audit
     assert context.log.getvalue() == "runner.ci placed_test placement=p1\n"
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_the_first_pass_attends_the_checks_the_runner_before_began(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    """A restart of the target: a check still listed is reported with its own result; one the hub lists no more, also
+    when it sends no list at all, is stopped, forgotten and never reported. The checks are taken up once."""
+    _devices(
+        monkeypatch,
+        workvms=SimpleNamespace(),
+        service=SimpleNamespace(env=SimpleNamespace(db="db", storage_key=b"s" * 32)),
+    )
+    ended = {**placed.ERROR_RESULT, "state": "passed", "reason": None, "exit_code": 0}
+    found = SimpleNamespace(**ended, check_id="ck-000000000001", order="p1", cancel=None, task=None)
+    calls: list[tuple[str, Any]] = []
+
+    async def take_up(area: Area, *, placed: bool = False) -> list[Any]:
+        calls.append(("take_up", placed))
+        return [found]
+
+    async def cancel(area: Area, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        calls.append(("cancel", dict(body)))
+        return {}
+
+    async def forget(area: Area, check: Any) -> None:
+        calls.append(("forget", check.check_id))
+
+    for name, double in (("take_up", take_up), ("cancel", cancel), ("forget", forget)):
+        monkeypatch.setattr(Area, name, double)
+    context = Context()
+
+    async def passes() -> placed.TargetState:
+        await _pass(context, {"ci_placements": [order(state="running")]} if listed else {})
+        kept = placed.state_of(context)
+        await asyncio.gather(*kept.tasks.values())
+        await _pass(context, {"ci_placements": []})
+        return kept
+
+    kept = asyncio.run(passes())
+    if listed:
+        assert calls == [("take_up", True), ("forget", "ck-000000000001")]  # forgotten once it is listed no more
+        [report] = hub.reports
+        assert _opened(report["result_sealed"]) == ended
+    else:
+        stop = {"check_id": "ck-000000000001", "reason": placed.STOPPED}
+        assert calls == [("take_up", True), ("cancel", stop), ("forget", "ck-000000000001")]
+        assert hub.reports == []
+    assert (kept.tasks, kept.checks, kept.outcomes, kept.done, kept.resumed) == ({}, {}, {}, {}, {})
+    assert kept.dropped == set()
 
 
 def test_a_list_the_hub_no_longer_sends_stops_the_kept_checks_and_forgets_them(

@@ -6,7 +6,8 @@ A check of the platform's CI controller (spec 16 section 18.1) that ends `error`
 infrastructure - no CI VM (`workvm_unavailable`, `upstream_error`, `device_short`, `volume_failed`, the queue's
 `timeout`), a VM that was lost (`vm_lost`), the transfer or start in the VM (`transfer_failed`, `start_failed`), a
 runner restart (`runner_restarted`) - runs again by a schedule the hub decides and sends.
-A heavy check has a schedule of its own (`heavy`): it runs again by itself once, and only after a runner restart; after every other end it runs again only by a person's new command (ADR-902), also one the release rule `staging` -> `main` started by itself (ADR-1929).
+A running check outlives a restart of the runner (ADR-1929, amendment of 2026-12-30); one that could not be handed over ends `runner_restarted` and runs again however often that happens (`uncounted`).
+A heavy check has a schedule of its own (`heavy`): it runs again by itself only after a runner restart; after every other end it runs again only by a person's new command (ADR-902), also one the release rule `staging` -> `main` started by itself (ADR-1929).
 The controller on the pool device only carries the schedule out
 (KONZEPT E-76, ADR-820 section 4: "the retry schedule of an operation as a field", "the thresholds as fields of the
 device's desired state").
@@ -26,16 +27,21 @@ device's desired state").
   The hub sends 2 runs and the one reason `runner_restarted`.
   Without it (an older hub) no heavy check runs again by itself; an older runner reads past it and leaves a heavy check
   as it ended.
+- Added 2026-12-30 (#4528): the optional array `uncounted` (1-32 codes of the same form): a run that ended with one of them uses up none of the `attempts`, neither those of a light check nor those of `heavy`.
+  Whether the check runs again at all is still said by `reasons` and `heavy.reasons`.
+  The hub sends the one code `runner_restarted`.
+  Without it (an older hub) every run counts; an older runner or controller reads past it and counts every run.
 - An older hub sends no `ci_retry`: the device repeats nothing, as before (no default of the device).
 
 ## The runner's CI area (local socket, not a contract of the hub)
 
-- Op `retry`: answers `{"retry": {attempts, backoff_s, reasons, heavy?}}` from the latest device state once its shape
+- Op `retry`: answers `{"retry": {attempts, backoff_s, reasons, uncounted?, heavy?}}` from the latest device state once its shape
   fits the contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses
   `not_ready` (not known yet).
   The controller audits and counts an `error` end at once, but the retry decision, of a heavy check as well, waits until the
   answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule", at most 300 s
   (`UNJUDGED_KEEP_S`), then it is judged as without a schedule.
+  An end `runner_restarted` waits without that limit: a runner that comes back late never makes it final.
   A person's new command that names such a check runs it again under its next key.
   A newer head or a closed pull request drops the waiting decision and cancels nothing; a newer head posts `error`
   "superseded by a newer head" on the old head's statuses.
@@ -53,6 +59,7 @@ device's desired state").
   An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts").
+  After an uncounted end N stays the number of the run that was cut.
   The ledger keeps the count of each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the
   contract's 3600 s from a restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger
   of an older start, so a restart of the controller keeps the bound, the wait and the status.
