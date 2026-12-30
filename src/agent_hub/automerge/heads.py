@@ -387,8 +387,8 @@ def answered(
     and keeps its sign of a step back at `now`: another GitHub ID or default branch than the hub kept, the asked tip not
     contained in the tip found, or a base found contained before now outside. Only a read that began after the newest
     kept read and asked exactly its tip keeps its answers and becomes the newest kept read. True when it kept a base
-    contained: the caller has auto-merge decide the repository's pull requests again after the commit
-    (`decide_again`)."""
+    contained (whether it counts is `hub.core_head_chain`'s to say): the caller has auto-merge decide the repository's
+    pull requests again after the commit (`decide_again`)."""
     row = connection.execute(_LOCKED, (repo,)).fetchone()
     if row is None:
         return False
@@ -423,7 +423,7 @@ def answered(
         answer = {"repo": repo, "began": began, "bases": asked, "states": [states[base] for base in asked]}
         contained = any(row[0] is True for row in connection.execute(_ANSWER, answer).fetchall())
     connection.execute(_TRIM, {"repo": repo, "keep": ANSWERS_MAX, "n": FOUND_MAX})
-    return contained and not doubt
+    return contained
 
 
 def doubted(

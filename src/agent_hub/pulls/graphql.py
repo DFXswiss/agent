@@ -515,7 +515,7 @@ OUTSIDE = frozenset({"AHEAD", "DIVERGED"})
 """The states of the same comparison in which the commit is not contained in the default branch (`ancestry`)."""
 
 
-def _state(status: Any, ahead: Any, base_tip: str | None, tip: str) -> bool | None:
+def _contained(status: Any, ahead: Any, base_tip: str | None, tip: str) -> bool | None:
     """True contained, False outside, None no answer: of a comparison of exactly `tip` with the asked commit."""
     if base_tip != tip or type(ahead) is not int:
         return None
@@ -542,7 +542,7 @@ def ancestry(default: Any, bases: Sequence[str]) -> tuple[str | None, dict[str, 
         if not isinstance(compared, dict) or _oid(compared, "headTarget") != base:
             found[base] = None
             continue
-        found[base] = _state(compared.get("status"), compared.get("aheadBy"), _oid(compared, "baseTarget"), tip)
+        found[base] = _contained(compared.get("status"), compared.get("aheadBy"), _oid(compared, "baseTarget"), tip)
     return tip, found
 
 
@@ -554,7 +554,7 @@ def compared_rest(data: Any, tip: str) -> bool | None:
         return None
     status, commit = data.get("status"), data.get("base_commit")
     named = _oid({"base": {"oid": commit.get("sha")}}, "base") if isinstance(commit, dict) else None
-    return _state(status.upper() if isinstance(status, str) else None, data.get("ahead_by"), named, tip)
+    return _contained(status.upper() if isinstance(status, str) else None, data.get("ahead_by"), named, tip)
 
 
 @dataclass(frozen=True)

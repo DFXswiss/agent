@@ -156,16 +156,16 @@ VALUES (%(repo)s, %(org)s, 'dfxswiss/walked', %(now)s, %(now)s, 0, 'ok', 60, 990
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
 SELECT {V7}, %(org)s, %(repo)s, n, 'Pull ' || n, 'author', false, ARRAY['label'], 'open', 'develop', 'walk-' || n,
-  md5(%(repo)s::text || '-' || n || '-1') || repeat('0', 8), %(now)s, %(now)s, 'clean',
-  md5(%(repo)s::text || '-' || n || '-1') || repeat('0', 8), 'success', 'waiting', true, false, false, %(now)s,
+  md5(%(key)s::text || '-' || n || '-1') || repeat('0', 8), %(now)s, %(now)s, 'clean',
+  md5(%(key)s::text || '-' || n || '-1') || repeat('0', 8), 'success', 'waiting', true, false, false, %(now)s,
   'reconcile'
 FROM generate_series(1, {WALK_PULLS}) n;
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
 SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-' || n,
-  md5(%(repo)s::text || '-' || n || '-' || a) || repeat('0', 8), NULL,
-  false, CASE WHEN a < {WALK_DEPTH} THEN ARRAY[md5(%(repo)s::text || '-' || n || '-' || (a + 1)) || repeat('0', 8)]
-  ELSE '{{}}' END, md5(%(repo)s::text || '-' || n || '-base-' || a) || repeat('0', 8),
+  md5(%(key)s::text || '-' || n || '-' || a) || repeat('0', 8), NULL,
+  false, CASE WHEN a < {WALK_DEPTH} THEN ARRAY[md5(%(key)s::text || '-' || n || '-' || (a + 1)) || repeat('0', 8)]
+  ELSE '{{}}' END, md5(%(key)s::text || '-' || n || '-base-' || a) || repeat('0', 8),
   %(now)s - make_interval(secs => a)
 FROM generate_series(1, {WALK_PULLS}) n CROSS JOIN generate_series(1, {WALK_DEPTH}) a
 """
@@ -173,7 +173,7 @@ FROM generate_series(1, {WALK_PULLS}) n CROSS JOIN generate_series(1, {WALK_DEPT
 each measured against another head of the default branch (second analysis of #4457, point 5)."""
 KEPT = f"""
 INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
-SELECT %(org)s, %(repo)s, md5(%(repo)s::text || '-answer-' || g) || repeat('0', 8), %(now)s - make_interval(secs => g),
+SELECT %(org)s, %(repo)s, md5(%(key)s::text || '-answer-' || g) || repeat('0', 8), %(now)s - make_interval(secs => g),
   CASE WHEN g %% 2 = 0 THEN %(now)s - interval '1 minute' END,
   CASE WHEN g %% 4 = 0 THEN %(now)s - interval '1 minute' END
 FROM generate_series(1, {heads.ANSWERS_MAX}) g
@@ -662,7 +662,9 @@ def test_the_walk_of_the_open_pull_requests_is_measured(
     test measures e237e300's whole walk."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
-    values = {"org": org, "repo": str(repo), "task": str(task), "now": now}
+    # the repository's ID as the text the seed derives its heads from, apart from the ID itself: one parameter of two
+    # types is refused by PostgreSQL
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
     for statement in WALKED.split(";"):
         owner.execute(statement, values)
     quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
