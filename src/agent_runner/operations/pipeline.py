@@ -176,6 +176,7 @@ from agent_runner.operations import (
     records,
     register,
     results,
+    review_pull,
     rules,
 )
 from agent_runner.operations import settings as workgroup_settings
@@ -1091,6 +1092,7 @@ class Pipeline:
                         page_facts=pull_page.hub_takes(self.env.desired),
                         mirror_targets=rights.hub_takes(self.env.desired),
                         rerun_targets=rerun_facts.hub_takes(desired),
+                        review_pulls=review_pull.hub_takes(desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

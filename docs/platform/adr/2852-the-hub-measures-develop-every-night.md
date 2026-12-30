@@ -33,8 +33,10 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
    Every night that passes without a run of a measured repository is kept with one reason of a fixed list and shown on the page and by `measure list` (`agent_hub.measuring.nights`), also for an organization that has not set the task of its runs.
    The reasons are `no_task` (no task is set), `run_under_way` (another run of the repository had not ended), `not_read` (the hub did not know develop, its lists or a repository beside it), `lists_not_read` and `lists_moved` (the hub did not hold the lists of the newest head at the last pass), `start_failed` (an error of the hub) and `no_pass` (the hub did not look within the window).
-   The job opens the row of the coming night of each measured repository beforehand, so the first pass after an outage also names the nights the hub was down, the last 30 at most.
+   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, at most 30 per repository and pass, the oldest first.
+   A pass starts the runs before it records anything: a record that fails is logged, takes no start away and is made up for by a later pass ("What a pass could not record").
    A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
+   A repository that leaves the measured ones before a night and is back only after its window has no such night: the pass that finds it gone keeps the time with the coming night, and only a pass that finds it back before the window ended takes that away.
    A night whose run failed or was stopped has a run and is no night without one; an environment without a night keeps none.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
@@ -74,16 +76,19 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     A run never takes the capacity of the CI: the setting also bounds how many measuring VMs are placed at the same time and how many cores they have together (`agent_hub.measuring.settings.Bounds`).
     One device holds at most 2 of them with 4 cores, a third of the cores of the smallest device class, whichever organization they belong to; an organization has at most 8 with 24 cores in all, as many cores as two such devices have.
     These defaults hold for every setting that names no other bound; an administrator can set others, for one device at most 4 VMs and 6 cores, half of that class, and in all at most 32 VMs and 64 cores.
+    The cores in all are never fewer than 16, those of the largest VM a run may need: the VMs of an organization never have more cores together than its setting says, not even a single one, so with fewer the rows of such a VM would never be renewed.
+    When a device hosts the VMs of several organizations, the strictest of their settings and of the one whose VM comes next holds there.
     The bounds count every kind of measuring VM, and they are the same by day and by night: a run the night did not finish goes on as slowly as before.
-    A VM with more cores than one device may give is still measured, because its row would otherwise never be renewed: alone among the measuring VMs of its device, on at most two devices of the platform at a time, and counted in full in all.
+    A VM with more cores than one device may give by the setting of its own organization is still measured, because its row would otherwise never be renewed: alone among the measuring VMs of its device, on at most two devices of the platform at a time, and counted in full in all.
     A second one is placed only while a further online device that serves the workgroup and takes CI checks and test runs hosts no such VM.
     The same holds for every VM of the largest size of its device's class, which leaves nothing of the device to others, and at most one of these runs at a time: a run never takes the only device of the CI whole.
-    One with more cores than the organization may have in all goes only while it has no other VM.
     A VM the hub gave up, by a stop or because its device was offline, counts within every bound until its device has written that it ended, at most two hours after its start: no VM lives longer.
     CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
     A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
     A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
+    A VM that started and was lost later is one.
     A run always ends: a VM that measures and still waits 20 hours after the start of its run stays not finished, whatever else goes on, and one that enters the results after 24 hours.
+    That holds before every placement, also for the VMs a run gets only then, as after an outage of the hub.
     The job keeps the reason, `no_room` or `too_late`, and the pull request names it beside each row that was not finished.
     A placement holds the task and session it was made for; when the task changes before the device starts the VM, the VM is placed again.
 13. A device only hosts a VM: the hub chooses it, names the commit and the rows, and judges every end (E-76).
@@ -119,6 +124,53 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
     This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish`: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
+
+### The rows of the nights
+
+A pass of the job `measuring.night` meets a row of `hub.measuring_night` in one of these states, also one an earlier version of the hub wrote or a rollback left (point 2).
+The window is ahead until 05:00 of the night, so a night that is under way counts as ahead.
+"Closed" stands for a closed row with or without `reason` and with or without `left_at`.
+"Away" is a repository this pass does not find among the measured ones.
+
+| Window | Row | Repository | What the pass does |
+|---|---|---|---|
+| ahead | none | measured | opens the row |
+| ahead | none | away | nothing |
+| ahead | open | measured | nothing |
+| ahead | open | away | sets `left_at` |
+| ahead | open, `left_at` | measured | empties `left_at` |
+| ahead | open, `left_at` | away | nothing |
+| ahead | closed | measured | opens it, empties `reason` and `left_at` |
+| ahead | closed | away | nothing |
+| passed | none, after an open row without `left_at` | measured | adds it, 30 a pass |
+| passed | none, any other | any | nothing |
+| passed | open, the night had a run | any | closes it without a reason |
+| passed | open | measured | closes it with `waits`, else `no_pass` |
+| passed | open, a later row exists | away | closes it with `waits`, else `no_pass` |
+| passed | open, no later row | away | closes it with `waits`, else without a reason |
+| passed | open, `left_at` | any | closes it with `waits`, else without a reason |
+| passed | closed | any | nothing |
+| passed, ahead for a kept pass | any | as the kept pass saw it | first the lines "ahead" for the kept pass, then the lines "passed" |
+| any, a kept pass cannot be written | any | any | nothing |
+
+A pass within the window also writes why no run of a measured repository began to `waits` of its open row, in place of what stood there.
+While more than 30 nights are missing, the newest one a pass adds stays open for the next pass.
+
+### What a pass could not record
+
+A pass that cannot record what it saw keeps it in the process, and every later pass writes what is kept before its own, the oldest night first (`agent_hub.measuring.observed`).
+Such a write does what the pass would have done at its time, so only it may still write a night that has passed, and only with what a pass saw before 05:00 of that night.
+While a kept pass is not written, no later one is: a night is named later, never lost or closed without what was seen of it.
+Of the passes between two ends of a window the hub keeps the repositories they found measured and the newest reason of each, for at most 31 nights.
+
+- Reading the measured repositories fails: the pass saw nothing and starts nothing, as if it had not been.
+- A start fails: the reason is `start_failed`; when its run exists all the same, the night closes without a reason.
+- A record fails, at a lock or with any other error: it is kept and written by a later pass.
+- The answer to the commit of a record is lost: it is written once more, which changes nothing.
+- The process ends: what is kept is lost.
+  A night with a row then closes with the reason recorded before or with `no_pass`, and without a reason when it had a run; one without a row is added when an open row before it exists.
+  A repository whose every pass was lost before its first row begins with the night after, and a night closed too early by the hub before `left_at` keeps its reason once its window has passed.
+- More than 31 nights are kept: the log names what was seen of the oldest one, which then ends as after the end of the process.
 
 ## Consequences
 

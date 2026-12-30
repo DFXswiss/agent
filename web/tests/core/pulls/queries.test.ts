@@ -42,6 +42,33 @@ describe('the query of a list of linked pull requests', () => {
     expect(params(linkSearch({ obligations: true, sort: 'oldest', limit: 10 }))).toMatchObject({ sort: 'oldest' });
   });
 
+  it('asks for the ones of an unknown state, for every reason or for one, without what only the open list has', () => {
+    const search = linkSearch({
+      unknown: { reason: 'not_core' },
+      person: 'p',
+      age: '3d',
+      sort: 'need',
+      kept: 'clean',
+      auto: 'waiting',
+      people: 10,
+      limit: 50,
+    });
+    expect(params(search)).toEqual({
+      state: 'unknown',
+      person: 'p',
+      age: '3d',
+      reason: 'not_core',
+      limit: '50',
+      total: 'true',
+    });
+    expect(params(linkSearch({ unknown: { reason: '' }, sort: 'oldest', limit: 50 }))).toEqual({
+      state: 'unknown',
+      sort: 'oldest',
+      limit: '50',
+      total: 'true',
+    });
+  });
+
   it('asks for the first persons of the numbers per person', () => {
     expect(params(linkSearch({ people: 10, limit: 1 }))).toMatchObject({ people: '10', limit: '1' });
   });
@@ -55,6 +82,7 @@ describe('the query of a list of linked pull requests', () => {
   });
 
   it('takes the first order for an address that names none', () => {
+    expect(LINK_SORTS[0]).toBe('newest');
     expect(linkSort('')).toBe(LINK_SORTS[0]);
     expect(linkSort('unknown')).toBe(LINK_SORTS[0]);
     expect(linkSort('oldest')).toBe('oldest');
@@ -74,29 +102,24 @@ describe('the lists on the screen', () => {
     expect(gone).not.toHaveBeenCalled();
   });
 
-  it('keeps the total of the hub, which has no bound', async () => {
-    const t = await taskWorld();
-    const search = linkSearch({ limit: 10 });
-    const totals: (number | undefined)[] = [];
-    for (const total of [10_000, 12_345]) {
-      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
-      await loadQuery(t.context, t.org, t.wg, search);
-      totals.push(t.store.getState().pulls.lists[queryKey(t.wg, search)]?.total);
-    }
-    expect(totals).toEqual([10_000, 12_345]);
-  });
-
-  it('reads a list without a stored total, and refuses a null one as the web client of before did', async () => {
+  it('keeps the total of the hub as it answers it, also against the rows, and none where the hub stores none', async () => {
     const t = await taskWorld();
     const search = linkSearch({ limit: 10 });
     const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)];
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c' }));
-    await loadQuery(t.context, t.org, t.wg, search);
-    expect(list()).toMatchObject({ status: 'ready', nextCursor: 'c' });
-    expect(list()?.total ?? null).toBeNull();
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total: null }));
-    await loadQuery(t.context, t.org, t.wg, search);
-    expect(list()?.status).not.toBe('ready');
+    const totals: (number | undefined)[] = [];
+    for (const total of [69, 123_456, undefined]) {
+      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
+      await loadQuery(t.context, t.org, t.wg, search);
+      expect(list()).toMatchObject({ status: 'ready', nextCursor: 'c' });
+      totals.push(list()?.total);
+    }
+    expect(totals).toEqual([69, 123_456, undefined]);
+    // absent says that none is stored: null is no form of the answer
+    for (const total of [null, -1, 1.5, '3']) {
+      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
+      await loadQuery(t.context, t.org, t.wg, search);
+      expect(list()).toMatchObject({ status: 'error', code: 'unavailable' });
+    }
   });
 
   it('reads as many pages again as the list holds, and shows them at once', async () => {

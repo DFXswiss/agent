@@ -75,7 +75,22 @@ export interface PullLink {
    *  "merged, fix pending" (`fix`) or `met`; absent for a link without one and from a hub before it. The hub decides
    *  it (E-58). */
   readonly obligation?: PullObligation;
+  /** What the hub holds of the pull request (contracts/changes/PULLS-LINK-STATES.md): `open`, `ended` (merged or
+   *  closed), or `unknown`, which counts in no open figure and stands in no open list. Absent from a hub before it. */
+  readonly state?: LinkState;
+  /** `merged` or `closed` of an ended link, why the state is unknown, or null for an open one. */
+  readonly stateReason?: string | null;
+  /** The time the lists are ordered and filtered by; absent from a hub before it. */
+  readonly openedAt?: string | null;
+  /** Whether `openedAt` is when GitHub opened the pull request; else it is the time of the link. */
+  readonly openedKnown?: boolean;
 }
+
+export type LinkState = 'open' | 'ended' | 'unknown';
+
+/** Why the hub knows no state of a linked pull request (`state_reason` of an `unknown` link). */
+export const UNKNOWN_REASONS = ['not_core', 'not_tied', 'not_read_yet', 'read_failed'] as const;
+export type UnknownReason = (typeof UNKNOWN_REASONS)[number];
 
 /** `pr_link_obligation` of contracts/api/objects.json as a row shows it: the state and the hub's time it opened. */
 export interface PullObligation {
@@ -104,14 +119,18 @@ export interface StalePerson {
   readonly stale?: number;
 }
 
+/** The figures that count open pull requests: every one, and those with a conflict, not told or not read, whose
+ *  auto-merge waits, and older than 24 hours. */
+export type OpenFigure = 'open' | 'conflict' | 'untold' | 'waiting' | 'stale';
+
 /** The hub's figures over every open pull request of a workgroup, its counted link only (PR-AGE-RESPONSIBLE,
  *  PR-LINK-SAME, the first page of the open list), not only the loaded ones. */
-export interface PullCounts {
-  readonly open: number;
-  readonly conflict: number;
-  readonly untold: number;
-  readonly waiting: number;
-  readonly stale: number;
+export interface PullCounts extends Readonly<Record<OpenFigure, number>> {
+  /** The linked pull requests whose state the hub does not know, in no figure above, in all and per reason, and the
+   *  merged ones with reviews or fixes pending (PULLS-LINK-STATES); absent from a hub before them. */
+  readonly unknown?: number;
+  readonly unknownReasons?: Readonly<Record<UnknownReason, number>>;
+  readonly obligation?: number;
 }
 
 /** The setting of a pull request's automatic conflict resolution (ADR-1088 section 7): one without a record is `on`. */
@@ -426,7 +445,8 @@ export interface LinkList {
   readonly openPeople?: readonly StalePerson[];
   /** How many persons `openPeople` has in all, only from a read of the first ones (LISTS-LINKED-PULLS). */
   readonly openPeopleTotal?: number;
-  /** The hub's total of the whole filtered list, only from a read that asked for it (LISTS-LINKED-PULLS). */
+  /** The hub's stored total of the whole filtered list, only from a read that asked for it; absent where the hub stores
+   *  none for the filters (PULLS-LINK-STATES): then no number is shown. */
   readonly total?: number;
 }
 

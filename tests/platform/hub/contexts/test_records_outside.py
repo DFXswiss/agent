@@ -425,6 +425,14 @@ def test_a_name_a_member_gave_a_link_makes_no_merge(ops: Ops) -> None:
         ops.desk.execute("UPDATE hub.pr_link_pull SET source = %s, number = %s", source, number)
         assert marked(ops, stranger, todo) == refusal, (source, number)
     ops.desk.execute("UPDATE hub.pr_link_pull SET number = 544")
+    # marked as the same pull request as another link, in either direction: that one's merge may have settled this one
+    link["tag"] = OTHER
+    assert error(device.post("/v1/device/pr-links", json=link))[0] == 200
+    mark = "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE tag = %s"
+    for of, root in ((TAG, OTHER), (OTHER, TAG)):
+        ops.desk.execute(mark, 1, root, of)
+        assert marked(ops, stranger, todo) == refusal, of
+        ops.desk.execute(mark, None, None, of)
     assert marked(ops, stranger, todo)["todo"]["state"] == "done"
 
 

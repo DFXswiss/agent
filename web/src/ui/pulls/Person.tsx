@@ -1,8 +1,9 @@
 // The age and the responsible person of a linked pull request on its row (contracts/changes/PR-AGE-RESPONSIBLE.md, the
 // owner's order of 2026-12-14):
 //
-// - `AgeLine`: since when the link exists ("Opened 3 hr ago" for a pull request a session opened, "Linked …" for one a
-//   person linked), with "Older than 24 h" in the warning tone where the hub says so (`stale`, E-58).
+// - `AgeLine`: the time the lists are ordered and filtered by (`opened_at`, contracts/changes/PULLS-LINK-STATES.md):
+//   "Opened 3 hr ago" only where the hub says that it is GitHub's opening (`opened_known`), else "Linked …". The age
+//   filter says "Older than 24 h", so the row repeats it nowhere.
 // - `PersonLine`: the name of the responsible person (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
 //   the hub has the feature `pulls_stale_by_person` on, PR-STALE-BY-PERSON) shows that person and reads nothing for it.
 //   Without it: the person set for the link, else the task's, "being read" while it is not known yet, "nobody" when it
@@ -15,7 +16,6 @@ import { linkPerson, readPeople } from '../../core/pulls/person';
 import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import type { StoreState } from '../../core/store/store';
-import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -25,21 +25,20 @@ import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { usePeople } from '../screens/tasks/tickets';
 import { useAppEnv } from '../shell/context';
 
-/** Since when the link exists, and whether the hub says it is older than 24 hours. */
+/** When GitHub opened the pull request, else since when the link exists (module comment). */
 export function AgeLine({ link }: { readonly link: PullLink }) {
   const { t } = useI18n();
+  const at = link.openedAt ?? link.createdAt;
+  const kind = link.openedKnown === true ? 'opened' : 'linked';
   return (
     <span
-      className="inline-flex shrink-0 flex-wrap items-center gap-x-2"
+      className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2"
       data-testid="pulls.age"
-      data-at={link.createdAt}
-      data-stale={link.stale === true ? 'yes' : 'no'}
+      data-at={at}
+      data-kind={kind}
     >
-      <span>{t(link.sessionId !== null ? 'pulls.age.opened' : 'pulls.age.linked')}</span>
-      <TimeLabel at={Date.parse(link.createdAt)} testId="pulls.age.time" />
-      {link.stale === true && (
-        <StateLabel label={t('pulls.age.stale')} tone="warn" code="stale" testId="pulls.age.stale" />
-      )}
+      <span>{t(`pulls.age.${kind}`)}</span>
+      <TimeLabel at={Date.parse(at)} testId="pulls.age.time" />
     </span>
   );
 }

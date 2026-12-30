@@ -4,7 +4,7 @@
 // (06-web.md section 12.3c, C3). The hub sends no live frame for a run, whose counts move with every VM. A failed read
 // leaves what is shown and names its code; an answer of a read a newer one replaced is dropped.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { extended, loadRuns, refreshed, rereadRuns, type RunPage } from '../../../core/measuring/runs';
+import { extended, loadRuns, refreshed, rereadRuns, type RunPage, type Setting } from '../../../core/measuring/runs';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useAppEnv } from '../../shell/context';
@@ -20,6 +20,8 @@ export interface Runs {
   readonly more: 'idle' | 'reading' | 'failed';
   readonly reload: () => void;
   readonly loadMore: () => void;
+  /** Shows the setting the hub answered a change with, until the next read. */
+  readonly showSetting: (setting: Setting) => void;
 }
 
 /** The runs of `org`, with their older pages (`all`) or the newest page alone; the caller gives the component a `key` per
@@ -77,5 +79,9 @@ export function useRuns(org: string, all: boolean): Runs {
       },
     );
   }, [app, org, before]);
-  return { page, code, more, reload, loadMore };
+  const showSetting = useCallback(
+    (setting: Setting) => setPage((now) => (now === null ? now : { ...now, setting })),
+    [],
+  );
+  return { page, code, more, reload, loadMore, showSetting };
 }

@@ -6,7 +6,8 @@
     ["night", "date"],
     ["waits", "text"],
     ["reason", "text"],
-    ["closed_at", "timestamp with time zone"]
+    ["closed_at", "timestamp with time zone"],
+    ["left_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(repo_id, night)",
@@ -30,7 +31,8 @@
   "notes": {
     "columns": [
       "ADR-2852, migration 20261230102058_measuring_nights: one night of a measured repository, with the reason when it",
-      "had no measuring run"
+      "had no measuring run; migration 20261230123852_measuring_night_left: left_at, since when the repository of a coming",
+      "night is not measured any more"
     ],
     "writer": [
       "a night is opened, noted and closed, and never deleted (E-66)"

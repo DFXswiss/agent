@@ -33,12 +33,14 @@
   ],
   "indexes": [
     "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text) AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
+    "(task_id, COALESCE(finished_at, created_at) DESC, id DESC) WHERE ((type = 'github.push'::text) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text, 'succeeded'::text])))",
     "(wg_id, created_at DESC, id DESC)",
     "(device_id, decided_at) WHERE (executor_id IS NOT NULL)",
     "(executor_id, decided_at) WHERE ((executor_id IS NOT NULL) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text])))",
     "(wg_id, type, state, created_at DESC, id DESC)",
     "(wg_id, state, created_at DESC, id DESC)",
-    "(handed_to) WHERE (handed_to IS NOT NULL)"
+    "(handed_to) WHERE (handed_to IS NOT NULL)",
+    "(session_id, decided_at, id) WHERE (type = 'review.verdict'::text)"
   ],
   "closed": [
     ["state", ["received", "rejected", "accepted", "duplicate", "denied", "executing", "succeeded", "failed", "expired"]]
@@ -71,9 +73,11 @@
     ],
     "indexes": [
       "the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)",
+      "the newest push of a task (ADR-4487, migration 20261230123107_review1_implementer)",
       "ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads",
       "0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device",
-      "V54, migration 20261226160743_operation_filter_indexes: the operations of a workgroup by type and state"
+      "V54, migration 20261226160743_operation_filter_indexes: the operations of a workgroup by type and state",
+      "#4537, migration 20261230142718_operation_verdict: the review verdicts of a session by their decision"
     ],
     "triggers": [
       "the delta rows of the operations' numbers after each statement that inserts, updates or deletes operations,",

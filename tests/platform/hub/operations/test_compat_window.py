@@ -104,6 +104,8 @@ CARRIER = {
     "mirror_target": "github.get_pull_request",
     # ADR-3800: without it the runner judged the run itself
     "rerun_target": "github.rerun",
+    # ADR-4487: without it the session of the task that pushed last decides the program of a Review 1
+    "review_pull": "subagent.request",
     # ADR-538 section 4b point 1: a credential operation is executed by the session's device without the hand-over
     "handover": "github.commit",
     "boot_key": "github.commit",

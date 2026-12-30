@@ -101,7 +101,6 @@ export const NO_CONTROL: Readonly<Record<string, string>> = {
   'shell.more.title': 'the heading of these links',
   'subscriptions.hours.rest.category': 'the last part of a chart: the accounts it adds up',
   'subscriptions.hours.rest.person': 'the last part of a chart: the people it adds up',
-  'task.head.pulls.more': 'the link to the tab that shows every pull request of the task',
 };
 
 /** The keys whose text is that of a "more" control. */

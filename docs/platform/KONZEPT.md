@@ -4811,7 +4811,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   3. Review 2 is not changed by this rule: its model stays the one the platform names ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
 - **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
-- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull request #4487.
+- **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull requests #4487 and #4517.
 
 <a id="regel-pull-request-records"></a>
 
@@ -5470,6 +5470,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
+- Regel / Stelle: [E-101](#e-101) The former pull request pages while `pulls_one_page` is off
+  - Gebauter Stand heute: The pages that stand only while the feature is off still compute in the client, because the hub stores no order, filter or total for the reads they use ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 15):
+    `web/src/ui/screens/pulls/PullsScreen.tsx` orders its rows by "needs action first";
+    `web/src/ui/screens/pulls/PullsAllScreen.tsx` filters and orders the loaded links and counts them;
+    `web/src/ui/screens/pulls/PullsObligationsScreen.tsx` counts the loaded links;
+    `web/src/ui/screens/pulls/PullsPeopleScreen.tsx` orders the persons by name and counts them;
+    `web/src/ui/screens/open-pulls/RepoPullsScreen.tsx` orders by the oldest number and by the last change (its one number is the count of the hub).
+    With the feature on, the hub filters, orders and counts in their place.
+  - Schließt: the removal of these pages with the switch, which the owner orders
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;

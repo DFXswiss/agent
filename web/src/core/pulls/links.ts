@@ -56,6 +56,10 @@
 //   "Pull Requests" and its list pages read lists the hub orders, filters and counts, each under its own query
 //   (`core/pulls/queries.ts`); those on the screen are read anew, as many pages as they hold, after a link, an unlink
 //   or a change of a link's person (`rereadQueries`).
+// - A row carries what the hub holds of its pull request (`state` with `state_reason`) and when GitHub opened it
+//   (`opened_at`; `opened_known` says whether that is GitHub's time), and the figures count the links of an unknown
+//   state apart (contracts/changes/PULLS-LINK-STATES.md). Where the hub stores no figure with exactly the filters of the
+//   list the answer has no `total`.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
 import { isUuid7 } from '../encoding/ids';
@@ -79,12 +83,15 @@ import {
   type StalePerson,
 } from './state';
 import {
+  type LinkState,
   parseObligation,
   parseUntold,
   type PullCounts,
   type PullOutcome,
   type PullUntold,
   type PullWatch,
+  UNKNOWN_REASONS,
+  type UnknownReason,
 } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -139,7 +146,27 @@ interface LinkRow {
   readonly person_id?: string;
   /** In a list: what the merge of the link left open (ADR-1153, `pr_link_obligation`), or null. */
   readonly obligation?: unknown;
+  /** What the hub holds of the pull request, why, and when GitHub opened it (PULLS-LINK-STATES); absent from a hub
+   *  before them. */
+  readonly state?: LinkState;
+  readonly state_reason?: string | null;
+  readonly opened_at?: string | null;
+  /** `opened_at` is GitHub's time, not the one of the link. */
+  readonly opened_known?: boolean;
 }
+
+/** The reasons each state may carry (`state_reason`). */
+const STATE_REASONS: Readonly<Record<string, readonly unknown[]>> = {
+  open: [null],
+  ended: ['merged', 'closed'],
+  unknown: UNKNOWN_REASONS,
+};
+
+/** `state` and `state_reason` of a row: both absent, or a state with a reason of its own. */
+const isStateField = (state: unknown, reason: unknown): boolean =>
+  state === undefined
+    ? reason === undefined
+    : typeof state === 'string' && Object.hasOwn(STATE_REASONS, state) && STATE_REASONS[state]!.includes(reason);
 
 const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
 
@@ -193,30 +220,44 @@ export function isLinkRow(value: unknown): value is LinkRow {
     nullableUuid(value.assignee_id) &&
     (value.stale === undefined || typeof value.stale === 'boolean') &&
     (value.person_id === undefined || isUuid7(value.person_id)) &&
-    parseObligation(value.obligation) !== undefined
+    parseObligation(value.obligation) !== undefined &&
+    isStateField(value.state, value.state_reason) &&
+    (value.opened_at === undefined || value.opened_at === null || typeof value.opened_at === 'string') &&
+    (value.opened_known === undefined || typeof value.opened_known === 'boolean')
   );
 }
 
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
 const COUNT_KEYS = ['open', 'conflict', 'untold', 'waiting', 'stale'] as const;
 
+/** The count of each reason, or undefined for another form. */
+function parseReasons(value: unknown): Record<UnknownReason, number> | undefined {
+  if (!isRecord(value) || !UNKNOWN_REASONS.every((reason) => isCount(value[reason]))) return undefined;
+  return Object.fromEntries(UNKNOWN_REASONS.map((reason) => [reason, value[reason]])) as Record<UnknownReason, number>;
+}
+
 /** `counts` of a list answer: absent (an older hub, a later page, a task's list), or every figure a count that the
- *  open ones bound; undefined for another form (the answer is refused). */
+ *  open ones bound; undefined for another form (the answer is refused). The figures of the links whose state is unknown
+ *  and of the merged ones with something pending count no open one, so nothing bounds them; an older hub sends none. */
 export function parseCounts(value: unknown): PullCounts | null | undefined {
   if (value === undefined) return null;
-  if (!isRecord(value) || !COUNT_KEYS.every((key) => Number.isSafeInteger(value[key]) && (value[key] as number) >= 0)) {
-    return undefined;
-  }
+  if (!isRecord(value) || !COUNT_KEYS.every((key) => isCount(value[key]))) return undefined;
   const counts = Object.fromEntries(COUNT_KEYS.map((key) => [key, value[key] as number])) as Record<
     (typeof COUNT_KEYS)[number],
     number
   >;
-  return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
+  if (!COUNT_KEYS.every((key) => counts[key] <= counts.open)) return undefined;
+  const { unknown, obligation, unknown_reasons: reasons } = value;
+  if (unknown === undefined && obligation === undefined && reasons === undefined) return counts;
+  const unknownReasons = parseReasons(reasons);
+  if (!isCount(unknown) || !isCount(obligation) || unknownReasons === undefined) return undefined;
+  return { ...counts, unknown, unknownReasons, obligation };
 }
 
 /** A total of a list answer: absent (not asked for, a later page, no stored figure with exactly the filters of the list,
  *  PULLS-LINK-STATES) or a count. */
-const isTotal = (value: unknown): value is number | undefined =>
-  value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+const isTotal = (value: unknown): value is number | undefined => value === undefined || isCount(value);
 
 /** `stale_people` of a list answer (PR-STALE-BY-PERSON): absent (the feature off, an older hub, a later page, a task's
  *  list), or a person and a count of at least one per entry, each person once; undefined for another form (the answer
@@ -226,14 +267,10 @@ export function parseStalePeople(value: unknown): StalePerson[] | null | undefin
   if (value === undefined) return null;
   if (!Array.isArray(value)) return undefined;
   const people = value.map((item: unknown) =>
-    isRecord(item) &&
-    isUuid7(item.person_id) &&
-    Number.isSafeInteger(item.count) &&
-    (item.count as number) >= 1 &&
-    isTotal(item.stale)
+    isRecord(item) && isUuid7(item.person_id) && isCount(item.count) && item.count >= 1 && isTotal(item.stale)
       ? {
           person: item.person_id as string,
-          count: item.count as number,
+          count: item.count,
           ...(item.stale !== undefined && { stale: item.stale }),
         }
       : null,
@@ -284,6 +321,9 @@ export async function openLink(
     ...(row.stale !== undefined && { stale: row.stale }),
     ...(row.person_id !== undefined && { personId: row.person_id }),
     ...(obligation === null ? {} : { obligation }),
+    ...(row.state !== undefined && { state: row.state, stateReason: row.state_reason ?? null }),
+    ...(row.opened_at !== undefined && { openedAt: row.opened_at }),
+    ...(row.opened_known !== undefined && { openedKnown: row.opened_known }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
@@ -350,7 +390,7 @@ async function readLinks(
   org: string,
   wg: string,
   query: string,
-  task: string | null = null,
+  task: string | null,
 ): Promise<Page> {
   const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
   const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
@@ -379,7 +419,6 @@ async function readLinks(
     counts,
     stalePeople,
     openPeople,
-    // the stored figure with exactly the filters of the request, without a bound (PULLS-LINK-STATES)
     total: body.total ?? null,
     openPeopleTotal: body.open_people_total ?? null,
   };
