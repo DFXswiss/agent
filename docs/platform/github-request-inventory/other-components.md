@@ -126,7 +126,8 @@ Files of `deploy/` and `e2e/`:
 
 Workflows:
 
-- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-241, X-250, X-253 to X-259, X-261; X-225 to X-229 went with their workflow, ADR-2559, and X-242 to X-249 and X-260 with the workflows of the heavy suites, ADR-4554).
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-241, X-250, X-253 to X-259, X-261).
+  X-225 to X-229 went with their workflow (ADR-2559), X-242 to X-249 and X-260 with the workflows of the heavy suites (ADR-4554).
 - `platform-static.yml`, `platform-pr-check.yml`: `actions/checkout`, the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
