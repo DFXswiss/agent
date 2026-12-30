@@ -1449,7 +1449,7 @@ The CI controller takes the start on its next poll, at most once.
 A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`, `not_from_session`, `pull_request_left`).
-`waiting=head_not_synced` or `waiting=archive_not_synced` means that the controller's regular poll has not brought the head or its code yet; it reads nothing at GitHub for such a start, and the line below the list says what brings it.
+`waiting=head_not_synced` means that the controller does not follow the head, a draft, and that a start does not make it; the line below the list says what does.
 `unserved` means that a CI controller does not serve the repository: start its own GitHub workflows instead.
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).

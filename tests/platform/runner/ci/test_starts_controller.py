@@ -93,7 +93,7 @@ class Hub:
         if reason == "repository_not_served":
             self.unserved.append((ident, device))
             return "open"  # it ends nothing (`agent_hub.cistart.store.UNSERVED`)
-        if reason in ("head_not_synced", "archive_not_synced"):
+        if reason == "head_not_synced":
             self.waiting.append((ident, reason))
             return "open"
         self.ended[ident] = (state, reason, device)
