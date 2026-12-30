@@ -192,7 +192,7 @@ What existed before this decision:
   `P` is the request of a person's own account (ADR-3726) that took the place of `S` or of another `P` and carries their uncertainty on (`unconfirmed_at`), its act not written.
   `P+c` is `P` that a cancel marked; `Pw` is `P` whose act was written, with GitHub's answer.
   The wait is 600 seconds: from `unconfirmed_at` for `W`, `S` and `P+c` (`executor.CONFIRM_SECONDS`, `personacts.settle.UNCLEAR`), from GitHub's answer for `Pw` (`settle.UNCLEAR`, `settle.CONFIRM` after a reported merge).
-  Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit (KONZEPT E-93); nothing else ever ends a request `merged`.
+  Proof is the hub's own facts of a merge at exactly the pinned head with its merge commit ([E-93](../KONZEPT.md#e-93)); nothing else ever ends a request `merged`.
 
   | State | Event | The one outcome |
   | --- | --- | --- |
