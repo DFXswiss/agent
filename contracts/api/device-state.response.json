@@ -2632,7 +2632,7 @@
             },
             "uncounted": {
               "type": "array",
-              "description": "the closed codes, of reasons or of heavy.reasons, after which a check runs again without using up one of its attempts; since ADR-4552 the hub sends no heavy, so of reasons alone. Absent (an older hub): every run counts; an older runner reads past it",
+              "description": "the closed codes, of reasons or of heavy.reasons, after which a check runs again without using up one of its attempts, light or heavy. Absent (an older hub): every run counts; an older runner reads past it",
               "items": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]{0,39}$"

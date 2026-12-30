@@ -595,12 +595,12 @@ continuation of an early stop of a main session (`agent_hub.earlystop`) is behin
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
 writes nothing and no notice of the kind is listed: every turn end is left as before."""
 CI_START_ACTION = "ci_start_action"
-"""The start of the light checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
-"The comments end"; `agent_hub.cistart`; no heavy check runs in the CI, ADR-4552): on, a member with write rights asks the hub with
+"""The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
+"The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with
 `POST /v1/workgroups/{wg}/ci-starts` (the web's control on the pull request page, `agent-platform pr ci-start` of a
 local agent and of the hosted orchestrator), and the CI controller takes each start once through
 `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}`. Off, the routes do not exist (`404`), the CLI
-refuses with `ci_start_action_off`, the web shows no control, and the comment `/agent-ci run <head sha> <check> ...`
+refuses with `ci_start_action_off`, the web shows no control, and the comment `/agent-ci run <head sha> [<check> ...]`
 is the only way, as before. On, the CI controller ends the comment command: the device's read of the starts tells it
 that the hub offers them (`action`), and a new command is handled and starts nothing (`Controller.comments_end`)."""
 GUEST_HUB_LINK = "guest_hub_link"

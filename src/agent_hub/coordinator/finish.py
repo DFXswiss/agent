@@ -102,15 +102,12 @@ def requests_of(kept: Mapping[str, Any]) -> tuple[int, ...] | None:
     return tuple(int(one) for one in kept.get(CHANGES_BY) or (machine.UNNAMED,))
 
 
-def _named(
-    connection: psycopg.Connection[Any], repo_id: UUID, number: int, names: tuple[str, ...], kept: Mapping[str, Any]
-) -> str:
-    """The state of the checks the links name (`hubfacts.named_checks`, by the `kept` facts of the head); one that runs
-    holds nothing."""
+def _named(connection: psycopg.Connection[Any], repo_id: UUID, number: int, names: tuple[str, ...]) -> str:
+    """The state of the checks the links name (`hubfacts.named_checks`); one that runs holds nothing."""
     if not names:
         return "none"
     rows = connection.execute(_CHECKS, (repo_id, number)).fetchall()
-    state = hubfacts.named_checks(names, hubfacts.Kept(repo_id, number, "", dict(kept), True, tuple(rows)))
+    state = hubfacts.named_checks(names, hubfacts.Kept(repo_id, number, "", {}, True, tuple(rows)))
     return "success" if state == "pending" else state
 
 
@@ -141,8 +138,7 @@ def hold_of(
         self_merge=selfmerge.on(),
         review2_after=usable.after,
     )
-    named = _named(connection, repo_id, number, given.checks, usable.kept)
-    facts = replace(_judged(usable.facts, usable.kept), named_checks=named)
+    facts = replace(_judged(usable.facts, usable.kept), named_checks=_named(connection, repo_id, number, given.checks))
     hold = conditions.holding(facts, given, usable.now)
     if hold in _BY_GITHUB:
         hold = conditions.holding(replace(facts, guard="success", mergeable=True), given, usable.now)

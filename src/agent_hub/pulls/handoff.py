@@ -92,7 +92,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, leftovers, linked, tasks, told
+from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -386,18 +386,14 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
 
 def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
     """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`), the hub's own statuses and those a heavy check left there left out
-    (`derive.counts_as_check`, `leftovers.of_head`)."""
+    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
     found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
     rows = [derive.CheckRow(*row) for row in found]
-    asked = leftovers.possible((row.kind, row.name) for row in rows)
-    heavy = leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset()
-    counted = (row for row in rows if derive.counts_as_check(row.kind, row.name, heavy))
-    return derive.rollup(derive.counted_results(counted))
+    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
 
 
 def _state_change(old: str | None, new: str) -> str | None:

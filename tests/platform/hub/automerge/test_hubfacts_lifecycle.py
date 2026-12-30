@@ -27,7 +27,6 @@ from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
-from agent_hub.pulls import leftovers
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.automerge import support
@@ -568,31 +567,6 @@ def test_the_named_checks_over_the_kept_rows(checks: tuple[Any, ...], read: bool
     assert hubfacts.named_checks(("e2e",), kept) == expected
     assert hubfacts.named_checks((), kept) == "none"
     assert hubfacts.facts_of(kept, Conditions(0, ("e2e",), 0)).named_checks == expected
-
-
-@pytest.mark.parametrize(
-    ("names", "read", "expected"),
-    [
-        (("agent/coverage",), True, "success"),
-        (("e2e", "agent/coverage"), True, "success"),
-        (("agent/format", "agent/coverage"), True, "missing"),
-        (("agent/coverage",), False, "failure"),  # the checks did not read in the build
-    ],
-)
-def test_a_link_that_names_a_heavy_check_does_not_wait_for_it(
-    names: tuple[str, ...], read: bool, expected: str
-) -> None:
-    """ADR-4552: a heavy check of the base's definition never runs, so a link that names it waited for ever; its other
-    named checks hold as before, and the heavy names change no facts key."""
-    rows = (("check_run", "e2e", "completed", "success"),)
-    plain = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, read, rows)
-    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, leftovers.KEY: ["agent/coverage"]}, read, rows)
-    assert hubfacts.named_checks(names, kept) == expected
-    assert hubfacts.named_checks(("agent/coverage",), plain) == ("missing" if read else "failure")
-    found = hubfacts.facts_of(kept, Conditions(0, names, 0))
-    assert found.named_checks == expected
-    unnamed = Conditions(0, (), 0)
-    assert hubfacts.facts_of(kept, unnamed).facts_key == hubfacts.facts_of(plain, unnamed).facts_key
 
 
 @pytest.mark.parametrize(

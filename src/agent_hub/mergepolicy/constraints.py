@@ -46,8 +46,7 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     (`hub.core_pull_facts`) are not fresh for exactly the pinned head (`agent_hub.automerge.hubfacts.fresh`), or its
     checks did not read in the build;
   - `checks_not_green`: `checks_green` and the state of every check run and status of exactly the head
-    (`hub.core_check`, `rules.checks.checks_state`, the hub's own status left out as the device leaves it out, and the
-    statuses of the heavy checks the kept facts of the head name, `rules.checks.without_heavy`, ADR-4552) is not
+    (`hub.core_check`, `rules.checks.checks_state`, the hub's own status left out as the device leaves it out) is not
     `success` - also `none`, a head without any check;
   - `approvals_missing`: fewer approving GitHub reviews of exactly the head than `github_approvals`; the hub counts
     only approvers who may write the repository and no App (`hubfacts._approvals`), so never more than the device.
@@ -85,7 +84,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.merging.policy import Pinned
 from agent_hub.orgs import rights
-from agent_hub.pulls import leftovers
 
 Connection = psycopg.Connection[Any]
 KIND = "settings.workgroup"
@@ -419,10 +417,10 @@ def protected(base: str, patterns: Sequence[str]) -> bool:
     )
 
 
-def checks_state(found: Sequence[Sequence[Any]], heavy: frozenset[str] = frozenset()) -> str:
+def checks_state(found: Sequence[Sequence[Any]]) -> str:
     """The state of the check runs and statuses of a head as `hub.core_check` keeps them (`(kind, name, status,
     conclusion)`, a status's state its conclusion, `pending` while it is; `hubfacts.named_checks`), by the device's rule
-    (`rules.checks.checks_state`), without the statuses of the contexts `heavy` (`rules.checks.without_heavy`)."""
+    (`rules.checks.checks_state`)."""
     runs = [
         {"name": name, "status": state, "conclusion": conclusion}
         for kind, name, state, conclusion in found
@@ -433,7 +431,7 @@ def checks_state(found: Sequence[Sequence[Any]], heavy: frozenset[str] = frozens
         for kind, name, state, conclusion in found
         if kind == "status"
     ]
-    return checks.checks_state(runs, checks.without_heavy(statuses, heavy))
+    return checks.checks_state(runs, statuses)
 
 
 State = tuple[str, bool | None]
@@ -452,8 +450,7 @@ def fact_states(
         return ((UNREAD, False), (NOT_GREEN, None if green else True), (APPROVALS, None if approvals > 0 else True))
     facts = row[2] if isinstance(row[2], dict) else {}
     read = not green or row[10] is True
-    state = checks_state(row[11], leftovers.of_facts(facts)) if green and read else None
-    passed = (state == "success" if read else None) if green else True
+    passed = (checks_state(row[11]) == "success" if read else None) if green else True
     counted = facts.get("approvals")
     enough = approvals <= 0 or (type(counted) is int and counted >= approvals)
     return ((UNREAD, read), (NOT_GREEN, passed), (APPROVALS, enough))
