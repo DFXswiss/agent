@@ -3,7 +3,6 @@
     ["id", "smallint"],
     ["heard_at", "timestamp with time zone"]
   ],
-  "plaintext_allowed": [],
   "writer": ["SELECT", "UPDATE"],
   "notes": {
     "columns": [

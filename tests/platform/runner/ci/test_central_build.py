@@ -175,6 +175,12 @@ def test_a_build_is_carried_out_and_reported(
     assert not (tmp_path / f"{BUILD_ID}.head").exists()
 
 
+def test_a_device_without_work_vms_refuses_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(central_build, "workvms_for", lambda context: None)
+    built = asyncio.run(central_build.build(None, ORDER, tmp_path / "head"))
+    assert built == central_build.Built("failed", reason=central_build.REFUSED)
+
+
 @pytest.mark.parametrize("failing", ["fetch_head", "run_build"])
 def test_every_failure_of_a_build_is_reported_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub, audited: list[Mapping[str, Any]], failing: str

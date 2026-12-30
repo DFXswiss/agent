@@ -606,6 +606,44 @@ rules stay unless `--purge` is given).
 The GitHub App itself is uninstalled or deleted by an owner in the organisation's
 settings.
 
+### 8.1 Hand the controller over to the hub and switch the device off
+
+Since #4534 the hub runs the controller itself ([16 §18.1c](../spec/16-ci-runners.md), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a and P11b).
+It leads once no device's controller has asked it for starts for 5 minutes, so nobody switches anything on, and the two never write for the same head.
+Keep this order; the checks pause for the 5 minutes of step 4 and for nothing else.
+
+1. **Release**: the hub, the central executor and the runner of every device run a release with #4534.
+   `agent-platform platform fleet` shows no `feature_difference` for `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check`.
+2. **Permissions** (owner of the organization, at GitHub: Settings → GitHub Apps → DFX Agent → Configure): the installation grants "Checks", "Commit statuses" and "Actions" as read and write, and no request for a permission is pending.
+   A permission that is missing shows after step 4 as `permission_missing` in the hub's log (`cicontrol.statuses`, `cicontrol.releases`); then go back as below and grant it first.
+3. **GitHub sign-ins**: the device that is switched off may be the one that serves them.
+   Set `AGENT_RUNNER_GITHUB_CLIENT_ID` and `AGENT_RUNNER_GITHUB_OAUTH_CLIENT_ID` on the central executor, as [runner-installation.md](runner-installation.md) names them, and install its service again.
+   `platform fleet` then shows `github.device_flow` and `github.oauth_app` on the central executor.
+   Only after that strip the devices of these settings and of `AGENT_RUNNER_OPERATOR_GITHUB_*` ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)); `github.operator` ends with them.
+4. **Stop the controller** on its device, as root, and keep the key for the way back:
+
+   ```sh
+   sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json uninstall --dry-run
+   sudo cp -p /var/agent-ci/config.json /var/agent-ci/config.json.kept
+   sudo <installer python> -m agent_runner.ci.controller --config /var/agent-ci/config.json uninstall
+   sudo launchctl kickstart -k system/swiss.dfx.agent-runner
+   ```
+
+   Checks that ran on the device end with the restart of its runner; the hub runs the open heads again.
+   A head whose checks had ended is checked once more by the hub.
+5. **Prove it**, from 5 minutes later on, before anything else goes:
+   - an open pull request of a repository the platform checks has `agent/ci` with a time after step 4, and its page shows the checks on any device;
+   - `sudo launchctl print system/swiss.dfx.agent-ci` on the device answers that there is no such service;
+   - the hub's log shows `cicontrol.` lines and no `permission_missing`.
+6. **Retire the key**: delete the private key this device used in the App's settings at GitHub (its fingerprint: `sudo openssl rsa -in /var/agent-ci/app.pem -pubout -outform DER | openssl sha256 -binary | openssl base64`), then remove the file and the kept configuration from the device.
+   Delete what is left in `/var/agent-ci/registry` and revoke those tokens at Docker Hub (the strip check of "Build rule" above).
+   The key is never copied or moved to the hub, which has one of its own ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md) section 5).
+7. **Alerts**: remove the directory of the metrics uninstall kept, `/var/agent-ci/metrics`, or its file `agent_ci.prom` in the exporter's directory; else the rule `ci-controller-stale` reports the controller that is gone.
+8. **Switch the device off**: `agent-platform device pause --device <id>`, wait until it carries no session, then `agent-platform device retire --device <id> --reason <text>` ([device-certification.md](device-certification.md)).
+
+**The way back**, until step 6: put the kept configuration back and run `install` with the values of section 2.
+The hub falls silent with the first question of the controller.
+
 ## 9. One status per head instead of one per check
 
 The controller reports the checks of a head to GitHub as one aggregated status `agent/ci` (spec 16 §18.1 step 6):
