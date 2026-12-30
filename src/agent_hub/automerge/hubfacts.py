@@ -149,12 +149,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), or one a live merge request of the hub's
   merge executor names (ADR-1688, `_REQUESTED`), or the release pull request `staging` -> `main` of DFXswiss/agent
   (ADR-1821, `_RELEASE`), or the one a measuring run wrote (ADR-2852, `_MEASURED`), or, while `records_decide` is on,
-  one whose current head has a review record (`_RECORDED`: the orchestration assesses every open pull request on these facts, also one no task link
-  names), when it has no row yet,
-  its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
-  request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
-  webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
-  reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the
+  one whose current head has a review record (`_RECORDED`: the orchestration assesses every open pull request on these
+  facts, also one no task link names), when it has no row yet, its head moved, the reader recorded
+  a change since the build (`hub.core_pull.changed_at` - a change of the pull request's row, of a check run or status of
+  its head or of an A38 review comment, by the reconciliation, a read or a webhook delivery, or a delivered
+  GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a reconciliation that changes nothing is none),
+  or the build is older than `REBUILD_S` (GitHub's merge commit and the
   workflow runs, which the reader does not follow; mostly `304`s) or names no state of the rows of the heavy runs or no
   evidence of the current version (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
   request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the

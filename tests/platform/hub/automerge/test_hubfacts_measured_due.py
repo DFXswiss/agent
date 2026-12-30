@@ -85,4 +85,5 @@ def test_the_probe_reads_the_index_of_the_pull_request(alone: Scene, owner: psyc
     assert probes, lines
     for at in probes:
         assert "measuring_run_pull" in lines[at], lines
-        assert "Index Cond" in lines[at + 1] and "p.number" in lines[at + 1], lines
+        assert "Index Cond" in lines[at + 1], lines
+        assert "p.number" in lines[at + 1], lines
