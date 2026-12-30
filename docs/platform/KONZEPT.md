@@ -4843,7 +4843,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** The full text is `CONTRIBUTING.md`, "Hard rule: every event reaches the user in under one second, event-based".
   Changes [E-93](#e-93) point 3 and [E-101](#e-101) point 3 in one place: the comparison a user orders with Reload is the one read a person's action causes, and only the central synchronizer makes it; no request, check, release or merge does.
   Keeps the rest of both rules, the periodic reassessment of E-93 point 5 included, which is a safety net beside the prompt one.
-  Keeps [E-87](#e-87): an open stream is treated as [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5 says.
+  Keeps [E-87](#e-87): the hub times an open stream to the start of its response, and `GET /v1/stream` stands in the [list of the response times](measurements/response-times.csv).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md`, `REVIEW.md` ("Hard rule: every event reaches the user in under one second") and `README.md`.
   What the built state still does by an interval stands under [Offene Abweichungen](#d-offen).
 

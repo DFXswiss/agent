@@ -37,7 +37,8 @@ The hub takes events from its sources, for example GitHub's webhooks, database n
 External synchronization runs in the hub in the background, and the Agent API serves its results.
 A Reload orders the comparison of point 4 and does not wait for it: the central synchronizer of [E-93](docs/platform/KONZEPT.md#e-93) carries it out at once outside the request, the page keeps the stored state and shows that the comparison runs, and the result arrives over the open connection.
 That order is the only one a user's action gives the synchronizer; it is no read by a request, a check or a merge.
-The rules on response times stay in force: every endpoint keeps the maximum this file and [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md) give it, measured at the hub, and what holds for an open event stream says ADR-1191 section 5.
+The rules on response times stay in force: every endpoint keeps the maximum this repository gives it, measured at the hub per [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md).
+The hub times an open event stream to the start of its response, and `GET /v1/stream` stands in the [list of the response times](docs/platform/measurements/response-times.csv) like every other endpoint.
 The rules on what the frontend may compute, show and connect to ("Priority 1 owner rules", "The frontend shows what the database holds" below) stay in force as well.
 The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text that names an interval as the way of an event is superseded as far as it contradicts it.
 
