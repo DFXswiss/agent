@@ -630,8 +630,8 @@ class Estate:
             ),
             (
                 # a covered repository beside the core ones with its open pull request (ADR-4518)
-                "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, default_branch, state, due_at,"
-                " first_seen_at) VALUES (%s, %s, 'example-org/covered', 77, true, 'main', 'covered', %s, %s)",
+                "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, default_branch, state,"
+                " due_at, first_seen_at) VALUES (%s, %s, 'example-org/covered', 77, true, 'main', 'covered', %s, %s)",
                 (covered_repo, org, now, now),
             ),
             (

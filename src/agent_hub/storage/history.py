@@ -916,11 +916,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
             ),
         ),
-        # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane and
-        # its next time alone keep nothing, nor does the responsible task, which is worked out from other tables
-        "covered_repo": (
-            Kept(ORG, ("id",), bumped=("read_at", "reconciled_at", "interval_seconds", "due_at")),
-        ),
+        # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane
+        # and its next time alone keep nothing, nor does the responsible task, which is worked out from other tables
+        "covered_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at", "interval_seconds", "due_at")),),
         "covered_pull": (
             Kept(ORG, ("id",), bumped=("responsible_task", "changed_at", "read_at", "asked_at", "due_at")),
         ),

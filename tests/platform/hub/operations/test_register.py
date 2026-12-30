@@ -711,8 +711,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
     and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. ADR-3819
     names one more table, `person_pull`: a pull request of any repository a person named for an act of their own, with
     the facts of one read. ADR-4518 names two more, `covered_pull` and `covered_pull_shown`: the display state of the
-    pull requests of every other repository of an owner whose webhook posts to the hub. Beside these there is no other pull request table, and the other link tables hold no
-    plaintext pull request data."""
+    pull requests of every other repository of an owner whose webhook posts to the hub. Beside these there is no
+    other pull request table, and the other link tables hold no plaintext pull request data."""
     tables = ops.desk.rows(
         HUB_RELATIONS + " AND (c.relname LIKE '%%pull%%' OR c.relname LIKE 'pr\\_%%' OR c.relname LIKE '%%\\_pr')"
         " AND c.relname NOT LIKE 'core\\_%%'"

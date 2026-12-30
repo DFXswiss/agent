@@ -54,7 +54,9 @@ COUNTABLE: LiteralString = (
     "SELECT c.full_name, c.id, c.reconciled_at IS NOT NULL AND c.read_error IS NULL AND c.read_failure IS NULL"
     " AND c.read_at IS NOT NULL"
     " AND c.read_at >= %(now)s - make_interval(secs => GREATEST(%(stale)s, 2 * c.interval_seconds))"
-    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND " + UNLISTED + " ORDER BY c.full_name"
+    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND "
+    + UNLISTED
+    + " ORDER BY c.full_name"
 )
 NOT_READ: LiteralString = (
     "SELECT c.full_name, c.state FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s) AND "

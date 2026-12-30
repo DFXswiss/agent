@@ -139,6 +139,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -491,6 +492,10 @@ def _repo_parts(repo: str) -> tuple[str, str]:
 class DfxAppProvider:
     """The provider of one hub process (module docstring). Thread-safe: the hub's jobs run in threads."""
 
+    _facts: Mapping[str, Mapping[str, RepositoryFacts]] = MappingProxyType({})
+    """What GitHub said of the repositories of each account, by the account's login in lower case (`repository_facts`).
+    Never changed in place: every answer puts a new mapping on the provider under the lock."""
+
     def __init__(
         self,
         credentials: DfxAppCredentials,
@@ -518,9 +523,6 @@ class DfxAppProvider:
         self._head: HeadRead | None = None
         self._head_refusal: str | None = None
         self._further_binding = further
-        self._facts: dict[str, Mapping[str, RepositoryFacts]] = {}
-        """What GitHub said of the repositories of each account, by the account's login in lower case
-        (`repository_facts`)."""
         self._further: Mapping[int, Further] = {}
         """The verified further installations by their ID (module docstring, "Further installations"). Never changed in
         place: every change puts a new mapping here under the lock, so `further_on` reads it without the lock."""
@@ -1105,7 +1107,7 @@ class DfxAppProvider:
         """What GitHub's last complete answers said of each reached repository beside its name (`_installed`), by its
         name in lower case, from memory: for the set of covered repositories (`agent_hub.pulls.covered.repos`,
         ADR-4518). It decides nothing about access: `reach` alone names what is reached."""
-        return {name: facts for found in list(self._facts.values()) for name, facts in found.items()}
+        return {name: facts for found in self._facts.values() for name, facts in found.items()}
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
@@ -1155,7 +1157,8 @@ class DfxAppProvider:
             if len(repos) < 100:
                 break
         del token
-        self._facts[owner] = facts  # one assignment of a whole answer: a reader meets the old one or the new one
+        with self._lock:
+            self._facts = {**self._facts, owner: facts}
         return frozenset(found)
 
     # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------

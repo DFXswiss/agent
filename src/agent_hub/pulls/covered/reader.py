@@ -3,20 +3,21 @@
 The job `pulls.covered_read` runs every `PASS_SECONDS` (`run_job`) with a read client of its own
 (`agent_hub.github_access.covered_client_for`). A pass
 
-1. reconciles the repositories that are due: the pages of open pull requests, compared with the stored ones. A stored one
-   that differs, or that GitHub no longer lists, is due for a full read; one the hub does not hold is read in full before
-   the reconciliation counts as complete (`Waiting`), so a repository never has a count that lacks a pull request;
+1. reconciles the repositories that are due: the pages of open pull requests, compared with the stored ones. A stored
+   one that differs, or that GitHub no longer lists, is due for a full read; one the hub does not hold is read in full
+   before the reconciliation counts as complete (`Waiting`), so no count of a repository lacks a pull request;
 2. reads the pull requests that are due in full (`agent_hub.pulls.covered.store`).
 
 **The lanes** (`lane`), the time from one reconciliation of a repository to the next. Webhook deliveries bring every
 change at once; the reconciliation finds what they missed.
 
-- `FAST` 60 s: a pull request changed within the last hour, on an installation without a core repository;
+- `FAST` 60 s: a pull request changed within the last hour, on an installation without a core repository that has at
+  least `FLOOR` GraphQL points left;
 - `STEADY` 300 s: every other repository with open pull requests;
 - `QUIET` 1,800 s: no open pull request, or refused by GitHub.
 
 **The budget** (`Budget`). GitHub counts per installation. On an installation that reads a core repository this reader
-stops below `CORE_FLOOR` remaining GraphQL points, far above the 1,000 at which the core reader slows down and the 200
+stops below `FLOOR` remaining GraphQL points, far above the 1,000 at which the core reader slows down and the 200
 at which it stops (`agent_hub.pulls.github_app`), so the core reader is never held by it. On every installation it stops
 while the rate guard holds. An installation that waits holds no other. A pass ends after `PASS_LIMIT_SECONDS`; what is
 left stays due.
@@ -66,17 +67,18 @@ NEW_MAX = 30
 """Pull requests the hub does not hold yet a pass reads at most."""
 FAST, STEADY, QUIET = 60, 300, 1800
 ACTIVE = timedelta(hours=1)
-CORE_FLOOR = 2000
-"""The remaining GraphQL points of an installation with core repositories below which this reader stops."""
+FLOOR = 2000
+"""The remaining GraphQL points of an installation below which this reader stops beside core repositories, and below
+which it leaves the fast lane on any other one."""
 HOLDING = frozenset({"throttled", "rate_limited"})
 
 
-def lane(newest: datetime | None, *, core: bool, now: datetime) -> int:
+def lane(newest: datetime | None, *, fast: bool, now: datetime) -> int:
     """The seconds to the next reconciliation (module docstring); `newest` is the last change of an open pull request,
-    None without an open one."""
+    None without an open one, and `fast` whether the installation has the points for the fast lane (`Budget.fast`)."""
     if newest is None:
         return QUIET
-    return FAST if not core and now - newest < ACTIVE else STEADY
+    return FAST if fast and now - newest < ACTIVE else STEADY
 
 
 def held(error: GitHubAppError) -> bool:
@@ -104,11 +106,17 @@ class Budget:
         guard = self.app.guard_on(repo)
         return any(guard is found for found in self.core)
 
+    def _low(self, repo: str, now: datetime) -> bool:
+        at = now.timestamp()
+        return self.app.guard_on(repo).reading("graphql", at).below(FLOOR, at)
+
     def admits(self, repo: str, now: datetime) -> bool:
-        guard, at = self.app.guard_on(repo), now.timestamp()
-        if not guard.admits(at):
+        if not self.app.guard_on(repo).admits(now.timestamp()):
             return False
-        return not (self.serves_core(repo) and guard.reading("graphql", at).below(CORE_FLOOR, at))
+        return not (self.serves_core(repo) and self._low(repo, now))
+
+    def fast(self, repo: str, now: datetime) -> bool:
+        return not self.serves_core(repo) and not self._low(repo, now)
 
 
 class Refused(Exception):
@@ -226,7 +234,7 @@ class Reader:
         new = {number for number in listed if number not in stored}
         changed = {number for number, pull in stored.items() if number not in listed or differs(pull, listed[number])}
         newest = max((pull.updated_at for pull in listed.values()), default=None)
-        interval = lane(newest, core=budget.serves_core(repo.full_name), now=started)
+        interval = lane(newest, fast=budget.fast(repo.full_name, started), now=started)
         with transaction(context.pool) as connection:
             store.write_listed(
                 connection,
@@ -264,7 +272,7 @@ class Reader:
             if pull is None:
                 store.write_gone(connection, repo, number, context.clock())
             else:
-                store.write_read(connection, repo, pull, asked, again, context.clock())
+                store.write_read(connection, repo, pull, asked=asked, again=again, now=context.clock())
             self._written(connection, repo, number)
 
     def _written(self, connection: Any, repo: store.Repo, number: int) -> None:
@@ -290,7 +298,8 @@ class Reader:
                 variables(
                     *_named(repo),
                     number=number,
-                    **cursors,
+                    comments=cursors["comments"],
+                    contexts=cursors["contexts"],
                     withComments=wanted["comments"],
                     withContexts=wanted["contexts"],
                 ),

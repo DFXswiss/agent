@@ -771,7 +771,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "covered_repo": ("entity", "one per repository of a covered GitHub owner and organization, never removed"),
         "covered_pull": ("entity", "one per pull request seen open in a covered repository (ADR-4518)"),
         "covered_pull_shown": ("entity", "at most one per covered pull request, what a list shows of it (ADR-4518)"),
-        "covered_cursor": ("latest", "one row per organization: the last delivery whose repository name was taken over"),
+        "covered_cursor": (
+            "latest",
+            "one row per organization: the last delivery whose repository name was taken over",
+        ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
         "core_pull_figure": (
             "entity",

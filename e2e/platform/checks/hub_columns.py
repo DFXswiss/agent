@@ -94,9 +94,9 @@ CATEGORIES: dict[str, str] = {
     "outsidepulls": "Pull requests outside the core repositories (docs/platform/pull-request-records.md, last step of "
     "the order of the work) in the clear: repository, number, head, task, state, checks and merge of each pull request "
     "a task creates, pushes to or rebases",
-    "coveredpulls": "Pull requests of every repository of a GitHub owner whose webhook posts to the hub, beside the core "
-    "repositories (ADR-4518), in the clear: repositories, branches, titles, authors, labels, state, checks and reviews, "
-    "and what a list shows of them",
+    "coveredpulls": "Pull requests of every repository of a GitHub owner whose webhook posts to the hub, beside the "
+    "core repositories (ADR-4518), in the clear: repositories, branches, titles, authors, labels, state, checks and "
+    "reviews, and what a list shows of them",
     "corelists": "The lists of test results and response times of a core repository (ADR-2784) and the tests it skips "
     "(ADR-3234): paths, names of test runs and endpoints, results, times",
     "measuring": "Measuring runs of a core repository (ADR-2852): commits, test runs, endpoints, the lines the "

@@ -142,9 +142,9 @@ _NEW: Mapping[str, Any] = {
     "due_at": None,
 }
 _NAMES: LiteralString = (
-    "title, author, draft, labels, state, base, head, head_sha, created_at, updated_at, merged_at, closed_at, mergeable,"
-    " mergeable_current, ci, rollup, comments, review1_result, review1_head_sha, review1_on_head, review2_result,"
-    " review2_head_sha, review2_on_head, merge_ready, release, changed_at, read_at, asked_at, due_at"
+    "title, author, draft, labels, state, base, head, head_sha, created_at, updated_at, merged_at, closed_at,"
+    " mergeable, mergeable_current, ci, rollup, comments, review1_result, review1_head_sha, review1_on_head,"
+    " review2_result, review2_head_sha, review2_on_head, merge_ready, release, changed_at, read_at, asked_at, due_at"
 )
 _FOUND: LiteralString = "SELECT " + _NAMES + " FROM hub.covered_pull WHERE repo_id = %s AND number = %s FOR UPDATE"
 _PUT: LiteralString = (
@@ -173,7 +173,7 @@ def found(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
 
 
 def put(
-    connection: Any, repo: Repo, number: int, values: Mapping[str, Any], before: dict[str, Any] | None, now: datetime
+    connection: Any, repo: Repo, number: int, values: Mapping[str, Any], *, before: dict[str, Any] | None, now: datetime
 ) -> None:
     """Write `values` over the stored ones (`before`, of `found`) with what follows from them."""
     after = {**(before or _NEW), **values}
@@ -344,7 +344,7 @@ def _of_comments(
     return newest.result, newest.head
 
 
-def write_read(connection: Any, repo: Repo, pull: Pull, asked: datetime, again: datetime, now: datetime) -> None:
+def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, again: datetime, now: datetime) -> None:
     """Store a full read GitHub was asked for at `asked`. Its next read is none, unless one was asked for since
     (`due_at` is no longer the claim's `again`) or GitHub still works out the merge state: then once after
     `READ_SECONDS` and every `CLAIM_SECONDS` from there on."""
@@ -382,7 +382,7 @@ def write_read(connection: Any, repo: Repo, pull: Pull, asked: datetime, again: 
     due_at = None if merge is not None else later
     since = None if before is None or before["due_at"] == again else before["due_at"]
     values["due_at"] = min((at for at in (due_at, since) if at is not None), default=None)
-    put(connection, repo, pull.number, values, before, now)
+    put(connection, repo, pull.number, values, before=before, now=now)
     connection.execute(READ, (now, repo.id))
 
 
@@ -487,4 +487,3 @@ def refresh(context: Any, org_id: UUID) -> None:
         with transaction(context.pool) as connection:
             connection.execute(TASKS, asked)
             connection.execute(RECORDED, {**asked, "now": context.clock(), "every": READ_SECONDS})
-

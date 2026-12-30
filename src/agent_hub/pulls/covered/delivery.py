@@ -70,7 +70,8 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
         values |= _NO_CHECKS
     elif before is not None and before["base"] != fields["base"]:
         values["mergeable_current"] = False
-    store.put(connection, repo, number, {**values, "due_at": store.soon(before, now)}, before, now)
+    values["due_at"] = store.soon(before, now)
+    store.put(connection, repo, number, values, before=before, now=now)
 
 
 def from_delivery(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> None:
