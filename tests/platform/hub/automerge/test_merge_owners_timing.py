@@ -620,7 +620,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row, now))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
         measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))

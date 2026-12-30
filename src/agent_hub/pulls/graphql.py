@@ -681,6 +681,40 @@ def parse_lists(answer: GraphQLAnswer, files: int, folders: Collection[int] = ()
     return tuple(found)
 
 
+@dataclass(frozen=True)
+class Chain:
+    """What a first page says of the default branch's ancestry alone (`parse_chain`), with the names of `Page`."""
+
+    github_id: int
+    default_branch: str | None
+    default_tip: str | None
+    compared: Mapping[str, bool | None]
+
+
+CHAIN_PARTS = frozenset({None, "databaseId", "defaultBranchRef"})
+"""The parts of `repository` an error must not name for `parse_chain` to read the chain: GitHub's ID, the default
+branch with its tip and comparisons, and an error that names no part."""
+
+
+def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
+    """GitHub's ID of the repository, the default branch, its tip and the comparisons of `bases` of a first page whose
+    other parts may fail to parse (a null pull request node beside its error, follow-up of #4526, point S5), as
+    `parse_page` reads them; None when GitHub names an error of one of those parts or of no part (`CHAIN_PARTS`), or
+    they do not parse themselves: the caller keeps only what this proves against the chain (`heads.answered` without
+    `confirm`)."""
+    if _failed(answer) & CHAIN_PARTS:
+        return None
+    try:
+        repository = _get(answer.data, "repository")
+        github_id = _id(repository, "databaseId")
+        default = _get(repository, "defaultBranchRef")
+        tip, compared = ancestry(default, bases)
+        branch = None if default is None else _name(default, "name")
+    except AnswerInvalid:
+        return None
+    return Chain(github_id, branch, tip, compared)
+
+
 def parse_page(
     answer: GraphQLAnswer,
     *,

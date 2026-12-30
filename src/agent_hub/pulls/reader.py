@@ -89,6 +89,7 @@ from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
     AnswerInvalid,
+    Chain,
     Check,
     Comment,
     Listed,
@@ -96,6 +97,7 @@ from agent_hub.pulls.graphql import (
     Pull,
     compared_rest,
     lists_query,
+    parse_chain,
     parse_lists,
     parse_page,
     parse_pull,
@@ -443,14 +445,20 @@ class Reader:
             if error is not None:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
-            page = parse_page(
-                answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
-            )
+            try:
+                page = parse_page(
+                    answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
+                )
+            except AnswerInvalid:
+                if first:  # what the answer proves against the chain is kept first (`_partial`)
+                    self._partial(context, repo, answer, now, ask=ask, bases=bases)
+                raise
             if first:
                 answers, failed = await self._ancestry(repo, ask, page, compared=bool(bases))
-                changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
-                if failed is not None:  # what the page proved is kept first (`_ancestry`)
+                if failed is not None:  # what the page proved is kept first (`_ancestry`), and no read is recorded
+                    self._chain(context, repo, now, ask=ask, page=page, answers=answers)
                     raise failed
+                changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -517,6 +525,55 @@ class Reader:
             )
         return found, None
 
+    def _chain(
+        self,
+        context: Any,
+        repo: store.Repo,
+        now: datetime,
+        *,
+        ask: Any,
+        page: Page | Chain,
+        answers: Mapping[str, bool | None],
+        decide: bool = True,
+        confirm: bool = True,
+    ) -> bool:
+        """Keep what the first page proved of the default branch's ancestry for `ask` (`heads.answered`), in a
+        transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
+        whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
+        (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
+        break is kept (`_partial`). With `decide` auto-merge decides the repository again after the commit when the read
+        confirmed the chain (`heads.decide_again`); whether it did is the answer."""
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
+        with transaction(context.pool) as connection:
+            began = heads.answered(
+                connection,
+                repo.id,
+                ask=ask,
+                github_id=page.github_id,
+                branch=page.default_branch,
+                tip=page.default_tip,
+                answers=answers,
+                began=now,
+                now=context.clock(),
+                confirm=confirm,
+            )
+        if began and decide:
+            heads.decide_again(repo.id)
+        return began
+
+    def _partial(
+        self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, bases: tuple[str, ...]
+    ) -> None:
+        """A first page GitHub answered in part, whose rest does not parse (a null pull request node beside an error):
+        what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
+        it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
+        `confirm`; follow-up of #4526, point S5). Nothing is kept where GitHub names an error of those parts or of no
+        part, or they do not parse themselves (`parse_chain`)."""
+        chain = parse_chain(answer, bases)
+        if chain is not None:
+            self._chain(context, repo, now, ask=ask, page=chain, answers=chain.compared, decide=False, confirm=False)
+
     def _write_first(
         self,
         context: Any,
@@ -533,21 +590,7 @@ class Reader:
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
-        with transaction(context.pool) as connection:
-            # in a transaction of its own, before the rows of the repository and its branches: what the read proved of
-            # the kept tip, the GitHub ID and the branch stays whatever fails after it, and a stale `github_id` beside a
-            # newer `ancestry_github_id` counts no answer (`hub.core_default_since`)
-            began = heads.answered(
-                connection,
-                repo.id,
-                ask=ask,
-                github_id=page.github_id,
-                branch=page.default_branch,
-                tip=page.default_tip,
-                answers=answers,
-                began=now,
-                now=context.clock(),
-            )
+        began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
             changed = store.write_repo(
                 connection,
