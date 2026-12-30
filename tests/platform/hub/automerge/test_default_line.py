@@ -703,6 +703,34 @@ def test_point_1_a_proof_of_more_bases_than_a_read_asks_counts_and_the_oldest_is
     assert reads > 120 // heads.BASES_PER_READ
 
 
+def test_point_1_bases_of_gone_heads_never_starve_the_proof_the_read_walks(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 1 (liveness): after a sign every answer is void, also those of 30 bases of heads
+    no open pull request has any more, asked before the base of the present head. The base the read's walk names is
+    asked at the next read all the same, so the proof comes back with it, not after the stale bases."""
+    hub = scene(checkpoints)
+    stale = [f"{number:040x}" for number in range(1, 31)]
+    with storing(hub.desk.hub.pool) as connection:
+        connection.execute(heads._WANTED, {"repo": hub.repo, "bases": stale, "now": hub.now()})
+    for second in (1, 2):  # both reads ask the stale bases, GitHub answers them outside
+        hub.at(second)
+        hub.read(hub.now(), state(C, A))
+    asked = hub.desk.rows("SELECT base FROM hub.core_default_answer WHERE asked_at IS NOT NULL")
+    assert set(stale) <= {row[0] for row in asked}
+    hub.at(10)
+    hub.pushed("e5" * 20, A)
+    assert not hub.read(hub.now(), state(C, A))
+    assert hub.proves()
+    hub.at(20)
+    hub.doubted("main", C, B, forced=True, github_id=GITHUB_ID)
+    assert not hub.proves()
+    hub.at(20 + heads.STALE_S + 1)
+    ask = hub.wanted()
+    assert ask.tip == C
+    assert A in ask.bases, "the base of the present head waited behind the bases of gone heads"
+    assert not hub.read(hub.now(), state(C, A), ask=ask)
+    assert hub.proves()
+
+
 def test_point_1_a_lost_forced_push_is_a_sign_of_the_next_read(checkpoints: Checkpoints) -> None:
     """Second analysis of #4457, point 1, the guard that makes keeping the answers safe: GitHub forces the default
     branch back, and neither the delivery nor a gap ever reaches the hub. The proof may count only in the window, until

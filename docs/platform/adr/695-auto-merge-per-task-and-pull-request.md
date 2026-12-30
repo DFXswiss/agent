@@ -1030,7 +1030,7 @@ A row of `hub.core_head_write` counts only when a kept answer of GitHub names it
 
 1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }` (`heads.wanted`, `heads.Ask`) for
    (a) the tip the newest kept read found (`hub.core_repo.ancestry_tip`),
-   (b) the bases without a valid answer, the ones never asked first, then the ones asked longest ago, and
+   (b) the bases without a valid answer, the ones never asked first, then the ones this read's walk names, then the others (bases of heads no open pull request may have any more), each asked longest ago first, and
    (c) the bases with a valid answer asked longest ago, renewed; at most `heads.BASES_PER_READ` = 16 bases besides the tip;
    a base is wanted when a push of a merge owner's task names it (`heads.published`) or the walk of the open pull requests finds it (`heads.PULLS_PER_READ` = 5 open pull requests a read after `ancestry_cursor`, wrapping round, at most `heads.DEPTH` + 1 = 201 rows of each one's way back, before the bases are gathered);
    a base is contained when the status is `BEHIND` or `IDENTICAL`, `aheadBy` is 0, `headTarget` is exactly the base and `baseTarget` exactly the tip the same answer names, outside when it is `AHEAD` or `DIVERGED` with something ahead, and anything else is no answer;
@@ -1051,6 +1051,7 @@ A plain forward push voids nothing: it only adds ancestors.
 Every sign voids all answers kept before at once, so the window stays what it was with one answer per repository; nothing is derived from earlier rows, and only the hub's clock is compared with the hub's clock.
 The read that sees a step back keeps its sign at the hub's time it keeps the answers, so its own answers are void too, and the next read gives the proof back.
 A proof of more bases than one read asks is answered over several reads: an answer stays valid until a sign, and the bases without one are asked first, the longest waiting first, so every base is asked and no proof of up to 200 heads stays unanswered.
+The bases the walk of the read names come before the other rows without a valid answer, so bases of heads no open pull request has any more never starve a proof the read walks.
 
 **Where GitHub takes no commit as `headRef`.**
 GitHub documents `Ref.compare(headRef: String!)` as "the head ref to compare against"; a public report of 2023 says a commit is not taken, newer ones say it is, and this repository has recorded no answer of it (only REST compares of two SHAs, which GitHub documents).

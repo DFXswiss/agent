@@ -43,9 +43,10 @@ and keeps the answer per base (`hub.core_default_answer`, `answered`). Each read
 
 1. the tip of the default branch the newest kept read found (`hub.core_repo.ancestry_tip`): the guard below, and the
    probe whether GitHub takes a commit as `headRef` at all (the tip compared with itself must be `IDENTICAL`);
-2. the bases without a valid answer, the ones never asked first, then the ones asked longest ago: those a push of the
-   owner's task named (`published`) and those the walk of a slice of the open pull requests found (`PULLS_PER_READ`
-   pull requests after `hub.core_repo.ancestry_cursor`, at most `DEPTH` rows of the way back of each);
+2. the bases without a valid answer: those a push of the owner's task named (`published`) and those the walk of a
+   slice of the open pull requests found (`PULLS_PER_READ` pull requests after `hub.core_repo.ancestry_cursor`, at most
+   `DEPTH` rows of the way back of each); the ones never asked first, then the ones this read's walk named, then the
+   others (bases of heads no open pull request may have any more), each asked longest ago first;
 3. then the bases with a valid answer asked longest ago, renewed; at most `BASES_PER_READ` bases in all.
 
 A base is contained when GitHub's `defaultBranchRef.compare` with it as the head is `BEHIND` or `IDENTICAL`, nothing
@@ -177,8 +178,11 @@ _RENEW = (
     + " ORDER BY a.asked_at NULLS FIRST, a.wanted_at, a.base LIMIT %(n)s"
 )
 """The bases with a valid answer, asked longest ago (`core_default_answer_asked`)."""
-_KNOWN = "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.base = ANY (%(bases)s)"
-"""Which of the bases a walk found have an answer row, by the primary key."""
+_KNOWN = (
+    "SELECT a.base, a.contained_at > " + _SINCE + ", a.asked_at FROM hub.core_default_answer a"
+    " WHERE a.repo_id = %(repo)s AND a.base = ANY (%(bases)s)"
+)
+"""Which of the bases a walk found have an answer row, whether it is valid and when it was asked, by the primary key."""
 _WRITE = (
     "SELECT x.head_sha, x.base_sha, x.at, x.boundaries FROM hub.core_head_write x"
     " WHERE x.repo_id = %(repo)s AND x.boundaries IS NOT NULL"
@@ -330,8 +334,9 @@ class Ask:
 
 def wanted(connection: Connection, repo: UUID) -> Ask:
     """What the reader asks GitHub about the default branch (module docstring), before it asks: the kept tip, the bases
-    without a valid answer (never asked first, then asked longest ago: `_OPEN`, and the ones the walk of the next
-    `PULLS_PER_READ` open pull requests found that have no row yet), then renewals (`_RENEW`). Read only."""
+    without a valid answer (never asked first: `_OPEN` and the ones the walk of the next `PULLS_PER_READ` open pull
+    requests found that have no row yet; then the others the walk found, asked longest ago first: `_KNOWN`; then the
+    other rows asked longest ago: `_OPEN`), then renewals (`_RENEW`). Read only."""
     kept = connection.execute(_KEPT, (repo,)).fetchone()
     if kept is None:
         return Ask(None)
@@ -346,11 +351,20 @@ def wanted(connection: Connection, repo: UUID) -> Ask:
     walk = {"repo": repo, "heads": heads_of, "depth": DEPTH + 1, "n": FOUND_MAX}
     found = [str(row[0]) for row in connection.execute(_WALK, walk).fetchall()] if heads_of else []
     rows = connection.execute(_OPEN, {"repo": repo, "n": BASES_PER_READ + 1}).fetchall()
-    known = {str(row[0]) for row in connection.execute(_KNOWN, {"repo": repo, "bases": found})} if found else set()
+    known: dict[str, tuple[bool, float | None]] = {}
+    if found:
+        for base, valid, asked_at in connection.execute(_KNOWN, {"repo": repo, "bases": found}).fetchall():
+            known[str(base)] = (valid is True, None if asked_at is None else asked_at.timestamp())
     never = [str(base) for base, unasked in rows if unasked]
     asked_before = [str(base) for base, unasked in rows if not unasked]
     new = [base for base in found if base not in known]
-    waiting = [base for base in dict.fromkeys(never + new + asked_before) if base != tip]
+    # the bases the walk named without a valid answer, asked longest ago first: before the other rows without one, which
+    # may be the bases of heads no open pull request has any more, so a proof of the slice is never starved by them
+    needed = sorted(
+        (base for base in found if base in known and not known[base][0]),
+        key=lambda base: (known[base][1] is not None, known[base][1] or 0.0, base),
+    )
+    waiting = [base for base in dict.fromkeys(never + new + needed + asked_before) if base != tip]
     bases = waiting[:BASES_PER_READ]
     if len(bases) < BASES_PER_READ:
         renew = connection.execute(_RENEW, {"repo": repo, "n": BASES_PER_READ - len(bases) + 1}).fetchall()
