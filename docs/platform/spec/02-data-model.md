@@ -1804,10 +1804,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
     index (`org_id`, `started_at`) WHERE `started_at` IS NOT NULL (`measuring_job_begun`, since `20261230110000_measuring_capacity_bound`): whether a device started a VM of an organization lately
-    index (`org_id`, `lost_started_at`) WHERE `lost_started_at` IS NOT NULL (`measuring_job_lost`, since `20261230130300_measuring_bounds_hold`): the same for a VM that was lost later
-  - Lost VM (since the same migration): `lost_started_at` NULL, when a device started the VM the platform lost first; the repetition empties `started_at`.
     index (`left_starts[1]`) WHERE `left_starts[1]` IS NOT NULL (`measuring_job_given_up`, since the same migration): the jobs with a VM the hub gave up lately
-  - Given-up VMs (since the same migration): `left_devices` uuid[], `left_placements` integer[] and `left_starts` timestamptz[] (equally long, DEFAULT '{}') name the started VMs of the job the hub gave up, by a stop or because their device was offline, the newest first.
+    index (`org_id`, `lost_started_at`) WHERE `lost_started_at` IS NOT NULL (`measuring_job_lost`, since `20261230130300_measuring_bounds_hold`): whether a VM of an organization that was lost later started lately
+  - Lost VM (since `20261230130300_measuring_bounds_hold`): `lost_started_at` NULL, when a device started the VM the platform lost first; the repetition empties `started_at`.
+  - Given-up VMs (since `20261230110000_measuring_capacity_bound`): `left_devices` uuid[], `left_placements` integer[] and `left_starts` timestamptz[] (equally long, DEFAULT '{}') name the started VMs of the job the hub gave up, by a stop or because their device was offline, the newest first.
     Each counts within the bounds until its device's `ci.job` row says that it ended, at most 2 hours after its start (spec 16 §18.1b); a job loses at most two VMs, so it names no more.
   - Notes: one VM of a run; `attempts` numbers its placements and `losses` counts the VMs the platform lost: the first is repeated, after the second the job is `unfinished`.
     A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
