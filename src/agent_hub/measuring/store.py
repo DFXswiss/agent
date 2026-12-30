@@ -412,7 +412,7 @@ def refreshed(connection: Connection, run_id: UUID, commit_sha: str, text: str, 
     follows and `base` the head of develop it is written on; `text`, what the pull request has to say of exactly this
     commit, is open until `told`."""
     connection.execute(
-        "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, pull_text = %s"
+        "UPDATE hub.measuring_run SET commit_sha = %s, follows_sha = %s, text_base = %s, text_sha = %s, open_text = %s"
         " WHERE id = %s AND state = 'done'",
         (commit_sha, follows, base, commit_sha, text, run_id),
     )
@@ -421,7 +421,7 @@ def refreshed(connection: Connection, run_id: UUID, commit_sha: str, text: str, 
 def told(connection: Connection, run_id: UUID, commit_sha: str) -> None:
     """The text of the pull request says what this commit of the run holds."""
     connection.execute(
-        "UPDATE hub.measuring_run SET text_base = NULL, text_sha = NULL, pull_text = NULL"
+        "UPDATE hub.measuring_run SET text_base = NULL, text_sha = NULL, open_text = NULL"
         " WHERE id = %s AND commit_sha = %s AND text_base IS NOT NULL",
         (run_id, commit_sha),
     )

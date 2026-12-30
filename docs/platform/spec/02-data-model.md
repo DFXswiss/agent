@@ -1831,7 +1831,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
     `follows_sha` NULL and `text_base` NULL (since `20261230155500_measuring_refresh`) belong to a commit the hub wrote anew for an open pull request: the head of the branch it follows, which is the hub's own as well, and the head of develop it was written on, only until the text of the pull request says what it holds.
-    `text_sha` NULL and `pull_text` NULL (both or none, since `20261230232000_measuring_pull_text`) are that text and the commit it belongs to, for the same time: a pass that broke off is finished with them and without a read of GitHub ([E-93](../KONZEPT.md#e-93)).
+    `text_sha` NULL and `open_text` NULL (both or none, since `20261230232000_measuring_pull_text`) are that text and the commit it belongs to, for the same time: a pass that broke off is finished with them and without a read of GitHub ([E-93](../KONZEPT.md#e-93)).
     A text of another commit than `commit_sha` is never written: an earlier version of the hub wrote a newer commit and kept no text.
     Never deleted (E-66); every overwrite of the six tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)

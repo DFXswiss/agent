@@ -69,7 +69,7 @@ _IN_CONFLICT = (
 )
 _OPEN = "(m.text_base IS NOT NULL AND m.text_sha = m.commit_sha)"
 _CONFLICTS = (
-    f"{_RUN}, CASE WHEN {_OPEN} THEN m.pull_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
+    f"{_RUN}, CASE WHEN {_OPEN} THEN m.open_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
     " JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
     " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.head_sha IN (m.commit_sha, m.follows_sha)"
     f" AND ({_IN_CONFLICT} OR {_OPEN}) AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"

@@ -154,7 +154,7 @@ class Scene:
     def text(self, run: UUID) -> Any:
         """The commit of the text that is still open, and that text."""
         return self.connection.execute(
-            "SELECT text_sha, pull_text FROM hub.measuring_run WHERE id = %s", (run,)
+            "SELECT text_sha, open_text FROM hub.measuring_run WHERE id = %s", (run,)
         ).fetchone()
 
     def body(self) -> list[str]:
@@ -551,7 +551,7 @@ def test_a_text_an_earlier_version_of_the_hub_left_open_waits_for_the_next_commi
     """That version kept no text, or wrote another commit since: the hub makes none up and asks GitHub nothing."""
     run = stopped_before(scene, "PATCH pulls/7")
     scene.github.asked.clear()
-    for columns in ("text_sha = follows_sha", "text_sha = NULL, pull_text = NULL"):
+    for columns in ("text_sha = follows_sha", "text_sha = NULL, open_text = NULL"):
         scene.connection.execute(f"UPDATE hub.measuring_run SET {columns} WHERE id = %s", (run,))
         assert scene.publish() == 0
         scene.now += publish.AGAIN

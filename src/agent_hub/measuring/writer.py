@@ -155,9 +155,9 @@ class Repository:
         return Written(commit, int(opened["number"]))
 
     def finish(self, number: int, commit: str, title: str, body: str) -> None:
-        """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then write
-        the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is the
-        head or the branch is gone, so no text is ever written for another head, and nothing is read for it."""
+        """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
+        write the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is
+        the head or the branch is gone, so no text is ever written for another head, and nothing is read for it."""
         self.client.kept(commit, number)
         self._move(commit)
         self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})

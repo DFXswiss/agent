@@ -161,8 +161,8 @@ def test_without_the_branch_the_commit_follows_develop_alone(key: rsa.RSAPrivate
 def finishing(key: rsa.RSAPrivateKey, *, status: int = 200, head: str = ENTERED) -> tuple[GitHub, Any]:
     """A client that read nothing and got the commit and the pull request the hub kept; GitHub answers the move of the
     branch with `status` and `head`."""
-    answers = {("PATCH", f"/repos/DFXswiss/agent/{REF}"): (status, {"object": {"sha": head}}, {})}
-    github = GitHub(answers=answers)
+    moved = {"object": {"sha": head}}
+    github = GitHub(answers={("PATCH", f"/repos/DFXswiss/agent/{REF}"): (status, moved, {})})
     client = provider(github, key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
     client.kept(ENTERED, 7)
     return github, client
