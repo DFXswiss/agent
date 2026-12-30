@@ -926,8 +926,8 @@ applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check aga
 seeding, also across restarts, and applies no command.
 A command posted shortly before that start, whose checks had not
 started yet, is not applied either: post it again.
-GitHub Actions' heavy suites start separately with
-`gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
+On GitHub Actions no heavy suite starts, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md); CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head
 (the app posted a status `agent/<name>` under the base's digest); a heavy check that ran and failed blocks the merge,

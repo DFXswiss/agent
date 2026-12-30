@@ -270,9 +270,7 @@ def load(root: Path) -> Definition:
         light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"), object_pairs_hook=once)
         definition = Definition(
             max_age_hours=whole(data, "max_age_hours"),
-            suites=tuple(
-                Suite(suite["name"]) for suite in data["suites"]
-            ),
+            suites=tuple(Suite(suite["name"]) for suite in data["suites"]),
             kinds={
                 kind["name"]: Kind(
                     name=kind["name"],
