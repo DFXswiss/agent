@@ -860,6 +860,99 @@ def test_a_pull_request_known_by_nothing_is_only_a_fallback(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_pull_requests_opened_after_the_write_are_ordered_by_that_moment_alone(rig: Rig) -> None:
+    """Red at 0d694614 (Review 1 of #4461 at 0d694614, MERGE BLOCKER): the task opened #11 and closed it, pushed, opened
+    #12 and closed it, and opened #11 again (`github.update_issue`); the push was registered after that. Among the pull
+    requests opened after the write, a row of the task before the write came first, so #11 took the push. #12 was opened
+    first after it (ADR-650, addendum of 2026-12-30). The same with two closed ones opened again after the push, in
+    either order: the one opened again first takes it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+
+        async def closed(branch: str, number: int, minutes: int) -> None:
+            made = {"repo": REPO, "head": branch}
+            await op(ck, CREATE, made, {"number": number}, age=timedelta(minutes=minutes))
+            await op(ck, "github.update_issue", pull(number, state="closed"), age=timedelta(minutes=minutes - 1))
+
+        async def push(branch: str, minutes: int) -> str:
+            return await op(
+                ck, "github.push", {"repo": REPO, "branch": branch}, {"sha": "b" * 40}, age=timedelta(minutes=minutes)
+            )
+
+        async def opened_again(number: int, minutes: int) -> None:
+            await op(ck, "github.update_issue", pull(number, state="open"), age=timedelta(minutes=minutes))
+
+        await closed("one", 11, 30)
+        pushed = await push("one", 28)
+        await closed("one", 12, 27)
+        await opened_again(11, 25)
+        assert await asked(ck, pushed, "one") == 12
+        for branch, number, first, second in (("two", 21, 22, 21), ("three", 31, 31, 32)):
+            await closed(branch, number, 20)
+            await closed(branch, number + 1, 18)
+            pushed = await push(branch, 16)
+            await opened_again(first, 15)
+            await op(ck, "github.update_issue", pull(first, state="closed"), age=timedelta(minutes=14))
+            await opened_again(second, 13)
+            assert await asked(ck, pushed, branch) == first
+
+    run(rig, body)
+
+
+def test_a_read_before_an_adoption_never_lends_its_facts_to_the_old_pull_request(rig: Rig) -> None:
+    """Red at 0d694614 (Review 1 of #4461 at 0d694614, HIGH): the task opened #1 (GitHub's ID of the pull request 1001)
+    on branch `a` with its head in the repository of ID 5; the repository was made anew under its name (ID 7) and
+    somebody opened #1 there on branch `b`. The task read #1 (branch `b`, head 7, open) and then adopted it (a creation
+    that found it open, pull request ID 2001); a push to `a` in repository 7 followed. The read was put to the old #1 by
+    its time alone, so the old #1 fitted the push by the ID 7. Rows whose branch or head ID contradict are never one
+    pull request: no pull request of branch `a` lies in 7. The same with reads alone, without any pull request ID."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, CREATE, {"repo": REPO, "head": "a"}, {"number": 1, "id": 1001}, head=5, age=timedelta(minutes=10))
+        read = {"head": {"ref": "b"}, "state": "open"}
+        await op(ck, "github.get_pull_request", pull(1), read, head=7, age=timedelta(minutes=8))
+        found = {"number": 1, "id": 2001, "existing": True}
+        await op(ck, CREATE, {"repo": REPO, "head": "b"}, found, head=7, age=timedelta(minutes=7))
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": "a"}, {"sha": "b" * 40}, head=7)
+        assert await asked(ck, pushed, "a", head_id=7) is None
+        assert await asked(ck, pushed, "b", head_id=7) == 1
+        await op(ck, "github.get_pull_request", pull(2), {"head": {"ref": "c"}, "state": "open"}, head=5)
+        await op(ck, "github.get_pull_request", pull(2), {"head": {"ref": "d"}, "state": "open"}, head=7)
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": "c"}, {"sha": "c" * 40}, head=7)
+        assert await asked(ck, pushed, "c", head_id=7) is None
+        assert await asked(ck, pushed, "c", head_id=5) == 2
+
+    run(rig, body)
+
+
+def test_a_pull_request_opened_later_never_takes_the_rows_before_its_opening(rig: Rig) -> None:
+    """Red at 0d694614 (Review 1 of #4461, point 3, the simulation's writes world/882 and world/2072): the task read #3
+    of branch `e` (no ID of its head's repository) and pushed to `e` in the repository of ID 5; after the repository
+    was made anew, another task opened #3 of `e` there (ID 8). The read was put to the new #3, whose head 8 excluded
+    the push. A creation that did not find its pull request open opened it then: rows before it, and a pull request
+    opened before it, are never that pull request. The same where the task's own earlier #4 (head 5) excludes a push
+    to 7 and #4 was opened anew after the push."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(3), {"head": {"ref": "e"}, "state": "open"}, head=None)
+        written = {"repo": REPO, "branch": "e"}
+        pushed = await op(ck, "github.push", written, {"sha": "e" * 40}, age=timedelta(seconds=50))
+        made = {"repo": REPO, "head": "e"}
+        await op(ck, CREATE, made, {"number": 3}, task=OTHER_TASK, head=8, age=timedelta(seconds=30))
+        assert await asked(ck, pushed, "e", head_id=5) == 3
+        made = {"repo": REPO, "head": "f"}
+        await op(ck, CREATE, made, {"number": 4}, head=5, age=timedelta(minutes=20))
+        written = {"repo": REPO, "branch": "f"}
+        pushed = await op(ck, "github.push", written, {"sha": "f" * 40}, age=timedelta(minutes=18))
+        await op(ck, CREATE, made, {"number": 4}, head=None, age=timedelta(minutes=15))
+        assert await asked(ck, pushed, "f", head_id=7) == 4
+
+    run(rig, body)
+
+
 def test_reads_without_an_id_are_never_placed_by_a_commit(rig: Rig) -> None:
     """Review 2 of #4448: the task read the owner's #544 and a member's #545 of a fork with the same branch name through
     the hub, which names no ID of a head's repository. Neither the head a read saw nor the head the write found tells

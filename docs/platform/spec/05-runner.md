@@ -2945,9 +2945,11 @@ A hub that went back to a version from before them gets none: what waits is writ
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, by the same rule (ADR-650, addendum of 2026-12-30): in and outside the core repositories, with
   the hub's switch on or off, the pull request of the push's own time - never one merged by then or known closed then
-  (unless the device itself made it open again later), first one that could be open at the push (the newest row at or
-  before it), else the one opened first after it; the head's repository only excludes, and one of which nothing is
-  known counts only while none fits by an ID or a name.
+  (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
+  before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
+  pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
+  find it open, are never one pull request; the head's repository only
+  excludes, and one of which nothing is known counts only while none fits by an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries

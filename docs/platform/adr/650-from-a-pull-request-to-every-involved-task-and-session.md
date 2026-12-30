@@ -152,13 +152,19 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
 
 - A candidate is a pull request an operation of the scope names with the branch (opened, read, merged into); it is
   judged with every row of the device that names it, of any task.
-  Rows of one number with two immutable IDs of a pull request (a repository made anew numbers from 1 again) are two
-  pull requests, never one.
+  A repository made anew numbers from 1 again: rows of one number before and from a creation that did not find it open
+  (which opened a new pull request then), and rows that name two IDs of a pull request, two head branches or two IDs
+  of the head's repository, are two pull requests, joined only by these facts; a row that two of them may hold counts
+  for none, and no other time joins rows.
 - Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
-  unless the device itself made it open again later (its reopening, a merge preparation, which GitHub refuses for a
-  closed pull request, or a creation that found it open); such a one counts as opened then.
+  unless the device itself opened it again later (`github.update_issue`); such a one counts as opened then.
+  A merge preparation, which GitHub refuses for a closed pull request, or a creation that found it open proves it open
+  at its time, never since when.
 - First the candidates that could be open at the push: the newest row of the scope at or before it; then those
-  opened after it, the one opened first.
+  opened (or opened again) after it, by that moment alone, the first one.
 - The repository of the head only excludes (an ID or a name of another repository); a pull request of which nothing
   of the head is known counts only while no candidate fits by an ID or a name.
   A commit decides nothing.
+- Unchanged from `develop` and not part of this addendum: the rows of other tasks on the same device count without
+  regard to their workgroup, and runner migration `20261230062000_operation_pull_branch` builds its two indexes with a
+  plain `CREATE INDEX` at the runner's start, as `20261224091000_operation_pull_state` does.

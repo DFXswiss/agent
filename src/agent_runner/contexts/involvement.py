@@ -58,8 +58,9 @@ that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creat
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest at the push or
-rebase, else the one opened first after it; never one merged by then, nor one the store knows closed by then unless
-the device itself made it open again later, so a branch name used again after its pull request was closed waits for
+rebase, else the one opened (or opened again) first after it; never one merged by then, nor one the store knows closed
+by then unless the device itself opened it again later, so a branch name used again after its pull request was closed
+waits for
 the new pull request instead of giving the closed one its head, and never one opened after it while another could have
 been open at it). In and outside the core repositories, with the switch of the hub on or off, the same rule names the
 pull request of the push's own time (Review 1 of #4461). While none does, the operation
