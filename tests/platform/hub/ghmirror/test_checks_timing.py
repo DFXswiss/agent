@@ -81,6 +81,9 @@ class Volume:
     records: int
     rollup_flows: int
     """The workflow runs of each commit of `ROLLUP`, the first of them that of its check runs' suite."""
+    other_flows: int
+    """The workflow runs of other commits of repository 1, ten of each. Without them the worst commit and those of
+    `ROLLUP` are most of the table, and the server walks all runs by the primary key instead of the commit's index."""
 
 
 def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
@@ -190,6 +193,13 @@ def _seed_checks(owner: psycopg.Connection[Any], volume: Volume) -> None:
             " FROM generate_series(1, %s) n",
             (first, sha, NOW, NOW, OWNER, ci.MAX_ROWS),
         )
+    owner.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
+        " conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) SELECT 40000000 + n, 1,"
+        " lpad(to_hex(1000000 + n / 10), 40, '0'), 1, '.github/workflows/ci.yml', 95000000 + n, 'completed', 'success',"
+        " '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery', %s FROM generate_series(1, %s) n",
+        (NOW, NOW, OWNER, volume.other_flows),
+    )
     retotal(owner)  # the reasons seeded directly: their running totals as OPEN would have moved them
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
@@ -231,9 +241,9 @@ ROLLUP_ATTEMPTS = 51
 """The attempts of each workflow run of each commit of `ROLLUP`, all of one check suite: the first one and the 50
 re-runs GitHub allows a workflow run at most. The lookup of a run's workflow file (`ci.RUNS`) takes the newest alone,
 the oldest time of the run (`ci.WORKFLOW_RUNS`) reads them all."""
-FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS, ci.MAX_ROWS)
+FULL = Volume((1, HEADS), REASONS, WORST_ROWS, WORST_FLOWS, WORST_CLOSED, RECORDS, ci.MAX_ROWS, 200_000)
 """The volume the timed test measures at (module docstring)."""
-SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000, 3)
+SMALL = Volume((MIDDLE - 60, MIDDLE + 4_000), 6_000, ci.MAX_ROWS + 100, 600, 1_000, 2_000, 3, 0)
 """More rows than each bound the assertions name: beyond `MIDDLE` and on the worst commit a whole batch of
 `rebuild.BATCH` rows of each table, and on the worst commit more runs, statuses and workflow runs than `ci.MAX_ROWS`.
 The commits beside the worst one keep its rows a small part of each table, so its index is the cheapest way to them."""
