@@ -82,7 +82,7 @@ Proposal measurement for A38 migrations or bootstrap may follow publication; it 
 **The process of DFXswiss/agent.**
 Its reviews are records and not comments, so the hub starts the light checks of a head itself once it stored a Review 1 record of exactly that head without a merge blocker, on a draft as well ([Review records](a38.md#review-records), "CI").
 No review comment, no label `ci` and no gate starts them, and nobody sets that label for it.
-Ready and the merge then follow the reviews the organization's setting asks for, green light checks and a green `heavy test rows` ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9).
+Ready and the merge then follow [the reviews they need](a38.md#which-reviews-ready-and-a-merge-need), green light checks and a green `heavy test rows` ([ADR-3478](platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9).
 What this section says of a review comment, the gate `ci after review 1`, the label `ci` and the guard is the process of a repository whose reviews are comments.
 
 What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
