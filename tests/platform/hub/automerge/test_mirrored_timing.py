@@ -121,7 +121,7 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
     def read() -> None:
         with scene.stored.desk.hub.pool.connection() as connection:
             assert len(standing.tips(connection, scene.stored.repo, scene.clock())) == BRANCHES
-            # asked of a head the ledger does not prove whole (`mirrored._lost`)
+            # asked of every head whose rows the reader counted too (`mirrored._lost`)
             losses.lost(connection, github, losses.CHECK_EVENTS, scene.clock())
         held = scene.held()
         assert len(held.answer(f"{base}/issues/{NUMBER}/comments", ())) == OWN

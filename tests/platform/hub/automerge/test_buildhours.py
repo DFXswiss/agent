@@ -235,9 +235,13 @@ def before_the_opening(scene: Scene) -> None:
     gap(scene, "check_run", closed_by="expired", minute=-1)
 
 
-def behind_and_lost(scene: Scene) -> None:
+def behind_and_lost_before(scene: Scene) -> None:
     scene.healthy(ahead=0)
     before_the_opening(scene)
+
+
+def behind_and_lost(scene: Scene) -> None:
+    behind_and_lost_before(scene)
     gap(scene, "status", closed_by="expired")
 
 
@@ -278,9 +282,13 @@ GAVE: dict[str, tuple[Told, str, str, str]] = {
     ),
     "a loss before what passes": (
         behind_and_lost,
-        buildhours.PART, buildhours.LOST, ALL_OF_THE_LEDGER,
+        buildhours.PART, buildhours.LOST, "comments,reviews,timeline,head,flows",
     ),
-    "a check lost before the opening": (before_the_opening, buildhours.PART, buildhours.LOST, "flows"),
+    "a check lost before the opening before what passes": (
+        behind_and_lost_before,
+        buildhours.PART, buildhours.LOST, "comments,reviews,timeline,head,flows",
+    ),
+    "a check lost before the opening": (before_the_opening, buildhours.PART, buildhours.LOST, "head,flows"),
     "more comments": (lambda scene: scene.reader(comments=9), buildhours.PART, buildhours.ROWS, "comments"),
     "other checks": (lambda scene: scene.reader(ci="failure"), buildhours.PART, buildhours.ROWS, "head"),
 }  # fmt: skip

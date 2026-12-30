@@ -382,9 +382,11 @@ Amended on 2026-12-30 (#4451): the state `ci.head_checks` names for a commit is 
   For GitHub's merge commit the reader stores no state: `Mirrored.merge_of` compares the rows with the hub's own rows (`hub.core_check`) and relies on the delivery ledger.
 - A run whose delivery was lost is in no row, and a newer pass of its name hides it in the reader's state and counts too, so only the ledger shows the loss.
   Until this amendment the build of the facts did not ask for it at the head; now it reads the head's checks at GitHub once a delivery of checks was given up (`losses.lost`), as the other two did.
-  It looks from three days before the opening on, since the lost run may be older than every row.
-- No row that holds the head is given up for it: with a run or a status that did not succeed the rows stay the answer (`mirrored._holds`), because GitHub's lists are read by other rules (next point).
+  It looks from three days before the oldest row on, or before the opening where that is older, since the lost run may be older than every row; it asks also where the ledger proves the whole life of the pull request, which says nothing of the time before.
+- The build then judges the mirror's rows beside GitHub's lists (`hubfacts.check_lists`, `Mirrored.beside`), because those lists are read by other rules (next point).
+  So a row that holds the head still holds it, and the same trusted configuration leaves out the runs of ignored workflows in both, such as the canceller's skipped run on every head of a branch.
   Only a check the rows lack altogether can turn up in GitHub's lists as passed.
+- A Ready that follows such a loss builds the facts anew in place of carrying the draft's (`hubfacts._grounds`).
 - A stricter state in the mirror was built and dropped: it closes nothing for these consumers, and wherever it differs from the reader's they ask GitHub's lists instead.
   Those are read by other rules: a run with the slug `dfx-agent` and no ID counts in the mirror's rows and is left out as a display there, so a failure would have become a success.
 - Tests of the whole build and of the session's read hold the property, for the head and the merge commit, with the mirror as the source.
@@ -394,7 +396,7 @@ Older gaps, not changed by it:
 - The build does not see a lost and hidden run before the ledger looked for it, on a head that carries the hub's own entry of the light checks; without an entry it asks GitHub.
   The ledger proves a commit only 65 seconds after its newest delivery and compares about every 30 seconds, so a proof would send every build right after a check ended to GitHub and take back what [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) saved.
   GitHub's own word `unstable` does not show it there, since the open entry explains that word.
-- Nor does it see one on a head with a skipped or failed run of a workflow the lifecycle ignores: the mirror does not know which those are, so such a row counts as one that holds the head.
+- Nor does it look for one lost more than three days before both the opening and the oldest row of the head; no delivery says since when a commit exists.
 - A refusal with `403` (`owner`) is no loss for `losses.lost`, also where GitHub names this repository or none.
 - The hub, the device and the coordinator tell a display by the App's ID alone in some places and by its slug alone in others, and a status in one of the hub's two names is left out whoever posted it.
 - The reader's rollup itself knows no App; it would need the App stored in `hub.core_check`, so a migration.
