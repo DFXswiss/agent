@@ -216,7 +216,8 @@ def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> N
     for name, value in wrong.items():
         response = logs.scene.reader.browser.get(url, params={name: value}, extensions=free)
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
-    for name, value in {**wrong, "q": " "}.items():
+    # null is neither a cursor nor an outcome: it would begin the list again or take the filter away
+    for name, value in (*wrong.items(), ("q", " "), ("before", None), ("outcome", None)):
         response = logs.scene.reader.browser.post(f"{url}/search", json={"q": "x", name: value}, extensions=free)
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
     # the address takes no search text
@@ -228,14 +229,15 @@ def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> N
 
 @pytest.mark.parametrize("sort", views.SORTS)
 def test_a_search_of_the_record_never_sorts_all_of_it(logs: Logs, owner: psycopg.Connection[Any], sort: str) -> None:
-    """The index `log_query_wg` lacks the attempt, the last key of the order (`views.Source.tied`): a page sorts the
-    attempts of one operation as it reads them, never the 20,000 queries of the workgroup."""
+    """The index `log_query_order` holds the whole order, the attempt included: a page reads the rows of its window and
+    no other of the 20,000 queries of the workgroup, also where the ones at the window's edge began at one moment."""
     owner.execute(
         "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
         " logql, range_start, range_end, row_limit, direction, started_at)"
-        " SELECT md5((i / 2)::text)::uuid, 1 + i %% 2, %(wg)s, %(wg)s, %(wg)s, %(wg)s, %(wg)s, %(wg)s, 'x',"
-        " %(now)s - interval '1 hour', %(now)s, 1, 'backward', %(now)s - (i / 2) * interval '1 second'"
-        " FROM generate_series(2, 20001) AS i",
+        " SELECT md5((i / 4)::text)::uuid, 1 + i %% 4, %(wg)s, %(wg)s, %(wg)s, %(wg)s, %(wg)s, %(wg)s, 'x',"
+        # 4 attempts of each operation and 1,000 operations a moment: every edge of a window lies in a tie
+        " %(now)s - interval '1 hour', %(now)s, 1, 'backward', %(now)s - (i / 4000) * interval '1 second'"
+        " FROM generate_series(4, 20003) AS i",
         {"wg": UUID(str(logs.scene.wg)), "now": logs.ops.hub.clock()},
     )
     owner.execute("ANALYZE hub.log_query")
@@ -249,8 +251,8 @@ def test_a_search_of_the_record_never_sorts_all_of_it(logs: Logs, owner: psycopg
         assert page.rows == []
         assert page.last is not None
         [plan] = explained.plans
-        [read] = re.findall(r"using log_query_wg on log_query [^\n]*actual rows=(\d+)", plan)
-        assert views.SCAN <= int(read) < 2 * views.SCAN, plan
+        [read] = re.findall(r"using log_query_order on log_query [^\n]*actual rows=(\d+)", plan)
+        assert int(read) == views.SCAN, plan
         assert plan.count("Seq Scan") + plan.count("Bitmap") == 0, plan
         before = paging.encode_cursor(*page.last)
 

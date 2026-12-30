@@ -32,8 +32,9 @@ branch brought over; answer a platform job that asks for one earlier with the st
 
 ## Run a review
 
-- Each run is a subagent of its own, never the author, with `profile` `review` and, unless a job differs, a `model_id`.
-- Review 2 uses the `review2_model` of `github.get_pull_request`; null: ask again later, absent: choose as for Review 1.
+- Each run is a subagent of its own, never the author, with `profile` `review`.
+- Review 1 always runs on the implementer's agent program: name no `model_id`, and it follows the task's newest push.
+- Review 2 uses the `review2_model` of `github.get_pull_request`; null: ask again later, absent: name a `model_id`.
 - Order no review of a head without a changed file; the hub refuses its record, Ready and merge with `no_change_yet`.
 - Review 1 repeats until a pass finds no defect that holds the merge, at most five complete passes.
 
@@ -41,12 +42,11 @@ branch brought over; answer a platform job that asks for one earlier with the st
 
 - Check the pull request against the task, and name what the task asks and the change does not do.
 <!-- switch: task_todos -->
-- Read the to-do list first (`task.todo_list`): what stands open there is known and is not reported again.
-  Never add a finding with `task.todo_add`.
+- Read `task.todo_list` first, report nothing again that stands open there, and add no finding with `task.todo_add`.
 - Check every to-do the pull request claims as done; one that is not done is a finding.
 <!-- switch end -->
 <!-- switch: pull_records finding_classes task_todos -->
-  In the record it is a `task_todo` with that ID in `reopens`; the platform enters each `task_todo` as a to-do.
+  In the record it is a `task_todo` with that ID in `reopens`, which keeps its words; each other one shows its `text`.
 <!-- switch end -->
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.

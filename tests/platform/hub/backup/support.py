@@ -571,6 +571,12 @@ class Estate:
                 " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
                 (org, measuring_run, measuring_job, now),
             ),
+            # a night of the repository without a run (ADR-2852)
+            (
+                "INSERT INTO hub.measuring_night (id, org_id, repo_id, night, waits, reason, closed_at)"
+                " VALUES (%s, %s, %s, '2026-12-28', 'not_read', 'not_read', %s)",
+                (new_id(), org, core_repo, now),
+            ),
             # a note about a pull request of that repository (ADR-2925)
             (
                 "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id,"
@@ -1200,7 +1206,7 @@ class Estate:
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
                 " created_at, past_review, unserved_by, by_admin, waiting)"
                 " VALUES (%s, %s, %s, 'example-org/outside', 7, %s, ARRAY['e2e'], %s, 'open', %s,"
-                " true, %s, true, 'archive_not_synced')",
+                " true, %s, true, 'head_not_synced')",
                 (new_id(), org, wg, "b" * 40, writer.id, now, new_id()),
             ),
             (

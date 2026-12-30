@@ -168,11 +168,12 @@ implementations check them.
     The old form (`bundle_ct`) from a browser → `409 client_outdated`; the agent of an account alone keeps both forms; an own-identity agent → `403 forbidden`
 - Endpoint: `GET /v1/me/agents`
   - Auth / right: user
-  - Request → Response: `?state=&before=&limit=` (all optional) →
+  - Request → Response: `?state=&before=&limit=&sort=` (all optional) →
     `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
     null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
     With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
-    it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`)
+    it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`).
+    `sort` asks for a page as well, by the creation, `newest` or `oldest` first; a cursor belongs to its order (`contracts/changes/LISTS-VIEWS-ACCOUNT.md`)
 - Endpoint: `DELETE /v1/me/agents`
   - Auth / right: user
   - Request → Response: → `{revoked}`: every confirmed or active agent of the user revoked at once
@@ -1215,7 +1216,8 @@ commands and options as `agent-platform <group> --help` lists them):
     Each text is sealed here as the event `task.todo` of the new task (`ref` a new UUIDv7, the to-do's ID; author the signing identity, the agent where it has its own) and sent as `todos` of `POST /v1/tasks` in the order given.
     The events are sealed once per command: every send of that body again (the signed client's repeat, `task create`'s send without a mode only a default named) names the same pairs of to-do and text event in the same order.
     A new command with `--id` seals anew, the hub answers `id_conflict`, and the task the first attempt created is the answer (`existing`); the answer names `todos` (`todo_id`, `text_event_id`) in their order.
-    `todo list` reads a to-do of origin `order` only from the event its `text_event_id` names (the hub's answer of every to-do, DFXswiss/agent#2412), with the to-do's `ref` and its `created_by` as author; an event that does not open, or an answer without `text_event_id`, gives no text, never another event.
+    `todo list` reads a to-do of origin `order` only from the event its `text_event_id` names (the hub's answer of every to-do, DFXswiss/agent#2412), with the to-do's `ref` and its `created_by` as author; for an event that does not open, or an answer without `text_event_id`, `text` is a sentence that says so (`text_state` names the case), never the text of another event and never null.
+    A to-do of origin `review` reads its finding's own text, or the summary of the review when the finding has none, from the `review.verdict` the hub names in `review_texts` (DFXswiss/agent#4476).
 - Command: `task list|create|prompt|show|follow|close|operations|overview|charges|usage|github-identity|model-consent`, `task overview|list --order tokens|value|core_time|memory_peak|runtime|equivalent`
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs with their waiting and run time and the stored jobs with their run time from the task's sealed events (`machines`;
     since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the runtime of the work VMs is the measured one, and `machines.jobs` holds only the jobs stored before, with `jobs_note` saying so;

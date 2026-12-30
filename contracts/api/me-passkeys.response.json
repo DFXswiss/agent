@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-passkeys.response.json",
   "title": "GET /v1/me/passkeys response",
-  "description": "Body of a successful response to GET /v1/me/passkeys (03-api.md section 4.1, LISTS-ADMIN): one page of the caller's active passkeys, the newest first.",
+  "description": "Body of a successful response to GET /v1/me/passkeys (03-api.md section 4.1, LISTS-ADMIN): one page of the caller's active passkeys, the newest first or in the order `sort`.",
   "type": "object",
   "properties": {
     "passkeys": {

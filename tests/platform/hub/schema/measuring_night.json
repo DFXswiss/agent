@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["night", "date"],
+    ["waits", "text"],
+    ["reason", "text"],
+    ["closed_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(repo_id, night)",
+    "(repo_id) WHERE (closed_at IS NULL)",
+    "(org_id, night DESC, id DESC) WHERE (reason IS NOT NULL)"
+  ],
+  "closed": [
+    [
+      "waits",
+      ["no_task", "run_under_way", "not_read", "lists_not_read", "lists_moved", "start_failed", "no_pass"]
+    ],
+    [
+      "reason",
+      ["no_task", "run_under_way", "not_read", "lists_not_read", "lists_moved", "start_failed", "no_pass"]
+    ]
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-2852, migration 20261230102058_measuring_nights: one night of a measured repository, with the reason when it",
+      "had no measuring run"
+    ],
+    "writer": [
+      "a night is opened, noted and closed, and never deleted (E-66)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+    ]
+  }
+}

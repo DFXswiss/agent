@@ -1803,6 +1803,12 @@
   "src/agent_runner/model/uncounted.py": {
    "MAX_ITEMS": "page"
   },
+  "src/agent_hub/operations/child_refusal.py": {
+   "MAX_MODELS": "answer"
+  },
+  "src/agent_runner/operations/child_refusal.py": {
+   "MAX_MODELS": "answer"
+  },
   "src/agent_runner/operations/checks.py": {
    "ISSUE_TITLE_MAX": "size",
    "JOB_FILTER_MAX": "size",
@@ -2345,7 +2351,6 @@
   },
   "src/agent_runner/ci/controller.py": {
    "AUDIT_UNSENT_MAX": "answer",
-   "KEPT_ARCHIVES_MAX": "size",
    "LEFTOVER_MAX": "answer",
    "ORDERS_SEEN_MAX": "answer"
   },
@@ -2804,7 +2809,6 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
-   "PUSHED_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/read.py": {
@@ -2928,6 +2932,13 @@
    "SCAN_LIMIT": "size",
    "UNLINKED_ASKED_LIMIT": "size",
    "WAITING_MAX": "size"
+  },
+  "src/agent_hub/automerge/heads.py": {
+   "ANSWERS_MAX": "size",
+   "BACKOFF_MAX_S": "time",
+   "FOUND_MAX": "size",
+   "MAX_AGE_S": "time",
+   "REST_MAX": "size"
   },
   "src/agent_hub/automerge/owners.py": {
    "CHAIN_MAX": "size",
@@ -4004,7 +4015,11 @@
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/holder_seq/maximum": "integer",
    "/oneOf/0/properties/note/anyOf/1/properties/notes/maxItems": "page",
-   "/oneOf/0/properties/todo/anyOf/2/properties/open_todos/maximum": "open"
+   "/oneOf/0/properties/todo/anyOf/2/properties/open_todos/maximum": "open",
+   "/oneOf/0/properties/todo/anyOf/3/properties/next_after/anyOf/0/maximum": "integer",
+   "/oneOf/0/properties/todo/anyOf/3/properties/open_todos/maximum": "open",
+   "/oneOf/0/properties/todo/anyOf/3/properties/todos/maxItems": "page",
+   "/oneOf/2/properties/child_refused/properties/models/maxItems": "answer"
   },
   "contracts/api/workgroup-mac-booking-end.response.json": {
    "/properties/booking/properties/holders/maxItems": "answer",
@@ -5742,6 +5757,7 @@
    "/$defs/result_task_todo_list/properties/todos/maxItems": "page",
    "/$defs/task_todo/properties/finding_position/anyOf/0/maximum": "integer",
    "/$defs/task_todo/properties/position/maximum": "integer",
+   "/$defs/todo_review_texts/maxProperties": "page",
    "/$defs/visual_review/properties/defects/maximum": "answer",
    "/$defs/visual_review/properties/files/maxItems": "answer",
    "/$defs/result_ci_rerun/properties/checks/maxItems": "answer"
@@ -6297,6 +6313,7 @@
    "/oneOf/1/properties/changes/maxItems": "page"
   },
   "contracts/api/measuring-runs.response.json": {
+   "/properties/nights/maxItems": "page",
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
    "/properties/runs/maxItems": "page",

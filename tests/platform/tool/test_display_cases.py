@@ -6,6 +6,7 @@ read by `agent_platform.displays` as in the tool."""
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 import pytest
@@ -304,6 +305,12 @@ def test_a_failure_that_came_after_the_rollup_is_reported(pull: Entry, case: str
         (without(kept(), "status"),),
         (kept(), kept(status="in_progress")),
         (kept(), without(kept(), "status")),
+        # a commit status of the name the hub keeps as a check too says otherwise
+        (kept(), kept(kind="status", conclusion="failure")),
+        (kept(kind="status", conclusion="failure"), kept()),
+        (kept(), kept(kind="status", status="in_progress", conclusion=None)),
+        # both agree with each other, not with the entry
+        (kept(conclusion="failure"), kept(kind="status", conclusion="failure")),
     ],
 )
 @pytest.mark.parametrize("known", [True, False])
@@ -324,6 +331,29 @@ def test_the_status_that_always_passes_is_no_proof_of_a_run(pull: Entry) -> None
     assert observed([posted("SUCCESS", "agent/hub"), posted("SUCCESS", "a status")]) == "green"
 
 
-def test_a_passed_check_of_another_app_the_hub_keeps_proves_its_run(pull: Entry) -> None:
-    pull.update(answer(checks=(kept(),)))
+@pytest.mark.parametrize(
+    "beside",
+    [(), (kept(),), (kept(kind="status"),), (kept(name="another name", conclusion="failure"),)],
+    ids=["alone", "a second run", "a status that agrees", "another name"],
+)
+def test_a_passed_check_of_another_app_the_hub_keeps_proves_its_run(pull: Entry, beside: tuple[Entry, ...]) -> None:
+    pull.update(answer(checks=(kept(), *beside)))
     assert observed([PASSED]) == "green"
+
+
+def test_without_the_platform_s_tool_no_entry_is_a_display_and_the_reason_is_named(
+    pull: Entry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`agent` installed without `agent_platform`: what cannot be asked exempts nothing and is no error of its own."""
+    pull.update(answer(shows(ended())))
+    assert (measured([BUILD, ended()]), observed([BUILD, ended()])) == (OK, "green")
+    monkeypatch.setitem(sys.modules, "agent_platform.displays", None)  # the import raises `ImportError`
+    reason = "the agent platform's tool is not installed"
+    known = git_act.known_displays(REPO, NUMBER, HEAD, git_act.clocks())
+    assert known == git_act.Known(unknown=reason)
+    said = measured([BUILD, ended()])
+    assert said.startswith(f"check {NAME} is FAILURE")
+    assert reason in said
+    assert observed([BUILD, ended()]) == "failed"
+    assert observed([PASSED]) == "pending"  # nor is a passed entry of its name proof of a run
+    assert (measured([BUILD]), observed([BUILD])) == (OK, "green")  # what needs no display is judged as before

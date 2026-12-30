@@ -1,0 +1,7 @@
+{
+  "summary": "Every to-do of task.todo_list carries its text or says why there is none, and a finding of a review record may carry its own text.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_task_todo_list",
+    "contracts/ops/objects.json#/$defs/task_todo"
+  ]
+}

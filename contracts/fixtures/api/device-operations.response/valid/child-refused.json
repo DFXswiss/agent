@@ -1,0 +1,13 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "child_refused": {
+    "reason": "outside_combination",
+    "agent_program": "codex-app-server",
+    "access_kind": "subscription",
+    "models": [
+      "gpt-6.2-sol",
+      "gpt-6.3-astra"
+    ]
+  }
+}

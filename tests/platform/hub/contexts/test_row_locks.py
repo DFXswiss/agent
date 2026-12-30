@@ -123,8 +123,9 @@ _LOCK = re.compile(r"\bFOR UPDATE\b(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$)"
 _TABLE = re.compile(
     r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
 )
-_CODE = re.compile(r"^\s*(?:f?\"|\+ |.*\bexecute\(|.*= f?\"|.*\(f?\")")
-"""A line that continues an SQL text upwards (a string literal, a concatenation, the call that starts it)."""
+_CODE = re.compile(r"^\s*(?:f?\"|\+ |[A-Za-z_]\w* \+ f?\"|.*\bexecute\(|.*= f?\"|.*\(f?\")")
+"""A line that continues an SQL text upwards (a string literal, a concatenation, also one that starts with a constant
+as in `_KEPT + "..."`, the call that starts it)."""
 
 
 @pytest.fixture
@@ -174,24 +175,82 @@ def _statement(lines: list[str], index: int) -> str:
 
 
 _GROUP = re.compile(r"\([^()]*\)")
+_SEAM = re.compile(r'"\s*(?:\+\s*)?f?"')
+"""The end of a string literal and the start of the next one, with nothing but a `+` between them."""
+_NOISE = re.compile(r"(?:\bf)?\"|[+{}']")
+"""What Python writes between two parts of an SQL text."""
+_CLAUSE = re.compile(
+    r"(?<!DISTINCT )\b(SELECT|FROM|JOIN|WHERE|GROUP|ORDER|HAVING|WINDOW|LIMIT|OFFSET|SET|VALUES|RETURNING)\b"
+)
+"""The words that start a clause of a statement; `IS DISTINCT FROM` starts none."""
+_DERIVED = re.compile(r"\0(\d+)\0(?:\s*(?:AS\s+)?([a-z_]\w*))?")
+"""A derived table `_locked` has read, by its number, and its alias."""
 UNKNOWN = "?"
 """The table of a lock clause the scan cannot resolve (no table before it, or an `OF` name it does not find)."""
 
 
-def _locked(head: str, of: str | None) -> set[str]:
-    """The tables a lock clause locks, read from the SQL before it (`head`): those of its `OF` list, else every table
-    there; `UNKNOWN` for what it cannot resolve. A closed parenthesis is left out (a subquery, `EXISTS (SELECT ...)`):
-    `FOR UPDATE` locks only the rows of the statement's own `FROM`."""
-    while (shorter := _GROUP.sub(" ", head)) != head:
-        head = shorter
-    aliases: dict[str, str] = {}
-    for table, alias in _TABLE.findall(head):
-        aliases[table] = table
+def _clause(before: str, constants: dict[str, str]) -> tuple[str, str]:
+    """The word that starts the clause at the end of the text `before`, and what follows it there, both without closed
+    parentheses. A clause the text does not show counts as `FROM`, so no lock is missed."""
+    text = re.sub(r"\b\w+\b", lambda word: constants.get(word[0], word[0]), before)
+    text = " ".join(_NOISE.sub(" ", text).split())
+    while (shorter := _GROUP.sub("", text)) != text:
+        text = shorter
+    clauses = list(_CLAUSE.finditer(text))
+    return (clauses[-1][1], text[clauses[-1].end() :].strip()) if clauses else ("FROM", text.strip())
+
+
+def _in_from(before: str, constants: dict[str, str]) -> bool:
+    """Whether a parenthesis after the text `before` stands in the list of a `FROM`: after `FROM`, `JOIN`, `LATERAL` or
+    a comma of that list."""
+    clause, rest = _clause(before, constants)
+    rest = rest.removesuffix("LATERAL").rstrip()
+    return clause in ("FROM", "JOIN") and (not rest or rest.endswith(","))
+
+
+def _sources(text: str, derived: list[set[str]]) -> dict[str, set[str]]:
+    """The tables behind each name of one level of a statement: its tables, their aliases and its derived tables."""
+    names: dict[str, set[str]] = {}
+    for table, alias in _TABLE.findall(text):
+        names[table] = {table}
         if alias:
-            aliases[alias] = table
+            names[alias] = {table}
+    for number, alias in _DERIVED.findall(text):
+        names[alias or number] = derived[int(number)]
+    return names
+
+
+def _locked(head: str, of: str | None, constants: dict[str, str]) -> set[str]:
+    """The tables a lock clause locks, read from the SQL before it (`head`, with the text of the module constants it
+    names, each put first with the clause it stands in): those of its `OF` list, else every table there; `UNKNOWN` for
+    what it cannot resolve. `FOR UPDATE` locks the rows of the statement's own `FROM`, also those of a derived table
+    there (`FROM (SELECT ...) t`, at any depth). Every other closed parenthesis is left out
+    (`EXISTS (SELECT ...)`, `= (SELECT ...)`, a scalar one, a `WITH`)."""
+    named = [
+        f"{_clause(head[: word.start()], constants)[0]} {constants[word[0]]}"
+        for word in re.finditer(r"\b\w+\b", head)
+        if word[0] in constants
+    ]
+    levels, kept = [""], [False]
+    derived: list[set[str]] = []
+    for part in re.split(r"([()])", _SEAM.sub(" ", " ".join([*named, head]))):
+        if part == "(":
+            nested = kept[-1] and not levels[-1].strip()  # `FROM ((SELECT ...) t JOIN ...)`
+            kept.append(nested or _in_from(levels[-1], constants))
+            levels.append("")
+        elif part == ")" and len(levels) > 1:
+            inner = levels.pop()
+            levels[-1] += " "
+            if kept.pop():
+                tables = set[str]().union(*_sources(inner, derived).values())
+                derived.append(tables or ({UNKNOWN} if re.search(r"\bFROM\b", inner) else set()))
+                levels[-1] += f"\0{len(derived) - 1}\0 "
+        else:
+            levels[-1] += part
+    names = _sources(" ".join(levels), derived)
     if of is None:
-        return set(aliases.values()) or {UNKNOWN}
-    return {aliases.get(name.strip(), UNKNOWN) for name in of.split(",")}
+        return set[str]().union(*names.values()) or {UNKNOWN}
+    return set[str]().union(*(names.get(name.strip()) or {UNKNOWN} for name in of.split(",")))
 
 
 def offenders(
@@ -222,8 +281,7 @@ def offenders(
             for clause in _LOCK.finditer(code):
                 statement = _statement(lines, index)
                 head = statement[: len(statement) - len(stripped)] + code[: clause.start()]
-                named = [constants[word] for word in re.findall(r"\b\w+\b", head) if word in constants]
-                tables = _locked(" ".join([*named, head]), clause.group(1))
+                tables = _locked(head, clause.group(1), constants)
                 if (name, stripped) in SEEN:
                     tables = {SEEN[(name, stripped)]}
                 if tables & (GUARDED | {UNKNOWN}):
@@ -261,7 +319,26 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    c.execute(f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED", (x,))\n'
         '    read = "SELECT 1 FROM hub.merge_freeze WHERE org_id = %s"\n'
         '    c.execute(f"{read} FOR UPDATE", (x,))\n'
-        '    c.execute(f"{_TASK} FOR UPDATE", (x,))\n',
+        '    c.execute(f"{_TASK} FOR UPDATE", (x,))\n'
+        "_OPEN = (\n"
+        "    _TASK + \" AND state = 'open'\"\n"
+        '    " FOR UPDATE"\n'
+        ")\n"
+        '_BASE = "SELECT 1 FROM hub.credential c"\n'
+        "_DERIVED = (\n"
+        '    _BASE + " CROSS JOIN (SELECT id"\n'
+        '    " FROM hub.task) t FOR UPDATE"\n'
+        ")\n"
+        "def d(c):\n"
+        '    c.execute("SELECT 1 FROM hub.credential c CROSS JOIN (SELECT id"\n'
+        '              " FROM hub.task) t FOR UPDATE")\n'
+        '    c.execute("SELECT 1 FROM hub.credential c, LATERAL (SELECT id FROM hub.task) t FOR UPDATE OF t")\n'
+        '    c.execute("SELECT 1 FROM (SELECT x.id FROM (SELECT id FROM hub.session) x) s FOR UPDATE")\n'
+        '    c.execute(_BASE + ", (SELECT id FROM hub.task) t FOR UPDATE")\n'
+        '    c.execute("SELECT 1 FROM (hub.credential c JOIN hub.task t ON t.id = c.task_id) FOR UPDATE")\n'
+        '    c.execute(f"SELECT 1 FROM hub.credential c JOIN (SELECT id FROM {table}) t ON true FOR UPDATE OF t")\n'
+        '    c.execute(f"SELECT 1 FROM {_LIST} WHERE c.id = %s FOR UPDATE", (x,))\n'
+        '_LIST = "hub.credential c, (SELECT id FROM hub.task) t"\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
@@ -277,13 +354,34 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '              " WHERE s.id = w.session_id AND s.state = ANY(%s)) FOR UPDATE", (x,))\n'
         '    c.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (x,))\n'
         '    """A docstring that says the rows are held FOR UPDATE of hub.task."""\n'
-        "    # a comment that says hub.task is held FOR UPDATE\n",
+        "    # a comment that says hub.task is held FOR UPDATE\n"
+        "_LINK_OF_A_TASK = (\n"
+        '    _LINK + " AND task_id = (SELECT t.id FROM hub.task t WHERE t.number = 1)"\n'
+        '    " FOR UPDATE"\n'
+        ")\n"
+        "def e(c):\n"
+        '    c.execute("SELECT 1 FROM hub.credential c JOIN (SELECT id FROM hub.task) t ON true FOR UPDATE OF c")\n'
+        '    c.execute("SELECT c.id, (SELECT count(*) FROM hub.task) FROM hub.credential c"\n'
+        '              " ORDER BY c.id, (SELECT max(t.id) FROM hub.task t) FOR UPDATE")\n'
+        '    c.execute("SELECT 1 FROM hub.credential c"\n'
+        '              " WHERE c.id IS DISTINCT FROM (SELECT t.id FROM hub.task t LIMIT 1) FOR UPDATE")\n'
+        '    c.execute("SELECT 1 FROM hub.credential c JOIN (SELECT l.id FROM hub.pr_link l"\n'
+        '              " WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.id = l.task_id)) l ON true FOR UPDATE")\n'
+        '    c.execute("WITH open AS (SELECT id FROM hub.task) SELECT 1 FROM hub.credential c, open FOR UPDATE")\n'
+        '    c.execute(f"SELECT {_SCALAR} FROM hub.credential c WHERE c.id = %s FOR UPDATE", (x,))\n'
+        '_SCALAR = "c.id, (SELECT t.id FROM hub.task t WHERE t.id = c.task_id)"\n',
         encoding="utf-8",
     )
     # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
     # table to see), an `OF` name the scan cannot resolve, a strength given at run time, a lock after a local variable
-    # (no table to see, the form of develop's merging package) and after a module constant of a task; good.py also locks
-    # after a module constant of another table (`merging.freeze._ONE`), which the scan reads as that table
+    # (no table to see, the form of develop's merging package) and after a module constant of a task, also on a line of
+    # its own below the one that starts with the constant; good.py also locks after a module constant of another table
+    # (`merging.freeze._ONE`), which the scan reads as that table, also over two lines with a task only in a subquery
+    # (`subscriptions.store._KEPT_FAMILY`)
+    # The rest: PostgreSQL locks the rows of a derived table as well (a `SELECT` or a join in parentheses in `FROM`),
+    # after a module constant, over two literals, by its alias, in another one, after a comma, one whose table the scan
+    # cannot tell, and in a constant that stands in `FROM`; not those of a subquery elsewhere (also in a constant of the
+    # columns, `workplace.store._COLUMNS`), of a `WITH`, or of a derived table the `OF` leaves out
     assert offenders(tmp_path) == [
         "bad.py:3",
         "bad.py:6",
@@ -294,6 +392,15 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "bad.py:12",
         "bad.py:14",
         "bad.py:15",
+        "bad.py:18",
+        "bad.py:23",
+        "bad.py:27",
+        "bad.py:28",
+        "bad.py:29",
+        "bad.py:30",
+        "bad.py:31",
+        "bad.py:32",
+        "bad.py:33",
     ]
 
 
@@ -841,8 +948,7 @@ class LockOrder:
                 for clause in _ROW_CLAUSE.finditer(code):
                     statement = _statement(lines, line - 1)
                     head = statement[: len(statement) - len(stripped)] + code[indent : clause.start()]
-                    named = [self.sql[name][word] for word in re.findall(r"\b\w+\b", head) if word in self.sql[name]]
-                    if _locked(" ".join([*named, head]), clause.group(1)) & ORDERED:
+                    if _locked(head, clause.group(1), self.sql[name]) & ORDERED:
                         found.append((name, line, clause.start()))
         return found
 
@@ -905,14 +1011,26 @@ def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> N
         '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
         '    c.execute("UPDATE hub.task_follow SET state = 1 WHERE task_id = %s", (task,))\n'
         "def removed(c, session):\n"
-        '    c.execute("DELETE FROM hub.session WHERE id = %s", (session,))\n',
+        '    c.execute("DELETE FROM hub.session WHERE id = %s", (session,))\n'
+        '_BASE = "SELECT 1 FROM hub.credential c"\n'
+        "_DERIVED = (\n"
+        '    _BASE + " CROSS JOIN (SELECT id"\n'
+        '    " FROM hub.task) t FOR NO KEY UPDATE"\n'
+        ")\n"
+        "def derived(c):\n"
+        "    c.execute(_DERIVED)\n"
+        '    c.execute("SELECT 1 FROM hub.credential c CROSS JOIN (SELECT id"\n'
+        '              " FROM hub.session) s FOR UPDATE")\n'
+        '    c.execute("SELECT 1 FROM hub.credential c WHERE c.id = (SELECT t.id FROM hub.task t) FOR UPDATE")\n',
         encoding="utf-8",
     )
     graph = LockOrder(tmp_path)
     # `early` updates before its lock; `helper` is called by `unlocked` too; `lock_session` by `late`, which only a
-    # table names; `removed` deletes a session's row without the lock
-    assert graph.unordered(()) == ["locks.py:5", "writes.py:3", "writes.py:5", "writes.py:26"]
-    assert graph.unordered([("writes.py", "late")]) == ["writes.py:3", "writes.py:5", "writes.py:26"]
+    # table names; `removed` deletes a session's row without the lock; `derived` locks the rows of a derived table,
+    # through a constant and by itself, and none of the scalar subquery
+    writes = ["writes.py:3", "writes.py:5", "writes.py:26", "writes.py:30", "writes.py:35"]
+    assert graph.unordered(()) == ["locks.py:5", *writes]
+    assert graph.unordered([("writes.py", "late")]) == writes
 
 
 def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:

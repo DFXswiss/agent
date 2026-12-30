@@ -31,7 +31,8 @@
     "(hook) WHERE ask_pending",
     "(hook, repository_id, event, delivered_at) WHERE (closed_by = ANY (ARRAY['settled'::text, 'expired'::text, 'import'::text]))",
     "(repository_id, event, delivered_at) WHERE ((closed_by IS DISTINCT FROM 'stored'::text) AND (reason <> 'owner'::text))",
-    "(repository_id, event, delivered_at) WHERE ((event = 'push'::text) OR (event IS NULL))"
+    "(repository_id, event, delivered_at) WHERE ((event = 'push'::text) OR (event IS NULL))",
+    "(listed_at) WHERE ((event = 'push'::text) OR (event IS NULL))"
   ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
@@ -52,7 +53,9 @@
       "the newest delivery of an event of a repository the hub never stored, for the reads of a",
       "session's operations (#3069, migration 20261227150000_github_mirror_lost_facts);",
       "the pushes the hub did not hold around a workflow run, stored later or not (ADR-3800, migration",
-      "20261228221200_github_delivery_gap_push)"
+      "20261228221200_github_delivery_gap_push);",
+      "the pushes the hub did not hold by the hub's time it found them, which void the default branch's ancestry",
+      "answered before (migration 20261230100000_core_default_ancestry, hub.core_head_chain)"
     ],
     "writer": [
       "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",

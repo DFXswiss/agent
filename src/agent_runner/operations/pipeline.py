@@ -166,6 +166,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.model import orders, policy
 from agent_runner.operations import (
     checks,
+    child_refusal,
     ci_rerun,
     contentfree,
     drain,
@@ -1086,6 +1087,7 @@ class Pipeline:
                         ready_targets=ready_target.hub_takes(self.env.desired),
                         taken=record_fields.taken(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
+                        todo_texts=register.hub_names_texts(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                         mirror_targets=rights.hub_takes(self.env.desired),
                         rerun_targets=rerun_facts.hub_takes(desired),
@@ -1297,6 +1299,11 @@ class Pipeline:
         elif decision.mac_refused is not None:
             # the hub's step 5c (ADR-1106), named by the hub itself: which of its two refusals `workvm_unavailable`
             text = failures.MAC_REFUSALS[decision.mac_refused]
+        elif op.type == subagent_store.OP_TYPE and (decision.child_refused is not None or code == "params_invalid"):
+            # the hub's check H4b (ADR-4487): the refused parameter, why, and what is allowed
+            refused = decision.child_refused
+            text = child_refusal.NEUTRAL if refused is None else child_refusal.message(refused)
+            return {"code": code, "message": text, **failures.contract_pointers(child_refusal.pointers(refused))}
         elif decision.review_ended and op.type in failures.REVIEW_TYPES:
             # the hub's check H3b while `records_decide` is on, named by the hub itself: the record replaces the comment
             text = failures.REVIEW_ENDED

@@ -89,7 +89,17 @@ The owner's requirement of 2026-12-28 that outdated heads are cancelled automati
 2. It posts the commit status `release source branch` as `pending` on its own, older head, on either event, and fails when it cannot post it.
    So its green check run never passes for a result: where a check run and a status of the required name both stand on a head, both must pass, and for the hub a `pending` status is not green.
    When that commit becomes the head of a release pull request again, the status holds the merge until a dispatched run judges it.
-3. Every other refusal stays red: another base, head branch, repository or author, a dispatch on another branch, a closed pull request at the same head, an incomplete answer, and a head that does not contain the commit the run checks.
+3. Every other refusal stays red: another base, head branch, repository or author, a dispatch on another branch, a pull request closed without a merge at the same head (one merged there: next addendum), an incomplete answer, and a head that does not contain the commit the run checks.
 
 Rejected: a concurrency group that cancels the older run, because the hub and GitHub show a cancelled check run as red, and the group also cancelled runs of the current head (#1997, #2001).
 Rejected: a skipped job or a green end alone, because GitHub takes both as passed for a required check.
+
+## Addendum of 2026-12-30: a run for a merged pull request is not failed
+
+A release pull request can be merged between the start of a run and its read of the facts.
+That run failed then because the pull request was no longer open: #4323 was merged in the 4 seconds between the event of run 52519225109 on 297a0477 and its read, and a commit of `develop` looked red although nothing was wrong.
+
+1. The first step also reads whether the pull request is merged.
+   When it is merged at exactly the head the run checks and every other fact passed (base, head repository and branch, author, the branch of a dispatch), the run checks out nothing, judges nothing and ends without a red result.
+2. It posts the commit status `release source branch` as `pending` on that head, on either event, and fails when it cannot post it, for the reason of point 2 of the addendum above.
+3. A pull request closed without a merge stays red, and a merge excuses no other refusal.

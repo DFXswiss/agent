@@ -8,11 +8,15 @@ clear fields the hub needs into the registration (`agent_hub.operations.register
 
 | Type | `task_todo` | Answer (`todo`) |
 |---|---|---|
-| `task.todo_list` | `{after?}` | `{todos, next_after, open_todos}`, a page of 50 by position |
+| `task.todo_list` | `{after?, texts?}` | `{todos, next_after, open_todos, review_texts?}`, a page of 50 by position |
 | `task.todo_add` | `{}` | `{todo, open_todos}`, origin `session` |
 | `task.todo_done` | `{todo_id, repo, number, head_sha}` | `{todo, open_todos}` |
 | `task.todo_drop` | `{todo_id}` | none: a session never drops a to-do (`denied` `rights_denied`, H4b) |
 | `task.complete` | `{}` | `{error: params_invalid, reason: open_todos, open_todos}` while a to-do is open, else none |
+
+With `texts` (a device that opens the texts itself, only toward a hub of `limits.api` 22) the list also names in
+`review_texts` the `review.verdict` whose sealed parameters hold the words of each review record's to-dos
+(`agent_hub.records.store.review_texts`); an older device, which returns the answer as the result, never gets it.
 
 A registration of a to-do type without its field, or with a field that does not fit the type, is refused
 `params_invalid` (`refusal`, check H4b). `task.complete` takes the field from a device that knows the second condition
@@ -45,7 +49,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import psycopg
@@ -73,6 +77,7 @@ class TaskTodo(Strict):
     """`task_todo` of a registration (module docstring)."""
 
     after: Annotated[int, Field(ge=0, le=2**31 - 1)] | None = None
+    texts: Literal[True] | None = None
     todo_id: Uuid7 | None = None
     repo: Annotated[str, Field(pattern=REPO_RE, max_length=140)] | None = None
     number: Annotated[int, Field(ge=1, le=2**31 - 1)] | None = None
@@ -104,7 +109,7 @@ def refusal(kind: str, field: TaskTodo | None) -> tuple[str, str] | None:
         return "rejected", PARAMS_INVALID
     named = frozenset(field.model_dump(exclude_none=True))
     fits = {
-        LIST: named <= {"after"},
+        LIST: named <= {"after", "texts"},
         ADD: named == frozenset(),
         DONE: named == {"todo_id", "repo", "number", "head_sha"},
     }
@@ -133,19 +138,28 @@ def _one(connection: Connection, task: TaskRow, todo: store.Todo) -> dict[str, A
 
 
 def listed(
-    connection: Connection, task: TaskRow, after: int, *, limit: int = lists.PAGE, route: bool = False
+    connection: Connection,
+    task: TaskRow,
+    after: int,
+    *,
+    limit: int = lists.PAGE,
+    route: bool = False,
+    texts: bool = False,
 ) -> dict[str, Any]:
     """A page of at most `limit` of the task's to-dos by position, from after `after` (the answer of `task.todo_list`
     and of the route). With `route` (`contracts/api/task-todos.response.json`) also `review_runs`, the run of each
     review record the page's to-dos came from, by the record's ID, as the page's statement read it
     (`store.TODOS_OF_TASK`), and `total`, the to-dos over all pages (`store.todos_total`); the result of
-    `task.todo_list` never carries either (its contract is the guest's, `contracts/ops/objects.json`)."""
+    `task.todo_list` never carries either (its contract is the guest's, `contracts/ops/objects.json`). With `route` or
+    `texts` it names in `review_texts` where the words of the page's review to-dos stand (`store.review_texts`)."""
     page = store.todos_of_task(connection, task.org_id, task.id, after, limit)
     answer: dict[str, Any] = {
         "todos": todos.shown(connection, page.rows),
         "next_after": page.next,
         "open_todos": _count(connection, task),
     }
+    if route or texts:
+        answer["review_texts"] = store.review_texts(connection, task.org_id, page.rows)
     if route:
         answer["review_runs"] = {
             str(todo.record): todo.run for todo in page.rows if todo.record is not None and todo.run is not None
@@ -173,7 +187,7 @@ def perform(
     try:
         with connection.transaction():  # a savepoint: a refused work writes nothing
             if kind == LIST:
-                return listed(connection, task, field.after or 0)
+                return listed(connection, task, field.after or 0, texts=field.texts is True)
             actor = Actor(session.actor_kind, session.session_id)
             if kind == ADD:
                 todo = store.add_todo(
@@ -283,7 +297,7 @@ def replayed(
     row written before, the to-do itself tells whether this session did it so (`_bound`); otherwise such a to-do is
     `409 id_conflict`, because the first outcome cannot be told. `beyond` as of `perform`."""
     if kind == LIST:
-        return listed(connection, task, field.after or 0)
+        return listed(connection, task, field.after or 0, texts=field.texts is True)
     if kind == COMPLETE:
         return held(connection, task)
     todo_id = operation if kind == ADD else UUID(str(field.todo_id))

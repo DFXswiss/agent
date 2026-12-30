@@ -2,11 +2,14 @@
 // search text as the hub takes it and only in the body of a request, and an older hub that knows no view.
 import { describe, expect, it } from 'vitest';
 import { loadConfirmations } from '../../../src/core/account/stepConfirmations';
+import { loadPasskeys } from '../../../src/core/account/passkeys';
 import { loadAccountAudit } from '../../../src/core/agents/activity';
 import { type HubView, isNarrowed, readViewed, searchText, TEXT_MAX } from '../../../src/core/lists/view';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { lacksListPaging } from '../../../src/core/org/pages';
+import { readEntries } from '../../../src/core/org/access';
 import { listPlatformInvites } from '../../../src/core/platform/invites';
+import { listDevices } from '../../../src/core/push/api';
 import { loadLogs } from '../../../src/core/wg-settings/productionLogs';
 
 const NEWEST: HubView = { sort: 'newest', text: '', filters: {} };
@@ -86,6 +89,44 @@ describe('a view', () => {
       '/v1/me/step-confirmations?sort=newest&limit=100',
       '/v1/me/audit?limit=100&sort=oldest&before=c',
     ]);
+  });
+});
+
+describe('the order of the lists of an account and of the access of a member', () => {
+  const RESTRICTED = { restricted: ['times'], entries: [], next_before: null, total: 0 };
+  const answer = { ...RESTRICTED, kind: 'agent', passkeys: [], subscriptions: [], own: null };
+  const list = { org: 'o', user: 'u', kind: 'agent' } as const;
+
+  it('goes with every read of their pages, and a read without one names nothing', async () => {
+    const client = clientOf(() => answer);
+    const context = { client } as never;
+    expect(await loadPasskeys(client, null, 10)).not.toHaveProperty('viewed');
+    expect(await loadPasskeys(client, null, 100, NEWEST)).toMatchObject({ viewed: true, total: 0 });
+    expect(await loadPasskeys(client, 'c', 100, OLDEST)).toMatchObject({ viewed: true, total: 0 });
+    expect(await listDevices(client, 10, null)).not.toHaveProperty('viewed');
+    expect(await listDevices(client, 20, 'ab', OLDEST)).toMatchObject({ viewed: true, total: 0 });
+    expect(await readEntries(context, list, 'c', 10)).not.toHaveProperty('viewed');
+    expect(await readEntries(context, list, 'c', 100, NEWEST)).toMatchObject({ viewed: true, total: 0 });
+    const entries = '/v1/orgs/o/access/u/entries?kind=agent';
+    expect(client.targets).toEqual([
+      '/v1/me/passkeys?limit=10',
+      '/v1/me/passkeys?sort=newest&limit=100',
+      '/v1/me/passkeys?sort=oldest&before=c&limit=100',
+      '/v1/me/push-subscriptions?limit=10',
+      '/v1/me/push-subscriptions?limit=20&endpoint_sha256=ab&sort=oldest',
+      `${entries}&limit=10&before=c`,
+      `${entries}&limit=100&sort=newest&before=c`,
+    ]);
+  });
+
+  it('is asked of an older hub once: the list then comes as before', async () => {
+    const client = clientOf(old(answer, ['limit', 'before', 'endpoint_sha256', 'kind']));
+    expect(await loadPasskeys(client, null, 100, OLDEST)).toMatchObject({ viewed: false, total: 0 });
+    expect(await listDevices(client, 20, null, OLDEST)).toMatchObject({ viewed: false, total: 0 });
+    expect(await readEntries({ client } as never, list, null, 100, NEWEST)).toMatchObject({ viewed: false });
+    client.targets.length = 0;
+    await loadPasskeys(client, 'c', 100, OLDEST);
+    expect(client.targets).toEqual(['/v1/me/passkeys?before=c&limit=100']);
   });
 });
 

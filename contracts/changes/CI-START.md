@@ -101,7 +101,7 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older hub refuses the field with `400 request_invalid`, so nothing starts.
 - `api/workgroup-ci-starts-post.response.json`, `api/workgroup-ci-starts.response.json`: new optional fields of a start.
   `past_review` is true when the Review 1 was missing and passed over, `unserved` when a CI controller of the workgroup does not serve the repository.
-  `waiting` names what an open start waits for of the controller's regular poll (`head_not_synced`, `archive_not_synced`), else null.
+  `waiting` names what an open start waits for (`head_not_synced`: the controller's poll does not follow the head), else null.
 - `POST /v1/workgroups/{wg}/ci-starts`: `403 forbidden` names its `reason` (`wg_write`, `org_admin`, `wg_archived`).
   A pull request the hub keeps is `409 conflict` with `not_coordinated`, `no_task` or `other_workgroup` instead of `404 not_found`.
   That holds for a member's rerun too: one of a release that only tasks of other workgroups lead is `other_workgroup`, no longer `404` as the addendum of 2026-12-29 says.
@@ -109,11 +109,13 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `common.json`: new optional error detail `wg_id`: the workgroup that bears the checks, beside `other_workgroup`, and the one whose open start is repeated, beside `duplicate`, only for whoever may read it.
 - `api/device-ci-starts.response.json`: new required lists `past_review` and `poll_only` in the form of `reruns`, whose `checks` may be empty (every heavy check), `poll_only` with `rerun` and `by_admin`; each start stands in no other list, and the six lists together hold at most 20.
   An older runner or controller does not read them, so such a start waits for a newer one or expires after an hour.
+- `POST /v1/workgroups/{wg}/ci-starts`: `duplicate` counts no open start this change admits (past the review rule, or by the admin role alone) against a start or rerun with write rights in the workgroup.
 - `api/device-ci-start-post.request.json`, `audit/pr.ci_start.json`: the new reasons `other_workgroup`, `not_from_session` and `repository_not_served`; the last one ends nothing.
   `pull_request_left` ends an admin's start past the review rule whose pull request the controller saw closed or with another head.
-  `head_not_synced` and `archive_not_synced` end nothing and are shown as `waiting`.
+  `head_not_synced` ends nothing and is shown as `waiting`.
+  The reason `archive_not_synced` of the first form is taken back: `400 request_invalid`, which a controller of that form only logs; `audit/pr.ci_start.json` keeps it for older rows.
   Towards an older hub or runner, which refuses them, the controller ends a start of the first two `unknown_check` and reports nothing else.
-- `api/device-ci-start-post.response.json`: the `state` `open`, the answer to `repository_not_served`, `head_not_synced` and `archive_not_synced` alone.
+- `api/device-ci-start-post.response.json`: the `state` `open`, the answer to `repository_not_served` and `head_not_synced` alone.
 - `audit/pr.ci_start.json`: new reasons `not_coordinated` and `no_task`, new optional details `passed_over` (`review1_missing`) and `by_admin` (`true`: given by the admin role alone).
 - The routes serve a pull request of a repository the organization does not list from its row of `hub.pull_record_pull`, and an admin in every workgroup of the organization that is not archived.
 - `hub.ci_start.past_review` (boolean, default false), `by_admin` (boolean, default false), `unserved_by` (uuid, null) and `waiting` (text, null); migration `20261230054312_ci_start_past_review`.
