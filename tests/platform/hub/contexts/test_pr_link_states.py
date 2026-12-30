@@ -23,6 +23,7 @@ from agent_hub.contexts import jobs, linkstates, store
 from agent_hub.contexts.linkstates import Fact, LinkStates, age_class, rows_of
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
+from agent_hub.pulls.linked import from_delivery
 from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import (
@@ -77,13 +78,14 @@ CORE = replace(FACT, tied=True, listed=True, readable=True, core="open", core_at
 NAMED = replace(FACT, named=True, read="open", read_at=NOW)
 """A link whose pull request the hub read itself."""
 READERS = {
-    "current": (True, True),
-    "read_failure": (True, True),
-    "read_error": (True, False),
-    "unlisted": (False, True),
+    "current": (True, True, True),
+    "read_failure": (True, True, False),
+    "read_error": (True, False, False),
+    "unlisted": (False, True, False),
 }
-"""The states of a repository's reader, each with `Fact.listed` and `Fact.readable`. A short failure of the reader is no
-fact of its own: its row says what it said, and a newer read of the other source counts in either state."""
+"""The states of a repository's reader, each with `Fact.listed`, `Fact.readable` and `Fact.current` of a pull request it
+has a row of. The reader's row of `current` alone decides; in a short failure it says what it said, and a newer own read
+counts against it."""
 EARLIER, LATER = NOW - timedelta(minutes=5), NOW + timedelta(minutes=5)
 
 
@@ -132,12 +134,21 @@ def shown(*links: Fact) -> tuple[str, str | None]:
         (replace(CORE, read="closed", read_at=LATER), ("ended", "closed")),
         (replace(CORE, read="closed", read_at=NOW), ("ended", "closed")),
         (replace(CORE, read="closed", read_at=EARLIER), ("open", None)),
-        (replace(CORE, read="closed", read_at=LATER, read_error="failed"), ("open", None)),
         (replace(NAMED, read="closed"), ("ended", "closed")),
-        # a merge the hub read itself is never masked by the reader's row that still says open; a failed read says none
+        # a read that failed since takes nothing from an end read before, which keeps the time of its own read
+        (replace(CORE, read="closed", read_at=LATER, read_error="failed"), ("ended", "closed")),
+        (replace(CORE, read="closed", read_at=EARLIER, read_error="failed"), ("open", None)),
+        (replace(NAMED, read="closed", read_error="failed"), ("ended", "closed")),
+        # the reader's row alone decides while it is current, and a state of before GitHub's last change is none
+        (replace(CORE, current=True, read="closed", read_at=LATER), ("open", None)),
+        (replace(CORE, current=True, core="closed", read="open", read_at=LATER), ("ended", "closed")),
+        (replace(CORE, outdated=True, read="closed", read_at=LATER), ("open", None)),
+        (replace(CORE, outdated=True, core="closed", read="open", read_at=LATER), ("ended", "closed")),
+        # a merge the hub read itself is never masked by the reader's row that still says open
         (replace(CORE, read="merged", read_at=LATER), ("ended", "merged")),
         (replace(CORE, read="merged", read_at=EARLIER), ("ended", "merged")),
-        (replace(CORE, read="merged", read_at=LATER, read_error="failed"), ("open", None)),
+        (replace(CORE, read="merged", read_at=LATER, read_error="failed"), ("ended", "merged")),
+        (replace(CORE, current=True, outdated=True, read="merged", read_at=EARLIER), ("ended", "merged")),
         # what a device reported: a merge is final, a close only while the hub read nothing newer
         (replace(FACT, outcome="merged", outcome_seen_at=EARLIER), ("ended", "merged")),
         (replace(FACT, outcome="closed", outcome_seen_at=EARLIER), ("ended", "closed")),
@@ -362,7 +373,7 @@ def test_a_merge_the_watch_kept_stays_final_behind_a_reported_close(checkpoints:
     if grouped:
         links.append(linked(checkpoints, task, 2))
         desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", *links)
-    held_open(checkpoints)
+    held_open(checkpoints, one=True)
     desk.execute("UPDATE hub.pr_link_pull SET read_at = %s", now)
     watched(checkpoints, link, "merged")
     earlier = now - timedelta(minutes=30)
@@ -435,11 +446,13 @@ def test_a_pull_request_opened_again_is_open_after_the_next_pass(
 
 
 def named_as_tied(checkpoints: Checkpoints) -> None:
-    """The hub's own read (`held_open`) of the pull request each link is tied to (`tied`), by its name."""
+    """The hub's own read (`held_open`) of the pull request each link is tied to (`tied`), by its name, of the state
+    GitHub changed last."""
     held_open(checkpoints)
     checkpoints.outbox.desk.execute(
-        "UPDATE hub.pr_link_pull p SET repo = r.full_name, number = e.number FROM hub.pr_involvement n"
-        " JOIN hub.core_pull_task e ON e.id = n.id JOIN hub.core_repo r ON r.id = e.repo_id"
+        "UPDATE hub.pr_link_pull p SET repo = r.full_name, number = e.number, github_at = c.updated_at"
+        " FROM hub.pr_involvement n JOIN hub.core_pull_task e ON e.id = n.id JOIN hub.core_repo r ON r.id = e.repo_id"
+        " JOIN hub.core_pull c ON c.repo_id = e.repo_id AND c.number = e.number"
         " WHERE n.wg_id = p.wg_id AND n.epoch = p.epoch AND n.tag = p.tag"
     )
 
@@ -498,8 +511,35 @@ def test_the_state_of_a_repositorys_reader_reaches_the_facts(checkpoints: Checkp
     desk.execute(f"UPDATE hub.core_repo SET {READER_STATES[reader]}")
     with checkpoints.outbox.hub.pool.connection() as connection:
         [[found]] = linkstates._facts(connection, wg, [(1, link)])
-    assert (found.listed, found.readable) == READERS[reader]
-    assert (found.tied, found.core, found.named, found.read) == (True, "open", True, "open")
+    assert (found.listed, found.readable, found.current) == READERS[reader]
+    assert (found.tied, found.core, found.named, found.read, found.outdated) == (True, "open", True, "open", False)
+
+
+@pytest.mark.parametrize("reader", ["current", "read_failure"])
+def test_a_late_delivery_of_an_older_state_is_no_news_against_the_readers_row(
+    checkpoints: Checkpoints, reader: str
+) -> None:
+    """GitHub delivers the close of a pull request that was opened again since: the reader's row holds the newer change
+    and refuses it (`pulls.handoff.write_pull`), while the naming row, which has no state yet, takes it with the time of
+    now. The next delivery, of a close after that change, is one while the reader fails."""
+    task, _session = checkpoints.outbox.session()
+    link, desk, now = linked(checkpoints, task, 1), checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    tied(checkpoints, link)
+    named_as_tied(checkpoints)
+    desk.execute("UPDATE hub.pr_link_pull SET state = NULL, read_at = NULL, github_at = NULL")
+    desk.execute(f"UPDATE hub.core_repo SET {READER_STATES[reader]}")
+    [(name, changed)] = desk.rows(
+        "SELECT r.full_name, c.updated_at FROM hub.core_pull c JOIN hub.core_repo r ON r.id = c.repo_id"
+    )
+    late, new = changed - timedelta(minutes=1), changed + timedelta(minutes=1)
+    for at, state in ((late, ("open", None)), (new, ("open", None) if reader == "current" else ("ended", "closed"))):
+        payload = {"pull_request": {"number": 1, "state": "closed", "merged": False, "updated_at": at.isoformat()}}
+        with checkpoints.outbox.hub.pool.connection() as connection:
+            read_at = now + timedelta(minutes=5)
+            assert from_delivery(connection, [checkpoints.scene.org], name, payload, read_at) == 1
+        assert desk.rows("SELECT state, read_at FROM hub.pr_link_pull") == [("closed", read_at)]
+        link_pass(checkpoints)
+        assert state_of(checkpoints, link) == state
 
 
 @pytest.mark.parametrize("change", ["number = number + 1", "repo = 'example-org/other'"])
@@ -510,6 +550,7 @@ def test_a_name_of_another_pull_request_than_the_tied_one_says_nothing(checkpoin
     link, desk = linked(checkpoints, task, 1), checkpoints.outbox.desk
     tied(checkpoints, link)
     named_as_tied(checkpoints)
+    desk.execute(f"UPDATE hub.core_repo SET {FAILS}")  # the own read counts against the reader's row only then
     later = checkpoints.outbox.hub.clock() + timedelta(minutes=1)
     desk.execute("UPDATE hub.pr_link_pull SET state = 'closed', read_at = %s", later)
     link_pass(checkpoints)
@@ -682,6 +723,30 @@ def test_an_open_row_the_reader_does_not_keep_now_opens_no_link_again(
     assert opened() == {wg: [(1, link)]}
     desk.execute(f"UPDATE hub.core_repo SET {change}")
     assert opened() == {}
+
+
+def test_an_own_read_that_says_nothing_of_a_closed_link_does_not_look_for_it_as_opened_again(
+    checkpoints: Checkpoints,
+) -> None:
+    """The own read as open of a tied and closed link finds it only while it is of the same pull request
+    (`_facts_sql`) and the reader does not hold that one current: only then can it open the link."""
+    task, _session = checkpoints.outbox.session()
+    link, desk, wg = linked(checkpoints, task, 1), checkpoints.outbox.desk, UUID(checkpoints.scene.wg)
+    tied(checkpoints, link, state="closed", closed_at=checkpoints.outbox.hub.clock())
+    named_as_tied(checkpoints)
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("ended", "closed")
+
+    def opened() -> list[tuple[Any, ...]]:
+        with checkpoints.outbox.hub.pool.connection() as connection:
+            rows: list[tuple[Any, ...]] = connection.execute(linkstates._REOPENED, {"most": 10}).fetchall()
+        return rows
+
+    assert opened() == []
+    desk.execute(f"UPDATE hub.core_repo SET {FAILS}")
+    assert opened() == [(wg, 1, link)]
+    desk.execute("UPDATE hub.pr_link_pull SET number = number + 1")
+    assert opened() == []
 
 
 def test_a_closed_link_beside_one_that_goes_on_is_not_looked_for_as_opened_again(checkpoints: Checkpoints) -> None:

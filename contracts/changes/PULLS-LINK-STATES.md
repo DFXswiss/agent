@@ -9,9 +9,12 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 ## Words
 
 - `open`: the hub holds the pull request of the link as open, in a row of its reader (`hub.core_pull`) or in its own read of a named pull request (`hub.pr_link_pull`).
-  Of these two sources the newest successful evidence of the pull request's state decides, whichever it is from.
-  An end is final against older or equally old evidence, so only a later read as open opens the pull request again; a merge is final against any.
-  A failed read is no evidence, and neither is an open row of a repository the reader does not keep: one no longer listed, or one GitHub does not let the hub read.
+  The row of the reader decides while the reader holds the pull request current; else the newest evidence of the two does, whichever it is from.
+  An own read of a state older than GitHub's last change the reader's row holds, as a late delivery brings it, is no evidence.
+  An end is final against older or equally old evidence, so only a later read as open opens the pull request again; a merge is final against any, whichever source holds it.
+  A failed read is no evidence: it takes nothing from an end read before it, which counts on with the time of its own read, while an open state read before it says nothing any more.
+  The hub does not store such a close on the link's conflict watch before a read succeeds again, because the pull request may have been opened again.
+  Neither is an open row of a repository the reader does not keep: one no longer listed, or one GitHub does not let the hub read.
   A short failure of the reader leaves an open row as it is until the hub's own read says a later end.
 - `ended`: the hub holds it as merged or closed, or a device reported its end, by the link's outcome or by the kept state of its conflict watch.
   A merge is final whoever says it: also one the conflict watch kept for a link whose outcome a device reported as `closed`.
@@ -32,7 +35,7 @@ These rules hold on, for the state of each link and for the counted link, with e
 
 1. A merge ends every link of its pull request, whoever says it: a link beside a merged one leaves the open list of its task as well, and so does one whose merge only the hub holds.
 2. A pull request the hub holds as closed ends every link of it.
-   The hub holds it as closed when the newest successful evidence of its reader's row and of its own read of the named pull request says so, of the same moment the end (**Words**).
+   The hub holds it as closed when its reader's row says so while the reader holds it current, else when the newest evidence of that row and of its own read of the named pull request does, of the same moment the end (**Words**).
    So a close only the own read saw while the reader fails ends the link, although the reader's older row still says open.
 3. A pull request whose links are all closed, and none merged, is open again with all its links once the hub read it as open strictly after the newest of these closes.
    Each link counts by the newest of its outcome and its kept watch state; a read of the same moment, or one whose time is not known, opens nothing.
@@ -44,6 +47,8 @@ These rules hold on, for the state of each link and for the counted link, with e
    The hub never stores an end on the conflict watch of a link whose name says another pull request, nor while it is not known which one the links are.
 
 `tests/platform/hub/contexts/test_pr_link_states_table.py` compares the combinations of these facts, both sources of the hub together, with the rules of before and these five differences.
+For one link it takes every order of the times, for two links every order of up to four times.
+Of two links with more times, and of two links that each say for themselves which pull request they are, it takes a sample of the orders that changes from case to case.
 
 ## Queries of `GET /v1/workgroups/{wg}/pr-links`
 

@@ -436,7 +436,8 @@ On that day the figure "Open, linked to tasks" said 253: the hub held 43 of them
 It replaces what sections 9 and 11 say about how the workgroup's links, their figures and their age are read.
 
 - A link is open only while the hub holds its pull request as open; a link whose pull request it holds as merged or closed, or a device reported as ended, is ended.
-- The hub has two sources, the row of its reader and its own read of the named pull request, and the newest successful evidence of the two decides; an end is final against older or equally old evidence, and a failed read is no evidence.
+- The hub has two sources, the row of its reader and its own read of the named pull request, and the reader's row decides while the reader holds the pull request current, else the newest evidence of the two; an end is final against older or equally old evidence.
+  A failed read is no evidence and takes nothing from an end read before it, and an own read of a state GitHub changed since, as a late delivery brings it, is none either.
   So a close the own read saw while the reader fails ends the link although the reader's older row says open, and without newer evidence that row counts on.
 - The state is stored per link: of several links of one pull request one that goes on stands for it, and a link reported closed beside it has ended for its own task.
 - A close is not final: a pull request whose links are all closed is open again once the hub read it as open strictly after the newest close, of the outcome and of the conflict watch alike.
