@@ -151,7 +151,7 @@ def placer_for(context: Any, env: Any) -> Placer | None:
 
 
 def starts_for(context: Any) -> HubStarts | None:
-    """The hub's starts of heavy checks of the device's organizations (`ci.starts`,
+    """The hub's starts of checks of the device's organizations (`ci.starts`,
     docs/platform/pull-request-records.md "The comments end"); None while the device is not enrolled."""
     from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the session service
 
@@ -208,7 +208,7 @@ async def run_ci(context: Any) -> None:
         emit=emit,
         budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
-        starts=starts_for(context),  # the hub's starts of heavy checks (agent_hub.cistart)
+        starts=starts_for(context),  # the hub's starts of checks (agent_hub.cistart)
         keep=kept_files(context, workvms),  # a restart of the runner hands its checks over (ADR-1929)
     )
     await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost

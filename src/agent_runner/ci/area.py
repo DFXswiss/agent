@@ -20,7 +20,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
-| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
+| `starts` | - | `starts`: the hub's open starts of checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended it once; `automatic` |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
@@ -33,7 +33,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 - **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` and, when sent,
-  `uncounted` and `heavy` in their bounds), else None - also from an older hub; before the first device state after a
+  `uncounted` in its bounds), else None - also from an older hub; before the first device state after a
   start of the runner it refuses `not_ready` (not known yet). The area decides nothing about it: the hub chose the
   schedule, the controller carries it out, and without it repeats nothing. A controller whose links lead to an
   organization's page names that organization as its configuration writes it (`org`: the ID, the unique name or a former
@@ -722,7 +722,7 @@ class Area:
     """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
     every check runs on this device."""
     starts: Any = None
-    """The hub's starts of heavy checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
+    """The hub's starts of checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
     (`starts` and `start_end` are `unknown_op`)."""
     keep: runkeep.Folder | None = None
     """Where the area keeps its checks over a restart of the runner (`ci.keep`, `take_up`); None: a restart ends them

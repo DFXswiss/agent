@@ -120,3 +120,13 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - The routes serve a pull request of a repository the organization does not list from its row of `hub.pull_record_pull`, and an admin in every workgroup of the organization that is not archived.
 - `hub.ci_start.past_review` (boolean, default false), `by_admin` (boolean, default false), `unserved_by` (uuid, null) and `waiting` (text, null); migration `20261230054312_ci_start_past_review`.
 - Rollout order: the hub before the runners and the CI controllers.
+
+## Addendum 2026-12-30: a start names light checks only (ADR-4552)
+
+This addendum replaces every sentence above that starts a heavy check: no heavy check runs in the CI, on no order either.
+
+- `api/workgroup-ci-starts-post.request.json`: `checks` is required and holds 1 to 20 names; a request without a name is `400 request_invalid`.
+  This narrows the request on purpose: the start it asked for no longer exists, and a client from before this change that sends no name gets the refusal instead of a start.
+- A start that names a heavy check, or a stored one that names none, ends `refused` with the reason `unknown_check` of the controller; no reason is new.
+- The answers keep their form: an empty `checks` still stands on the starts of before this change and meant every heavy check of the base's definition.
+- The hub's own starts (`automatic`) are unchanged: they always ordered light checks only.

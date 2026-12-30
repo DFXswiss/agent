@@ -2423,7 +2423,7 @@
         },
         "ci_retry": {
           "type": "object",
-          "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. attempts and reasons hold for light checks, heavy names those of a heavy check. Absent (an older hub): no check is repeated",
+          "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. No heavy check runs in the CI (ADR-4552), so the hub sends no heavy any more. Absent (an older hub): no check is repeated",
           "properties": {
             "api": {
               "type": "integer",
@@ -2469,7 +2469,7 @@
             },
             "heavy": {
               "type": "object",
-              "description": "the schedule of a heavy check, with the same backoff_s: its own number of runs and its own closed reasons. Absent (an older hub): no heavy check is repeated; an older runner reads past it",
+              "description": "only from a hub from before ADR-4552: the schedule of a heavy check, with the same backoff_s: its own number of runs and its own closed reasons; a runner reads past it, since no heavy check runs in the CI",
               "properties": {
                 "attempts": {
                   "type": "integer",

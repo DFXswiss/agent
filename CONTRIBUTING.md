@@ -894,19 +894,16 @@ Otherwise the run does not start; the fixes go into the branch first.
 A run whose red result is known in advance proves nothing and holds runners that other pull requests wait for.
 
 The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
-Then `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order.
-`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller starts none of these checks here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for each of them.
-For this repository the CI controller starts no heavy check by itself, on a release pull request neither ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-Its code can do that for a repository whose controller entry names `release=staging>main` ([ADR-1929](docs/platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), so the live controller entry of this repository must not name it.
-The owner checks that setting on the controller's device; `tests/platform/runner/ci/test_start_rule.py` pins only the documented entry.
-The command:
+The file names only `static`, which is light and starts by itself.
+No heavy check runs in the platform's CI, in no repository and on no order ([ADR-4552](docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)); the CI only checks the rows of the heavy runs.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for it.
+A person with write access starts a light check again with a comment on the pull request:
 
 ```text
-/agent-ci run <40-hex head sha> [<check> ...]
+/agent-ci run <40-hex head sha> <check> ...
 ```
 
-It starts the named checks (without names: every heavy check) for exactly that head; a heavy check then still waits for the defect-free Review 1 comment of the head.
-The controller does not wait for the light checks, so nobody gives the command before they are green.
+It starts the named light checks for exactly that head, after its Review 1; a heavy check it names, or a command without a name, starts nothing.
 The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 
 - Suite: `test`

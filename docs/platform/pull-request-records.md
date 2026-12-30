@@ -930,18 +930,16 @@ Every switch stays off until the one activation turns them on together; no step 
 - The end of the comments: no step and no switch of its own; it follows `records_decide` for every coordinated repository at once (section "What follows a record instead of a comment").
   With `records_decide` on, the comments of the subsection "When the comments end" are neither asked for nor posted nor needed; with it off, everything stays as today.
 - The start of checks as a platform action and the link line, both built before the activation.
-  From the activation on the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
-  The action does what the command does: it names the current head of an open pull request and optionally checks, light or heavy; without names it starts every heavy check of the base's definition.
-  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error` or `cancelled` or, as a heavy check, `failure`, unless the start is a member's rerun (`rerun`), which runs the checks it names again whatever their end was ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29).
-  After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error` or `cancelled`.
-  On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
+  From the activation on the hub offers the start of the comment command `/agent-ci run <head sha> <check> ...` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
+  The action does what the command does: it names the current head of an open pull request and at least one light check; a heavy check never runs in the CI, so naming one starts nothing ([ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)).
+  It starts a check that already has a run on the head only when that run ended `error` or `cancelled`, unless the start is a member's rerun (`rerun`), which runs the checks it names again whatever their end was ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29).
+  On an ordinary head every check it starts still waits for the Review 1 of the head, which is then the record.
   Only an admin's explicit start (`past_review`) passes over a missing Review 1, for exactly the checks it orders of exactly that head and audited as such ([ADR-4463](adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
   An admin's local agent and hosted orchestrator may give that start on the admin's order, and a session never does.
   An admin of the organization starts checks in every workgroup of it that is not archived.
   The action serves a pull request outside the core repositories from its row as well, in the workgroup whose session created it, else in that of the row's task (`other_workgroup` in another one).
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
-  The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` starts its heavy checks by itself only while the pull request is no draft or carries the label `ci` ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
-  On a draft without `ci` it starts none, and there the action still starts the checks it names.
+  On a draft without `ci` a release head starts no check by itself, and there the action still starts the light checks it names.
   The comment command keeps working until the activation.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
@@ -1472,16 +1470,13 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
 
 - `src/agent_runner/ci/github.py:1204`: once per poll the CI controller reads the newest 100 comments of the whole repository for a line `/agent-ci run <head sha> [<check> ...]` ([ADR-889](adr/889-one-ci-start-rule.md)).
   A command counts only when its author is a person's account (GitHub type `User`, never a bot or an App) with the permission `admin`, `maintain` or `write` on the repository; a session posts it only on a person's explicit order.
-  It starts the named checks of `.agent/ci.json`, light or heavy, for exactly the current head of an open pull request; without names, every heavy check of the base's definition.
+  It starts the named light checks of `.agent/ci.json` for exactly the current head of an open pull request; without names, or for a heavy check, it starts nothing ([ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)).
   A named light check runs also on a draft without the label `ci`.
   Where records decide, the light checks start by themselves on such a draft once its Review 1 record without a merge blocker is stored (ADR-889 section 2 point 2).
-  On an ordinary head every check so started, light or heavy, still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md), `src/agent_runner/ci/controller.py:705` to `src/agent_runner/ci/controller.py:708`).
-  The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none (`src/agent_runner/ci/controller.py:2419` to `src/agent_runner/ci/controller.py:2429`, ADR-1929 point 4).
-  Within one run of the controller a check that already has a run on the head starts again by a command only when that run ended `error` or `cancelled` or, as a heavy check, `failure` ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29, points 7 and 8).
-  After a restart a new command starts a heavy check again whatever its earlier end, and a light check only after `error` or `cancelled` (`_new_run` and `_grow_runs` in `src/agent_runner/ci/controller.py`, ADR-1929 point 6).
-  The heavy checks of a `staging` -> `main` release head start by themselves only while the pull request is no draft or carries `ci` (ADR-1929 point 7).
-  The controller decides it at `src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433` and `src/agent_runner/ci/controller.py:2531`.
-  On a draft without `ci` only a command starts them.
+  On an ordinary head every check so started still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md), `Controller._accept` in `src/agent_runner/ci/controller.py`).
+  The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none.
+  A check that already has a run on the head starts again by a command only when that run ended `error` or `cancelled` ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29, point 8).
+  On a draft without `ci` only a command starts a check.
   A command for another head starts nothing.
   The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch`.
   `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.

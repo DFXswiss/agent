@@ -32,7 +32,7 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
             },
             "maxItems": 20,
-            "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
+            "description": "the named checks, sorted; the controller refuses a heavy one, and an empty list of a start from before ADR-4552, unknown_check"
           },
           "created_at": {
             "$ref": "../common.json#/$defs/time"
@@ -219,7 +219,7 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
             },
             "maxItems": 20,
-            "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
+            "description": "the named checks, sorted; the controller refuses a heavy one, and an empty list of a start from before ADR-4552, unknown_check"
           },
           "created_at": {
             "$ref": "../common.json#/$defs/time"
@@ -269,7 +269,7 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
             },
             "maxItems": 20,
-            "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
+            "description": "the named checks, sorted; the controller refuses a heavy one, and an empty list of a start from before ADR-4552, unknown_check"
           },
           "rerun": {
             "type": "boolean",

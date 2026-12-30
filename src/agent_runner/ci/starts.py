@@ -1,7 +1,7 @@
-"""The hub's starts of heavy checks for the CI controller (docs/platform/pull-request-records.md, "The comments end";
+"""The hub's starts of checks for the CI controller (docs/platform/pull-request-records.md, "The comments end";
 the hub's side: `agent_hub.cistart`, switch `ci_start_action`).
 
-A member with write rights asks the hub to start the heavy checks of a pull request head; the hub stores the start and
+A member with write rights asks the hub to start light checks of a pull request head; the hub stores the start and
 answers at once. The CI area relays the controller's two calls to the hub over the device's hub client
 (`agent_runner.ci.area.Area`, ops `starts` and `start_end`):
 

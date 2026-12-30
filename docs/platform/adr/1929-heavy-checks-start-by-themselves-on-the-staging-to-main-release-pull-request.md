@@ -1,6 +1,7 @@
 # ADR-1929: The CI controller starts the heavy checks by itself on the release pull request `staging` -> `main`
 
-Status: Accepted (2026-12-21, the owner's decision of that day); amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) ("heavy suites only by hand") for the checks of the platform CI controller on exactly one kind of head; [ADR-863](863-heavy-suites-only-by-manual-start.md) and the GitHub workflows of this repository stay as they are.
+Status: Superseded (2026-12-30) by [ADR-4552](4552-no-heavy-check-runs-in-the-ci.md): no heavy check runs in the CI, neither by itself nor on an order; only the amendment "a check goes on over a restart of the runner" stays, for light checks.
+Accepted before (2026-12-21, the owner's decision of that day); amended [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) ("heavy suites only by hand") for the checks of the platform CI controller on exactly one kind of head; [ADR-863](863-heavy-suites-only-by-manual-start.md) and the GitHub workflows of this repository stay as they are.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the rule never serves `DFXswiss/agent`; its controller entry does not name `release=staging>main`.
 Amended 2026-12-28 (section "Amendment: a heavy check a restart cut runs again once"): point 2 and the second consequence no longer hold for a check a restart of the runner cut.
 Amended 2026-12-30 (section "Amendment: a check goes on over a restart of the runner"): a restart hands the checks over, and one it still cuts runs again each time.

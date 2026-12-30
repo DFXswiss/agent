@@ -1,4 +1,4 @@
-// The start of heavy checks in the web client (pull-request-records.md, "The comments end";
+// The start of light checks in the web client (pull-request-records.md, "The comments end";
 // contracts/changes/CI-START.md): the switch, the calls it makes - only the hub's routes, never GitHub -, the head it
 // asks for and never another one, the names it checks before anything is sent, and the reasons of the hub's refusals.
 import { describe, expect, it } from 'vitest';
@@ -62,17 +62,24 @@ describe('a start', () => {
   it('never takes an answer of another head as the start', async () => {
     const client = new FakeClient();
     client.on(PATH, () => start({ head_sha: 'b'.repeat(40) }));
-    await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, HEAD, [])).rejects.toThrow('unavailable');
+    await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, HEAD, ['lint'])).rejects.toThrow(
+      'unavailable',
+    );
   });
 
   it('checks the head and the names before anything is sent', async () => {
     const client = new FakeClient();
-    await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, 'nothex', [])).rejects.toThrow(
-      'request_invalid',
-    );
-    await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, HEAD, ['Bad Name'])).rejects.toThrow(
-      'request_invalid',
-    );
+    const refused: [string, string[]][] = [
+      ['nothex', ['lint']],
+      [HEAD, ['Bad Name']],
+      [HEAD, []], // it once meant every heavy check, and none runs in the CI
+      [HEAD, Array.from({ length: 21 }, (_, index) => `lint-${index}`)],
+    ];
+    for (const [head, names] of refused) {
+      await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, head, names)).rejects.toThrow(
+        'request_invalid',
+      );
+    }
     expect(client.calls).toEqual([]);
   });
 

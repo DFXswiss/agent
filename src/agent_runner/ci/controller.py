@@ -101,8 +101,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    ended `taken` at the hub (`start_end`), or `refused` `unknown_check` when a name is no light check of it or a
    member's start names none (`ci.start_ended number=<n> reason=unknown_check`). A start the hub ordered itself for
    light checks this controller owes (ADR-3419, the runner's list `automatic`) names none and orders every light check
-   of that definition (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time: only the
-   next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's answer to an
+   of that definition (`ALL_LIGHT`). While the read of the starts fails, no intent's end is asked for the first time:
+   only the next read says whether the hub still lists the start and whether the hub ordered it itself. The hub's answer to an
    end says the latter again (`automatic`), for a start an older controller saved with names. A name no check
    holds refuses a start only once it is known to be a member's: the hub's own, listed with names by an older hub, may
    name a check the base renamed since. Only a `taken` the hub confirmed becomes a pending command exactly as a
@@ -202,8 +202,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   answer check in time` or `runner not reachable`, `waiting for GitHub (quota)` (the head's archive could not be
   fetched: GitHub's kind of failure), `owner of the pull request not known yet`, or `an earlier pull request waits for
   room first` (the strict order below; behind an earlier head whose `capacity` the runner did not answer, the runner's
-  reason under `runner`), `it was started for another workgroup than the one that bears the run now` (`owner`) or `the CI
-  controller cannot write its ledger` (`ledger`, only a check an admin's start released). Another reason replaces the
+  reason under `runner`), `it was started for another workgroup than the one that bears the run now` (`owner`) or `the
+  CI controller cannot write its ledger` (`ledger`, only a check an admin's start released). Another reason replaces the
   shown one only after `poll_seconds`, and an unchanged text is not posted again, so a waiting check costs GitHub one
   status per change. The check starts on the first tick on which `capacity` answers `fits`.
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
@@ -2223,9 +2223,10 @@ class Controller:
     def _ended_entries(self) -> list[dict[str, Any]]:
         """The ended runs whose key and end a restart must know (`ended_runs`): of every followed head each run that
         ended under a later key than the first (`Run.attempt`), has the status `error`, or is of an ordered check (a
-        new command after a restart takes the next key, so it never joins the old end), and the entries of an earlier start no run took up yet (`_new_run`; `_prune_ended` drops those of a closed
-        pull request or an older head). Bounded like the heads: at most one entry per check of the definition of each
-        open pull request's current head."""
+        new command after a restart takes the next key, so it never joins the old end), and the entries of an earlier
+        start no run took up yet (`_new_run`; `_prune_ended` drops those of a closed pull request or an older head).
+        Bounded like the heads: at most one entry per check of the definition of each open pull request's current
+        head."""
         found: dict[EndedKey, Ended] = dict(self.ended_runs)
         for head in self.heads.values():
             for run in head.runs:
@@ -2382,7 +2383,8 @@ class Controller:
     def _renew_key(self, head: Head, run: Run, orders: set[str]) -> None:
         """Give a queued check that `orders` order the next key where its own would join an end the runner may keep: a
         rerun's first key, and the key of a run from before the head or its definition was left (`left_runs`) when the
-        order runs such an end again - a rerun whatever it was, a plain start an `error`. A check whose start got no answer (`Run.unsure`) keeps its key: the runner may run it, and joins it."""
+        order runs such an end again - a rerun whatever it was, a plain start an `error`. A check whose start got no
+        answer (`Run.unsure`) keeps its key: the runner may run it, and joins it."""
         if run.state == "queued" and not run.unsure and self._joins_end(head, run, orders):
             self._next_key(head, run)
             self.log(f"ci.check_ordered_again number={head.number} check={run.check.name}")
@@ -2525,8 +2527,9 @@ class Controller:
         its end), so it is judged - never started afresh under its first key, never audited twice. A run a person's new
         command orders takes the next key, so it runs anew and never joins the old end: only when its status is `error`
         (`error` or `cancelled`) - as within one run of the controller (`_order_again`), or whatever its end when a
-        member's rerun names it (`runs_again`), which never starts under the first key. The same holds for a run from before the head or its definition was left and came
-        back (`left_runs`), except that a check that passed is not run again by a plain start.
+        member's rerun names it (`runs_again`), which never starts under the first key. The same holds for a run from
+        before the head or its definition was left and came back (`left_runs`), except that a check that passed is not
+        run again by a plain start.
 
         A run made here never takes the release of an earlier one (`Exemption`): only an admin's order that still waits
         releases it."""
@@ -2720,9 +2723,9 @@ class Controller:
         """End a head of the ledger that is no longer checked (`_settle`): cancel each of its started checks in the
         runner (`_cancel`) and, with a `note` (a newer head or definition superseded it, or it is refused now), post
         `error` with `note` on the contexts of its open checks and the aggregate, as the repository's `statuses` names
-        them - an older controller's heavy check's own context in every setting (`Orphan.own`) -, again on later ticks until GitHub takes
-        it (`leftovers`). The ledger holds open checks only, so a check
-        that ended keeps its final status. The keys its checks used are remembered (`left_runs`)."""
+        them - the own context of an older controller's heavy check in every setting (`Orphan.own`) -, again on later
+        ticks until GitHub takes it (`leftovers`). The ledger holds open checks only, so a check that ended keeps its
+        final status. The keys its checks used are remembered (`left_runs`)."""
         attempts = dict(orphan.attempts)
         for name, check_id in orphan.checks:
             if check_id is not None or name in attempts or name in orphan.unsure:
@@ -3921,8 +3924,8 @@ class Controller:
 
     async def _grow_runs(self, head: Head) -> bool:
         """Queue what the head may run now (ADR-889): its light checks while its pull request is not a draft or carries
-        the label `ci` (`Head.light`) and those a person's manual command ordered (`Head.orders`); each of them held until the head's Review 1 comment (ADR-902, `Head.held`). A check
-        already in `runs` is not added again. The head's archive is fetched when a check is added, or a check queued
+        the label `ci` (`Head.light`) and those a person's manual command ordered (`Head.orders`); each of them held
+        until the head's Review 1 comment (ADR-902, `Head.held`). A check already in `runs` is not added again. The head's archive is fetched when a check is added, or a check queued
         again after a restart (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when
         that failed (asked again on the next poll). The head's first run audits it `accepted`. A command that names a
         check with an open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label
@@ -4747,8 +4750,8 @@ class Controller:
         """Whether `item`, the last word of the pull request `number`, gives way to another followed pull request that
         reports the context on the same commit. That one posts its status there once more on the next tick (`_post`),
         since the last one GitHub took may be of `number`; an old last word would replace it, and nothing would post it
-        again. Beside a `failure` GitHub took (`settled`) `item` gives way to it as well while that is the newest status, but for a
-        newer `success` that nothing of another pull request followed, also no result that gave way since (`fallen`)."""
+        again. Beside a `failure` GitHub took (`settled`) `item` gives way to it as well while that is the newest
+        status, but for a newer `success` that nothing of another pull request followed, also no result that gave way since (`fallen`)."""
         failed = self.settled.get(item.place)
         newest = max(failed[0] if failed is not None else 0, self._fell(item.place))
         if failed is not None and item.state == "success" and item.order > newest:
