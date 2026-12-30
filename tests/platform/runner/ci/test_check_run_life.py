@@ -21,12 +21,12 @@ from agent_runner.ci import aggregate
 from agent_runner.ci.check_runs import FILE, Book, Place, Word
 from agent_runner.ci.controller import RUN_ENDED, Controller
 from agent_runner.ci.definition import STAMP, stamped
-from agent_runner.ci.github import REPLACED, AppGitHub, GitHubUnavailable, Pull
+from agent_runner.ci.github import REPLACED, AppGitHub, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA, config, config_data
-from .test_again import SCHEDULE, ScheduleLink
-from .test_controller import NEW, FakeGitHub, _controller, _tick
+from .test_again import ONE_HEAVY, SCHEDULE, ScheduleLink
+from .test_controller import DEFINITION, NEW, FakeGitHub, _controller, _tick
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
@@ -174,6 +174,125 @@ def test_a_check_run_again_after_runner_restarted_waits_and_runs_in_runs_of_its_
     scene.tick(poll=False)
     assert scene.runs(UNIT)[-1][0] == "success"
     assert scene.runs(ALL)[-1] == ("success", "2 of 2 passed")
+    assert scene.unfinished() == []
+
+
+def test_a_restart_during_the_wait_for_a_retry_keeps_the_run_that_waits(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.link.finish("ck-000000000001", "error", reason="runner_restarted", duration_ms=0, summary=None)
+    scene.tick(poll=False)
+    waiting = scene.runs(UNIT)
+    assert waiting[-1] == ("queued", "retry 2/3 after runner_restarted")
+    scene.start()
+    scene.poll()
+    assert scene.runs(UNIT) == waiting
+    scene.tick(after=400.0)
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+def _ordered(scene: Scene) -> list[Order]:
+    """The heavy `unit` runs by a person's command and the light `lint` beside it; the list takes further commands."""
+    scene.github.files["develop"] = ONE_HEAVY
+    orders = [Order(1, 7, SHA, ("unit",), 2_000_000.0)]
+
+    async def commands(_repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    scene.control.commands = commands
+    scene.tick()
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    return orders
+
+
+def _unit(scene: Scene) -> str:
+    """The ID of the check of `unit` that pull request 7 runs."""
+    [run] = [run for run in scene.control.heads[(REPO, 7)].runs if run.check.name == "unit"]
+    return str(run.check_id)
+
+
+@pytest.mark.parametrize(("state", "reason", "shown"), [("failed", None, "failure"), ("error", "vm_lost", "cancelled")])
+def test_a_new_start_of_an_ended_check_gets_a_run_of_its_own(
+    tmp_path: Path, state: str, reason: str | None, shown: str
+) -> None:
+    """GitHub never moves a completed run back: the ended one keeps its result, and the new start is a newer run."""
+    scene = Scene(tmp_path)
+    orders = _ordered(scene)
+    unit = _unit(scene)
+    scene.finish()
+    scene.link.finish(unit, state, reason=reason)
+    scene.tick()
+    ended, before = scene.runs(UNIT), scene.runs(ALL)
+    assert (ended[-1][0], before[-1][0], scene.unfinished()) == (shown, shown, [])
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    scene.tick()
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[: len(ended)] == ended
+    assert scene.runs(ALL)[: len(before)] == before
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    assert scene.runs(ALL)[-1][0] == "in_progress"
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1][0] for name in (UNIT, ALL)} == {"success"}
+
+
+def test_a_failure_github_did_not_take_ends_its_run_after_the_definition_changed(tmp_path: Path) -> None:
+    """The `failure` of a heavy check waits (`Leftover.stays`): no poll ends its run without that result meanwhile."""
+    scene = Scene(tmp_path)
+    _ordered(scene)
+    scene.link.finish(_unit(scene), "failed")
+    scene.double.faults["check_run"] = [(500, {})] * 100
+    scene.tick(poll=False)
+    scene.github.files["develop"] = ONE_HEAVY + b"\n"
+    scene.poll()
+    assert (SHA, UNIT, "in_progress") in scene.unfinished()
+    assert [item.state for item in scene.control.leftovers if item.context == UNIT] == ["failure"]
+    scene.double.faults.clear()
+    scene.tick()
+    scene.tick()
+    assert scene.runs(UNIT)[-1][0] == "failure"
+    scene.finish()
+    scene.tick()
+    assert scene.runs(UNIT)[-1][0] == "failure"
+    assert scene.control.leftovers == []
+    assert scene.unfinished() == []
+
+
+def test_a_waiting_failure_gives_way_to_the_success_of_another_pull_request(tmp_path: Path) -> None:
+    """`unit` passed for pull request 8 and then failed for 7, a draft on the same commit; GitHub took no write, and 7
+    closes. The newest run says what 8 reports, and nothing of 7 stays unfinished."""
+    scene = Scene(tmp_path)
+    scene.github.files |= {"develop": ONE_HEAVY, "main": DEFINITION}
+    scene.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "main")]
+
+    async def commands(_repository: Repository) -> Commands:
+        return Commands((Order(1, 7, SHA, ("unit",), 2_000_000.0),))
+
+    scene.control.commands = commands
+    scene.tick()
+    scene.tick(poll=False)
+    for run in scene.control.heads[(REPO, 8)].runs:
+        scene.link.finish(str(run.check_id))
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-1][0] == "success"
+    scene.link.finish(_unit(scene), "failed")
+    scene.double.faults |= {key: [(500, {})] * 100 for key in ("check_run", "check_runs")}
+    scene.tick(poll=False)
+    scene.github.files["develop"] = ONE_HEAVY + b"\n"
+    scene.poll()
+    assert [item.stays for item in scene.control.leftovers if item.context == UNIT] == [7]
+    scene.double.faults.clear()
+    scene.open = [Pull(8, SHA, "main")]
+    scene.tick()
+    scene.tick()
+    assert scene.control.leftovers == []
+    assert scene.runs(UNIT)[-1][0] == "success"
     assert scene.unfinished() == []
 
 

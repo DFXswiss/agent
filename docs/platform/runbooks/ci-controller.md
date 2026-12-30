@@ -673,7 +673,7 @@ Then switch a repository to `aggregate` in this order:
 A commit status has no state for "running", so GitHub draws a running check as the yellow dot of a waiting one.
 With `"reports": "check_runs"` the controller reports check runs of the App instead: queued, running with the turning symbol, and ended with its result ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)).
 Without the key the controller reports statuses, so an update of the controller alone changes nothing.
-The target is `check_runs` for each repository the controller serves: DFXswiss/backend, DFXServer/cloudflare, DFXServer/server, DFXServer/dfxcore, DFXswiss/tools and DFXServer/dfxstuff.
+The target is `check_runs` for each repository the controller serves, that is for each entry of `repositories` in its configuration.
 `both` keeps the yellow dot beside the check run and is no target.
 
 The configuration `/var/agent-ci/config.json` exists on the controller's host only and is versioned nowhere, so nothing in a repository shows or changes this setting.
