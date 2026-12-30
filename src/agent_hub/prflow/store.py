@@ -243,7 +243,8 @@ def candidates(
 
 def unstarted(connection: Connection[Any], limit: int) -> list[tuple[UUID, int]]:
     """At most `limit` open pull requests whose head has a clean Review 1 or the results of a measuring run and no
-    planned start of the light checks while the records decide (`_UNSTARTED`): every pass plans them, so a start never waits for the position of a cycle."""
+    planned start of the light checks while the records decide (`_UNSTARTED`): every pass plans them, so a start never
+    waits for the position of a cycle."""
     return [(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_UNSTARTED, (limit,)).fetchall()]
 
 
