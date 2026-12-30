@@ -81,6 +81,8 @@ export function AgentsScreen() {
   const { hasMore } = list.paging;
   const searching = useQueryParam(SEARCH_KEY)[0].trim() !== '';
   const named = useQueryParam(SORT_KEY)[0] === NAME;
+  /** The order by name or the search waits for the rest of the list. */
+  const unread = hasMore && (searching || named);
   const sorts = useMemo(
     (): readonly SortDef<Item>[] => [
       { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
@@ -108,20 +110,25 @@ export function AgentsScreen() {
         listId="settings.agents"
         title={t('agents.title')}
         back={{ to: '/settings', label: t('shell.page.account-title') }}
-        {...((list.code !== null || (hasMore && (searching || named))) && {
-          intro:
-            list.code === null ? (
-              <p role="status" className="text-sm text-gray-600" data-testid="agents.all.reading">
-                {t('agents.all.reading')}
-              </p>
-            ) : (
-              <div role="alert" className="flex flex-wrap items-center gap-2" data-testid="agents.load-failed">
-                <span>{t('agents.load-failed', { reason: reason(list.code) })}</span>
-                <button type="button" className="min-h-11 underline" onClick={load} data-testid="agents.retry">
-                  {t('agents.retry')}
-                </button>
-              </div>
-            ),
+        {...((list.code !== null || unread) && {
+          intro: (
+            <>
+              {/* a failed read does not make the list whole: why the order or the search does not apply stays said */}
+              {unread && (
+                <p role="status" className="text-sm text-gray-600" data-testid="agents.all.reading">
+                  {t('agents.all.reading')}
+                </p>
+              )}
+              {list.code !== null && (
+                <div role="alert" className="flex flex-wrap items-center gap-2" data-testid="agents.load-failed">
+                  <span>{t('agents.load-failed', { reason: reason(list.code) })}</span>
+                  <button type="button" className="min-h-11 underline" onClick={load} data-testid="agents.retry">
+                    {t('agents.retry')}
+                  </button>
+                </div>
+              )}
+            </>
+          ),
         })}
         filters={filters}
         filteredByHub

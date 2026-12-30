@@ -709,12 +709,12 @@ def test_the_open_confirmations_are_read_by_pages(checkpoints: Checkpoints) -> N
 def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(checkpoints: Checkpoints) -> None:
     """LISTS-VIEWS: the order by the time they expire, and a search in the method, the route and the target of the
     person's own open ones."""
-    owner, other = person(checkpoints), person(checkpoints)
+    owner, other = person(checkpoints), checkpoints.scene.reader.id
     targets = [victim(owner.hub, owner.user_id) for _ in range(3)]
     for target in targets:
         required(local_client(checkpoints, owner.user_id).delete(target))
         owner.hub.clock.advance(1)
-    required(local_client(checkpoints, other.user_id).delete(victim(other.hub, other.user_id)))
+    required(local_client(checkpoints, other).delete(victim(owner.hub, other)))
     path = "/v1/me/step-confirmations"
 
     def found(**query: str) -> list[str]:

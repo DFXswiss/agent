@@ -14,10 +14,11 @@
 // identical request (the hub answers it like the first one with the same expiry, 03-api.md section 1). The list shows open, used, revoked
 // and expired invitations (newest first, as the hub orders them, page by page); open ones can be revoked.
 import { formatCode, generateCode, inviteSecrets } from '../crypto/invite';
+import { type HubView, readViewed } from '../lists/view';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import { refuse } from '../org/batch';
 import { EXPIRY_HOURS, USER_EXPIRY_HOURS } from '../org/expiry';
-import { LIMIT, type ListPage, pageTotal, readHubPage } from '../org/pages';
+import { LIMIT, type ListPage, pageTotal, readViewPage } from '../org/pages';
 import { isRecord } from '../registry';
 
 /** The inviter right lives in a module of its own (`inviter.ts`, kept out of the first load). */
@@ -28,6 +29,8 @@ export const MAX_HOURS = 720;
 export { EXPIRY_HOURS, USER_EXPIRY_HOURS };
 
 type Client = Pick<SignedClient, 'request'>;
+
+const PATH = '/v1/platform/invites';
 
 /** A drawn invitation, ready to send (keep it to retry with the same ID and validity). */
 export interface PreparedPlatformInvite {
@@ -106,21 +109,24 @@ const isRow = (value: unknown): value is PlatformInviteRow =>
 
 /**
  * One page of the platform invitations below `before` (null: the newest page; `../org/pages.ts`), at most `limit`,
- * newest first, with the hub's total (`unavailable` for a malformed answer).
+ * newest first or in the `view` of the list page, with the hub's total (`unavailable` for a malformed answer).
  */
 export async function listPlatformInvites(
   client: Client,
   before: string | null = null,
   limit: number = LIMIT,
+  view?: HubView,
 ): Promise<ListPage<PlatformInviteRow>> {
-  const page = await readHubPage(client, '/v1/platform/invites', 'invites', before, limit);
-  if (!page.items.every(isRow)) throw new HubError('unavailable', 200);
-  return {
-    rows: [...page.items],
-    nextBefore: page.nextBefore,
-    truncated: page.truncated,
-    ...pageTotal(page.body),
-  };
+  return readViewed(client, PATH, view, before, async (params) => {
+    const page = await readViewPage(client, PATH, 'invites', before, limit, params);
+    if (!page.items.every(isRow)) throw new HubError('unavailable', 200);
+    return {
+      rows: [...page.items],
+      nextBefore: page.nextBefore,
+      truncated: page.truncated,
+      ...pageTotal(page.body),
+    };
+  });
 }
 
 /** Revokes an open platform invitation (repeating is a no-op at the hub; a used one: `invite_consumed`). */

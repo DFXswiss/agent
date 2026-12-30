@@ -749,8 +749,8 @@ def account_statement(
     - `open`: the other periods with a head from the floor on, for most pages none or one. Only their rows are read.
     - `page`: the newest `limit` + 1 of the rows found.
 
-    With `oldest` all of it is the other way round (`_Way`): the oldest row of each period, the rows above the cursor and
-    the newest row the page can hold, read from the same indexes backwards. The total is the same.
+    With `oldest` all of it is the other way round (`_Way`): the oldest row of each period, the rows above the cursor
+    and the newest row the page can hold, read from the same indexes backwards. The total is the same.
 
     Every read, also the one of the total, asks for an order its index yields. The first and the last day of the window
     hold rows outside it, and the period of the cursor's row newer ones; the index entries of these are read and left
@@ -845,9 +845,7 @@ def account_statement(
     return f"{page} {tally.joined(count, f'SELECT {_KEYS} FROM page', _KEYS, f'r.seq {way.rows}')}", params
 
 
-def account_rows_statement(
-    user: UUID, keys: list[tuple[Any, ...]], *, oldest: bool = False
-) -> tuple[str, list[Any]]:
+def account_rows_statement(user: UUID, keys: list[tuple[Any, ...]], *, oldest: bool = False) -> tuple[str, list[Any]]:
     """The statement that reads the rows of `keys` (`_KEYS`) from the table, newest first, with `oldest` the other way
     round, and its parameters.
 

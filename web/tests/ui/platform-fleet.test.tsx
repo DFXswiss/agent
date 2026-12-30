@@ -762,9 +762,10 @@ describe('platform overview: the landing page', () => {
     slow();
     const state = screen.getByTestId('platform-fleet.filter.state');
     fireEvent.change(state, { target: { value: 'restricted' } });
-    // the rows stay readable, said to be those of the choice before
+    // the rows stay readable, said to be those of the choice before, outside of the busy part
     expect(body).toHaveAttribute('aria-busy', 'true');
-    expect(within(body).getByTestId('platform-fleet.devices.pending')).toHaveTextContent(
+    expect(within(body).queryByTestId('platform-fleet.devices.pending')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.devices.pending')).toHaveTextContent(
       'These devices still belong to the previous selection.',
     );
     expect(devices()).toHaveLength(2);
@@ -795,7 +796,7 @@ describe('platform overview: the landing page', () => {
     fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'offline' } });
     expect(await screen.findByTestId('platform-fleet.error')).toBeVisible();
     expect(body).toHaveAttribute('aria-busy', 'true');
-    expect(within(body).getByTestId('platform-fleet.devices.pending')).toBeVisible();
+    expect(screen.getByTestId('platform-fleet.devices.pending')).toBeVisible();
     expect(devices()).toHaveLength(2);
     // back to the choice the rows belong to: they are current again, whatever the read says
     fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: '' } });
@@ -807,6 +808,26 @@ describe('platform overview: the landing page', () => {
     await waitFor(() => expect(devices().map((row) => row.dataset.device)).toEqual([OTHER_DEVICE]));
     expect(body).toHaveAttribute('aria-busy', 'false');
     expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+  });
+
+  it('says only the error where no row is shown and the read of another filter fails', async () => {
+    const w = await adminWorld();
+    const answer = w.client.routes.get(GET)!;
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const state = screen.getByTestId('platform-fleet.filter.state');
+    fireEvent.change(state, { target: { value: 'restricted' } });
+    expect(await screen.findByTestId('platform-fleet.devices.empty')).toHaveTextContent('No device matches');
+    w.client.on(GET, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(state, { target: { value: 'offline' } });
+    expect(await screen.findByTestId('platform-fleet.error')).toBeVisible();
+    // neither "Loading" beside the error nor a word on the matches
+    expect(screen.queryByTestId('platform-fleet.devices.empty')).toBeNull();
+    w.client.on(GET, answer);
+    fireEvent.change(state, { target: { value: 'restricted' } });
+    expect(await screen.findByTestId('platform-fleet.devices.empty')).toHaveTextContent('No device matches');
   });
 
   it('shows the first LANDING_ROWS of more devices and leads to all of them; says what the hub cut', async () => {

@@ -624,7 +624,8 @@ describe('AgentsSection', () => {
     silent();
     release();
     expect(await screen.findByTestId('agents.load-failed')).toBeVisible();
-    expect(screen.queryByTestId('agents.all.reading')).toBeNull();
+    // the error does not replace why the search shows nothing
+    expect(screen.getByTestId('agents.all.reading')).toBeVisible();
     silent();
     fail = false;
     fireEvent.click(screen.getByTestId('agents.retry'));
@@ -658,6 +659,27 @@ describe('AgentsSection', () => {
     expect(rows()).toHaveLength(100);
     readOn('agents.activity.all.rows');
     await waitFor(() => expect(rows()).toHaveLength(125));
+  });
+
+  it('has the hub list the account audit oldest first, without a search', async () => {
+    const targets: string[] = [];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf([], target),
+      'GET /v1/me/audit': (_method, target) => {
+        targets.push(target);
+        const rows = [auditRow(2), auditRow(1)];
+        return { rows: target.includes('sort=oldest') ? rows.reverse() : rows, next_before: null, total: 2 };
+      },
+    });
+    mount(w, <AccountCards />, '/settings/activity?sort=oldest');
+    expect(await screen.findAllByTestId('agents.activity.row')).toHaveLength(2);
+    expect(targets).toEqual(['/v1/me/audit?limit=100&sort=oldest']);
+    const sort = screen.getByTestId('agents.activity.all.sort') as HTMLSelectElement;
+    expect(sort.value).toBe('oldest');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    fireEvent.change(sort, { target: { value: 'newest' } });
+    await waitFor(() => expect(targets.at(-1)).toBe('/v1/me/audit?limit=100&sort=newest'));
+    expect(await screen.findByTestId('agents.activity.all.count')).toHaveTextContent('2 entries');
   });
 
   it('says on the page of the account audit that there is none, or that it does not load', async () => {

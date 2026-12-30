@@ -9,14 +9,14 @@ Every list with such a view takes this one module, so its parameters, its cursor
 - **Search** (`q`) and **filters**: the stored text holds the search text, whatever its case, and the stored value is
   the one asked for. The route names the columns, and only ones its answer shows this reader; both apply to the rows
   the reader may read (`Source.where`), never before that condition, so neither the hits nor the order tell of others.
-- **Window**: no index knows a part of a text, so a page with a search or a filter reads at most `SCAN` rows below its
+- **Window**: no index knows a part of a text, so a page with a search or a filter reads at most `SCAN` rows behind its
   cursor in the order asked for and answers those that fit, as the audit of a target does
-  (`agent_hub.audit.query.TARGET_SCAN`, ADR-1191). When the window was full and the page is not, `next_before` names
-  the last row of the window: such a page may hold fewer rows than `limit`, even none, and `next_before` null alone
-  means the end.
-- **Total**: without a search and a filter every page names it (`agent_hub.events.tally`). With one of them it is counted
-  in the statement of the page, as for every search of the hub, and named only when it is right: on the first page
-  whose window held the whole list. No other page names one, never a wrong one.
+  (`agent_hub.audit.query.TARGET_SCAN`, ADR-1191). When the window was full and the page is not, `next_before`
+  names the last row of the window: such a page may hold fewer rows than `limit`, even none, and `next_before` null
+  alone means the end.
+- **Total**: without a search and a filter every page names it (`agent_hub.events.tally`). With one of them it is
+  counted in the statement of the page, as for every search of the hub, and named only when it is right: on the first
+  page whose window held the whole list. No other page names one, never a wrong one.
 - **Cursor**: that of `agent_hub.events.paging`, with a mark of the view in front of the row's key for every view but the
   list's own order alone. A cursor of one view is `400 request_invalid` at `/before` with any other.
 
@@ -27,6 +27,7 @@ reaches a line of the process's log (`agent_hub.cli.WithoutQuery`).
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,6 +48,7 @@ fits in it. On a cold cache every row is a random read of the table: the reason 
 `agent_hub.audit.query.TARGET_SCAN`."""
 TEXT_MAX = 128
 """The longest search text, as in the contracts (`q`)."""
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _MARK = "|"
 
 
@@ -102,7 +104,7 @@ def view(
 ) -> View:
     """The view of a request. `filters` names each filter of the route with the value sent and the SQL condition of
     every value it knows. Anything malformed is `400 request_invalid` at the parameter's name."""
-    if text is not None and not (0 < len(text) <= TEXT_MAX and text.strip() and "\x00" not in text):
+    if text is not None and not (0 < len(text) <= TEXT_MAX and text.strip() and _CONTROL.search(text) is None):
         raise HubError("request_invalid", detail={"pointers": ["/q"]})
     chosen, conditions = list[tuple[str, str]](), list[str]()
     for name, (value, known) in (filters or {}).items():
@@ -234,6 +236,7 @@ def read(
     width = 3 + len(keys)  # the two numbers, the time and the keys of the window's last row; then `listed`
     fits = [tuple(record[width + 1 :]) for record in records if record[width]]
     rows, more = paging.cut(fits, page.limit)
+    behind: tuple[datetime, str] | None
     if more:
         behind = key(rows[-1][at], [rows[-1][one] for one in keys])
     else:

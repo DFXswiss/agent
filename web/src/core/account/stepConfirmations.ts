@@ -9,8 +9,9 @@
 // request the person's own identity signed for exactly that act (`request`): an agent only asks, and never signs it. A
 // row of that step without an act in form is left out, so nobody confirms what they do not see.
 import type { Envelope } from '../crypto/request';
+import { type HubView, readViewed } from '../lists/view';
 import type { SignedClient } from '../net/signedFetch';
-import { type ListPage, pageTotal, readHubPage } from '../org/pages';
+import { type ListPage, pageTotal, readViewPage } from '../org/pages';
 import { type AskedAct, askedOf } from '../personacts/acts';
 import { isRecord } from '../registry';
 import type { Credentials } from './ceremony';
@@ -141,19 +142,23 @@ export function parseConfirmations(answer: unknown): StepConfirmation[] {
   return found;
 }
 
-/** One page of `GET /v1/me/step-confirmations`, newest first, with the hub's number of the open ones. */
+/** One page of `GET /v1/me/step-confirmations`, newest first or in the `view` of the list page, with the hub's number of
+ *  the open ones. */
 export async function loadConfirmations(
   client: Pick<SignedClient, 'request'>,
   before: string | null,
   limit: number,
+  view?: HubView,
 ): Promise<ListPage<StepConfirmation>> {
-  const page = await readHubPage(client, PATH, 'confirmations', before, limit);
-  return {
-    rows: parseConfirmations(page.body),
-    nextBefore: page.nextBefore,
-    truncated: page.truncated,
-    ...pageTotal(page.body),
-  };
+  return readViewed(client, PATH, view, before, async (params) => {
+    const page = await readViewPage(client, PATH, 'confirmations', before, limit, params);
+    return {
+      rows: parseConfirmations(page.body),
+      nextBefore: page.nextBefore,
+      truncated: page.truncated,
+      ...pageTotal(page.body),
+    };
+  });
 }
 
 /** `POST /v1/me/step-confirmations/{id}/confirm` with a fresh passkey assertion (a cancelled gesture rejects with

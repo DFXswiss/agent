@@ -854,6 +854,9 @@
   "src/agent_hub/events/tally.py": {
    "TOTAL_MAX": "page"
   },
+  "src/agent_hub/events/views.py": {
+   "TEXT_MAX": "size"
+  },
   "src/agent_hub/milestones/operations.py": {
    "LIST_MAX": "page"
   },

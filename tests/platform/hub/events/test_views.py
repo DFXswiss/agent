@@ -1,5 +1,6 @@
-"""The order, the search and the filters of a paged list (`agent_hub.events.views`, LISTS-VIEWS.md): both orders walk the
-same rows, a search reads a bounded window, a total is named only when it is right, and a cursor belongs to its view."""
+"""The order, the search and the filters of a paged list (`agent_hub.events.views`, LISTS-VIEWS.md): both orders walk
+the same rows, a search reads a bounded window, a total is named only when it is right, and a cursor belongs to its
+view."""
 
 from __future__ import annotations
 

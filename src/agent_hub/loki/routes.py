@@ -47,7 +47,7 @@ from agent_hub.auth.fields import Uuid7
 from agent_hub.config import LokiLogin
 from agent_hub.device import features
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.events import tally, views
+from agent_hub.events import paging, tally, views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.loki import answer, claims, client, pending, release, service
@@ -257,10 +257,7 @@ async def post_claim(context: Context, principal: ActiveDevice, body: ClaimReque
     return await asyncio.to_thread(_claim, context, device_id(principal), UUID(body.session_id), body.position)
 
 
-def _view(
-    context: HubContext, user: UUID, wg: UUID, before: str | None, limit: str | None, asked: views.View
-) -> dict[str, Any]:
-    page = release.window(before, tally.bounded_limit(limit), asked)
+def _view(context: HubContext, user: UUID, wg: UUID, page: paging.Window, asked: views.View) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         return release.view(connection, wg, configured=context.config.loki is not None, page=page, asked=asked)
@@ -285,7 +282,8 @@ async def get_logs(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     asked = views.view(sort, q, {"outcome": (outcome, release.OUTCOMES)})
-    return await asyncio.to_thread(_view, context, user, path_id(wg), before, limit, asked)
+    page = release.window(before, tally.bounded_limit(limit), asked)
+    return await asyncio.to_thread(_view, context, user, path_id(wg), page, asked)
 
 
 @router.put("/v1/workgroups/{wg}/logs", auth="browser", right="org:admin")

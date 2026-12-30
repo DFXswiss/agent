@@ -42,6 +42,8 @@ export interface ListPage<T, M = unknown> {
   readonly total?: number | null | undefined;
   /** What the answer says beside its rows (the prices in force, the span of a sum): the view takes it with them. */
   readonly meta?: M | undefined;
+  /** Whether the hub applied the view the page asked for (`core/lists/view.ts`); absent for a read without one. */
+  readonly viewed?: boolean;
 }
 
 /** A page as the hub sent it: the named array's items (for the caller's own check) and the paging fields. */
@@ -76,6 +78,34 @@ function hubPage(body: unknown, key: string): HubPage {
   return { items: body[key] as unknown[], nextBefore: next ?? null, truncated: body.truncated === true, body };
 }
 
+/** The page of `path` below `before` with the list's own parameters `more`; the hub's refusal is passed on. */
+export async function askHubPage(
+  client: Client,
+  path: string,
+  key: string,
+  before: string | null,
+  limit: number,
+  more: Readonly<Record<string, string>>,
+): Promise<HubPage> {
+  const params = new URLSearchParams(more);
+  if (before !== null) params.set('before', before);
+  params.set('limit', String(limit));
+  return hubPage(await client.request('GET', `${path}?${params.toString()}`), key);
+}
+
+/** The page of a list with a view (`core/lists/view.ts`): its parameters `params`, null for the list as it is. */
+export const readViewPage = (
+  client: Client,
+  path: string,
+  key: string,
+  before: string | null,
+  limit: number,
+  params: Readonly<Record<string, string>> | null,
+): Promise<HubPage> =>
+  params === null
+    ? readHubPage(client, path, key, before, limit)
+    : askHubPage(client, path, key, before, limit, params);
+
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
  * whole list (module comment). `more` are the list's own parameters; an old hub refuses them like the paging and
@@ -91,11 +121,8 @@ export async function readHubPage(
   more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams(more);
-    if (before !== null) params.set('before', before);
-    params.set('limit', String(limit));
     try {
-      return hubPage(await client.request('GET', `${path}?${params.toString()}`), key);
+      return await askHubPage(client, path, key, before, limit, more);
     } catch (error) {
       if (!(error instanceof HubError && error.code === 'request_invalid')) throw error;
       unpaged.add(client);

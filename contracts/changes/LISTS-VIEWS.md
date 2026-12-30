@@ -17,7 +17,7 @@ A request without the new parameters gets exactly the answer of before.
 ## Meaning
 
 - `sort` is `newest`, the order of the list without it, or `oldest`, the same order the other way round.
-- `q` is a text of 1 to 128 characters that is not blank; a row fits when one of the named columns holds it, whatever its case.
+- `q` is a text of 1 to 128 characters that is not blank and holds no control character; a row fits when one of the named columns holds it, whatever its case.
 - Each of them asks for a page: `next_before` is there, and `limit` is 50 without one.
 - A cursor belongs to its order, search and filter; with any other it is `400 request_invalid` at `/before`.
 - A malformed value is `400 request_invalid` at the name of the parameter.

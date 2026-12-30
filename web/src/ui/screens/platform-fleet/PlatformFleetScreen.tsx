@@ -739,15 +739,16 @@ const filterOf = ({ state, kind, sort }: Chosen): FirstFilter => ({ state: state
  *  each on change to every device - and the search, which opens the full list: a label is sealed, so the hub cannot
  *  search it), the card table of the devices (name with its model, one state, one load figure, last seen, active work,
  *  VMs), "Show all" with the hub's number of devices, and the work starts. `pending`: the rows are those of the choice
- *  before, until the hub has answered this one. */
+ *  before, until the hub has answered this one; `failed`: its newest read failed, which `Status` says. */
 function Landing(props: {
   readonly fleet: Fleet;
   readonly names: KnownNames;
   readonly chosen: Chosen;
   readonly onChosen: (chosen: Chosen) => void;
   readonly pending: boolean;
+  readonly failed: boolean;
 }) {
-  const { fleet, names, chosen, onChosen, pending } = props;
+  const { fleet, names, chosen, onChosen, pending, failed } = props;
   const { state, kind, sort } = chosen;
   const { t } = useI18n();
   const units = useUnits();
@@ -1073,13 +1074,15 @@ function Landing(props: {
         </div>
         {/* the first `LANDING_ROWS` of the rows in their order, at every size (the table renders no more); "Show all"
             reaches the rest. While the hub has not answered the choice (a slow or a failed read), the rows are marked as
-            busy and said to be those of the choice before; without a row nothing is said of the matches yet */}
+            busy and said to be those of the choice before - outside of the busy part, whose changes a screen reader may
+            hold back until it is no longer busy -; without a row nothing is said of the matches yet, and of a failed
+            read only its error above */}
+        {pending && rows.length > 0 && (
+          <p className="px-4 pb-2 text-sm text-gray-600" role="status" data-testid="platform-fleet.devices.pending">
+            {t('platform-fleet.filter.pending')}
+          </p>
+        )}
         <div className="min-w-0" aria-busy={pending} data-testid="platform-fleet.devices.body">
-          {pending && rows.length > 0 && (
-            <p className="px-4 pb-2 text-sm text-gray-600" role="status" data-testid="platform-fleet.devices.pending">
-              {t('platform-fleet.filter.pending')}
-            </p>
-          )}
           <ResponsiveTable
             label={t('platform-fleet.devices')}
             columns={columns}
@@ -1087,9 +1090,11 @@ function Landing(props: {
             limit={LANDING_ROWS}
             getKey={deviceKey}
             rowAttributes={deviceAttributes}
-            empty={t(
-              pending ? 'platform-fleet.loading' : narrowed ? 'platform-fleet.filter.none' : 'platform-fleet.empty',
-            )}
+            {...(!(pending && failed) && {
+              empty: t(
+                pending ? 'platform-fleet.loading' : narrowed ? 'platform-fleet.filter.none' : 'platform-fleet.empty',
+              ),
+            })}
             {...(sort !== null && { sort })}
             onSort={(column) =>
               setSort({
@@ -1286,6 +1291,7 @@ export function PlatformFleetScreen() {
           chosen={chosen}
           onChosen={setChosen}
           pending={page.asked !== target}
+          failed={page.code !== null}
         />
       )}
     </Page>

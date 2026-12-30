@@ -436,7 +436,7 @@ describe('the list page of the confirmations', () => {
     const items = await screen.findAllByTestId('confirmations.item');
     expect(items).toHaveLength(12);
     expect(screen.getByTestId('confirmations.all.back')).toHaveAttribute('href', '/settings');
-    expect(calls).toContainEqual(['GET', '/v1/me/step-confirmations?limit=100', undefined]);
+    expect(calls).toContainEqual(['GET', '/v1/me/step-confirmations?sort=newest&limit=100', undefined]);
     fireEvent.click(within(items[0]!).getByTestId('confirmations.decline'));
     expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.t('confirmations.declined'));
   });
@@ -468,7 +468,24 @@ describe('the list page of the confirmations', () => {
     expect(screen.getAllByTestId('confirmations.item').map((item) => item.dataset.confirmation)).toEqual(
       all.map((row) => row.confirmation_id),
     );
-    expect(calls.map(([, target]) => target)).toContain('/v1/me/step-confirmations?before=next&limit=100');
+    expect(calls.map(([, target]) => target)).toContain('/v1/me/step-confirmations?sort=newest&before=next&limit=100');
+  });
+
+  it('asks the hub for the oldest first and for a target', async () => {
+    const calls = mountSection(
+      { 'GET /v1/me/step-confirmations': { confirmations: many(2), cut: false, next_before: null, total: 2 } },
+      null,
+      [],
+      { features: { step_confirmation: true } },
+    );
+    fireEvent.change(await screen.findByTestId('confirmations.all.sort'), { target: { value: 'oldest' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: EN.t('confirmations.search') }), {
+      target: { value: '/v1/passkeys/' },
+    });
+    await waitFor(() =>
+      expect(calls.at(-1)![1]).toBe('/v1/me/step-confirmations?sort=oldest&q=%2Fv1%2Fpasskeys%2F&limit=100'),
+    );
+    expect(await screen.findAllByTestId('confirmations.item')).toHaveLength(2);
   });
 
   it('says so when no agent waits', async () => {

@@ -176,7 +176,13 @@ def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> N
     texts = ['{app="api"} |= "Timeout"', '{app="web"}', '{app="api"} |= "timeout"', "of another workgroup: timeout"]
     outcomes = ["ok", None, "timeout", "ok"]
     for age, (text, outcome) in enumerate(zip(texts, outcomes, strict=True)):
-        logs.earlier(owner=logs.scene.writer.id, task=task, count=1, age=60 * (len(texts) - age))
+        logs.earlier(
+            owner=logs.scene.writer.id,
+            task=task,
+            count=1,
+            age=60 * (len(texts) - age),
+            finished=outcome is not None,
+        )
         logs.desk.execute("UPDATE hub.log_query SET logql = %s, outcome = %s WHERE logql = 'x'", text, outcome)
     logs.desk.execute("UPDATE hub.log_query SET wg_id = %s WHERE logql = %s", new_id(), texts[3])
 

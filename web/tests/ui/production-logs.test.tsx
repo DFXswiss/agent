@@ -113,6 +113,54 @@ describe('production logs of a workgroup', () => {
     expect(screen.getByTestId('wg-settings.logs.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings`);
   });
 
+  it('has the hub search the text, filter by the outcome and turn the order round', async () => {
+    const t = await taskWorld();
+    serveSettings(t);
+    const targets = () => t.client.of(`GET /v1/workgroups/${t.wg}/logs`).map((call) => call.target.split('?')[1]);
+    // the window of a search was full: no total, and a further page without a hit
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, (_body, target) => {
+      const searched = target.includes('q=');
+      const further = target.includes('before=');
+      return {
+        released: true,
+        set_by: null,
+        set_at: null,
+        configured: true,
+        queries: further ? [] : [searched ? { ...QUERY, outcome: 'timeout' } : QUERY],
+        next_before: searched && !further ? 'c' : null,
+        ...(!searched && { total: 1 }),
+      };
+    });
+    // what no filter offers never reaches the hub
+    mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings/logs?outcome=other&sort=size`);
+    expect(await screen.findByTestId('wg-settings.logs.query')).toHaveTextContent('successful · 3 entries');
+    expect(screen.getByTestId('wg-settings.logs.all.count')).toHaveTextContent('1 entry');
+    const outcome = screen.getByRole('combobox', { name: 'Outcome' }) as HTMLSelectElement;
+    expect([...outcome.options].map((option) => option.textContent)).toEqual([
+      'All',
+      'running',
+      'successful',
+      'invalid query',
+      'error of the log store',
+      'timed out',
+    ]);
+    fireEvent.change(outcome, { target: { value: 'timeout' } });
+    await waitFor(() => expect(targets().at(-1)).toBe('limit=50&outcome=timeout&sort=newest'));
+    fireEvent.change(screen.getByTestId('wg-settings.logs.all.sort'), { target: { value: 'oldest' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the text of the queries' }), {
+      target: { value: 'error' },
+    });
+    await waitFor(() => expect(targets()).toContain('limit=50&outcome=timeout&sort=oldest&q=error'));
+    expect(await screen.findByTestId('wg-settings.logs.query')).toHaveTextContent('timed out · 3 entries');
+    readOn('wg-settings.logs.all.rows');
+    await waitFor(() => expect(targets().at(-1)).toBe('limit=50&outcome=timeout&sort=oldest&q=error&before=c'));
+    // the end of the list, and still no number: the hub named none for this search
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.logs.all.rows.older')).toBeNull());
+    expect(screen.getByTestId('wg-settings.logs.query')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.logs.all.count')).toBeNull();
+    expect(targets()[0]).toBe('limit=50&sort=newest');
+  });
+
   it('names the task that asked by its title', async () => {
     const t = await taskWorld();
     serveSettings(t);

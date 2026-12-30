@@ -41,6 +41,14 @@ export interface SortDef<T> extends SortChoice {
   readonly compare: (a: T, b: T) => number;
 }
 
+/** What the hub does to the list of a page. */
+export interface ByHub {
+  /** It searches the list: the page has the search field. */
+  readonly searched: boolean;
+  /** A search or a filter leaves rows out: without a row the page says that none matches, never `empty`. */
+  readonly narrowed: boolean;
+}
+
 /** The filters of a sub-page with controls of its own, as the shell's filter bar holds them (`CustomFilters`), and
  *  what the bar's one "Reset" clears of them. */
 export interface PageFilters extends CustomFilters {
@@ -132,6 +140,9 @@ export interface FullListPageProps<T> extends ShellProps {
   /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
    *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
+  /** The hub orders, searches and filters the whole list (`useHubView.ts`): the page has a search field without `text`,
+   *  the rows stand as they came, and the control of the order stays while the chosen view is read. */
+  readonly byHub?: ByHub;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
   /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
@@ -239,7 +250,8 @@ function Titled({ heading, info }: { readonly heading: ReactNode; readonly info:
 
 export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
   const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
-  const searched = 'body' in props ? props.search === true : props.text !== undefined;
+  const searched =
+    'body' in props ? props.search === true : props.text !== undefined || props.byHub?.searched === true;
   const { bar, values, query, filtered } = useListBar(searched, filters, custom, props);
   const [sortValue] = useQueryParam(SORT_KEY);
   return (
@@ -280,7 +292,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           )}
           {props.body({ query, sort: chosen(props.sorts, sortValue)?.id ?? null, values })}
         </>
-      ) : props.ready === false ? (
+      ) : props.ready === false && (props.byHub === undefined || props.sorts === undefined) ? (
         props.empty
       ) : (
         <Listed {...props} query={query} values={values} filtered={filtered} />
@@ -337,25 +349,38 @@ function Listed<T>(
   // while the hub has a further page, or entries are left out, the loaded items are not the whole list: the page states
   // no number of them
   const partial = props.hasMore === true || props.incomplete === true;
-  const counted = !partial && props.uncounted !== true;
+  // the hub's view is read again: the control of the order stays, nothing is said of the rows
+  const reading = props.ready === false;
+  const counted = !partial && props.uncounted !== true && !reading;
   // "x of y" where the search or a filter narrows the items here, not where the hub did
-  const narrowed = props.filteredByHub === true ? query.trim() !== '' : props.filtered;
+  const narrowed = props.byHub === undefined && (props.filteredByHub === true ? query.trim() !== '' : props.filtered);
+  // one element for both cases below: the control is the same one before, while and after the view is read
+  const head = (
+    <div
+      className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${counted ? 'justify-between' : 'justify-end'}`}
+    >
+      {counted && (
+        <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
+          {narrowed
+            ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
+            : items.length === 1
+              ? t('calm.list.count.one')
+              : t('calm.list.count', { count: count(items.length) })}
+        </p>
+      )}
+      <SortSelect sorts={sorts} testId={testId} />
+    </div>
+  );
+  if (reading)
+    return (
+      <>
+        {head}
+        {props.empty}
+      </>
+    );
   return (
     <>
-      <div
-        className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${counted ? 'justify-between' : 'justify-end'}`}
-      >
-        {counted && (
-          <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-            {narrowed
-              ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
-              : items.length === 1
-                ? t('calm.list.count.one')
-                : t('calm.list.count', { count: count(items.length) })}
-          </p>
-        )}
-        <SortSelect sorts={sorts} testId={testId} />
-      </div>
+      {head}
       <TableFrame head={props.tableHead}>
         <WindowedList<T>
           listId={props.listId}
@@ -393,7 +418,7 @@ function Listed<T>(
                   {t('calm.list.none.loaded')}
                 </p>
               )
-            ) : items.length === 0 ? (
+            ) : items.length === 0 && props.byHub?.narrowed !== true ? (
               props.empty
             ) : (
               <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>
