@@ -1795,8 +1795,9 @@ def test_the_ledger_keeps_a_rerun_and_drops_one_that_does_not_fit() -> None:
 
 
 def past_start(ident: str = OTHER, *, checks: tuple[str, ...] = ("lint",), wg: str = WG) -> dict[str, Any]:
-    """An admin's start past the review rule, as the runner relays it (ADR-4463): with its workgroup."""
-    return {**start(ident, checks=checks), "wg_id": wg}
+    """An admin's start past the review rule, as the runner relays it (ADR-4463): with its workgroup and the time the
+    hub took it, by the wall clock of `_controller` the moment the controller reads it."""
+    return {**start(ident, checks=checks), "wg_id": wg, "created_at": "1970-01-12T13:46:40.000Z"}
 
 
 def _unreviewed(
@@ -2332,13 +2333,13 @@ def test_the_ledger_never_says_that_an_admins_start_is_live(end: str | None) -> 
     """The one rule of `StartIntent`: whatever the controller asked, and whatever an older one wrote, the entry reads
     as revoked, and an older controller finds the end `pull_request_left` in it, which it asks and nothing more."""
     live = StartIntent(*KEY, SHA, ("lint",), end, member=True, wg=WG, past=True, version=version_of(MIXED), since=5.0)
-    revoked = StartIntent(*KEY, SHA, ("lint",), PULL_LEFT, member=True, wg=WG, past=True, poll_only=True, since=5.0)
+    revoked = StartIntent(*KEY, SHA, ("lint",), PULL_LEFT, member=True, wg=WG, past=True, poll_only=True)
     entry = json.loads(json.dumps(live.entry(OTHER)))
     assert (entry["end"], start_intent_of(entry)) == (PULL_LEFT, (OTHER, revoked))
     older = {**entry, "version": version_of(MIXED), "seen": True}
-    del older["end"], older["since"]
-    for form in (older, {**older, "end": "taken"}, {**older, "since": "x"}, {**older, "since": float("nan")}):
-        assert start_intent_of(form) == (OTHER, replace(revoked, since=0.0))
+    del older["end"]
+    for form in (older, {**older, "end": "taken"}, {**older, "since": 7.0}):
+        assert start_intent_of(form) == (OTHER, revoked)
     for broken in ({"wg": None}, {"names": ["!lint"]}):
         assert start_intent_of({**entry, **broken}) is None
 

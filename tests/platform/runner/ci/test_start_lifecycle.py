@@ -283,15 +283,18 @@ def test_a_start_not_taken_yet_ends_for_good_once_the_pull_request_left(tmp_path
     assert (control.start_intents, control.past_review, _started(link)) == ({}, {}, [])
 
 
-def test_a_head_the_hub_knows_before_the_controller_is_no_closure(tmp_path: Path) -> None:
-    """The hub stores a start for a head this controller's list does not show yet: the start waits for the next one."""
+def test_a_start_of_a_head_the_younger_list_does_not_show_is_over(tmp_path: Path) -> None:
+    """A poll reads the starts before the pull requests, so a list without the start's head says that the head left,
+    also when no poll saw it before: `taken` is never asked, and the head that comes needs a new start."""
     control, link, github, clock, _logs = _unreviewed(tmp_path)
     link.hub.starts[OTHER], link.past = past_start() | {"head_sha": NEW}, {OTHER}
-    _ticks(control, clock, 2)
-    assert (link.ops("start_end"), control.start_intents[OTHER].seen) == ([], False)
+    _ticks(control, clock, 1)
+    assert link.ops("start_end") == [{"start_id": OTHER, "outcome": "refused", "reason": PULL_LEFT}]
     github.open = [replace(github.open[0], head_sha=NEW)]
     _ticks(control, clock, 3)
-    assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, NEW, "lint")])
+    assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+    assert _pass_over(control, link, clock, past_start(FOURTH) | {"head_sha": NEW}) == ("taken", None)
+    assert _started(link) == [(7, NEW, "lint")]
 
 
 def test_a_spent_release_ends_with_the_pull_request(tmp_path: Path) -> None:
@@ -449,7 +452,7 @@ def test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordina
     twin = {**ADMITTED[kind], "head_sha": "f" * 40}  # of a head the pull request does not have: it starts nothing
     without, other = _reads(tmp_path / "without", twin, case, definition, past=past)
     assert _facts(with_it) == _facts(without)
-    assert [body["reason"] for body in other.ops("start_end")] == ([PULL_LEFT] if revoked else [])
+    assert [body["reason"] for body in other.ops("start_end")] == ([PULL_LEFT] if past else [])
     if "draft" in case:
         assert (with_it, _started(link)) == (without, [])
         assert {ident: end[:2] for ident, end in link.hub.ended.items()} == (

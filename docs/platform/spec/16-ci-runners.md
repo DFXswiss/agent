@@ -2290,7 +2290,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A start past the review rule is live only in the memory of the controller that read it (`controller.StartIntent`); the ledger holds it as revoked from the first note on.
    `Controller._revoke` alone revokes one: its pull request closed or got another head, the definition changed while the hub's answer was missing, or the hub refused its `taken`.
    A revoked start releases nothing any more and is ended `pull_request_left` at the hub, also by a restarted controller.
-   It stays noted for two hours, also while the hub's page does not show it (`BYPASS_KEEP_S`).
+   It stays noted while the hub lists it or its list cannot be read, and for two hours after it was noted (`BYPASS_KEEP_S`, the monotonic clock).
+   One list of the open pull requests without the start's head revokes it, whether or not a poll saw that head before.
+   A start older than what this controller itself saw of the head without a break, by the hub's time of it, is revoked too (`controller.Controller._stands`).
    A start that names its workgroup - a rerun, one past the review rule and every start of a pull request outside the core repositories (list `poll_only`) - waits while no workgroup bears the run yet.
    One of another workgroup is refused `other_workgroup`, and one of a pull request no session created `not_from_session`.
    No start of the lists `past_review` and `poll_only` causes a read of a fact at GitHub ([E-93](../KONZEPT.md#e-93)): its head is not followed for it.

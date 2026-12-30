@@ -12,19 +12,21 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_runner.ci import controller as controller_module
+from agent_runner.ci.aggregate import DESCRIPTION_MAX
 from agent_runner.ci.controller import HELD, LEDGER, PULL_LEFT, Controller, StartIntent
 from agent_runner.ci.definition import version_of
 from agent_runner.ci.github import GitHubUnavailable
-from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.link import LinkDown, LinkRefused, LinkUnreached
 
 from .kit import PR_OWNER, REPO, SHA, WG
-from .test_controller import HEAVY_DEFINITION, NEW, _statuses
+from .test_controller import HEAVY_DEFINITION, NEW, _statuses, _tick
 from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_start_lifecycle import DRAFT, _leaves
 from .test_starts_controller import (
@@ -46,6 +48,7 @@ from .test_starts_controller import (
     _unreviewed,
     outside_start,
     past_start,
+    start,
 )
 
 LINT = [(7, SHA, "lint")]
@@ -244,8 +247,12 @@ def test_a_revoked_start_the_hub_does_not_find_stays_revoked(tmp_path: Path, cod
     _leaves(control, github, clock, "closed")
     _ticks(control, clock, 3)
     assert (control.start_intents[OTHER].end, _started(link)) == (PULL_LEFT, [])
-    control.wall = lambda: 1_000_000.0 + controller_module.BYPASS_KEEP_S
-    link.hub.hidden = {OTHER}
+    clock[0] += controller_module.BYPASS_KEEP_S
+    _ticks(control, clock, 1)
+    assert OTHER in control.start_intents  # still listed
+    link.hub.hidden, link.fail["starts"] = {OTHER}, [LinkDown("x")]
+    _ticks(control, clock, 1)
+    assert OTHER in control.start_intents  # nobody could read whether it is
     _ticks(control, clock, 1)
     assert control.start_intents == {}
 
@@ -295,17 +302,133 @@ def test_what_an_older_controller_wrote_as_live_is_revoked(tmp_path: Path, older
     _runs_again(control, link, clock)
 
 
-@pytest.mark.parametrize("since", [None, 7, float("inf"), 0.0, 2_000_000.0, 999_990.0])
-def test_a_note_of_a_revoked_start_is_kept_from_a_time_that_can_be(tmp_path: Path, since: float | None) -> None:
-    """The time an older form does not say, or a clock that was set back, never makes a note end early or stay for
-    ever."""
-    control, _link, _github, _clock, _logs = _setup(tmp_path)
-    given = {**STARTS, "id": OTHER, "names": ["lint"], "past": True, "since": since}
+def test_a_note_of_a_revoked_start_is_kept_from_the_restart_on(tmp_path: Path) -> None:
+    """Whatever time an older form names, the note never ends early: how long the stop took nobody knows."""
+    control, _link, _github, clock, _logs = _setup(tmp_path)
+    clock[0] = 50.0
+    given = {**STARTS, "id": OTHER, "names": ["lint"], "past": True, "since": 7.0}
     control._load_starts([given, {**given, "id": "x"}, {**given, "id": THIRD, "repo": "example-org/not-served"}])
-    assert {ident: intent.since for ident, intent in control.start_intents.items()} == {
-        OTHER: since if since == 999_990.0 else 1_000_000.0
-    }
-    assert control.start_intents[OTHER].revoked
+    assert [(ident, intent.since, intent.revoked) for ident, intent in control.start_intents.items()] == [
+        (OTHER, 50.0, True)
+    ]
+
+
+@pytest.mark.parametrize("hours", [2, -2])
+def test_a_clock_that_jumps_never_brings_a_revoked_start_back(tmp_path: Path, hours: int) -> None:
+    """Review 1 of #4503: the wall clock went two hours ahead while the end of a revoked start was still on its way. The
+    note was dropped, and the same poll took the start up again as live."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    link.hub.starts[OTHER], link.past = past_start(), {OTHER}
+    link.fail["start_end"] = [LinkDown("x")] * 5
+    _ticks(control, clock, 1)
+    _leaves(control, github, clock, "closed")
+    control.wall = lambda: 1_000_000.0 + hours * 3600.0
+    _ticks(control, clock, 5)
+    assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+
+
+def _iso(wall: float) -> str:
+    return datetime.fromtimestamp(wall, UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same controller", "controller restarted"])
+@pytest.mark.parametrize("how", ["closed", "superseded"])
+@pytest.mark.parametrize("unread", ["listed", "hidden", "displaced", "the read failed"])
+def test_a_head_that_left_before_its_first_sighting_ends_the_start(
+    tmp_path: Path, unread: str, how: str, restart: bool
+) -> None:
+    """Review 1 of #4503, a security defect at `471ed865`: the pull request closed before the first poll that read the
+    start, and opened again at the same head within the hour. The start was taken and its check ran without the Review
+    1. It is over also when no poll of that time showed the start: the hub had it hidden, displaced, or was not read."""
+    control, link, github, clock, _logs = _setup(tmp_path, Paged(), definition=MIXED)
+    hub, link.first[SHA], link.first[NEW] = link.hub, False, False
+    assert isinstance(hub, Paged)
+    control.wall = lambda: 1_000_000.0 + clock[0]
+    _ticks(control, clock, 2)
+    hub.starts[OTHER], link.past = {**past_start(), "created_at": _iso(1_000_000.0 + clock[0] - 5.0)}, {OTHER}
+    if unread == "hidden":
+        hub.hidden = {OTHER}
+    elif unread == "displaced":
+        hub.displaced = {OTHER}
+    elif unread == "the read failed":
+        link.fail["starts"] = [LinkDown("x")] * 2
+    _leaves(control, github, clock, how)
+    if restart:
+        at = clock[0]
+        control, clock = _restarted(tmp_path, link, github)
+        control.wall = lambda: 1_000_000.0 + clock[0]
+        clock[0] = at
+    hub.hidden = hub.displaced = set()
+    _ticks(control, clock, 4)
+    assert (hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+    given = {**past_start(FOURTH), "created_at": _iso(1_000_000.0 + clock[0] - 5.0)}
+    assert (_pass_over(control, link, clock, given), _started(link)) == (("taken", None), LINT)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [None, "nonsense", _iso(1_000_000.0 + controller_module.CLOCK_BEHIND_S + 1.0), _iso(1_000_000.0 - 3600.0)],
+    ids=["an older runner", "no time", "a clock behind the hub's", "before the controller began"],
+)
+def test_a_start_the_controller_cannot_place_after_its_first_poll_is_over(tmp_path: Path, said: Any) -> None:
+    """What happened to the head before this controller ran, or while its predecessor could not write, nobody can say.
+    Review 1 of #4503 asks for the same as after every restart: the start is over, and a new one runs the check."""
+    control, link, _github, clock, _logs = _unreviewed(tmp_path)
+    assert _pass_over(control, link, clock, {**past_start(), "created_at": said}) == ("refused", PULL_LEFT)
+    _runs_again(control, link, clock)
+
+
+def test_what_a_controller_saw_leave_and_could_not_write_is_over_for_the_next_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start was never in a ledger, and the closure neither: the next controller finds the head as it was."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    given = {**past_start(), "created_at": _iso(1_000_000.0 - 30.0)}
+    with _full_disk(monkeypatch):
+        link.hub.starts[OTHER], link.past, link.fail["starts"] = given, {OTHER}, [LinkDown("x")] * 2
+        _leaves(control, github, clock, "closed")
+    control, clock = _restarted(tmp_path, link, github)
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", PULL_LEFT), [])
+    _runs_again(control, link, clock)
+
+
+@pytest.mark.parametrize("checks", [("lint",), ()], ids=["named", "every heavy one"])
+def test_a_crash_after_the_hub_took_the_start_says_so(tmp_path: Path, checks: tuple[str, ...]) -> None:
+    """Review 1 of #4503: the hub confirmed `taken`, and the controller died before its next ledger. The hub shows the
+    start as taken and nothing runs, and the status said only that the check waits for its Review 1. It names the
+    restart and the command, in full."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)  # a member's: the check waits for its Review 1
+    link.hub.starts[OTHER], link.past, link.lose = past_start(checks=checks), {OTHER}, 1
+    _ticks(control, clock, 1)
+    assert link.hub.ended[OTHER][0] == "taken"
+    control, clock = _restarted(tmp_path, link, github)
+    _ticks(control, clock, 3)
+    shown = _statuses(github, "agent/lint")[-1]
+    assert shown == ("pending", f"{HELD}; {controller_module.RESTARTED}")
+    assert "restart" in shown[1]
+    assert "pr ci-start --past-review" in shown[1]
+    assert controller_module.STAMP_LEN + len(shown[1]) <= DESCRIPTION_MAX
+    _runs_again(control, link, clock)
+
+
+@pytest.mark.parametrize("why", ["no link", "never left"])
+def test_a_release_given_back_keeps_what_was_unsure_before(tmp_path: Path, why: str) -> None:
+    """Review 1 of #4503: an earlier `check` of the key had no answer, so one may run under it. The release spent on the
+    same key came back, and with it the check counted as never asked for."""
+    control, _link, _github, clock, _logs = _setup(tmp_path)
+    link, github = Room(Hub()), LinkingGitHub(tmp_path / "spool")
+    github.files["develop"] = MIXED
+    control.link, control.github, link.first[SHA] = link, github, False
+    _ticks(control, clock, 2)
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    [run] = [run for run in control.heads[KEY].runs if run.check.name == "lint"]
+    run.unsure, link.away, github.link = True, True, GitHubUnavailable("unreachable") if why == "no link" else URL
+    link.fail["check"] = [LinkUnreached("ConnectionRefusedError")] * 5
+    _tick(control)
+    assert (run.unsure, control.past_review[KEY].runs, link.ops("joined")) == (True, {"lint": 0}, [])
 
 
 def test_a_full_memory_never_forgets_a_revocation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

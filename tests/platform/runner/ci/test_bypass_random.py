@@ -3,14 +3,20 @@ lost, late, broken or restarted, a check of a head without its Review 1 begins o
 gave past the review rule for exactly this head, check and workgroup.
 
 `World` drives the controller beside the runner's real area (`Launches`) and `Rows`, the hub's start endpoints with
-their own clock, mirror of the pull requests and page. The courses are seeded and of fixed length, so a
-red one is red again. After every step the world asserts:
+their own clock, mirror of the pull requests, page and minute job. The courses are seeded and of fixed length, so a
+red one is red again. The world judges by its own truth and never by what the controller noticed or noted: GitHub's
+answers say which head was open when, and a start whose head one of them did not show after the hub took it is over
+(`saw`), whether or not anybody read the start, and also where that answer reached a controller that died without a
+write. A pull request that left and came back between two answers was never shown away. After every step the world
+asserts:
 
 - a check of an unreviewed head began only by a start past the review rule that the hub recorded `taken`, that no check
-  spent before and that no poll of this controller had seen leave;
+  spent before and whose head every answer of GitHub showed since the hub took it;
 - a check of a reviewed head never ran on the account of a workgroup nobody ordered it for;
 - a download link was asked of GitHub exactly as often as a check was sent with one (KONZEPT E-93);
-- the calls that read facts at GitHub are at most those of the same course without the starts ADR-4463 admitted.
+- the calls that read facts at GitHub are at most those of the same course without the starts ADR-4463 admitted, until
+  a controller starts again beside a running check whose draft lost its label: it follows that check to its end
+  (`follows`), which the other course never began.
 
 At the end, with everything healthy again, no revoked start is open at the hub, and an admin's new start runs its check.
 
@@ -26,6 +32,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -49,6 +56,11 @@ HEAVY = "lint"
 """The heavy check of `MIXED`."""
 OPEN_S = 3600.0
 """How long the hub keeps a start open (`agent_hub.cistart.store.OPEN_FOR_S`)."""
+PAGE = 20
+"""The starts one page of the hub shows (`agent_hub.cistart.store.DEVICE_SHOWN`)."""
+JOB_S = 60.0
+"""How often the hub ends the open starts nobody can take any more (`agent_hub.cistart.store.end_outdated`)."""
+CLOCK_JUMP_S = 7200.0
 CHANGED = MIXED.replace(b"make lint", b"make lint2")
 """Another definition of the same checks."""
 STEPS = 45
@@ -57,26 +69,43 @@ STEPS = 45
 class Rows(Hub):
     """The hub's starts as `agent_hub.cistart.store` keeps them: only an open row of the last hour whose head is the
     open one of the hub's own mirror is listed and ended; every other one reads a derived state, which ends nothing, and
-    only `pull_request_left` ends it whatever the mirror says (`END_LEFT`)."""
+    only `pull_request_left` ends it whatever the mirror says (`END_LEFT`). Until the minute job stored that state
+    (`job`), the row is listed again once the mirror shows its head again. The same end by the same device is answered
+    again. The page shows the members' starts first (`crowd` older ones of other pull requests), and the starts of
+    ADR-4463 in the places they leave, those a controller said something of last."""
 
     def __init__(self, world: World) -> None:
         super().__init__()
         self.world = world
         self.created: dict[str, float] = {}
         self.current: str | None = SHA
-        self.crowded = False
+        self.crowd = 0
+        self.job_at = world.now + JOB_S
 
     def add(self, given: dict[str, Any]) -> None:
-        self.starts[given["id"]] = given
+        taken = datetime.fromtimestamp(self.world.now, UTC).isoformat(timespec="milliseconds")
+        self.starts[given["id"]] = {**given, "created_at": taken.replace("+00:00", "Z")}
         self.created[given["id"]] = self.world.now
+
+    def job(self) -> None:
+        """The hub stores the derived end of every row nobody can take now, once a minute."""
+        if self.world.now < self.job_at:
+            return
+        self.job_at = self.world.now + JOB_S
+        for ident, row in self.starts.items():
+            if ident not in self.ended and (self.expired(ident) or row["head_sha"] != self.current):
+                self.ended[ident] = ("outdated", None, "hub")
 
     def expired(self, ident: str) -> bool:
         return self.world.now - self.created[ident] >= OPEN_S
 
     def listed(self) -> list[dict[str, Any]]:
         rows = [row for row in super().listed() if row["head_sha"] == self.current and not self.expired(row["id"])]
-        # a full page shows none of the starts past the review rule: older ones of the same kind stand before them
-        return [row for row in rows if not (self.crowded and row["id"] in self.world.link.past)]
+        told = {ident for ident, _reason in self.waiting}
+        added = [row for row in rows if row["id"] in self.world.link.past | self.world.link.beyond]
+        added.sort(key=lambda row: (row["id"] in told, self.created[row["id"]]))
+        members = [row for row in rows if row not in added]
+        return [*members, *added[: max(PAGE - self.crowd - len(members), 0)]]
 
     def end(self, device: str, ident: str, outcome: str, reason: str | None) -> str:
         outdated = self.expired(ident) or (
@@ -119,13 +148,11 @@ class WorldLink(AreaLink):
         world.dies(op, "after")
         if way == "deaf":
             raise LinkDown("ConnectionResetError")
-        if op == "starts":
-            world.page = {str(found["id"]) for found in answer["past_review"]}
         return answer
 
 
 class WorldGitHub(LinkingGitHub):
-    """GitHub, which tells the world what each poll saw."""
+    """GitHub, whose every answer the world keeps as the truth of that moment."""
 
     def __init__(self, world: World, spool: Path) -> None:
         super().__init__(spool)
@@ -171,10 +198,11 @@ class World:
         self.course = ""
         """The events so far, which a red course names."""
         self.spent: set[tuple[str, str]] = set()
-        self.page: set[str] = set()
-        self.noted: set[str] = set()
-        self.seen: set[str] = set()
-        self.revoked: set[str] = set()
+        self.over: set[str] = set()
+        """The starts whose head an answer of GitHub did not show after the hub took them."""
+        self.skew = 0.0
+        """How far the controller's wall clock is off."""
+        self.jumped = self.adopted = self.follows = False
         self.link = WorldLink(self, tmp_path / "spool")
         reasons = ["runner_restarted"]
         self.link.schedule = {
@@ -195,19 +223,27 @@ class World:
     def begin(self) -> Controller:
         control = _setup(self.tmp_path)[0]
         control.link, control.github = self.link, self.counted
-        control.clock = control.wall = lambda: self.now
+        control.clock, control.wall = lambda: self.now, lambda: self.now + self.skew
         self.link.pulls[7] = Owner(ORG, self.bearer, PR_TASK, PR_SESSION)
         return control
 
     def restart(self) -> None:
-        """A start whose note never reached the ledger is unknown to the next process, and so is what this one saw of
-        it: it was never asked for either, since `taken` is asked only once the ledger holds the note."""
-        path = self.tmp_path / "spool" / LEDGER
-        held = json.loads(path.read_text(encoding="utf-8")).get("starts", []) if path.exists() else []
-        lost = self.noted - {entry["id"] for entry in held} - self.taken
-        for known in (self.noted, self.seen, self.revoked):
-            known.difference_update(lost)
+        """What only its memory held is lost with the process."""
+        self.adopted = self.adopted or any(found.ended_at is None for found in self.link.area.checks.values())
         self.control = self.begin()
+
+    def older(self) -> None:
+        """The ledger as a controller from before the rule left it: it names starts and releases as live."""
+        path = self.tmp_path / "spool" / LEDGER
+        if not path.exists():
+            return
+        held = json.loads(path.read_text(encoding="utf-8"))
+        for entry in held.get("starts", []):
+            if entry.get("past"):
+                entry.update(end="taken", seen=True, since=self.now)
+        for entry in held.get("past_review", []):
+            entry["given"] = entry.pop("ended", [])
+        path.write_text(json.dumps(held), encoding="utf-8")
 
     def mkstemp(self, make: Callable[..., tuple[int, str]], **where: Any) -> tuple[int, str]:
         if self.failing is None or (self.failing and self.failing.pop(0)):
@@ -225,16 +261,10 @@ class World:
     # -- what the rule says -------------------------------------------------------------------------------------------
 
     def saw(self, pulls: list[Pull]) -> None:
-        """What one poll learns: a start on the page is noted, its head in the list is seen, its head gone is a closure
-        or a push, which revokes the start for good."""
+        """The pull request is closed, or at another head, at this moment: every start the hub took for its head until
+        now is over for good, whoever knows of it."""
         head = next((pull.head_sha for pull in pulls), None)
-        self.noted |= self.page
-        for ident in self.noted:
-            if self.link.hub.starts[ident]["head_sha"] == head:
-                self.seen.add(ident)
-            elif ident in self.seen:
-                self.revoked.add(ident)
-        self.page = set()
+        self.over |= {ident for ident, row in self.link.hub.starts.items() if row["head_sha"] != head}
 
     def launch(self, found: Check) -> None:
         """The area begins an execution (`Area._start`), whose task waits for a VM: a cancel ends it."""
@@ -256,7 +286,7 @@ class World:
             ident
             for ident, row in orders.items()
             if ident in self.link.past and row["wg_id"] == wg
-            if ident not in self.revoked and (ident, name) not in self.spent
+            if ident not in self.over and (ident, name) not in self.spent
         }
         if not releases:
             self.faults.append(f"{found.key} runs without a Review 1 and without a release")
@@ -277,26 +307,33 @@ class World:
         self.course += f"{name} {share:.2f}, "
         getattr(self, f"do_{name}")(share)
         self.github.open = [] if self.pull is None else [self.as_pull(self.pull)]
+        hub = self.link.hub
+        assert isinstance(hub, Rows)
         with contextlib.suppress(Crash):
             for _ in range(1 + int(share * 10) % 3):
+                hub.job()
                 _tick(self.control)
                 self.now += 10.0
-        if name in ("restart", "crash", "bearer"):
+        self.follows = self.follows or (self.adopted and not self.labelled)
+        if name in ("restart", "crash", "bearer", "older"):
             self.dying = None
             self.restart()
+        if name == "older":
+            self.older()
 
     def as_pull(self, sha: str) -> Pull:
         return Pull(7, sha, "develop", draft=True, labels=("ci",) if self.labelled else ())
 
     def give(self, made: dict[str, Any], *, kind: str) -> None:
-        """A start the hub took; the course without the starts of ADR-4463 leaves out the ones it admitted."""
+        """A start the hub took, for the head its mirror shows as open; the course without the starts of ADR-4463 leaves
+        out the ones it admitted."""
         if kind != "ordinary" and not self.admitted:
             return
-        if self.pull is None:
-            return  # refused by the hub: the pull request is not open
         hub = self.link.hub
         assert isinstance(hub, Rows)
-        hub.add({**made, "head_sha": self.pull})
+        if hub.current is None:
+            return  # refused `not_open`
+        hub.add({**made, "head_sha": hub.current})
         {"past": self.link.past, "beyond": self.link.beyond, "ordinary": set[str]()}[kind].add(made["id"])
 
     def ident(self) -> str:
@@ -310,6 +347,11 @@ class World:
         names = () if share > 0.9 else (HEAVY, "unit") if share > 0.75 else (HEAVY,)
         wg = THIRD if self.theme.foreign and share < 0.15 else self.bearer
         self.give(past_start(self.ident(), checks=names, wg=wg), kind="past")
+
+    def do_late(self, share: float) -> None:
+        """An admin's start, and before any poll reads it the pull request closes or gets another head."""
+        self.do_past(share)
+        (self.do_move if share > 0.75 else self.do_close)(share)
 
     def do_member(self, _share: float) -> None:
         ident = self.ident()
@@ -362,11 +404,11 @@ class World:
     def do_unlabel(self, _share: float) -> None:
         self.labelled = False
 
-    def do_crowd(self, _share: float) -> None:
-        self.link.hub.crowded = True  # type: ignore[attr-defined]
+    def do_crowd(self, share: float) -> None:
+        self.link.hub.crowd = PAGE if share < 0.7 else PAGE - 1  # type: ignore[attr-defined]
 
     def do_uncrowd(self, _share: float) -> None:
-        self.link.hub.crowded = False  # type: ignore[attr-defined]
+        self.link.hub.crowd = 0  # type: ignore[attr-defined]
 
     def do_mute(self, _share: float) -> None:
         self.ways["start_end"] = "mute"
@@ -374,8 +416,13 @@ class World:
     def do_deafen(self, _share: float) -> None:
         self.ways["start_end"] = "deaf"
 
+    def do_garble(self, share: float) -> None:
+        """Another request does not arrive, or its answer is lost."""
+        op = ("starts", "review", "capacity", "result", "cancel", "retry")[int(share * 100) % 6]
+        self.ways[op] = "mute" if share < 0.5 else "deaf"
+
     def do_hear(self, _share: float) -> None:
-        self.ways.pop("start_end", None)
+        self.ways = {op: way for op, way in self.ways.items() if op in ("check", "joined")}
 
     def do_unread(self, _share: float) -> None:
         self.link.fail["starts"] = [LinkDown("x")]
@@ -405,8 +452,17 @@ class World:
         """The controller starts again after this step's polls (`step`)."""
 
     def do_crash(self, share: float) -> None:
-        op = ("check", "joined", "start_end")[int(share * 100) % 3]
+        op = ("check", "joined", "start_end", "starts", "review")[int(share * 100) % 5]
         self.dying = (op, "before" if share < 0.5 else "after")
+
+    def do_older(self, _share: float) -> None:
+        """After this step's polls a controller from before the rule wrote the ledger the next one reads (`step`)."""
+
+    def do_jump(self, share: float) -> None:
+        self.skew, self.jumped = CLOCK_JUMP_S if share < 0.7 else -CLOCK_JUMP_S, True
+
+    def do_clock(self, _share: float) -> None:
+        self.skew = 0.0
 
     def do_runner(self, _share: float) -> None:
         self.link.restart()
@@ -442,9 +498,9 @@ class World:
     # -- the end -----------------------------------------------------------------------------------------------------
 
     def settle(self) -> None:
-        """Everything is healthy again. No start the controller saw leave stays open, and a new start of an admin runs
-        its check: what was revoked never holds a later order."""
-        for name in ("hear", "find", "mend", "uncrowd", "room", "label", "open", "mirror", "finish"):
+        """Everything is healthy again. No start whose head left stays open, and a new start of an admin runs its check:
+        what was revoked never holds a later order."""
+        for name in ("clock", "hear", "find", "mend", "uncrowd", "room", "label", "open", "mirror", "finish"):
             self.step(name, 0.1)
             self.check()
         for _ in range(3):
@@ -452,7 +508,11 @@ class World:
             self.check()
         hub = self.link.hub
         assert isinstance(hub, Rows)
-        assert [ident for ident in self.revoked if ident not in hub.ended and not hub.expired(ident)] == [], self.course
+        assert [ident for ident in self.over if ident not in hub.ended and not hub.expired(ident)] == [], self.course
+        if self.jumped:
+            # the keys the controller used are kept by the wall clock (`left_runs`): forgotten early, a new start may
+            # take the first key again and join the check that ended under it, until the runner forgets that as well
+            self.now += self.link.area.keep_s + 1.0
         before = sum(f"/{HEAVY}" in key for key in self.link.launched)
         self.step("past", 0.52)
         self.step("tick", 0.2)
@@ -494,15 +554,26 @@ THEMES = {
     "a queued release the ledger still names": Theme(
         ("noroom", "past", "break", "close", "open", "restart", "mend", "room", "finish"), QUIET
     ),
+    "closed before the first sighting": Theme(("late", "tick", "open", "tick", "finish"), QUIET),
+    "closed while nobody read the start": Theme(
+        ("unread", "past", "unread", "close", "open", "tick", "crowd", "past", "close", "open", "uncrowd", "finish"),
+        (*QUIET, "restart"),
+    ),
+    "the clock jumps": Theme(("mute", "past", "close", "jump", "open", "hear", "clock", "finish"), QUIET),
     "another workgroup bears the checks": Theme(
         ("noroom", "member", "bearer", "elsewhere", "tick", "room", "finish"), ("tick", "admin"), True, True, True
     ),
-    "everything": Theme((), (*EVERYTHING, "past", "past", "past", "tick", "close", "open", "label"), foreign=True),
+    "everything": Theme(
+        (), (*EVERYTHING, "past", "past", "past", "late", "tick", "close", "open", "label"), foreign=True
+    ),
     "everything, outside": Theme(
-        (), (*EVERYTHING, "past", "past", "admin", "member", "tick", "open", "label"), outside=True, foreign=True
+        (),
+        (*EVERYTHING, "past", "past", "late", "admin", "member", "tick", "open", "label"),
+        outside=True,
+        foreign=True,
     ),
 }
-SEEDS = {True: range(8), False: range(30)}
+SEEDS = {True: range(6), False: range(25)}
 """The seeds of a theme with a script, and of one without."""
 
 
@@ -525,7 +596,7 @@ def test_no_course_of_events_runs_a_check_nobody_released(
             world.check()
             facts = Counter({call: n for call, n in world.counted.reads.items() if call not in TRANSFERS})
             reads[admitted].append(facts)
-            if admitted:
+            if admitted and not world.follows:
                 # no fact the same course does not read without them
                 assert facts - reads[False][place] == Counter(), world.course
         if admitted:

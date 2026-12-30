@@ -720,7 +720,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   `ci.release_lost` says that the runner's answer to such a start was lost and it knows no check of it (a restart, or over an hour); nothing starts again by itself.
   `ci.release_dropped` says that an admin's release ended while its check waited; the check's status says so too, and an admin starts it again.
   Its `reason` is `new_key` when a member's later start or rerun gave the check a new key, and `restart` when the controller restarted.
-  `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head or the hub refused it; the controller ends it `pull_request_left` at the hub.
+  `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.
   Only a release rule's pull request is not held (`rule=release_rule`).

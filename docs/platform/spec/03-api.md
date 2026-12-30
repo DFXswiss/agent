@@ -7338,7 +7338,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
     The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
-    The statement reads at most 100 rows of each of these three kinds, so many of one kind never keep another one from the page.
+    The statement reads at most 100 rows of each of these three kinds, so many of one kind keep no other one from what it reads.
+    The page itself does not promise a place to each kind: 20 open starts of members fill it, and the others wait until some of them ended.
     When more of the hub's own wait than fit, they take turns every five minutes.
     None is older than one hour; the list is for the device's CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**

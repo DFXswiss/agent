@@ -335,7 +335,8 @@ OPEN_OF_WGS = (
 )
 """The open starts of current heads the device reads: the members' first, then the hub's own ones, then those the hub
 refused before ADR-4463 (`ADDED`), which `_page` gives the places that are left; of each of the three at most
-`DEVICE_READ`, so many of one kind never keep another kind from the page. The members' and the last ones go
+`DEVICE_READ`, so many of one kind keep no other kind from what the statement reads. The page is `_page`'s: the members'
+starts come first there, and `DEVICE_SHOWN` of them fill it alone. The members' and the last ones go
 around among the workgroups, the oldest of each first, so a workgroup with many open starts keeps none of another one
 from the list; one a controller already said something of (`waiting`, `unserved_by`) stands behind those no controller
 has seen. A session's rerun carries the ID of its operation (`create`), which tells it from a member's (the second
