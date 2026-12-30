@@ -907,9 +907,13 @@
    "ANON_LIMITS": "rate",
    "max_body": "size"
   },
+  "src/agent_hub/http/maximum_table.py": {
+   "MAXIMA": "time"
+  },
   "src/agent_hub/http/timing.py": {
    "MAX_SHAPES": "answer",
-   "MAX_STATEMENT_KEYS": "answer"
+   "MAX_STATEMENT_KEYS": "answer",
+   "limit": "time"
   },
   "src/agent_hub/db/pool.py": {
    "DEVICE_POOL_MAX": "rate",
@@ -3052,12 +3056,17 @@
     "MAX_FILE_BYTES": "size",
     "MAX_MARKERS": "answer"
   },
+  "src/agent_hub/pulls/list_entries.py": {
+   "DEFAULT_MAX_MS": "time",
+   "limits": "time"
+  },
   "src/agent_hub/pulls/lists.py": {
    "MAX_ROWS": "answer",
    "MAX_FILES": "answer",
    "MAX_ENTRY_BYTES": "size",
    "MAX_DURATION": "integer",
-   "MAX_CORES": "integer"
+   "MAX_CORES": "integer",
+   "maximum": "time"
   },
   "src/agent_hub/pulls/owner.py": {
    "MAX_AGE": "time",
