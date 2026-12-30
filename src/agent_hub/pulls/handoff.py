@@ -728,8 +728,8 @@ def _issues(hand: Hand) -> list[Read]:
 def _own(event: str, item: Mapping[str, Any]) -> bool:
     """Whether a delivery is about a display of the hub's own App or about that App's check suite (module docstring)."""
     if event == "check_suite":
-        found = _obj(item.get("app"))
-        return found.get("id") == display.app()[0]
+        found = item.get("app")
+        return _obj(found).get("id") == display.app()[0] and not display.foreign(found)
     return event == "check_run" and display.is_display(item)
 
 

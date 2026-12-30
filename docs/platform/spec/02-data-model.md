@@ -2308,6 +2308,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a check run of the mirror (hub migration `20261223164829_github_mirror_checks`), from `check_run` deliveries while the switch `github_mirror_checks_model` is on;
     order rule: the rank of `status` (requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4), then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`), then the larger digest with the reason `tie`; a re-run is a new run with a new ID;
     its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
+    `app_id` and `app_slug` are the App the run names, or its suite where the run names no ID (a slug the run names alone is not kept).
+    What would read as the hub's own App is kept so only when neither names another ID or slug: else they are those of the one that does, both NULL where it cannot be read, so the run counts as a check (ADR-3794).
     Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
     Since ADR-3794 (hub migration `20261228095911_core_run_check`) the partial index `gh_check_run_app_open` (`app_id`, `as_of`) holds the rows not `completed`.
 - Table: `gh_status` **(new, ADR-2032 S4)**

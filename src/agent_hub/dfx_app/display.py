@@ -68,20 +68,31 @@ def app() -> tuple[int, str]:
     return found.app_id, found.slug
 
 
+def own(app_id: object, app_slug: object) -> bool:
+    """Whether the ID and the slug name the hub's App: one of them alone is enough, and neither may name another."""
+    own_id, own_slug = app()
+    return (app_id, app_slug) != (None, None) and app_id in (None, own_id) and app_slug in (None, own_slug)
+
+
+def foreign(named: object) -> bool:
+    """Whether the App a check run or its suite names, as GitHub gives it, is not wholly the hub's own; one that names
+    neither an ID nor a slug says nothing."""
+    found = named if isinstance(named, Mapping) else {}
+    ident = found.get("id"), found.get("slug")
+    return ident != (None, None) and not own(*ident)
+
+
 def shown(app_id: object, app_slug: object, name: object) -> bool:
     """Whether a check run is a display of the hub and so no check of the head (module docstring)."""
-    own_id, own_slug = app()
-    if app_id != own_id and not (app_id is None and app_slug == own_slug):
-        return False
     text = str(name).strip().lower()
-    return text == LIGHT_STATUS or not text.startswith(OWN_PREFIX)
+    return own(app_id, app_slug) and (text == LIGHT_STATUS or not text.startswith(OWN_PREFIX))
 
 
 def is_display(run: Mapping[str, Any]) -> bool:
-    """`shown` of a check run as GitHub's REST API and its deliveries give it."""
-    found = run.get("app")
-    found = found if isinstance(found, Mapping) else {}
-    return shown(found.get("id"), found.get("slug"), run.get("name"))
+    """`shown` of a check run as GitHub's REST API and its deliveries give it; no display where its suite names another
+    App."""
+    found, suite = (item if isinstance(item, Mapping) else {} for item in (run.get("app"), run.get("check_suite")))
+    return shown(found.get("id"), found.get("slug"), run.get("name")) and not foreign(suite.get("app"))
 
 
 def _belongs(text: str, names: Iterable[str]) -> bool:
