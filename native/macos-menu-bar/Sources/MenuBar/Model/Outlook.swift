@@ -126,6 +126,13 @@ struct Outlook {
             .filter { $0 > start && $0 < end }
     }
 
+    /// The midnights whose date fits into a chart of this width. A label begins at its midnight and is at most 60 points
+    /// wide; the labels of the percentages take at most 44 points of the width.
+    func dateLabels(width: Double) -> [Date] {
+        let pointsPerSecond = (width - 44) / end.timeIntervalSince(start)
+        return midnights.filter { end.timeIntervalSince($0) * pointsPerSecond >= 60 }
+    }
+
     var tableRows: [[String]] {
         let calendar = Reader.calendar
         let byDay = Dictionary(grouping: visible) { calendar.startOfDay(for: $0.date) }

@@ -2,8 +2,8 @@ import Charts
 import SwiftUI
 
 private extension View {
-    func chartCard() -> some View {
-        font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text).windowCard()
+    func chartCard(fill: Bool = false) -> some View {
+        font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.text).windowCard(fill: fill)
     }
 }
 
@@ -68,7 +68,7 @@ struct CourseCard: View {
 
 private struct CoursePlot: View {
     let outlook: Outlook
-    @State private var hover: Date?
+    @ViewLocal private var hover: Date?
 
     private var tip: (date: Date, text: String)? {
         guard let hover else { return nil }
@@ -82,8 +82,12 @@ private struct CoursePlot: View {
         return (point.date, t(.free, ["p": Format.percent(point.free)]))
     }
 
-    // The names of the marks stay on no axis; they only tell the marks of the chart apart.
     var body: some View {
+        GeometryReader { geometry in chart(width: geometry.size.width) }.frame(height: 240)
+    }
+
+    // The names of the marks stay on no axis; they only tell the marks of the chart apart.
+    private func chart(width: CGFloat) -> some View {
         Chart {
             ForEach(outlook.visible, id: \.date) { point in
                 LineMark(x: .value("time", point.date), y: .value("free", point.free),
@@ -127,7 +131,7 @@ private struct CoursePlot: View {
             }
         }
         .chartXAxis {
-            AxisMarks(values: outlook.midnights) { value in
+            AxisMarks(values: outlook.dateLabels(width: width)) { value in
                 if let date = value.as(Date.self) {
                     AxisValueLabel { Text(verbatim: Format.day(date)) }
                 }
@@ -138,7 +142,6 @@ private struct CoursePlot: View {
                 if let anchor = proxy.plotFrame { pointer(proxy, plot: geometry[anchor]) }
             }
         }
-        .frame(height: 240)
         .accessibilityLabel(Text(verbatim: t(.historyTitle)))
         .accessibilityValue(Text(verbatim: outlook.verdict ?? outlook.headline ?? ""))
     }
@@ -208,6 +211,7 @@ struct UsageCard: View {
 struct HistogramCard: View {
     let histogram: Histogram
     let usable: String?
+    var fill = false
 
     var body: some View {
         let peak = max(1, histogram.columns.max() ?? 0)
@@ -240,6 +244,6 @@ struct HistogramCard: View {
                 Spacer(minLength: 0)
                 Text(verbatim: t(.free, ["p": Format.percent(100)])).fixedSize()
             }.font(.system(size: 12)).foregroundStyle(Ink.sub).padding(.top, 8)
-        }.chartCard()
+        }.chartCard(fill: fill)
     }
 }

@@ -191,7 +191,7 @@ private struct PrimaryButtonStyle: ButtonStyle {
 }
 
 private struct RowHighlight: ViewModifier {
-    @State private var hovered = false
+    @ViewLocal private var hovered = false
     func body(content: Content) -> some View {
         content.frame(height: 36).padding(.horizontal, 8)
             .background(hovered ? Ink.sunken : .clear, in: RoundedRectangle(cornerRadius: 8))

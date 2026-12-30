@@ -25,20 +25,23 @@ struct SubscriptionsPage: View {
             UsageCard(model: model)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 16) {
-                    urgencies.frame(minWidth: 350, maxWidth: .infinity)
-                    histogram.frame(minWidth: 320, maxWidth: .infinity)
+                    urgencies(fill: true).frame(minWidth: 350, maxWidth: .infinity)
+                    histogram(fill: true).frame(minWidth: 320, maxWidth: .infinity)
                 }
+                .fixedSize(horizontal: false, vertical: true)  // both as high as the higher one
                 VStack(spacing: 16) {
-                    urgencies
-                    histogram
+                    urgencies(fill: false)
+                    histogram(fill: false)
                 }
             }
         }
     }
 
-    private var histogram: some View { HistogramCard(histogram: model.histogram, usable: model.usable) }
+    private func histogram(fill: Bool) -> some View {
+        HistogramCard(histogram: model.histogram, usable: model.usable, fill: fill)
+    }
 
-    private var urgencies: some View {
+    private func urgencies(fill: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 Text(verbatim: t(.urgencyTitle)).fontWeight(.semibold)
@@ -59,7 +62,7 @@ struct SubscriptionsPage: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .windowCard()
+        .windowCard(fill: fill)
     }
 
     private func word(_ status: SubscriptionsModel.Status) -> String {

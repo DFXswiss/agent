@@ -53,6 +53,17 @@ final class OutlookTests: XCTestCase {
         XCTAssertTrue(model.midnights.allSatisfy { $0 > model.start && $0 < model.end })
     }
 
+    func testADateThatDoesNotFitBeforeTheEndOfTheChartIsLeftOut() {
+        read(as: .en, zone: "UTC")
+        // The chart ends at 08:00: the last midnight is 8 of 216 hours before its end.
+        let model = outlook([])
+        XCTAssertEqual(model.end.timeIntervalSince(model.midnights.last!), 8 * 3600)
+        XCTAssertEqual(model.dateLabels(width: 45 + 60 * 27), model.midnights)
+        XCTAssertEqual(model.dateLabels(width: 43 + 60 * 27), model.midnights.dropLast())
+        XCTAssertEqual(model.dateLabels(width: 544), model.midnights.dropLast())
+        XCTAssertEqual(model.dateLabels(width: 0), [])
+    }
+
     func testTwoDayCycleProducesDifferentBandsAfterOneAndTwoDays() {
         let cycle: [Double?] = (0...84).map { ($0 / 12).isMultiple(of: 2) ? 24 : 48 }
         let model = outlook(cycle)

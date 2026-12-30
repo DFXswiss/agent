@@ -10,6 +10,7 @@ import importlib.util
 import json
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable
@@ -48,6 +49,7 @@ class Mac:
     system: str = "darwin"
     version: str = "15.6.1"
     failing: set[str] = field(default_factory=set)
+    output: str = "what the program said"
     calls: list[list[str]] = field(default_factory=list)
     said: list[str] = field(default_factory=list)
 
@@ -55,7 +57,7 @@ class Mac:
         assert options["check"] is False
         self.calls.append(argv)
         if argv[0] in self.failing:
-            return subprocess.CompletedProcess(argv, 1, "what the program said", None)
+            return subprocess.CompletedProcess(argv, 1, self.output, None)
         if argv[0] == TOOL.SWIFT:
             release = Path(argv[argv.index("--scratch-path") + 1]) / "release"
             release.mkdir(parents=True)
@@ -121,7 +123,7 @@ def test_an_app_that_does_not_open_stays_installed(mac: Mac) -> None:
         ({"version": "14.7"}, "needs macOS 15 or later; this Mac runs 14.7"),
         ({"version": ""}, "needs macOS 15 or later; this Mac runs an unknown one"),
         ({"failing": {"/usr/bin/xcode-select"}}, "xcode-select --install"),
-        ({"failing": {"/usr/bin/swift"}}, "what the program said\nThe build failed"),
+        ({"failing": {"/usr/bin/swift"}}, "The build failed. The full output: /usr/bin/swift build"),
         ({"failing": {"/usr/bin/codesign"}}, "what the program said\nmacOS could not sign the app"),
     ],
 )
@@ -134,6 +136,20 @@ def test_each_error_of_an_install_is_named_and_installs_nothing(
     assert message in capsys.readouterr().err
     assert not mac.app.exists()
     assert TOOL.OPEN not in mac.programs
+
+
+def test_a_failed_build_shows_each_error_once_and_no_guessed_cause(
+    mac: Mac, capsys: pytest.CaptureFixture[str]
+) -> None:
+    error = "/a/Glass.swift:146:6: \x1b[31merror: \x1b[0mno plugin"
+    mac.failing = {TOOL.SWIFT}
+    mac.output = f"swiftc -a -b\n{error}\n  |      `- error: no plugin\n{error}\n/a/B.swift:1:1: warning: old\n"
+    assert mac.run("install") == 1
+    assert capsys.readouterr().err.splitlines() == [
+        "/a/Glass.swift:146:6: error: no plugin",
+        "The build failed. The full output: /usr/bin/swift build --configuration release --product DFXAgentMenu"
+        f" --package-path {shlex.quote(str(PACKAGE))}",
+    ]
 
 
 def test_a_failed_build_keeps_the_former_app(mac: Mac) -> None:
@@ -217,6 +233,41 @@ def test_the_script_and_the_sources_name_the_app_alike() -> None:
     assert f".macOS(.v{TOOL.MINIMUM})" in manifest
     sources = (PACKAGE / "Sources" / "MenuBar" / "Data" / "Presentation.swift").read_text(encoding="utf-8")
     assert f'static let name = "{TOOL.NAME}"' in sources
+
+
+# --- the Swift sources ---
+
+XCODE_MACRO = re.compile(r"@(?:SwiftUI\s*\.\s*)?(?:State|Entry|Animatable)\b|#Preview\b")
+"""SwiftUI macros whose plugin comes only with Xcode (macOS 27), so the Command Line Tools cannot build them."""
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("@State private var a = 1", True),
+        ("@SwiftUI.State var a = 1", True),
+        ("@Entry var a = 1", True),
+        ("@Animatable struct A {}", True),
+        ('#Preview("a") {}', True),
+        ("@StateObject var a = A()", False),
+        ("@ViewLocal var a = 1", False),
+        ("typealias ViewLocal<Value> = SwiftUI.State<Value>", False),
+    ],
+)
+def test_the_guard_knows_the_macros_that_need_xcode(line: str, found: bool) -> None:
+    assert bool(XCODE_MACRO.search(line)) is found
+
+
+def test_no_source_of_the_app_needs_a_macro_of_xcode() -> None:
+    sources = sorted((PACKAGE / "Sources").rglob("*.swift"))
+    assert sources
+    places = [
+        f"{path.relative_to(PACKAGE)}:{number}: {line.strip()}"
+        for path in sources
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if XCODE_MACRO.search(line)
+    ]
+    assert places == [], "use @ViewLocal (Sources/MenuBar/Views/ViewLocal.swift) instead of @State"
 
 
 # --- the texts ---

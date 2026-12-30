@@ -83,6 +83,17 @@ A signed and notarised download, an updater and a release workflow are not part 
   The part without views also builds and runs its tests on Linux.
 - Every running app reads the hub through the agent tool, every ten minutes unless its person chooses 5 or 30, and after a click when the values are older than a minute.
 - A first look after a start is slower, because titles are decrypted again.
+- The sources use no SwiftUI macro whose plugin comes only with Xcode, such as `@State` in the SDK of macOS 27; `tests/platform/test_menu_bar_app.py` guards this.
+
+### Measured on a Mac
+
+The head `877b436d682d70e9582126f33f3361f8dad48015` was checked on macOS 27.3.1 with Swift 6.4.4:
+
+- With Xcode selected, `swift build -c release` ended without error and `swift test` ran 111 tests with 0 failures.
+- The data layer read the hub through `agent-platform`: summary, counts and course were there after 5 seconds.
+- Every page and the overview were rendered from demo data in both languages and looked at.
+- With only the Command Line Tools selected the build failed, because `@State` is a macro there.
+  The change after that head replaces it; this section says nothing about a later head.
 
 ## Alternatives considered
 

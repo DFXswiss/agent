@@ -16,6 +16,8 @@ import argparse
 import os
 import platform
 import plistlib
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -109,16 +111,21 @@ def present(app: Path) -> bool:
     return True
 
 
+def error_lines(output: str) -> list[str]:
+    """The lines of a build that name an error, each once and without colour codes. The compiler repeats an error in a
+    drawing of the source, whose lines begin with `|`; those are left out."""
+    lines = [line.strip() for line in re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines()]
+    return list(dict.fromkeys(line for line in lines if "error:" in line and not line.startswith("|")))
+
+
 def build(local: Local, folder: Path) -> Path:
     """The signed bundle, built in `folder`."""
     scratch = folder / "build"
-    done = local.run(
-        *(SWIFT, "build", "--configuration", "release", "--product", PROGRAM),
-        *("--package-path", str(PACKAGE), "--scratch-path", str(scratch)),
-    )
+    command = (SWIFT, "build", "--configuration", "release", "--product", PROGRAM, "--package-path", str(PACKAGE))
+    done = local.run(*command, "--scratch-path", str(scratch))
     if done.returncode != 0:
         raise InstallError(
-            f"{done.stdout}\nThe build failed (above). It needs Swift 6.0 or later: the Command Line Tools 16 or later."
+            "\n".join([*error_lines(done.stdout), f"The build failed. The full output: {shlex.join(command)}"])
         )
     contents = folder / APP / "Contents"
     (contents / "MacOS").mkdir(parents=True)

@@ -143,11 +143,11 @@ private struct GlassIndicator: View {
 
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var traveling = false
-    @State private var settlement: Task<Void, Never>?
+    @ViewLocal private var traveling = false
+    @ViewLocal private var settlement: Task<Void, Never>?
 
     var body: some View {
-        let field = (width - 4) / CGFloat(count)
+        let field = max(0, (width - 4) / CGFloat(count))
         let target = knob ? (index == 0 ? 16.0 : 36.0) : 2 + field * (CGFloat(index) + 0.5)
         let lifted = enabled && !reduceMotion && (pressed || traveling)
         let lens = knob ? CGRect(x: target - 18, y: 1, width: 36, height: 38)
@@ -254,7 +254,7 @@ struct GlassSegment<Value: Hashable>: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let field = (width - 4) / CGFloat(options.count)
+            let field = max(0, (width - 4) / CGFloat(options.count))
             ZStack {
                 Capsule().fill(Color(hex: 0x767680, opacity: 0.12))
                 GlassIndicator(index: index, count: options.count, width: width,

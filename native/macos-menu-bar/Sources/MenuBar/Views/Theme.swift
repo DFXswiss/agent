@@ -36,10 +36,10 @@ extension View {
         font(.system(size: 24, weight: .semibold)).frame(height: 32)
     }
 
-    /// A card of the window.
-    func windowCard() -> some View {
+    /// A card of the window; with `fill` it takes the height it is given.
+    func windowCard(fill: Bool = false) -> some View {
         padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading)
             .background(Ink.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.line))
             .raisedSurface()
@@ -50,7 +50,7 @@ extension View {
 struct InfoButton: View {
     let topic: String
     let text: String
-    @State private var shown = false
+    @ViewLocal private var shown = false
 
     var body: some View {
         Button { shown.toggle() } label: { Image(systemName: "info.circle").font(.system(size: 13)) }
