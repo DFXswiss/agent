@@ -296,7 +296,8 @@ def _walk(where: LiteralString) -> LiteralString:
     repository; what qualifies is asked of those keys alone (`ok`)."""
     return (
         " FROM (SELECT p.repo_id, p.number, p.org_id, p.base, p.head_sha, p.changed_at, p.release"
-        " FROM hub.core_pull p WHERE " + where
+        " FROM hub.core_pull p WHERE "
+        + where
         + " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int){pulls}"
         " ORDER BY p.repo_id, p.number LIMIT {window}) p JOIN hub.core_repo r ON r.id = p.repo_id"
     )
@@ -439,7 +440,8 @@ _UNLINKED_REVIEWED = (
     "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
-    " AND mr.merge_after = 'review1'" + _UNLINKED_FACTS
+    " AND mr.merge_after = 'review1'"
+    + _UNLINKED_FACTS
     + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
     " AND (mr.org_id IS NOT NULL OR "
