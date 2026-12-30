@@ -41,7 +41,9 @@ Connection = psycopg.Connection[Any]
 WAITS = (
     "SELECT x.device::text, g.org_id::text, x.wg_id::text, x.cpus, x.feature, x.refused::text[] FROM ("
     # the predicate of the partial index `ci_placement_open` as it stands, so the planner uses it
-    "SELECT NULL::uuid AS device, p.wg_id, p.cpus, %(check)s::text AS feature, p.refused FROM hub.ci_placement p"
+    "SELECT NULL::uuid AS device, p.wg_id, p.cpus,"
+    " CASE WHEN p.check_id IS NULL THEN %(check)s::text ELSE %(hub_check)s::text END AS feature,"
+    " p.refused FROM hub.ci_placement p"
     " WHERE p.state IN ('requested', 'placed', 'running') AND p.state = 'requested' AND p.cancel IS NULL"
     " UNION SELECT c.source_id, c.wg_id, c.cpus, %(check)s::text, '{}'::uuid[] FROM hub.ci_wait c"
     " WHERE c.asked_at > %(asked)s"
@@ -88,6 +90,7 @@ def held(connection: Connection, hosting: str, now: datetime) -> frozenset[str]:
         WAITS,
         {
             "check": ciplace.FEATURE,
+            "hub_check": ciplace.HUB_FEATURE,
             "asked": now - ciplace.WAIT_LEASE,
             "run": RUN_PLACED,
             "work": WORK_PLACED,

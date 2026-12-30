@@ -259,6 +259,14 @@ describe('a hub from before the present form of the answer', () => {
       'open-list': { repo: ROW.repo, open: 3, pulls: [], more: false, next: null },
       'open-history': { slot_seconds: 1800, days: 7, person: 'p', first_at: null, latest_at: null, points: [] },
     };
+    const chart = {
+      counts: { wg: 'w', person: 'p', age: null },
+      slots: 0,
+      complete: 0,
+      gaps: 0,
+      absent: 0,
+      stale: false,
+    };
     const reads: Readonly<Record<string, (person: string | null, wg: string | null) => Promise<unknown>>> = {
       'open-counts': (person, wg) => loadOpenCounts(t.context, t.org, person, null, null, wg),
       'open-list': (person, wg) => loadOpenList(t.context, t.org, ROW.repo, null, person, null, wg),
@@ -271,12 +279,14 @@ describe('a hub from before the present form of the answer', () => {
         // the present hub refuses a person without the form, as it does the page from before (Review 1 of #4386)
         if (present && query.has('person') && query.get('form') !== '2') throw new HubError('client_outdated', 409);
         if (!present && (query.has('wg') || query.has('form'))) throw new HubError('request_invalid', 400);
-        return { ...answers[name], ...(present && { counted_at: null, counts: {} }) };
+        return { ...answers[name], ...(present && { counted_at: null, ...chart }) };
       });
       for (const wg of ['w', null])
         await expect(read('p', wg), `${name} ${wg}`).rejects.toMatchObject({ code: 'response_invalid' });
-      // everybody's figures mean the same there, and the present hub answers the person's
-      await expect(read(null, null), name).resolves.toBeDefined();
+      // everybody's figures mean the same there, but its chart names none of what the page shows beside the line; the
+      // present hub answers the person's
+      if (name === 'open-history') await expect(read(null, null)).rejects.toMatchObject({ code: 'response_invalid' });
+      else await expect(read(null, null), name).resolves.toBeDefined();
       present = true;
       await expect(read('p', 'w'), name).resolves.toBeDefined();
       // any other failure stays as the hub named it
@@ -286,6 +296,18 @@ describe('a hub from before the present form of the answer', () => {
       });
       await expect(read('p', 'w'), name).rejects.toBe(refusal);
     }
+  });
+
+  it('shows none either where the hub takes the query and answers in its former form', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+      repos: [{ repo: ROW.repo, open: 3 }],
+      total: 3,
+      uncounted: 0,
+    }));
+    await expect(loadOpenCounts(t.context, t.org, 'p')).rejects.toMatchObject({ code: 'response_invalid' });
+    // everybody's counts mean the same in that form
+    expect((await loadOpenCounts(t.context, t.org)).total).toBe(3);
   });
 
   it('is not suspected where the hub refuses a value or fails otherwise', async () => {

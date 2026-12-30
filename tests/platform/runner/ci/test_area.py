@@ -2229,4 +2229,4 @@ def test_a_former_attempts_image_is_replaced_and_a_device_without_work_vms_fails
     monkeypatch.setattr(central_build, "workvms_for", lambda context: None)
     head = spool / "h.head"
     alone = asyncio.run(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
-    assert (alone.outcome, alone.reason) == ("failed", "error")
+    assert (alone.outcome, alone.reason) == ("failed", "refused")  # the hub takes the next device

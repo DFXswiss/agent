@@ -223,7 +223,6 @@ function RepoPulls() {
       searchLabel={t('repos.open.repo.search')}
       sorts={sorts}
       filters={filters}
-      filteredByHub
       // the hub's stored count in the intro is the one number of the page
       uncounted
       intro={

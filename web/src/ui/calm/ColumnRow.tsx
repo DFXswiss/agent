@@ -1,7 +1,7 @@
 // A row of a list page whose landing page shows the same things as a card table (`ResponsiveTable`): laid out from the
 // table's own columns, so a thing has the same cells in both places. The `title` stands on the first line with the
 // row's `menu` at its right, the other cells wrap below it; from `md` each names its column, as the table's head does
-// there, and on a phone it stands alone, as in the table's phone rows. A cell without content is left out.
+// there, and on a phone it stands alone, as in the table's phone rows (a time names itself there, `TimeCell`). A cell without content is left out.
 // `columnSorts` gives the list page the orders of the table's heads.
 import type { RowProps } from '../lists/WindowedList';
 import type { SortDef } from './FullListPage';

@@ -20,13 +20,11 @@ test('a person with a release grant approves with their sign-in passkey and may 
   const wg = me.orgs.find((item) => item.org_id === done.org)!.default_wg;
 
   // without a grant there is no entry: the release flow is not offered
-  // the one Pull Requests page with the workgroup, where the workgroup's former page `/o/:org/w/:wg/pulls` leads
-  // (ADR-1516 section 9)
-  const pulls = `/o/${done.org}/pulls?wg=${wg}`;
+  // the list of the open release pull requests, which holds the entry (ADR-1516 section 15)
+  const pulls = `/o/${done.org}/pulls/open?kind=release&wg=${wg}`;
   // every reload locks the identity again and signs in with the platform passkey (before any separate key exists)
   await visit(page, pulls);
-  await expect(page.getByTestId('pulls.screen')).toBeVisible();
-  await expect(page.getByTestId('pulls.lookup')).toBeVisible();
+  await expect(page.getByTestId('pulls.open.empty')).toBeVisible();
   await expect(page.getByTestId('release.card')).toHaveCount(0);
 
   // an ordinary grant into develop opens nothing; a release grant of DFXswiss/agent into main does
@@ -38,7 +36,7 @@ test('a person with a release grant approves with their sign-in passkey and may 
     release: false,
   });
   await visit(page, pulls);
-  await expect(page.getByTestId('pulls.lookup')).toBeVisible();
+  await expect(page.getByTestId('pulls.open.empty')).toBeVisible();
   await expect(page.getByTestId('release.card')).toHaveCount(0);
   await user.request('POST', `/v1/workgroups/${wg}/merge-grants`, {
     person_id: user.userId,

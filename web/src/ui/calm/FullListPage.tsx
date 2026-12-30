@@ -1,8 +1,11 @@
 // The shell of a list page (ADR-796): the whole list a landing page shows only the first rows of, or a list that is
 // the page of a menu entry itself (the audit log, the notifications), which has no way back. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
-// thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
-// in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
+// thing it belongs to), the filter bar (search and filters), the number of entries, the order and the rows
+// in the shared windowed list (a window that brings further rows by itself), or the empty state. Under a search or a
+// filter the page states no number: the hub stores none of the hits, and a count the client makes of them, also of a
+// sealed text only the client can search, would be a figure of its own (KONZEPT E-101, 06-web.md §12.3c C4). A screen
+// reader hears in its place that the list was updated or that no entry matches (`ListChange`). Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view; a page with `localSearch` keeps its search text in its own state
 // only, never in the address, because the text may be an e-mail address (the subscription pages). The shell
@@ -23,6 +26,7 @@ import { useI18n } from '../i18n';
 import { PickerSelect } from '../lists/PickerSelect';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
+import { ListChange } from './ListChange';
 import { PAGE, PAGE_TITLE } from './Page';
 
 /** The way back of a sub-page: the design's quiet button (a line, radius 8, 44 px on a phone). */
@@ -49,11 +53,18 @@ export interface ByHub {
   /** A search or a filter leaves rows out: the page states no number, for the hub names none (KONZEPT E-101), and
    *  without a row it says that none matches, never `empty`. */
   readonly narrowed: boolean;
+  /** The view it is asked for (the search, the filters and the order) as one text: a screen reader hears the answer to
+   *  it, never what is typed. */
+  readonly asked: string;
+  /** A typed text waits to be asked for: nothing is said of the rows that still stand. */
+  readonly resting: boolean;
 }
 
 /** The hub's number of the whole list, null when it names none. */
 interface HubTotal {
   readonly total: number | null;
+  /** The hub counts this list to its end: a number above `COUNTED_MAX` is the number itself, not "more than" that. */
+  readonly exact?: boolean;
 }
 
 /** The filters of a sub-page with controls of its own, as the shell's filter bar holds them (`CustomFilters`), and
@@ -92,7 +103,7 @@ interface ShellProps {
   /** What the sub-page says about its list as a whole, between the heading and the filters: the scope the list is
    *  read for (a period switch), the facts of the thing whose items it lists. Never a second list. */
   readonly intro?: ReactNode;
-  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.none`. */
+  /** Prefix of the test ids: `<testId>.back`, `.title`, `.intro`, `.changed`, `.count`, `.sort`, `.rows`, `.none`. */
   readonly testId?: string;
 }
 
@@ -141,12 +152,12 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
   /** The hub holds no number of the entries: the page states none, also when every item is read (KONZEPT E-101). */
   readonly uncounted?: boolean;
+  /** The value of a filter that stands outside the shell (the age of the pull requests), '' or absent while it is not
+   *  set: it narrows the list like one of the shell, so the page states no number, and a change of it is said. */
+  readonly narrowedBy?: string;
   /** Entries are left out that no further page brings (the caller says so in `intro`): the page states no number, and
    *  where no item is shown it says so of the loaded ones only, never `empty`. */
   readonly incomplete?: boolean;
-  /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
-   *  the number of the items; only the search, which looks through them here, makes it "x of y". */
-  readonly filteredByHub?: boolean;
   /** The hub orders, searches and filters the whole list (`useHubView.ts`): the page has a search field without `text`,
    *  the rows stand as they came, and the control of the order stays while the chosen view is read. The only number the
    *  page states is the hub's `total` of the list without a search and a filter, also while further pages follow; it
@@ -246,7 +257,10 @@ function useListBar(
     },
     ...(custom !== undefined && { custom }),
   };
-  const filtered = active.length > 0 || (custom !== undefined && (custom.chips.length > 0 || custom.active === true));
+  // blanks search nothing (`searchMatches`)
+  const narrowing = active.filter((key) => key !== SEARCH_KEY || query.trim() !== '');
+  const filtered =
+    narrowing.length > 0 || (custom !== undefined && (custom.chips.length > 0 || custom.active === true));
   return { bar, values, query, filtered };
 }
 
@@ -303,9 +317,6 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           )}
           {props.body({ query, sort: chosen(props.sorts, sortValue)?.id ?? null, values })}
         </>
-      ) : props.ready === false &&
-        ((props.byHub === undefined && props.sortStays !== true) || props.sorts === undefined) ? (
-        props.empty
       ) : (
         <Listed {...props} query={query} values={values} filtered={filtered} />
       )}
@@ -336,7 +347,8 @@ function SortSelect({ sorts, testId }: { readonly sorts: readonly SortChoice[] |
   );
 }
 
-/** The number of results, the order and the rows of a page whose items are read. */
+/** The number of results, the order and the rows of a page whose items are read, or the caller's state while they are
+ *  not; and in both cases the one live region that says a changed list. */
 function Listed<T>(
   props: Omit<FullListPageProps<T>, 'back'> & {
     readonly query: string;
@@ -348,7 +360,9 @@ function Listed<T>(
   const { t, locale } = useI18n();
   const [sortValue] = useQueryParam(SORT_KEY);
   const sort = chosen(sorts, sortValue);
+  const reading = props.ready === false;
   const shown = useMemo(() => {
+    if (reading) return [];
     const found = items.filter(
       (item) =>
         held?.(item) === true ||
@@ -356,106 +370,111 @@ function Listed<T>(
           (matches === undefined || matches(item, values))),
     );
     return sort === undefined ? found : [...found].sort(sort.compare);
-  }, [items, text, held, query, locale, matches, values, sort]);
+  }, [reading, items, text, held, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page, or entries are left out, the loaded items are not the whole list: the page states
   // no number of them
   const partial = props.hasMore === true || props.incomplete === true;
-  // the hub's view is read again: the control of the order stays, nothing is said of the rows
-  const reading = props.ready === false;
-  // the number of a list the hub orders and searches is the hub's or none; of any other one that of the items
+  // the number of a list the hub orders and searches is the hub's or none; of any other one that of the items; under a
+  // search or a filter there is none, whoever applied it (module comment)
   const byHub = props.byHub;
-  const total = byHub === undefined ? items.length : byHub.narrowed ? null : byHub.total;
+  // while the hub's view is read again the control of the order stays; else the caller's state stands alone
+  const ordered = !reading || ((byHub !== undefined || props.sortStays === true) && sorts !== undefined);
+  const outside = props.narrowedBy ?? '';
+  const filtered = props.filtered || outside !== '';
+  const narrowed = byHub?.narrowed ?? filtered;
+  const total = narrowed ? null : byHub === undefined ? items.length : byHub.total;
   const counted = !reading && total !== null && (byHub !== undefined || (!partial && props.uncounted !== true));
-  const over = total !== null && total > COUNTED_MAX;
-  // "x of y" where the search or a filter narrows the items here, not where the hub did
-  const narrowed = byHub === undefined && (props.filteredByHub === true ? query.trim() !== '' : props.filtered);
-  // one element for both cases below: the control is the same one before, while and after the view is read
+  // the hub counts most lists up to its bound: one more says "more than" that
+  const over = byHub !== undefined && byHub.exact !== true && total !== null && total > COUNTED_MAX;
+  // the sentence of a list without a row to show, null where the caller's own words stand (`empty`) or none do: while
+  // the hub has a further page or entries are left out, the page says nothing about the whole list (neither "no entry
+  // matches" nor the caller's "no item at all"), and the windowed list reads on below while there is a page
+  const own = items.length === 0 && (partial || byHub?.narrowed !== true);
+  const none = shown.length > 0 || own ? null : partial ? 'calm.list.none.loaded' : 'calm.list.none';
+  // a filter the hub applied can leave no item at all: the caller's words stand, and a screen reader hears that none
+  // matches
+  const left = none ?? (own && !partial && narrowed ? 'calm.list.none' : null);
+  // the search, the filters of the shell and of the page, and the order: a change of it is said to a screen reader. The
+  // hub is asked for a typed text only after a pause, so the view of its list is the one it was asked for
+  const view = JSON.stringify([
+    byHub?.asked ?? [{ ...values, [SEARCH_KEY]: query.trim() }, sort?.id ?? ''],
+    (props.custom?.chips ?? []).map((chip) => [chip.key, chip.value]),
+    outside,
+  ]);
+  // one element whether the view is read or not: the control is the same one before, while and after
   const head = (
     <div
       className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${counted ? 'justify-between' : 'justify-end'}`}
     >
       {counted && (
-        <p
-          className="text-sm text-gray-600"
-          role="status"
-          data-testid={`${testId}.count`}
-          data-count={byHub === undefined ? shown.length : total}
-        >
-          {narrowed
-            ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
-            : total === 1
-              ? t('calm.list.count.one')
-              : t('calm.list.count', {
-                  // above its bound the hub's number says "more than" that
-                  count:
-                    byHub !== undefined && over ? t('calm.list.over', { count: count(COUNTED_MAX) }) : count(total),
-                })}
+        <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={total}>
+          {total === 1
+            ? t('calm.list.count.one')
+            : t('calm.list.count', {
+                count: over ? t('calm.list.over', { count: count(COUNTED_MAX) }) : count(total),
+              })}
         </p>
       )}
       <SortSelect sorts={sorts} testId={testId} />
     </div>
   );
-  if (reading)
-    return (
-      <>
-        {head}
-        {props.empty}
-      </>
-    );
   return (
     <>
-      {head}
-      <TableFrame head={props.tableHead}>
-        <WindowedList<T>
-          listId={props.listId}
-          items={shown}
-          getKey={props.getKey}
-          Row={props.Row}
-          {...(props.same !== undefined && { same: props.same })}
-          {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
-          newest="start"
-          page={props.page ?? 25}
-          maxRows={props.maxRows ?? 200}
-          {...(held !== undefined && { kept: held })}
-          testId={`${testId}.rows`}
-          className={
-            props.tableHead === undefined
-              ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
-              : 'flex flex-col divide-y divide-gray-200'
-          }
-          // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
-          // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
-          rowClassName="min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
-          {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
-          {...(props.loading !== undefined && { loading: props.loading })}
-          {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
-          {...(props.failed !== undefined && { failed: props.failed })}
-          loaded={items.length}
-          {...(byHub !== undefined && total !== null && !over && { total })}
-          uncounted={
-            props.uncounted === true || props.incomplete === true || (byHub !== undefined && (total === null || over))
-          }
-          empty={
-            partial ? (
-              // no loaded item is shown while the hub has a further page or entries are left out: the page says nothing
-              // about the whole list (neither "no entry matches" nor the caller's "no item at all"); the windowed list
-              // reads on below this text while there is a page
-              items.length > 0 && (
-                <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
-                  {t('calm.list.none.loaded')}
+      <ListChange
+        view={view}
+        none={left}
+        ready={!reading}
+        resting={byHub?.resting === true}
+        testId={`${testId}.changed`}
+      />
+      {ordered && head}
+      {reading ? (
+        props.empty
+      ) : (
+        <TableFrame head={props.tableHead}>
+          <WindowedList<T>
+            listId={props.listId}
+            items={shown}
+            getKey={props.getKey}
+            Row={props.Row}
+            {...(props.same !== undefined && { same: props.same })}
+            {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
+            newest="start"
+            page={props.page ?? 25}
+            maxRows={props.maxRows ?? 200}
+            {...(held !== undefined && { kept: held })}
+            testId={`${testId}.rows`}
+            className={
+              props.tableHead === undefined
+                ? 'flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white'
+                : 'flex flex-col divide-y divide-gray-200'
+            }
+            // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
+            // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
+            rowClassName="min-w-0 px-4 py-2 [&:has([role=dialog])]:[content-visibility:visible] [&:has([role=menu])]:[content-visibility:visible]"
+            {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
+            {...(props.loading !== undefined && { loading: props.loading })}
+            {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+            {...(props.failed !== undefined && { failed: props.failed })}
+            loaded={items.length}
+            {...(byHub !== undefined && total !== null && !over && { total })}
+            uncounted={props.uncounted === true || props.incomplete === true || total === null || over}
+            empty={
+              none !== null ? (
+                <p
+                  className="text-sm text-gray-600"
+                  data-testid={`${testId}.${none === 'calm.list.none' ? 'none' : 'none-loaded'}`}
+                >
+                  {t(none)}
                 </p>
+              ) : partial ? null : (
+                props.empty
               )
-            ) : items.length === 0 && byHub?.narrowed !== true ? (
-              props.empty
-            ) : (
-              <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>
-                {t('calm.list.none')}
-              </p>
-            )
-          }
-        />
-      </TableFrame>
+            }
+          />
+        </TableFrame>
+      )}
     </>
   );
 }

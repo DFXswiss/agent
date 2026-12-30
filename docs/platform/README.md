@@ -16,7 +16,7 @@ It is the first source for everyone, human or AI agent, working on agent.dfx.swi
 must not contradict it, and every new rule of the client is entered there first.
 
 - Document: [KONZEPT.md](KONZEPT.md)
-  - Content: Concept and binding rules: the full concept with anchors per idea and bullet (part A), the client's rules E-01 … with date and wording (B), interpretations until the client decides (C), maintenance and open deviations (D)
+  - Content: Concept and binding rules: the full concept with anchors per idea and bullet (part A), the client's rules E-01 … with their date, older entries also with the wording (B), interpretations until the client decides (C), maintenance and open deviations (D)
 - Document: [PLATFORM-DESIGN.md](PLATFORM-DESIGN.md)
   - Content: Design overview: principles, components, trust boundaries, data flows, the DESIGN.md sections it replaces, coexistence, known limits
 - Document: [spec/](spec/00-overview.md)

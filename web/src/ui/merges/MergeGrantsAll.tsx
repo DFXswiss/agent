@@ -107,7 +107,6 @@ export function MergeGrantsAllScreen() {
       searchPlaceholder={t('merge.grants.search')}
       filters={filters}
       sorts={sorts}
-      filteredByHub
       {...(failed !== null && { intro: <ChangeFailed failure={failed} testId="merge.grants.all.action_failed" /> })}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}

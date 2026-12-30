@@ -335,7 +335,8 @@ describe('the page "Monitors"', () => {
     await waitFor(() => expect(order()).toEqual(['running', 'degraded', 'paused']));
     const search = screen.getByRole('searchbox', { name: 'Search monitors' });
     fireEvent.change(search, { target: { value: 'payouts' } });
-    await waitFor(() => expect(screen.getByTestId('monitors.all.count')).toHaveAttribute('data-count', '1'));
+    await waitFor(() => expect(order()).toHaveLength(1));
+    expect(screen.queryByTestId('monitors.all.count')).toBeNull();
     fireEvent.change(search, { target: { value: '#13' } });
     await waitFor(() => expect(order()).toEqual(['paused']));
     fireEvent.change(search, { target: { value: 'degraded' } });
@@ -404,8 +405,9 @@ describe('the page "Monitors"', () => {
     await page('/monitors/all?state=paused', () =>
       listed([...many(3), monitor({ task_id: OTHER, state: 'paused', reason: 'wake_cap' })]),
     );
-    await waitFor(() => expect(screen.getByTestId('monitors.all.count')).toHaveAttribute('data-count', '1'));
-    expect(screen.getByTestId('monitors.state.reason')).toHaveTextContent('too many wake-ups within one hour');
+    expect(await screen.findByTestId('monitors.state.reason')).toHaveTextContent('too many wake-ups within one hour');
+    expect(screen.getAllByTestId('monitors.state')).toHaveLength(1);
+    expect(screen.queryByTestId('monitors.all.count')).toBeNull();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(screen.getByTestId('monitors.all.count')).toHaveAttribute('data-count', '4'));
   });

@@ -63,7 +63,8 @@ export function useHubView<T>(
   const second = first === NEWEST ? OLDEST : NEWEST;
   const sort = useQueryParam(SORT_KEY)[0] === second ? second : first;
   const { values } = useUrlFilters(useMemo(() => [SEARCH_KEY, ...filters.map((filter) => filter.key)], [filters]));
-  const text = useRested(searched ? searchText(values[SEARCH_KEY]!) : '');
+  const typed = searched ? searchText(values[SEARCH_KEY]!) : '';
+  const text = useRested(typed);
   const chosen = useMemo(
     () =>
       Object.fromEntries(
@@ -89,7 +90,7 @@ export function useHubView<T>(
     view,
     took,
     controls: {
-      byHub: { searched: searched && offered, narrowed: offered && isNarrowed(view) },
+      byHub: { searched: searched && offered, narrowed: offered && isNarrowed(view), asked, resting: typed !== text },
       filters: offered ? filters : NONE,
       ...(offered && { sorts }),
     },

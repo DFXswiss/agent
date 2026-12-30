@@ -511,7 +511,7 @@ describe('windows', () => {
     expect(shownOwners()).toEqual([ANNA]);
     expect(router.state.location.hash).toBe('#q=ann');
     expect(router.state.location.search).toBe('');
-    expect(screen.getByTestId('home.people.count')).toHaveTextContent('1 of 4 entries');
+    expect(screen.queryByTestId('home.people.count')).toBeNull();
     fireEvent.change(search, { target: { value: 'nobody like this' } });
     expect(screen.getByTestId('home.people.none')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));

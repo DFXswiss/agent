@@ -54,7 +54,6 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       sorts={sorts}
       filters={filters}
       custom={custom}
-      filteredByHub
       ready={ready}
       hasMore={further.hasMore}
       loading={further.loading}

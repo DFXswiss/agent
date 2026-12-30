@@ -16,6 +16,7 @@ import {
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/sublimits';
 import '../../core/i18n/lazy/calm';
+import { ListChange } from '../calm/ListChange';
 import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { NeedLine, type OnLogin, UnverifiableLine } from './ProviderList';
 import { RowActions } from './SubscriptionRows';
@@ -149,25 +150,36 @@ export function UnfiguredList({
     )
     .sort(alphabetical)
     .map((row): UnfiguredItem => ({ row, now, onLogin }));
+  const chosen = query.trim() !== '' || provider !== '' || category !== '';
+  const none = items.length === 0 && chosen ? noMatch(rows, category, provider) : null;
   return (
     <>
-      {/* one live region that stays while it says nothing, so a screen reader hears a choice that shows no row */}
+      {/* a region that stays while it says nothing, so a screen reader hears that the waiting ones are not known */}
       <div role="status" className="empty:sr-only" data-testid="subscriptions.unfigured.status">
         {only && (
           <p className="text-gray-700" data-testid="subscriptions.unfigured.unknown">
             {t('subscriptions.waiting.unknown')}
           </p>
         )}
-        {items.length === 0 && (query !== '' || provider !== '' || category !== '') && (
-          <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
-            {t(noMatch(rows, category, provider))}
-          </p>
-        )}
       </div>
+      {/* and each choice, also one that shows no row */}
+      <ListChange
+        view={JSON.stringify([query.trim(), provider, category, only])}
+        none={none}
+        ready
+        testId="subscriptions.unfigured.changed"
+      />
+      {none !== null && (
+        <p className="px-4 py-2 text-sm text-gray-600" data-testid="subscriptions.unfigured.none">
+          {t(none)}
+        </p>
+      )}
       {items.length > 0 && (
         <WindowedList
           listId="subscriptions.all"
           items={items}
+          // the hub names no number of these rows (KONZEPT E-101)
+          uncounted
           getKey={keyOf}
           Row={UnfiguredRow}
           same={sameUnfigured}
