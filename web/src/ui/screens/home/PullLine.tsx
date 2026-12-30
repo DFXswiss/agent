@@ -107,7 +107,7 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
       data-at={display.kind === 'ended' ? (display.at ?? undefined) : undefined}
     >
       <span className="break-all font-mono">{pull === null ? t('pulls.unavailable') : pullLabel(pull)}</span>
-      {pull !== null && (
+      {(pull !== null || display.kind !== 'unchecked') && (
         <span className="text-gray-700" data-testid="attention.pull.state">
           {display.kind === 'failed' ? t('pulls.state.failed.short') : t(`pulls.state.${state}`)}
           {conflict !== null && ` · ${t(`pulls.conflict.${conflict}`)}`}

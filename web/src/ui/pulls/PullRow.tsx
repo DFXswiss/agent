@@ -39,7 +39,8 @@
 // with the reader, the migration check and the verdict; what happens next, the auto-merge line; when it was opened; and
 // every action – "Fix conflicts", "Check again", "Unlink" in the danger tone – in the row's menu (`RowMenu`). The
 // auto-fix line stands in "Details". A link whose state the hub does not know says so with the reason
-// (contracts/changes/PULLS-LINK-STATES.md).
+// (contracts/changes/PULLS-LINK-STATES.md). A link whose address does not open shows the state and the reason the hub
+// stored as well, beside why its details are missing.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
@@ -382,7 +383,10 @@ export function PullRow({
   };
   const stateWords = (
     <>
-      {pull !== null && <StateWord display={display} hideOpen={showTask && conflict !== null} />}
+      {/* a link whose address does not open has a state only where the hub stored one */}
+      {(pull !== null || display.kind !== 'unchecked') && (
+        <StateWord display={display} hideOpen={showTask && conflict !== null} />
+      )}
       {conflict !== null && (
         <span className="inline-flex min-w-0 max-w-full" data-testid="pulls.conflict" data-conflict={conflict}>
           <StateLabel

@@ -248,7 +248,9 @@ describe('the overview "Pull Requests" (switch on)', () => {
       expect(screen.queryByTestId(id), id).toBeNull();
     // the (i) of the heading says what "open" means, that of the filters what they filter
     expect(explained('open-pulls.info')).toContain('Open are the pull requests GitHub lists as open');
-    expect(explained('open-pulls.person.info')).toContain('Both filters apply to the chart and every figure');
+    expect(explained('open-pulls.person.info')).toContain('every figure of pull requests');
+    expect(explained('open-pulls.person.info')).toContain('The number of repositories and the lookup');
+    expect(explained('pulls.one.kinds.info')).toContain('one whose head branch is develop or staging');
     // the parts from top to bottom
     const order = [
       'open-pulls.title',
@@ -372,7 +374,7 @@ describe('the overview "Pull Requests" (switch on)', () => {
     const tabs = screen.getAllByTestId('pulls.level');
     expect(tabs).toHaveLength(2);
     expect(screen.getByTestId('pulls.screen')).toContainElement(tabs[0]!);
-    expect(explained('open-pulls.person.info')).toContain('The filter applies to the chart and every figure');
+    expect(explained('open-pulls.person.info')).toContain('It filters neither the number of repositories');
   });
 
   it("leads a workgroup's landing page to the overview, and shows each of its lists on its own page", async () => {
@@ -474,6 +476,54 @@ describe('the addresses of the former page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(path));
     expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual(query);
     expect(router.state.location.hash).toBe('');
+  });
+
+  it.each([
+    // the opened list and the other one with the choices it was named with
+    ['state=untold&ostate=red&osort=oldest', 'open', { person: 'all', ostate: 'red', sort: 'oldest' }],
+    ['state=untold&sort=oldest&ostate=red#open', 'all', { person: 'all', state: 'untold', sort: 'oldest' }],
+    ['sort=need&ostate=red', 'all', { person: 'all', sort: 'need' }],
+    ['ostate=red#list&q=lib', 'open', { person: 'all', ostate: 'red' }],
+    ['state=untold#obligations&q=lib', 'all', { person: 'all', state: 'untold' }],
+  ])('offers the other list %s names, with its choices', async (from, list, query) => {
+    const t = await taskWorld();
+    await scene(t);
+    const nothing = { total: 0, uncounted: 0, pulls: [], more: false, next: null };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => nothing);
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&${from}`);
+    const other = await screen.findByTestId('pulls.former');
+    expect(other).toHaveAttribute('data-list', list);
+    expect(other).toHaveTextContent(
+      `Also named in the opened address: ${list === 'open' ? 'Open pull requests' : 'Open, linked to tasks'}`,
+    );
+    expect(paramsOf(other.getAttribute('href'))).toEqual(query);
+    // it stays while a filter changes the address of the list
+    const { pathname, search } = router.state.location;
+    await act(() => router.navigate(`${pathname}${search}&age=all`, { replace: true }));
+    expect(screen.getByTestId('pulls.former')).toHaveAttribute('data-list', list);
+    fireEvent.click(screen.getByTestId('pulls.former'));
+    const path = list === 'open' ? `/o/${t.org}/pulls/open` : `/o/${t.org}/w/${t.wg}/pulls/all`;
+    await waitFor(() => expect(router.state.location.pathname).toBe(path));
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual(query);
+    await waitFor(() => expect(screen.queryByTestId('pulls.former')).toBeNull());
+  });
+
+  it('offers the list of two others, in the workgroup of the address, and nothing for choices of one list', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    const address = `/o/${t.org}/pulls?person=all&wg=${t.wg}`;
+    mount(t, ROUTES, `${address}&state=untold&ostate=red#obligations&q=lib`);
+    const others = await screen.findAllByTestId('pulls.former');
+    expect(others.map((link) => pathOf(link.getAttribute('href')))).toEqual([
+      `/o/${t.org}/pulls/open`,
+      `/o/${t.org}/w/${t.wg}/pulls/all`,
+    ]);
+    cleanup();
+    mount(t, ROUTES, `${address}&state=untold`);
+    expect(await screen.findByTestId('pulls.all.title')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.former')).toBeNull();
   });
 
   it('leads a filter or the order of every open pull request to that list, with the person, age and workgroup', async () => {
@@ -581,8 +631,11 @@ describe('the states of the overview', () => {
     const figures = screen.getByTestId('pulls.one.figures');
     expect(figures).toHaveAttribute('data-counted', 'false');
     expect(figures).toHaveAttribute('aria-busy', 'false');
-    expect(screen.getByTestId('pulls.one.ages.figure.all')).toHaveTextContent('–');
-    expect(within(screen.getByTestId('pulls.one.ages')).queryByRole('link')).toBeNull();
+    // a figure without a number leads to its list as well, which says what is missing
+    const dash = within(screen.getByTestId('pulls.one.ages')).getByRole('link', { name: 'Open: –' });
+    expect(dash).toHaveAttribute('href', `/o/${t.org}/pulls/open?person=all`);
+    expect(dash).not.toHaveAttribute('data-count');
+    expect(explained('open-pulls.info')).toContain('which stands where the hub holds no number');
     expect(countRow('holds', 'red')).toHaveTextContent('–');
     expect(countRow('holds', 'red')).not.toHaveAttribute('data-count');
     expect(screen.getByTestId('pulls.one.repos')).toHaveTextContent('Repositories of the setting: –');
@@ -607,6 +660,8 @@ describe('the states of the overview', () => {
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     expect(await screen.findByTestId('pulls.one.uncounted')).toHaveAttribute('data-count', '1');
     expect(screen.getByTestId('pulls.one.uncounted')).toHaveTextContent('Their pull requests are in no figure');
+    // the hub has no list of exactly these repositories
+    expect(within(screen.getByTestId('pulls.one.uncounted')).queryByRole('link')).toBeNull();
     expect(screen.getByTestId('pulls.one.ages.figure.all')).toHaveTextContent('–');
     expect(screen.getByTestId('pulls.one.repos')).toHaveAttribute('data-count', '2');
     expect(screen.queryByTestId('pulls.one.counted')).toBeNull();
@@ -647,6 +702,10 @@ describe('the states of the overview', () => {
     mount(s, ROUTES, `/o/${s.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.empty')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.one.figures')).toBeNull();
+    // the entry of the production release stands on the list of the release pull requests: the way there stays
+    const release = screen.getByRole('link', { name: 'Release pull requests' });
+    expect(pathOf(release.getAttribute('href'))).toBe(`/o/${s.org}/pulls/open`);
+    expect(paramsOf(release.getAttribute('href'))).toEqual({ person: 'mine', kind: 'release' });
   });
 
   it('shows a failed read of the linked ones with "Try again", and no persons where the hub names no numbers of them', async () => {
@@ -669,6 +728,8 @@ describe('the states of the overview', () => {
     expect(within(section).queryByTestId('pulls.error.list')).toBeNull();
     // a figure the answer does not hold is a dash, never a zero
     expect(screen.getByTestId('pulls.summary.figure.unknown')).toHaveTextContent('–');
+    const dash = screen.getByRole('link', { name: 'State unknown: –' });
+    expect(paramsOf(dash.getAttribute('href'))).toEqual({ person: 'all', held: 'unknown' });
     expect(screen.queryByTestId('pulls.one.why')).toBeNull();
     expect(screen.queryByTestId('pulls.summary.figure.people')).toBeNull();
   });
@@ -1074,6 +1135,34 @@ describe('the list pages of a workgroup (switch on)', () => {
       ['linked', at],
     ]);
     expect(ages[0]).toHaveTextContent(/^Opened/);
+  });
+
+  it('shows the stored state and its reason of a link whose address does not open', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const bare = { ...(await sealedRow(t, { task: TASK, ref: A })), sealed: null, person_id: t.me.id, opened_at: null };
+    const items = [
+      { ...bare, tag: 'lost', state: 'unknown', state_reason: 'not_core' },
+      { ...bare, tag: 'open', state: 'open', state_reason: null },
+      { ...bare, tag: 'done', state: 'ended', state_reason: 'merged' },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 3 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all', '?person=all'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));
+    const rows = screen.getAllByTestId('pulls.item');
+    expect(rows.map((row) => row.dataset.state)).toEqual(['unknown', 'open', 'merged']);
+    expect(rows.map((row) => within(row).getByTestId('pulls.state').textContent)).toEqual([
+      'State unknown',
+      'Open',
+      'Merged',
+    ]);
+    expect(within(rows[0]!).getByTestId('pulls.unknown-reason')).toHaveAttribute('data-reason', 'not_core');
+    for (const row of rows) {
+      expect(within(row).getByTestId('pulls.unavailable')).toHaveAttribute('data-code', 'legacy');
+      expect(within(row).queryByTestId('pulls.github')).toBeNull();
+      expect(within(row).queryByTestId('pulls.kept-updating')).toBeNull();
+    }
   });
 
   it('never finds a link without details by the search', async () => {

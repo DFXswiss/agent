@@ -130,13 +130,13 @@ describe('displayOf', () => {
     expect(storedOf({ createdAt: 'linked' })).toBeNull();
     const unknown = storedOf({ createdAt: 'linked', state: 'unknown', stateReason: 'read_failed' });
     expect(unknown).toEqual({ state: 'unknown', reason: 'read_failed' });
-    // an unknown one says why; only a read a person asked for shows in its place
+    // an unknown one says why; only a read that runs shows in its place, never its answer
     const shown = { kind: 'unknown', reason: 'read_failed', url };
     expect(displayOf(REF, null, null, null, unknown)).toEqual(shown);
     expect(displayOf(REF, { status: 'failed', code: 'no_row' }, null, null, unknown)).toEqual(shown);
     expect(stateOf(displayOf(REF, null, null, null, unknown))).toBe('unknown');
     expect(displayOf(REF, { status: 'checking' }, null, null, unknown)).toEqual({ kind: 'checking' });
-    expect(displayOf(REF, ready(), null, null, unknown)).toMatchObject({ kind: 'found' });
+    expect(displayOf(REF, ready(), null, null, unknown)).toEqual(shown);
     // an open one without a kept merge state is open, whatever became of a read
     const stored = { state: 'open', at } as const;
     const open = { kind: 'kept', state: 'open', conflict: null, current: true, at, url, failed: null };
@@ -152,6 +152,51 @@ describe('displayOf', () => {
     expect(displayOf(REF, null, null, kept('closed'), stored)).toEqual(open);
     expect(displayOf(REF, null, null, kept('conflict'), stored)).toMatchObject({ conflict: 'conflict' });
     expect(displayOf(REF, ready(), null, null, stored)).toMatchObject({ kind: 'found' });
+  });
+
+  it('lets no answered read say another state than the hub stored', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    const stored = { state: 'open', at } as const;
+    const merged = ready({ state: 'closed', merged: true });
+    const closed = ready({ state: 'closed' });
+    const kept: PullWatch = { state: 'conflict', checkedAt: at, current: false };
+    for (const read of [merged, closed]) {
+      expect(displayOf(REF, read, null, null, stored)).toMatchObject({ kind: 'kept', state: 'open', current: true });
+      // the merge state the hub keeps shows, and does not claim that a read runs
+      const shown = { kind: 'kept', state: 'open', conflict: 'conflict' };
+      expect(displayOf(REF, read, null, kept, stored)).toMatchObject({ ...shown, current: true });
+      // a superseded answer is read again, so the row says so
+      expect(displayOf(REF, { ...read, superseded: true }, null, kept, stored)).toMatchObject({
+        ...shown,
+        current: false,
+      });
+    }
+    // an end is the hub's as well: a read of the other end does not replace it, one of the same end adds its details
+    const ended = { outcome: 'closed' as const, at };
+    expect(displayOf(REF, merged, ended)).toMatchObject({ kind: 'ended', state: 'closed', at });
+    expect(displayOf(REF, closed, { outcome: 'merged', at })).toMatchObject({ kind: 'ended', state: 'merged' });
+    expect(displayOf(REF, closed, ended)).toMatchObject({ kind: 'found', state: 'closed', title: 'Fix it' });
+    // a hub that sends no stored state: the read is the newest word
+    expect(displayOf(REF, merged)).toMatchObject({ kind: 'found', state: 'merged' });
+  });
+
+  it('shows what the hub stored of a link whose address does not open, without a link', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    expect(displayOf(null, null)).toEqual({ kind: 'unchecked' });
+    expect(displayOf(null, null, null, null, { state: 'unknown', reason: 'not_core' })).toEqual({
+      kind: 'unknown',
+      reason: 'not_core',
+      url: null,
+    });
+    expect(displayOf(null, null, { outcome: 'merged', at })).toEqual({ kind: 'ended', state: 'merged', at, url: null });
+    // nothing reads it, so the row never says that it is being read
+    const kept: PullWatch = { state: 'clean', checkedAt: at, current: false };
+    expect(displayOf(null, null, null, kept, { state: 'open', at })).toMatchObject({
+      kind: 'kept',
+      conflict: 'clean',
+      current: true,
+      url: null,
+    });
   });
 
   it('shows the states of the status', () => {
@@ -533,6 +578,25 @@ describe('slice pulls', () => {
     expect(lastState(ready())).toEqual(state());
     expect(lastState(null)).toBeNull();
     expect(lastState({ status: 'checking' })).toBeNull();
+  });
+
+  it('marks an answered read as superseded when the stored state of its link changed', () => {
+    const store = createStore();
+    const key = listKey(WGID, null);
+    const read = () => pullStatus(store.getState().pulls, WGID, 'org/repo#4');
+    const list = (state: Partial<PullLink>) => listPage(store, key, [{ ...link('a'), ...state }], null, true);
+    const answer = () => setStatuses(store, WGID, [['org/repo#4', ready()]]);
+    list({ state: 'open', stateReason: null });
+    answer();
+    // the same state again: the answer stays
+    list({ state: 'open', stateReason: null });
+    expect(read()).toEqual(ready());
+    list({ state: 'unknown', stateReason: 'read_failed' });
+    expect(read()).toMatchObject({ status: 'ready', superseded: true });
+    // another reason of the same state counts too
+    answer();
+    list({ state: 'unknown', stateReason: 'not_core' });
+    expect(read()).toMatchObject({ status: 'ready', superseded: true });
   });
 
   it('takes the kept state of a pr_watch frame for a link it holds, and nothing else (PR-LIST-OPEN)', () => {

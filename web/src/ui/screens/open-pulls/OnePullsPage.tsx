@@ -21,8 +21,8 @@
 //
 // Every figure is one stored value of the hub (`open-counts`, `core/repos/openCounts.ts`, and `counts` of the workgroup's
 // links), equal to the total of the list it leads to with the same person, workgroup and age. The page adds, compares
-// and derives none (CONTRIBUTING "The frontend shows what the database holds"); a figure the hub does not hold yet is
-// "–". An address of the former page that names a list's filter, order or search leads to that list (`useFormerList`),
+// and derives none (CONTRIBUTING "The frontend shows what the database holds"); a figure the hub does not hold is
+// "–", which leads to its list as well. An address of the former page that names a list's filter, order or search leads to that list (`useFormerList`),
 // and one with a section in its fragment shows the part that took its place.
 import { type ReactNode, useEffect, useRef } from 'react';
 import { Link, Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom';
@@ -60,6 +60,7 @@ import { HELD_KEY, REASON_KEY, UNKNOWN } from '../pulls/PullsHubLists';
 import { AgeFilter } from './age';
 import { EVERY_FILTER_KEYS, EVERY_KEYS, everyOpenPath, KIND_KEY, STATE_TONE } from './EveryOpenPull';
 import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 import { OpenPullHistory } from './OpenPullHistory';
@@ -67,7 +68,9 @@ import { allReposPath, Empty, type OrgRead, PersonBar, useOrgRead, withPerson } 
 
 /** The keys of the two filters of the whole page. */
 const PAGE_FILTERS = [PERSON_KEY, AGE_KEY];
-/** The keys the list of every open pull request had on the former page. */
+/** The keys that lead an address to the list of every open pull request: its filters and its order on the former page,
+ *  whose own age (`oage`) counted only while the page had no age filter, as on the list page, and "Who acts next"
+ *  (`onext`), which only the list page has. */
 const FORMER_EVERY = [...EVERY_FILTER_KEYS, EVERY_KEYS.next, EVERY_KEYS.sort];
 /** The figures "open" by age in the order of the page: every age first. */
 const AGES: readonly (AgeChoice | null)[] = [null, ...AGE_CHOICES];
@@ -77,7 +80,10 @@ const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';
 /** The link of a tile or a row that fills it. */
 const FILL =
   'after:absolute after:inset-0 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
-/** What stands for a figure the hub does not hold yet. */
+/** A link in a line of its own. */
+const TEXT_LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline md:min-h-6';
+/** What stands for a figure the hub does not hold. It is a link as every figure is: the list exists without the number,
+ *  and says there what is missing (repositories without a current read, a failed read). */
 const NO_FIGURE = '–';
 
 /** The tone of the ring of each age: the older, the more it needs a person. */
@@ -122,20 +128,36 @@ function useFormerSearch(): string {
 /** The list an address of the former page means, null for the overview: a search belongs to the linked list, or to the
  *  merged ones where the address leads to them; a filter or an order other than the first to the list that has it. The
  *  former page showed both lists: where the address names choices of both, its section decides, else a filter of the
- *  linked list goes before the other list, and that one before the linked list's order alone. */
-function useFormerList(): 'all' | 'obligations' | 'open' | null {
+ *  linked list goes before the other list, and that one before the linked list's order alone. `others` are the lists it
+ *  names choices of as well, which the opened one offers (`FormerLists`). */
+function useFormerList(
+  org: string,
+  wg: string,
+): { readonly meant: 'all' | 'obligations' | 'open' | null; readonly others: readonly FormerList[] } {
   const searched = useFormerSearch() !== '';
   const section = sectionOf(useLocation().hash);
   const { values: linked } = useUrlFilters(LINK_FILTER_KEYS);
   const { values: every } = useUrlFilters(FORMER_EVERY);
   const [sort] = useQueryParam(SORT_KEY);
-  if (searched) return section === 'obligations' ? section : 'all';
+  const everyOpen = useFormerOpen(org, wg);
+  const named = useNamedChoices();
   const filtered = LINK_FILTER_KEYS.some((key) => linked[key] !== '');
   const ordered = linkSort(sort) !== LINK_SORTS[0];
   const open = FORMER_EVERY.some((key) => every[key] !== '');
-  if (open && section === 'open') return 'open';
-  if (filtered || (ordered && (!open || section === 'list'))) return 'all';
-  return open ? 'open' : null;
+  const meant = (() => {
+    if (searched) return section === 'obligations' ? section : 'all';
+    if (open && section === 'open') return 'open';
+    if (filtered || (ordered && (!open || section === 'list'))) return 'all';
+    return open ? 'open' : null;
+  })();
+  // without a workgroup in the address its default one: `/o/:org/pulls/all` leads there with the choices
+  const place = `/o/${encodeURIComponent(org)}${wg === '' ? '' : `/w/${encodeURIComponent(wg)}`}/pulls/all`;
+  const choices = { ...linked, [SORT_KEY]: sort, [PERSON_KEY]: named.person, [AGE_KEY]: named.age };
+  const others: readonly FormerList[] = [
+    ...(open && meant !== 'open' ? [{ list: 'open' as const, to: everyOpen }] : []),
+    ...((filtered || ordered) && meant !== 'all' ? [{ list: 'all' as const, to: addressWith(place, choices) }] : []),
+  ];
+  return { meant, others };
 }
 
 function Complete() {
@@ -149,15 +171,17 @@ function Complete() {
   const { choice: ageChoice, age } = useAgeChoice();
   const named = useNamedChoices();
   const found = usePullsScope(wg);
-  const meant = useFormerList();
+  const { meant, others } = useFormerList(org, wg);
   // a workgroup that is not found has no list to lead to: the page stands and says so
   const former = meant !== 'open' && found.kind === 'not-found' ? null : meant;
   // a workgroup that is not found counts nobody's pull requests; without a person the figures do not depend on it
   const counted = person === null || found.kind !== 'not-found';
   const read = useAges(org, person, aged, ready && counted && former === null);
   useSectionScroll(found.kind === 'ready');
-  if (former === 'open') return <FormerOpen org={org} wg={wg} />;
-  if (former !== null && found.kind === 'ready') return <FormerLinked scope={found.scope} page={former} />;
+  if (former === 'open') return <FormerOpen org={org} wg={wg} others={others} />;
+  if (former !== null && found.kind === 'ready') {
+    return <FormerLinked scope={found.scope} page={former} others={others} />;
+  }
   const chosen = read.answer?.[aged ? AGES.indexOf(age) : 0] ?? null;
   // the workgroups lead to this page of another one with the chosen person and age
   const search = withPerson('', named.person, named.age);
@@ -219,19 +243,40 @@ function Complete() {
   );
 }
 
-/** The way on of an address with a filter of the former list of every open pull request, which names its order by a key
- *  of its own (`EVERY_KEYS.sort`): that list with the filters, the order, the person, the age and the workgroup. */
-function FormerOpen({ org, wg }: { readonly org: string; readonly wg: string }) {
+/** The list of every open pull request with the choices of an address of the former page, which names its order by a key
+ *  of its own (`EVERY_KEYS.sort`): the filters, the order, the person, the age and the workgroup. */
+function useFormerOpen(org: string, wg: string): string {
   const { values } = useUrlFilters(FORMER_EVERY);
   const named = useNamedChoices();
   const { [EVERY_KEYS.sort]: sort, ...filters } = values;
   const kept = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age, [WG_KEY]: wg, ...filters, [SORT_KEY]: sort! };
-  return <Navigate to={addressWith(everyOpenPath(org), kept)} replace />;
+  return addressWith(everyOpenPath(org), kept);
+}
+
+/** The way on of an address with a filter of the former list of every open pull request. */
+function FormerOpen({
+  org,
+  wg,
+  others,
+}: {
+  readonly org: string;
+  readonly wg: string;
+  readonly others: readonly FormerList[];
+}) {
+  return <Navigate to={useFormerOpen(org, wg)} state={formerState(others)} replace />;
 }
 
 /** The way on of an address with a search, a filter or an order of the former lists of the workgroup's links: the list
  *  page with the person and the age, the open one with its filters and order as well. */
-function FormerLinked({ scope, page }: { readonly scope: PullsScope; readonly page: 'all' | 'obligations' }) {
+function FormerLinked({
+  scope,
+  page,
+  others,
+}: {
+  readonly scope: PullsScope;
+  readonly page: 'all' | 'obligations';
+  readonly others: readonly FormerList[];
+}) {
   const { values } = useUrlFilters(LINK_FILTER_KEYS);
   const [sort] = useQueryParam(SORT_KEY);
   const text = useFormerSearch();
@@ -242,7 +287,7 @@ function FormerLinked({ scope, page }: { readonly scope: PullsScope; readonly pa
     [AGE_KEY]: named.age,
     [SEARCH_KEY]: text,
   };
-  return <Navigate to={addressWith(scope.list(scope.wg, page), kept)} replace />;
+  return <Navigate to={addressWith(scope.list(scope.wg, page), kept)} state={formerState(others)} replace />;
 }
 
 /** The hub's stored figures of the person (in the workgroup of the address) or of everyone, one answer for each of
@@ -396,33 +441,41 @@ function Figures({
   const { t, locale } = useI18n();
   const named = useNamedChoices();
   const repos = chosen?.reposTotal;
-  if (repos === 0) return <Empty />;
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age, [WG_KEY]: wg };
   /** The list of every open pull request with the choices of the page and `changes`. */
   const list = (changes: AddressChanges) => addressWith(everyOpenPath(org), { ...choices, ...changes });
+  if (repos === 0) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2">
+        <Empty />
+        {/* no figure stands for them here, but the entry of the production release stands on their list */}
+        <Link className={TEXT_LINK} to={list({ [KIND_KEY]: 'release' })} data-testid="pulls.one.release">
+          {t('pulls.every.release.title')}
+        </Link>
+      </div>
+    );
+  }
   const figures = chosen?.figures ?? null;
   const tile = (of: AgeChoice | null, index: number): Figure => {
-    const total = read.answer?.[index]?.total ?? null;
+    const total = read.answer?.[index]?.total ?? undefined;
     const label = t(`pulls.one.age.${of ?? 'all'}`);
+    const shown = total === undefined ? NO_FIGURE : formatNumber(total, locale);
     return {
       id: of ?? 'all',
       label,
       ring: of === null ? 'busy' : AGE_TONE[of],
-      value:
-        total === null ? (
-          NO_FIGURE
-        ) : (
-          <Link
-            className={FILL}
-            to={list({ [AGE_KEY]: aged ? (of ?? ALL) : '' })}
-            aria-label={`${label}: ${formatNumber(total, locale)}`}
-            {...(aged && of === age && { 'aria-current': 'true' as const })}
-            data-testid={`pulls.one.age.${of ?? 'all'}`}
-            data-count={total}
-          >
-            {formatNumber(total, locale)}
-          </Link>
-        ),
+      value: (
+        <Link
+          className={FILL}
+          to={list({ [AGE_KEY]: aged ? (of ?? ALL) : '' })}
+          aria-label={`${label}: ${shown}`}
+          {...(aged && of === age && { 'aria-current': 'true' as const })}
+          data-testid={`pulls.one.age.${of ?? 'all'}`}
+          data-count={total}
+        >
+          {shown}
+        </Link>
+      ),
     };
   };
   return (
@@ -506,6 +559,7 @@ function Figures({
         >
           {t('pulls.one.repos', { count: repos === undefined ? NO_FIGURE : formatNumber(repos, locale) })}
         </Link>
+        {/* no link: the hub has no list of exactly these repositories, and the client filters none */}
         {chosen !== null && chosen.uncounted > 0 && (
           <p className="min-w-0 text-yellow-800" data-testid="pulls.one.uncounted" data-count={chosen.uncounted}>
             {t('pulls.one.uncounted', { count: formatNumber(chosen.uncounted, locale) })}
@@ -544,25 +598,25 @@ function Linked({
   const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age };
   const open = (changes: AddressChanges = {}) => addressWith(scope.list(wg, 'all'), { ...choices, ...changes });
-  const figure = (id: string, label: string, to: string, count: number | undefined, ring?: Tone): Figure => ({
-    id,
-    label,
-    ...(ring !== undefined && { ring }),
-    value:
-      count === undefined ? (
-        NO_FIGURE
-      ) : (
+  const figure = (id: string, label: string, to: string, count: number | undefined, ring?: Tone): Figure => {
+    const shown = count === undefined ? NO_FIGURE : formatNumber(count, locale);
+    return {
+      id,
+      label,
+      ...(ring !== undefined && { ring }),
+      value: (
         <Link
           className={FILL}
           to={to}
-          aria-label={`${label}: ${formatNumber(count, locale)}`}
+          aria-label={`${label}: ${shown}`}
           data-testid={`pulls.summary.link.${id}`}
           data-count={count}
         >
-          {formatNumber(count, locale)}
+          {shown}
         </Link>
       ),
-  });
+    };
+  };
   // the reasons of the unknown ones the hub names a number for, each its part of the list
   const reasons = UNKNOWN_REASONS.filter((reason) => (counts?.unknownReasons?.[reason] ?? 0) > 0);
   return (

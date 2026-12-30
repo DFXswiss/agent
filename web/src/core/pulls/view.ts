@@ -3,8 +3,8 @@
 //
 // - a link the hub knows as merged or closed (its stored state `ended`, or from a hub without one its `outcome`,
 //   contracts/changes/PR-LINKS.md) shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself.
-//   A read of the hub's row shows instead only while it runs ("Check again") or when it found the pull request merged or
-//   closed as well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
+//   A read of the hub's row shows instead only while it runs ("Check again") or when it found that same end; a read that
+//   saw it open or ended otherwise, or a failed one, never hides the hub's outcome;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
 //   `current`) until the read of the hub's row answers, which then replaces it (a failed read leaves it, with the
 //   failure's code); a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again
@@ -12,7 +12,11 @@
 //   link whose kept state the hub does not call current, one without a kept state, and a kept conflict
 //   (`readsByItself`);
 // - a link whose state the hub stores (`state`, contracts/changes/PULLS-LINK-STATES.md) says exactly that: `unknown` with
-//   its reason, never read by itself, and `open` also without a kept merge state or after a failed read;
+//   its reason, never read by itself, and `open` also without a kept merge state or after a failed read. An answered
+//   read never replaces it: one that found an open link merged or closed, and any one of an unknown link, counts as no
+//   read, whichever view asked for it (`contradicts`);
+// - a link whose address does not open shows the same stored state and reason, without a link to GitHub, and is never
+//   read;
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
 // - for an open or draft pull request the conflict state: `conflict` (GitHub's `mergeable: false` – alone; a draft
 //   reports `mergeable_state: "draft"` even with a conflict, so `mergeable_state` is never used), `checking`
@@ -32,7 +36,7 @@
 //   `agent/migrations` of its head from the hub's row (`checks.migrationStatus`: passed, failed - "not mergeable" -
 //   or running); null for a closed or merged one and for a head without the status.
 import { httpsUrl } from '../operations/view';
-import type { HubReader, MigrationStatus } from './checks';
+import type { HubReader, MigrationStatus, PullState } from './checks';
 import type { PullOutcome, PullWatch } from '../store/slices/pulls';
 import type { PullLink, PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
@@ -45,7 +49,8 @@ export interface Ended {
 
 export type PullDisplay =
   | { readonly kind: 'unchecked' }
-  | { readonly kind: 'ended'; readonly state: PullOutcome; readonly at: string | null; readonly url: string }
+  /** `url` here and below: null for a link whose address does not open. */
+  | { readonly kind: 'ended'; readonly state: PullOutcome; readonly at: string | null; readonly url: string | null }
   | {
       readonly kind: 'kept';
       readonly state: 'open' | 'merged' | 'closed';
@@ -53,13 +58,13 @@ export type PullDisplay =
       /** The hub's `watch.current`: false while a device reads the pull request again in the background. */
       readonly current: boolean;
       readonly at: string;
-      readonly url: string;
+      readonly url: string | null;
       /** The code of a device read that failed; the kept state stays shown. */
       readonly failed: string | null;
     }
   | { readonly kind: 'checking' }
   /** The hub knows no state of the pull request, and why (`Stored`). */
-  | { readonly kind: 'unknown'; readonly reason: string; readonly url: string }
+  | { readonly kind: 'unknown'; readonly reason: string; readonly url: string | null }
   | { readonly kind: 'failed'; readonly code: string }
   | {
       readonly kind: 'found';
@@ -68,7 +73,7 @@ export type PullDisplay =
       readonly fork: boolean;
       readonly title: string;
       readonly headRef: string;
-      readonly url: string;
+      readonly url: string | null;
       readonly openedBy: string | null;
       readonly migrations: MigrationStatus | null;
       /** The hub's reader of the repository when it is not `ok`: the row is its last read (`checks.HubReader`). */
@@ -87,42 +92,52 @@ export function storedOf(link: Pick<PullLink, 'state' | 'stateReason' | 'openedA
   return link.state === 'unknown' ? { state: 'unknown', reason: link.stateReason! } : null;
 }
 
-/** A device read that runs, or that found the pull request merged or closed: it shows over the hub's outcome. */
-const readsEnd = (status: PullStatus | null): boolean =>
-  status?.status === 'checking' ||
-  (status?.status === 'ready' && (status.state.merged || status.state.state === 'closed'));
+/** How a read found the pull request ended, null for an open one. */
+const endOf = (read: PullState): PullOutcome | null =>
+  read.merged ? 'merged' : read.state === 'closed' ? 'closed' : null;
+
+/** Whether an answered read says something else than the state the hub stored of the link (module comment). */
+function contradicts(read: PullState, ended: Ended | null, stored: Stored | null): boolean {
+  if (ended !== null) return endOf(read) !== ended.outcome;
+  return stored !== null && (stored.state === 'unknown' || endOf(read) !== null);
+}
 
 /** A kept merge state of an open pull request. */
 const isLive = (kept: PullWatch | null): boolean => kept !== null && kept.state !== 'merged' && kept.state !== 'closed';
 
 /** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
  *  request with that conflict state. */
-function keptOf(ref: PullRef, watch: PullWatch, failed: string | null): PullDisplay {
+function keptOf(watch: PullWatch, current: boolean, url: string | null, failed: string | null): PullDisplay {
   const ended = watch.state === 'merged' || watch.state === 'closed';
   return {
     kind: 'kept',
     state: ended ? (watch.state as 'merged' | 'closed') : 'open',
     conflict: ended ? null : (watch.state as 'conflict' | 'checking' | 'clean'),
-    current: watch.current,
+    current,
     at: watch.checkedAt,
-    url: pullUrl(ref),
+    url,
     failed,
   };
 }
 
-/** The display of a pull request from its status, or from the hub's outcome or kept state (module comment). */
+/** The display of a pull request from its status, or from what the hub stored of its link (module comment). `ref` is
+ *  null for a link whose address does not open: nothing is read of it, and what the hub stored shows without a link. */
 export function displayOf(
-  ref: PullRef,
-  status: PullStatus | null,
+  ref: PullRef | null,
+  asked: PullStatus | null,
   ended: Ended | null = null,
   kept: PullWatch | null = null,
   stored: Stored | null = null,
 ): PullDisplay {
-  if (ended !== null && !readsEnd(status))
-    return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
-  // only a read a person asked for ("Check again") shows in place of the hub's word that it knows no state
-  if (stored?.state === 'unknown' && status?.status !== 'ready' && status?.status !== 'checking')
-    return { kind: 'unknown', reason: stored.reason, url: pullUrl(ref) };
+  const url = ref === null ? null : pullUrl(ref);
+  // the hub's stored state wins: an answer that says something else counts as none
+  const other = asked?.status === 'ready' && contradicts(asked.state, ended, stored);
+  const status = other ? null : asked;
+  if (ended !== null && status?.status !== 'ready' && status?.status !== 'checking')
+    return { kind: 'ended', state: ended.outcome, at: ended.at, url };
+  // only a read that runs ("Check again") shows in place of the hub's word that it knows no state
+  if (stored?.state === 'unknown' && status?.status !== 'checking')
+    return { kind: 'unknown', reason: stored.reason, url };
   // the hub holds it open and no merge state of it: open is what the row says, whatever became of a read
   if (stored?.state === 'open' && status?.status !== 'ready' && !isLive(kept))
     return {
@@ -131,18 +146,21 @@ export function displayOf(
       conflict: null,
       current: status?.status !== 'checking',
       at: stored.at,
-      url: pullUrl(ref),
+      url,
       failed: status?.status === 'failed' ? status.code : null,
     };
   // the kept state shows until a device read answered, stays when the read failed, and shows again when it changed
   // after the answer (`superseded`): the list never waits for a device, and a newer kept state wins (PR-LIST-OPEN)
-  if (kept !== null && (status?.status !== 'ready' || status.superseded === true))
-    return keptOf(ref, kept, status?.status === 'failed' ? status.code : null);
+  if (kept !== null && (status?.status !== 'ready' || status.superseded === true)) {
+    // no read runs, and none starts, for a link without an address or over an answer that said something else
+    const still = ref === null || (other && asked.superseded !== true);
+    return keptOf(kept, kept.current || still, url, status?.status === 'failed' ? status.code : null);
+  }
   if (status === null) return { kind: 'unchecked' };
   if (status.status === 'checking') return { kind: 'checking' };
   if (status.status === 'failed') return { kind: 'failed', code: status.code };
   const read = status.state;
-  const state = read.merged ? 'merged' : read.state === 'closed' ? 'closed' : read.draft ? 'draft' : 'open';
+  const state = endOf(read) ?? (read.draft ? 'draft' : 'open');
   const live = state === 'open' || state === 'draft';
   const conflict = !live
     ? null
@@ -158,7 +176,7 @@ export function displayOf(
     fork: read.head_repo === null || read.head_repo.toLowerCase() !== read.repo.toLowerCase(),
     title: read.title,
     headRef: read.head_ref,
-    url: httpsUrl(read.url) ?? pullUrl(ref),
+    url: httpsUrl(read.url) ?? url,
     openedBy: read.opened_by ?? null,
     migrations: live ? (read.migrations ?? null) : null,
     reader: read.reader ?? null,
