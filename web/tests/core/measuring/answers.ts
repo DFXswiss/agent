@@ -34,6 +34,16 @@ export const nightRow = (id: string, over: Json = {}): Json => ({
   ...over,
 });
 
+/** The setting of a page, and the answer of a change that names nothing else. */
+export const SETTING: Json = {
+  task_id: TASK,
+  free_percent: 30,
+  device_vms: 1,
+  device_cores: 2,
+  total_vms: 6,
+  total_cores: 16,
+};
+
 export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
   runs,
   next_before: null,
@@ -41,6 +51,6 @@ export const runPage = (runs: readonly Json[], over: Json = {}): Json => ({
     { repo: 'dfxswiss/front-api', alias: null },
     { repo: null, alias: 'api' },
   ],
-  setting: { task_id: TASK, free_percent: 30 },
+  setting: SETTING,
   ...over,
 });

@@ -12,11 +12,35 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 90
+    },
+    "device_vms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "device_cores": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 6
+    },
+    "total_vms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "total_cores": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
     }
   },
   "required": [
     "task_id",
-    "free_percent"
+    "free_percent",
+    "device_vms",
+    "device_cores",
+    "total_vms",
+    "total_cores"
   ],
   "additionalProperties": false
 }

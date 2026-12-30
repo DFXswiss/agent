@@ -1,0 +1,249 @@
+"""CI checks and test runs go before the measuring VMs (`agent_hub.measuring.precedence`, ADR-2852): the devices each
+kind of wait holds, and that a waiting check is placed first.
+
+The scene of `test_place`: `S` (`scene.short`) runs the main session of the organization's task, `R` (`scene.room`) runs
+nothing. Both serve its workgroup, host measuring VMs and announced every placement of the hub."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.billing import credit
+from agent_hub.ciplace import store as ciplace
+from agent_hub.device.features import RUN_PLACED, WORK_PLACED
+from agent_hub.measuring import place, precedence
+from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.ciplace import test_routes as checks
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.measuring.test_place import finish, hosting, later, listed, online, placed, run_of, vms
+from tests.platform.hub.orgs.support import Actor, World, new_id
+
+BOTH = {"S", "R"}
+
+
+@pytest.fixture
+def scene(world: World, fleet: Fleet) -> Moves:
+    scene = hosting(world, fleet)
+    scene.desk.execute(
+        "UPDATE hub.device SET features = features || %s::text[]", [ciplace.FEATURE, RUN_PLACED, WORK_PLACED]
+    )
+    return scene
+
+
+def held(scene: Moves) -> set[str]:
+    """The devices that get no measuring VM now."""
+    names = {scene.short.id: "S", scene.room.id: "R"}
+    with scene.desk.hub.pool.connection() as connection:
+        return {names[device] for device in precedence.held(connection, place.FEATURE, scene.now())}
+
+
+def session(scene: Moves) -> tuple[str, str]:
+    """The main session of the organization's task, on `S`, and the task."""
+    [found] = scene.desk.rows(
+        "SELECT s.id::text, s.task_id::text FROM hub.session s JOIN hub.measuring_setting m ON m.task_id = s.task_id"
+    )
+    return found[0], found[1]
+
+
+def requested(scene: Moves, cpus: int = 2, refused: Iterable[Actor] = (), cancel: str | None = None) -> str:
+    """A CI check handed to the hub that has no device yet."""
+    ident = new_id()
+    scene.desk.execute(
+        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, order_sealed, state,"
+        " created_at, refused, cancel) VALUES (%s, %s, %s, %s, %s, 1, %s, %s, 'requested', %s, %s::uuid[], %s)",
+        ident,
+        scene.short.id,
+        ident.replace("-", ""),
+        session(scene)[0],
+        scene.desk.wg,
+        cpus,
+        checks.ORDER,
+        scene.now(),
+        [device.id for device in refused],
+        cancel,
+    )
+    return ident
+
+
+def started(scene: Moves, kind: str, **values: Any) -> str:
+    """A VM start the session's device asked the hub for and that waits; `values` replaces columns of it."""
+    ticket = new_id().replace("-", "")[-16:]
+    kept = {
+        "session_id": session(scene)[0],
+        "caller": scene.short.id,
+        "ticket": ticket,
+        "cpus": 2,
+        "memory_mib": 4096,
+        "kind": kind,
+        "created_at": scene.now(),
+        "expires_at": scene.now() + timedelta(minutes=2),
+        "retry_at": scene.now(),
+        "reason": "busy",
+        "operation_id": new_id() if kind == "run" else None,
+        **values,
+    }
+    scene.desk.execute(
+        f"INSERT INTO hub.work_start ({', '.join(kept)}) VALUES ({', '.join(['%s'] * len(kept))})", *kept.values()
+    )
+    return ticket
+
+
+def running(scene: Moves, state: str = "executing") -> str:
+    """A `test.run` of the session that its device carries out."""
+    ident = new_id()
+    scene.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', %s, %s"
+        " FROM hub.session WHERE id = %s",
+        ident,
+        state,
+        scene.now(),
+        session(scene)[0],
+    )
+    return ident
+
+
+def test_nothing_that_waits_holds_nothing(scene: Moves) -> None:
+    assert held(scene) == set()
+
+
+def test_a_check_the_hub_places_holds_every_device_that_could_take_it(scene: Moves) -> None:
+    requested(scene, cancel="closed")
+    requested(scene, cpus=16)  # no device of their class offers it
+    assert held(scene) == set()
+    requested(scene, refused=[scene.short])
+    assert held(scene) == {"R"}
+    requested(scene)
+    assert held(scene) == BOTH
+    without = "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s"
+    scene.desk.execute(without, ciplace.FEATURE, scene.short.id)
+    assert held(scene) == {"R"}
+
+
+def test_a_device_of_another_workgroup_is_not_held(scene: Moves) -> None:
+    requested(scene)
+    gone = "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s"
+    scene.desk.execute(gone, scene.room.id)
+    assert held(scene) == {"S"}
+
+
+def test_a_check_without_room_is_placed_before_the_next_measuring_vm(scene: Moves) -> None:
+    """The controller of `S` keeps its check while no device has room, and asks again; the hub knows of it meanwhile."""
+    run_of(scene, *vms(2, 1))
+    asking = checks.linked(scene)
+    client = scene.fleet.client(scene.short)
+
+    def room() -> bool:
+        return bool(client.post(checks.BASE + "/room", json={"session_id": asking, "cpus": 2}).json()["room"])
+
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, checks.FULL)
+    assert room() is False
+    online(scene)  # room comes free on both devices
+    assert (held(scene), placed(scene)) == (BOTH, 0)
+    assert room() is True
+    ident = checks.place(scene, asking).json()["id"]
+    assert placed(scene) == 0
+    assert checks.decided(scene) == 1
+    assert checks.poll(scene, ident)["state"] == "placed"
+    later(scene, ciplace.WAIT_LEASE)
+    online(scene)
+    assert held(scene) == set()
+    assert placed(scene) == 2
+
+
+def test_a_check_nobody_asks_for_any_more_is_not_waited_for(scene: Moves) -> None:
+    kept = "INSERT INTO hub.ci_wait (source_id, wg_id, cpus, asked_at) VALUES (%s, %s, 16, %s)"
+    scene.desk.execute(kept, scene.short.id, scene.desk.wg, scene.now())
+    assert held(scene) == {"S"}  # its controller's device; no other one could take it
+    later(scene, ciplace.WAIT_LEASE - timedelta(seconds=1))
+    assert held(scene) == {"S"}
+    later(scene, timedelta(seconds=1))
+    assert held(scene) == set()
+
+
+def test_the_vm_of_a_check_holds_its_own_device_alone(scene: Moves) -> None:
+    run_of(scene, *vms(2, 2))
+    started(scene, "ci")
+    assert held(scene) == {"S"}
+    assert placed(scene) == 2
+    assert [len(listed(scene, device)) for device in (scene.short, scene.room)] == [0, 2]
+
+
+def test_a_test_run_is_placed_before_the_next_measuring_vm(scene: Moves) -> None:
+    """The VMs that run stay; none follows them until the test run has its VM."""
+    run_of(scene, *vms(8, 1))
+    assert placed(scene) == 4
+    ticket = started(scene, "run")
+    finish(scene, scene.short, scene.room)
+    assert (held(scene), placed(scene)) == (BOTH, 0)
+    scene.desk.execute("UPDATE hub.work_start SET reason = NULL, target = %s WHERE ticket = %s", scene.room.id, ticket)
+    assert (held(scene), placed(scene)) == (set(), 4)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"reason": "ineligible"},  # no device may take it
+        {"reason": None},  # placed
+        {"vault_items": [UUID(new_id())]},  # goes to an own device alone
+        {"cpus": 16},
+    ],
+)
+def test_a_test_run_no_platform_device_waits_for_holds_nothing(scene: Moves, values: dict[str, Any]) -> None:
+    started(scene, "run", **values)
+    assert held(scene) == set()
+
+
+@pytest.mark.parametrize("kind", ["run", "ci", "work"])
+def test_a_start_that_ended_or_lapsed_holds_nothing(scene: Moves, kind: str) -> None:
+    running(scene)
+    started(scene, kind, closed_at=scene.now())
+    started(scene, kind, expires_at=scene.now())
+    assert held(scene) == set()
+
+
+def test_a_work_vm_waits_first_while_its_session_runs_a_test(scene: Moves) -> None:
+    """The device of the session starts the VM of a test run as a work VM, so the two cannot be told apart."""
+    ticket = started(scene, "work")
+    assert held(scene) == set()
+    running(scene, "succeeded")
+    assert held(scene) == set()
+    running(scene)
+    assert held(scene) == BOTH
+    scene.desk.execute(
+        "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
+        " disk_mib, state, created_at, expires_at) SELECT %s, seq, session_id, task_id, caller, %s, 2, 4096, 30720,"
+        " 'accepted', created_at, expires_at FROM hub.work_start WHERE ticket = %s",
+        new_id(),
+        scene.room.id,
+        ticket,
+    )
+    assert held(scene) == set()
+
+
+def test_the_test_run_of_an_own_device_holds_no_platform_device(scene: Moves) -> None:
+    running(scene)
+    started(scene, "work")
+    own = "UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s"
+    scene.desk.execute(own, scene.desk.org, scene.short.id)
+    assert held(scene) == set()
+
+
+def test_an_organization_without_credit_holds_nothing(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    requested(scene)
+    started(scene, "ci")
+    asked: list[set[str]] = []
+
+    def exhausted(_connection: Any, orgs: Iterable[Any], _now: Any) -> dict[str, bool]:
+        asked.append({str(org) for org in orgs})
+        return dict.fromkeys(asked[-1], True)
+
+    monkeypatch.setattr(credit, "exhausted_orgs", exhausted)
+    assert held(scene) == set()
+    assert asked == [{scene.desk.org}]

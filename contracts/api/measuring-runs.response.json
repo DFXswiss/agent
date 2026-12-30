@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs.response.json",
   "title": "GET /v1/orgs/{org}/measuring-runs response",
-  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for; the nights in which a measured repository got no run, with the reason, the newest first",
+  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for; the nights in which a measured repository got no run, with the reason, in the order nights_sort asks for, the newest first without it",
   "type": "object",
   "properties": {
     "runs": {
@@ -231,7 +231,7 @@
       "maxItems": 100
     },
     "setting": {
-      "description": "the task the VMs of the runs belong to and the percentage of every device's VM memory they leave free; null until an administrator set it, and until then no run starts",
+      "description": "the task the VMs of the runs belong to, the percentage of every device's VM memory they leave free, and the most VMs and cores that run at the same time, on one device and in all; null until an administrator set it, and until then no run starts",
       "anyOf": [
         {
           "type": "object",
@@ -243,11 +243,35 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 90
+            },
+            "device_vms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "device_cores": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "total_vms": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "total_cores": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
             }
           },
           "required": [
             "task_id",
-            "free_percent"
+            "free_percent",
+            "device_vms",
+            "device_cores",
+            "total_vms",
+            "total_cores"
           ],
           "additionalProperties": false
         },

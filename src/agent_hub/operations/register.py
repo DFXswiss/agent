@@ -525,6 +525,9 @@ class RegistrationRequest(Strict):
     rerun_target: rerun.RerunFacts | None = None
     """For a `github.rerun` that passed the local checks, only from a runner toward a hub of `limits.api` 20: the facts
     of the run it re-runs (ADR-3800, check H4d, `agent_hub.operations.rerun`)."""
+    review_pull: implementer.ReviewPull | None = None
+    """For a `subagent.request` that passed the local checks, only from a runner toward a hub of `limits.api` 23: the
+    pull request a Review 1 is for, by its tags (ADR-4487, check H4b, `agent_hub.agents.implementer`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -565,6 +568,7 @@ class RegistrationRequest(Strict):
             ("merge_target", self.merge_target, frozenset({releases.MERGE_TYPE})),
             ("mirror_target", self.mirror_target, MIRROR_TYPES),
             ("rerun_target", self.rerun_target, frozenset({rerun.TYPE})),
+            ("review_pull", self.review_pull, frozenset({SUBAGENT_REQUEST})),
             ("task_capture", self.task_capture, frozenset({TASK_CAPTURE})),
             ("pull_note", self.pull_note, notes.TYPES),
             ("ci_rerun", self.ci_rerun, frozenset({ci_operations.TYPE})),
@@ -1534,9 +1538,13 @@ def _review_1(
     known = settings.access()
     if known is None or held is None or not held.by_hub:
         return None
-    program = implementer.program_of(connection, task.id, UUID(request.session_id))
+    program = implementer.program_of(
+        connection, wg=task.wg_id, task=task.id, asking=UUID(request.session_id), pull=request.review_pull, now=now
+    )
     if program == held.program:
         return implementer.TASKS
+    if program not in combinations.FULL_PROGRAMS:  # the implementer of another task's pull request on the third one
+        return review_child.Refused(combinations.SUBAGENTS, program)
     asked = choice.Asked(
         user=task.owner_id,
         org=task.org_id,

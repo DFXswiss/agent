@@ -3,8 +3,8 @@
 - `candidates`: the pull requests a pass plans - the open pull requests of listed, coordinated core repositories in the
   order of their repository and number after a position, and at the start of a cycle those closed or merged within
   `ENDED_WINDOW` (their runs are cancelled once).
-- `unstarted`: the open pull requests whose head has a clean Review 1 and no planned start of the light checks, which
-  every pass plans first while the review records decide (`start`).
+- `unstarted`: the open pull requests whose head has a clean Review 1 or the results of a measuring run and no planned
+  start of the light checks, which every pass plans first while the review records decide (`start`).
 - `read_pull`: the view of one pull request (`events.View`) as the hub's reader keeps it (ADR-1137): the reader folds
   GitHub's deliveries and its reconciliation into `hub.core_pull`, so the row is the reconciled state, and the view is
   never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
@@ -129,16 +129,20 @@ _ENDED = (
     " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
 )
-_UNSTARTED = (
-    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect'"
+_WAITS = (
+    "SELECT p.repo_id, p.number, p.changed_at FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND {one}"
     " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
     "   AND i.head_sha = p.head_sha AND i.kind = 'ci_dispatch' AND (i.detail ->> 'records') = 'true')"
-    " ORDER BY p.changed_at DESC, p.repo_id, p.number LIMIT %s"
 )
-"""The open pull requests whose head has a clean Review 1 and no planned start of the light checks, the newest change
-first (`unstarted`)."""
+_UNSTARTED = (
+    _WAITS.format(one="p.review1_on_head AND p.review1_result = 'no_defect'")
+    + f" UNION {_WAITS.format(one=measured.IS_ONE)} ORDER BY changed_at DESC, repo_id, number LIMIT %s"
+)
+"""The open pull requests whose head has a clean Review 1, or that a measuring run wrote (`measured`), and no planned
+start of the light checks, the newest change first (`unstarted`). Two reads joined, not one with `OR`: the planner
+cannot estimate the `OR` and then hashed every recorded start."""
 _PULL = (
     "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
     " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
@@ -242,8 +246,9 @@ def candidates(
 
 
 def unstarted(connection: Connection[Any], limit: int) -> list[tuple[UUID, int]]:
-    """At most `limit` open pull requests whose head has a clean Review 1 and no planned start of the light checks while
-    the records decide (`_UNSTARTED`): every pass plans them, so a start never waits for the position of a cycle."""
+    """At most `limit` open pull requests whose head has a clean Review 1 or the results of a measuring run and no
+    planned start of the light checks while the records decide (`_UNSTARTED`): every pass plans them, so a start never
+    waits for the position of a cycle."""
     return [(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_UNSTARTED, (limit,)).fetchall()]
 
 

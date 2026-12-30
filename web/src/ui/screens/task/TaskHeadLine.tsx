@@ -3,9 +3,9 @@
 // task's number (mono), its workgroup and its pull requests as links to the tab "Pull requests" - those of the task at a
 // glance while the head shows it, else the task's links the store holds once they were read (no request of its own) -
 // or "no pull request" where the glance says there is none. The first three pull requests stand in three fixed places
-// (`SHOWN_PULLS`), the rest is one counted link "+n" to the same tab, so the head stays one line and no list is drawn
-// by map (U-WEB-list-markup). An analysis task (ADR-097 section 6) and a title its session wrote ("Renamed by
-// session", WEB-09) add one quiet word each, in place of a badge. The state is the hub's state of the task in the five words
+// (`SHOWN_PULLS`), the rest is one link "…" to the same tab without a number, because the rest would be a
+// number the client computes (KONZEPT E-101), so the head stays one line and no list is drawn by map (U-WEB-list-markup). An analysis task (ADR-097
+// section 6) and a title its session wrote ("Renamed by session", WEB-09) add one quiet word each, in place of a badge. The state is the hub's state of the task in the five words
 // of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), or what its pull request
 // lacks (`workStateKey`), left out while the hub names none.
 import { useMemo } from 'react';
@@ -13,6 +13,7 @@ import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/pulls';
 import { queryKey, taskPreview } from '../../../core/pulls/queries';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -51,7 +52,7 @@ interface Pull {
   readonly number: number;
 }
 
-/** The pull requests the sub-line names by number; the rest is one counted link to the tab (module comment). */
+/** The pull requests the sub-line names by number; the rest is one link to the tab (module comment). */
 export const SHOWN_PULLS = 3;
 
 const LINK = 'inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline md:min-h-0';
@@ -89,7 +90,7 @@ export function TaskSubLine({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  // the list the tab reads (its newest ten with the number of all), before the tab was open the one of the start page
+  // the list the tab reads (its newest ten), before the tab was open the one of the start page
   const preview = queryKey(row.wg_id, taskPreview(row.task_id));
   const opened = useStore((state) => state.pulls.lists[preview] !== undefined, app.store);
   const key = opened ? preview : listKey(row.wg_id, row.task_id);
@@ -101,16 +102,9 @@ export function TaskSubLine({
   // "no pull request" only where the page knows that there is none
   const none = pulls.length === 0 && (glance !== null || list.status === 'ready');
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
-  // three fixed places, the rest counted (module comment)
+  // three fixed places, the rest behind one link (module comment)
   const [first, second, third] = pulls;
-  // the number of all only where the hub stored one that covers the page: ten loaded rows are not all of them; a page
-  // that is the whole list counts at least what it holds, also while the stored number is behind
-  const paged = glance === null && list.nextCursor !== null;
-  const stored = glance === null ? (list.total ?? null) : null;
-  const total = stored !== null && (!paged || stored > pulls.length) ? stored : null;
-  const uncounted = paged && total === null;
-  const rest = uncounted ? 0 : Math.max(0, Math.max(total ?? 0, pulls.length) - SHOWN_PULLS);
-  const more = uncounted || rest > 0;
+  const more = pulls.length > SHOWN_PULLS || (glance === null && list.nextCursor !== null);
   return (
     <p
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600 [overflow-wrap:anywhere]"
@@ -125,12 +119,12 @@ export function TaskSubLine({
       {third !== undefined && <PullLink pull={third} to={tab} last={!more} />}
       {more && (
         <Link
-          className={LINK}
+          className={`${LINK} max-md:min-w-11 max-md:justify-center`}
           to={tab}
-          aria-label={uncounted ? t('task.head.pulls.uncounted') : t('task.head.pulls.more', { count: rest })}
+          aria-label={t('pulls.show-all.more')}
           data-testid="task.subline.more"
         >
-          <span className="font-mono text-xs">{uncounted ? '…' : `+${rest}`}</span>
+          …
         </Link>
       )}
       {none && <span data-testid="task.subline.none">{t('task.head.pulls.none')}</span>}

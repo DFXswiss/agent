@@ -1,4 +1,8 @@
 {
   "task_id": "11111111-1111-7111-8111-111111111111",
-  "free_percent": 30
+  "free_percent": 30,
+  "device_vms": 2,
+  "device_cores": 4,
+  "total_vms": 8,
+  "total_cores": 24
 }

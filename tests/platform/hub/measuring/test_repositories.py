@@ -39,6 +39,25 @@ def test_the_vm_of_a_test_run_has_at_least_the_cores_its_entry_names() -> None:
     assert [planned.cores for planned in plan.vms(more, rows)] == [4, 8, plan.TIME_CORES]
 
 
+def test_only_the_test_runs_an_entry_names_get_its_cores() -> None:
+    [found] = repositories.parse({"repositories": [{**ENTRY, "least_cores": 2, "least_cores_of": {"e2e/": 8}}]})
+    rows = [
+        ("test-results", "e2e/a", 5.0, 4),
+        ("test-results", "e2e/b", 5.0, 16),
+        ("test-results", "e2e/c", None, None),
+        ("test-results", "jest/e2e/a", 5.0, 1),
+        ("test-results", "jest/b", 5.0, 4),
+    ]
+    assert [planned.cores for planned in plan.vms(found, rows)] == [8, 16, 8, 2, 4]
+
+
+def test_the_vm_of_a_full_stack_or_visual_run_of_the_app_can_build_it() -> None:
+    """Its CONTRIBUTING.md: neither runs on 4 cores with 8 GiB, whatever cores a run on GitHub left in the row."""
+    [app] = [repo for repo in repositories.measured() if repo.key == "dfxswiss/app"]
+    rows = [("test-results", name, 5.0, 4) for name in ("e2e/sell from a wallet", "visual/support", "jest/support")]
+    assert [planned.cores for planned in plan.vms(app, rows)] == [8, 8, 4]
+
+
 @pytest.mark.parametrize(
     "document",
     [
@@ -55,6 +74,10 @@ def test_the_vm_of_a_test_run_has_at_least_the_cores_its_entry_names() -> None:
         {"repositories": [ENTRY, ENTRY]},
         {"repositories": [{**ENTRY, "least_cores": 3}]},
         {"repositories": [{**ENTRY, "least_cores": True}]},
+        {"repositories": [{**ENTRY, "least_cores_of": 8}]},
+        {"repositories": [{**ENTRY, "least_cores_of": {"": 8}}]},
+        {"repositories": [{**ENTRY, "least_cores_of": {"e2e/": 3}}]},
+        {"repositories": [{**ENTRY, "least_cores_of": {"e2e/": True}}]},
         {"repositories": [{**ENTRY, "beside": "alias:api"}]},
         {"repositories": [{**ENTRY, "beside": [1]}]},
         {"repositories": [{**ENTRY, "beside": ["DFXswiss/agent"]}]},

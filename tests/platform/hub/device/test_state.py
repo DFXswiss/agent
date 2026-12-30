@@ -58,8 +58,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `follows` of the core reviews (16); what a read of
         # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
         # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20); `read` in
-        # `review_record` (21); `texts` in the `task_todo` of `task.todo_list` (22)
-        "api": 22,
+        # `review_record` (21); `texts` in the `task_todo` of `task.todo_list` (22); ADR-4487: `review_pull` in a
+        # registration of `subagent.request` (23)
+        "api": 23,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -152,6 +153,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "start_failed",
             "runner_restarted",
         ],
+        "uncounted": ["runner_restarted"],
         "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     },
 }
@@ -198,7 +200,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 22,
+        "api": 23,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

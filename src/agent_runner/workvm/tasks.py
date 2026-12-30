@@ -2,7 +2,8 @@
 
 `workvm`: reconciliation after a restart (the
 live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
-still runs, which goes after its capture; then every VM taken that nobody goes on with goes, ADR-087 section 5), then
+still runs, which goes after its capture; the VMs of the CI checks that go on are named, `checkkeep.spare`; then every
+VM taken that nobody goes on with goes, ADR-087 section 5), then
 every `INTERVAL` seconds (and at once after a pool entry was assigned) the
 idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
 idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
@@ -33,7 +34,7 @@ from typing import Any
 
 from agent_runner.failplace import guarded
 from agent_runner.registry import TaskSpec
-from agent_runner.workvm import proof
+from agent_runner.workvm import checkkeep, proof
 from agent_runner.workvm.service import browsers_of, runs_of, workvms_for
 
 INTERVAL = 60.0
@@ -79,6 +80,8 @@ async def run_workvm(context: Any) -> None:
     left = await workvms.left_over()
     if not workvms.runs_reconciled:
         await _reconcile_runs(context, workvms)
+    if not workvms.reconciled:  # before the first look at the VMs left over, which deletes the CI VMs nobody named
+        await checkkeep.spare(workvms, runs_of(context, workvms).keep)
     if workvms.runs_reconciled and not workvms.reconciled:
         await workvms.reconcile(left)
     workvms.taken_up.set()
@@ -173,14 +176,16 @@ UNTAKEN_INTERVAL = 5.0
 
 
 async def run_workvm_untaken(context: Any) -> None:
-    """Daemon task `workvm_untaken`: every `UNTAKEN_INTERVAL` seconds the VMs of other devices' runs nobody took up
-    after a restart go once their time is over (`TestRuns.untaken_pass`). A task of its own: a pass of the other task
-    that takes long, or waits for a disk, never keeps such a VM beyond its lifetime."""
+    """Daemon task `workvm_untaken`: every `UNTAKEN_INTERVAL` seconds the VMs of other devices' runs
+    (`TestRuns.untaken_pass`) and of CI checks (`checkkeep.untaken_pass`) nobody took up after a restart go once their
+    time is over. A task of its own: a pass of the other task that takes long, or waits for a disk, never keeps such a
+    VM beyond its lifetime."""
     workvms = workvms_for(context)
     if workvms is None:
         return
     while not context.stopping.is_set():
         await _round(workvms, "untaken_pass", runs_of(context, workvms).untaken_pass())
+        await _round(workvms, "untaken_checks_pass", checkkeep.untaken_pass(workvms))
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(context.stopping.wait(), UNTAKEN_INTERVAL)
 
