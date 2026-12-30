@@ -62,9 +62,7 @@ describe('a start', () => {
   it('never takes an answer of another head as the start', async () => {
     const client = new FakeClient();
     client.on(PATH, () => start({ head_sha: 'b'.repeat(40) }));
-    await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, HEAD, ['lint'])).rejects.toThrow(
-      'unavailable',
-    );
+    await expect(startChecks(context(client), WG, 'dfxswiss/agent', 42, HEAD, ['lint'])).rejects.toThrow('unavailable');
   });
 
   it('checks the head and the names before anything is sent', async () => {

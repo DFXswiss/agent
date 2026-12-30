@@ -11,8 +11,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from agent_runner.ci.controller import HELD, Controller, Head, Metrics, Run
 from agent_runner.ci.definition import LIGHT, Check
 from agent_runner.ci.github import Commands, Order, Pull

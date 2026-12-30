@@ -1800,8 +1800,9 @@ async def _platform_lists(
     repo: str,
     head: str,
     definition: str | None,
-    heavy: frozenset[str],
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    *,
+    heavy: frozenset[str],
 ) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
     """The head's `lists` with only the CI controller's own aggregate under the base's current definition among its
     statuses (`_aggregate`, `definition` its digest at the base's SHA) and without the statuses of the `heavy` checks
@@ -1885,7 +1886,8 @@ async def _check_facts(
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     listed = await check_lists(read, repo, head)
     heavy = await _heavy(read, repo, pull)
-    head_lists, aggregate = await _platform_lists(read, repo, head, definition, heavy, _without_hub_status(listed))
+    own_lists = _without_hub_status(listed)
+    head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
     both = (
         None

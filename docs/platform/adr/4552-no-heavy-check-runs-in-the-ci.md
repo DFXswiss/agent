@@ -1,6 +1,8 @@
 # ADR-4552: No heavy check runs in the CI, on no order either
 
-Status: Accepted (2026-12-30, the owner's decision of that day); supersedes the start rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (its section "Decision" and its amendment of 2026-12-28; its amendment of 2026-12-30 on the handover stays for light checks); amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) (a heavy check of the platform by a person's command).
+Status: Accepted (2026-12-30, the owner's decision of that day).
+It supersedes the start rule of [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md): its section "Decision" and its amendment of 2026-12-28; its amendment of 2026-12-30 on the handover stays for light checks.
+It amends [ADR-889](889-one-ci-start-rule.md) rule 4 and [ADR-902](902-no-ci-before-review-1.md) (a heavy check of the platform by a person's command).
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

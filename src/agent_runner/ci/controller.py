@@ -2455,6 +2455,7 @@ class Controller:
         number: int,
         sha: str,
         note: str,
+        *,
         keep: str | None = None,
         names: frozenset[str] | None = None,
     ) -> None:
