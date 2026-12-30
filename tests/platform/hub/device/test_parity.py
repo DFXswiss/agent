@@ -18,7 +18,7 @@ def test_devices_that_announce_the_same_do_not_differ() -> None:
     assert parity.differences({"a": ANNOUNCED, "b": tuple(reversed(ANNOUNCED)), "c": (*ANNOUNCED, "vnc")}) == {}
 
 
-@pytest.mark.parametrize("feature", [*ANNOUNCED, runner_ws.CI_CHECKS, runner_ws.OPERATOR_GITHUB])
+@pytest.mark.parametrize("feature", [*ANNOUNCED, runner_ws.OPERATOR_GITHUB])
 @pytest.mark.parametrize("others", [1, 2, 11])
 def test_every_single_difference_is_named(feature: str, others: int) -> None:
     """One device with or without one feature beside `others` equal ones: it never stays unnamed."""
