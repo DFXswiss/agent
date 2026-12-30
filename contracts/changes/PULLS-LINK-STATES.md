@@ -155,6 +155,7 @@ Every change of a field is additive, so a client of before reads every answer: h
   One request does this for about 10 links; what a request names beyond them follows in the pass it wakes.
 - Every end a device reports ends the pull request in the lists and figures before the report is answered, unless another link of it goes on; the rest of an ended row (what it shows besides, its task and the task's total) follows in the pass the report wakes, which is asked for exactly these links.
 - Of the links a device reports as closed beside one that goes on, as ended while a kept watch state would end the others and the links say different pull requests, or as opened again, about 10 of a workgroup take their state before the report is answered.
+  This holds for such a pull request also when the reported link was stored as ended before by the kept state of its own watch.
   The others of the same report, which may name 50 links, keep the state of before until the pass the report wakes, which works out exactly these, usually below a second later.
 - A named pull request, a link's auto-merge setting and a device's report store the states right after their own commit.
   When another writer of the workgroup's figures is busy for longer than 30 ms, or a report names more workgroups than that time reaches, they are answered without, and the pass they wake stores the states of every link they named.

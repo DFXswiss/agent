@@ -783,6 +783,44 @@ def test_an_end_whose_row_is_held_during_the_correction_is_taken_back_by_a_later
     assert [state_of(checkpoints, link) for link in (first, second)] == [state] * 2
 
 
+def test_a_database_error_while_an_end_is_taken_back_leaves_it_to_the_next_pass(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The pass took the ends a correction left and wrote the row when the database failed: the write is rolled back,
+    the rest of the pass runs, and the end is not lost."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    [(name,)] = desk.rows(
+        "SELECT r.full_name FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id WHERE c.number = 1"
+    )
+    desk.execute("DELETE FROM hub.pr_involvement")
+    link_pass(checkpoints)
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.pr_link_watch WHERE tag = %s FOR UPDATE", (first,))
+        rename(checkpoints, second, name, 1)
+    take_back = linked_pulls.take_back
+    written: list[str] = []
+
+    def failing(connection: psycopg.Connection[Any], ends: Any) -> Any:
+        taken, _left = take_back(connection, ends)
+        written.extend(end.tag for end in taken)
+        connection.execute("SELECT 1 / 0")
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):
+        patched.setattr(linked_pulls, "take_back", failing)
+        link_pass(checkpoints)
+    assert written == [first]
+    assert [record.levelno for record in caplog.records if "a rename left" in record.message] == [logging.ERROR]
+    assert desk.rows(KEPT, first) == [("merged", False, False)]
+    link_pass(checkpoints)
+    assert linked_pulls.LEFT.take() == []
+    assert desk.rows(KEPT, first) == [("checking", False, False)]
+    assert [state_of(checkpoints, link) for link in (first, second)] == [("open", None)] * 2
+
+
 @pytest.mark.usefixtures("no_app")
 def test_a_corrected_name_keeps_the_tie_of_the_links_watch(checkpoints: Checkpoints) -> None:
     """The link is tied by the pull request its device's watch named and the task's record. A member names it wrongly,

@@ -80,7 +80,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   `_PULL_STATE`), and whose stored state is not `merged` and differs from the reader's: it stores the reader's
   `merged` or `closed`, or `checking` when the stored state is `closed` and the reader keeps the pull request open
   again (reopened), and clears the conflict columns and the reason. Where the hub's records tie the links marked as one
-  with it to different pull requests it stores nothing. A stored `merged` is final. Any other link of a
+  with it to different pull requests it stores no end, and `checking` only by the tie of the link's own watch row.
+  A stored `merged` is final. Any other link of a
   closed task keeps its last state and stays open: its state is not read, so it is never dropped as finished.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the

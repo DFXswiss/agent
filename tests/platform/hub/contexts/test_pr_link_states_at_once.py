@@ -29,6 +29,7 @@ from tests.platform.hub.contexts.support import (
     Checkpoints,
     auto_state,
     error,
+    held_open,
     link_pass,
     merge_account,
     stored_states,
@@ -750,6 +751,68 @@ def test_a_reported_close_beside_an_end_kept_by_another_name_ends_its_own_link_a
     assert state_of(checkpoints, TAG) == ("ended", kept if same_pull else "closed")
     link_pass(checkpoints)
     assert desk.rows(query) == at_once
+
+
+def reopened_beside_another_name(checkpoints: Checkpoints, count: int, kept: str = "closed") -> tuple[str, list[Any]]:
+    """`count` pull requests of two links each, `(first, second)`: the first is tied to a pull request, the second named
+    as another one and not tied. The watch kept an end of both an hour ago (`kept` of the second), no device reported an
+    outcome, and the reader read the tied pull request as open since. So the first link is open and the second has
+    ended by its own watch; the session of all links."""
+    task, session = checkpoints.outbox.session()
+    desk = checkpoints.outbox.desk
+    pairs = []
+    for number in range(1, count + 1):
+        first = linked(checkpoints, task, number, session=session)
+        second = linked(checkpoints, task, 50 + number, session=session)
+        desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", first, second)
+        tied(checkpoints, first)
+        watched(checkpoints, first, "closed")
+        watched(checkpoints, second, kept)
+        pairs.append((first, second))
+    held_open(checkpoints)
+    desk.execute(
+        "UPDATE hub.pr_link_pull p SET repo = r.full_name, number = CASE WHEN l.same_tag IS NULL THEN 1 ELSE 2 END"
+        " FROM hub.pr_link l JOIN hub.pr_involvement i ON i.wg_id = l.wg_id"
+        " AND i.tag = coalesce(l.same_tag, l.tag) JOIN hub.core_pull_task e ON e.id = i.id"
+        " JOIN hub.core_repo r ON r.id = e.repo_id WHERE l.wg_id = p.wg_id AND l.tag = p.tag"
+    )
+    link_pass(checkpoints)
+    for first, second in pairs:
+        assert [state_of(checkpoints, link) for link in (first, second)] == [("open", None), ("ended", kept)]
+    assert agreed(checkpoints) == sorted(first for first, _second in pairs)
+    return session, pairs
+
+
+@pytest.mark.parametrize("kept", ["merged", "closed"])
+@pytest.mark.parametrize("told", [0, 1], ids=["the open link", "the link stored as ended"])
+def test_a_reported_close_ends_a_pull_request_opened_again_whichever_of_its_links_it_names(
+    checkpoints: Checkpoints, told: int, kept: str
+) -> None:
+    """Every link has an end, and the reported one is newer than the read as open: the pull request has ended before the
+    report is answered, also where the reported link was stored as ended before."""
+    session, [pair] = reopened_beside_another_name(checkpoints, 1, kept)
+    assert report(checkpoints, item(session, "closed", tag=pair[told]))[0] == 200
+    for _look in range(2):  # at once, and the same after a pass
+        assert [state_of(checkpoints, link) for link in pair] == [("ended", "closed"), ("ended", kept)]
+        assert agreed(checkpoints) == []
+        counts = page(checkpoints, state="open")["counts"]
+        assert (counts["open"], counts["unknown"]) == (0, 0)
+        link_pass(checkpoints)
+
+
+def test_more_ends_of_links_that_say_different_pull_requests_than_a_batch_holds_follow_in_the_pass(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report names one stored ended link of each of six such pull requests: five of them, ten links, are stored
+    before the answer, the sixth by the pass it wakes and not by its walk."""
+    pulls = linkstates.BATCH // 2 + 1
+    session, pairs = reopened_beside_another_name(checkpoints, pulls)
+    without_walk(monkeypatch)
+    assert report(checkpoints, *(item(session, "closed", tag=second) for _first, second in pairs))[0] == 200
+    assert len(agreed(checkpoints)) == 1
+    link_pass(checkpoints)
+    assert agreed(checkpoints) == []
+    assert {state_of(checkpoints, link) for pair in pairs for link in pair} == {("ended", "closed")}
 
 
 def test_a_reopening_the_lock_kept_from_its_state_is_stored_by_the_pass(

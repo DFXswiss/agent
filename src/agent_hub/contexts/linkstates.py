@@ -95,8 +95,9 @@ while the rebuild waits for the pass. A pass never sees the moment between the t
   the pass it wakes stores it.
 
 The share of a request is one batch (`BATCH` links, or one pull request with more). Of a report it is every end of a
-whole pull request and one batch of the others: the links reported as closed beside one that goes on, which stands for
-the pull request from then on, and those reported as open again. What a request names beyond it follows in the pass it
+whole pull request and one batch of the others: the pull requests whose links say different ones while a kept watch
+state would end them, the links reported as closed beside one that goes on, which stands for the pull request from then
+on, and those reported as open again. What a request names beyond it follows in the pass it
 wakes. Of an end of a whole pull request a report stores the state and what is counted by it; what else the row holds
 and shows follows in that pass as well.
 
@@ -991,7 +992,7 @@ def renew_auto(connection: Connection, wg: UUID) -> None:
 
 _ONE_PULL = (
     "(SELECT count(DISTINCT coalesce(t.pull, q.org_id || '/' || q.repo || '#' || q.number)) < 2 FROM "
-    + MEMBERS.format(wg=_WG, root="(m.root_epoch, m.root_tag)")
+    + MEMBERS.format(wg=_WG, root="(d.root_epoch, d.root_tag)")
     + " LEFT JOIN LATERAL (SELECT coalesce(y.org_id || '/' || y.full_name, x.repo_id::text) || '#' || x.number AS pull"
     " FROM ("
     + TIE.format().replace(
@@ -1000,8 +1001,9 @@ _ONE_PULL = (
     + ") x(repo_id, number) LEFT JOIN hub.core_repo y ON y.id = x.repo_id LIMIT 1) t ON true"
     " LEFT JOIN hub.pr_link_pull q ON q.wg_id = g.wg_id AND q.epoch = g.epoch AND q.tag = g.tag)"
 )
-"""Whether the links of the pull request `m` say one pull request at most, each by its tie, else by its name
-(`Fact.pull`)."""
+"""Whether the links of the group `d` say one pull request at most, each by its tie, else by its name (`Fact.pull`)."""
+_NEWLY_ENDED = "((m.merged AND {row}.reason IS DISTINCT FROM 'merged') OR (m.reported AND {row}.state <> 'ended'))"
+"""Whether the stored row `{row}` of the link `m` does not say the end yet that the links of its group have."""
 
 
 @functools.cache
@@ -1009,9 +1011,10 @@ def _ended_sql() -> str:
     """The stored end of the pull requests a device reported as ended, by the rules of `_state_of`: a merge, reported or
     kept by the watch of any of its links (`Fact.merged`), ends each of them, a close only where no link of it goes on
     (`_BESIDE` finds the other closed ones, whose place in the list another link takes).
-    Where the end rests on a kept watch state and the links say more than one pull request (`_ONE_PULL`), a name may
-    have stored that state: nothing is stored here, and the reported link is worked out by all rules like one closed
-    beside a link that goes on (`_BESIDE`). An end the outcomes alone say holds for all links in every case.
+    Where the end rests on a kept watch state and the links say more than one pull request (`_ONE_PULL`, decided once
+    for each group), a name may have stored that state: nothing is stored here, and one link of each such group is
+    returned, to be worked out by all rules like one closed beside a link that goes on - also where the reported link
+    itself was stored as ended before. An end the outcomes alone say holds for all links in every case.
     The outcome is the link's as it stands now, so an end another report took back since is not stored. A row nobody
     worked out yet takes the link's person with it, for the figures per person. What else the rows show and hold follows
     in the pass the report wakes (`store_report`)."""
@@ -1027,15 +1030,19 @@ def _ended_sql() -> str:
         " OR bool_and(m.outcome IS NOT NULL AND w.state IS DISTINCT FROM 'merged') OVER () AS told,"
         f" {store.responsible_sql('m')} AS person_id FROM hub.pr_link m LEFT JOIN LATERAL (SELECT w.state"
         " FROM hub.pr_link_watch w WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag LIMIT 1) w ON true"
-        " WHERE " + same.members("m", "s") + " OFFSET 0) m ORDER BY m.epoch, m.tag)"
-        " UPDATE hub.pr_link_state r SET state = 'ended', reason = CASE WHEN m.merged THEN 'merged' ELSE 'closed' END,"
-        " kept = NULL, untold = false,"
+        " WHERE " + same.members("m", "s") + " OFFSET 0) m ORDER BY m.epoch, m.tag),"
+        " split AS MATERIALIZED (SELECT d.* FROM (SELECT DISTINCT ON (m.root_epoch, m.root_tag) m.root_epoch,"
+        f" m.root_tag, m.epoch, m.tag FROM members m JOIN hub.pr_link_state s ON s.wg_id = {_WG} AND s.epoch = m.epoch"
+        f" AND s.tag = m.tag WHERE NOT m.told AND {_NEWLY_ENDED.format(row='s')}"
+        f" ORDER BY m.root_epoch, m.root_tag, m.epoch, m.tag OFFSET 0) d WHERE NOT {_ONE_PULL}),"
+        " ended AS (UPDATE hub.pr_link_state r SET state = 'ended',"
+        " reason = CASE WHEN m.merged THEN 'merged' ELSE 'closed' END, kept = NULL, untold = false,"
         " auto = NULL, rank = 5, stale = false, person_id = coalesce(r.person_id, m.person_id),"
         " obligated = EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = r.wg_id"
         " AND o.epoch = r.epoch AND o.tag = r.tag)"
         f" FROM members m WHERE r.wg_id = {_WG} AND r.epoch = m.epoch AND r.tag = m.tag"
-        " AND CASE WHEN (m.merged AND r.reason IS DISTINCT FROM 'merged') OR (m.reported AND r.state <> 'ended')"
-        f" THEN m.told OR {_ONE_PULL} END"
+        f" AND {_NEWLY_ENDED.format(row='r')} AND NOT EXISTS (SELECT 1 FROM split u"
+        " WHERE u.root_epoch = m.root_epoch AND u.root_tag = m.root_tag)) SELECT epoch, tag FROM split"
     )
 
 
@@ -1047,9 +1054,8 @@ _BESIDE = (
     f" JOIN hub.pr_link_state s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
     f" WHERE num_nonnulls(nullif(s.state, 'ended')) = 1 AND {_REPORTED}"
 )
-"""Those of the reported ends that `_ended_sql` did not store: a link closed beside one that goes on, or one whose
-pull request the links do not agree on. `num_nonnulls` as in `_LEFT`: the links are looked up by their keys, not among
-all of the workgroup that go on."""
+"""Those of the reported ends that `_ended_sql` did not store: a link closed beside one that goes on. `num_nonnulls` as
+in `_LEFT`: the links are looked up by their keys, not among all of the workgroup that go on."""
 _LEFT = (
     "WITH gone AS MATERIALIZED (SELECT s.watcher_id"
     " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
@@ -1129,9 +1135,10 @@ def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, onli
 def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now: datetime, online: int) -> None:
     """Store the outcomes a device's committed report changed (`agent_hub.tasks.completion.report`), by workgroup one
     transaction: each link with whether it has an outcome now. The ends of whole pull requests in one statement each
-    with the figures and the totals of the tasks that watched such a link; the links closed beside one that goes on
-    (`_BESIDE`), whose pull request has another counted link now, and those reported as open again like a member's
-    change (`renew`), so of more than one batch of them the pass it wakes stores the rest. An end stores the state and
+    with the figures and the totals of the tasks that watched such a link; the pull requests whose links say different
+    ones (`_ended_sql` returns a link of each), the links closed beside one that goes on (`_BESIDE`), whose pull request
+    has another counted link now, and those reported as open again like a member's change (`renew`), so of more than one
+    batch of them the pass it wakes stores the rest. An end stores the state and
     the figures alone, so that pass also works out every ended link `renew` did not: what its row shows, its task and
     its totals. All workgroups share `HOLD_WAIT_MS`: those the time does not reach are left to the pass."""
 
@@ -1140,10 +1147,10 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
         whole = list(again)
         if ended:
             params = _params(wg, ended)
-            connection.execute(_ended_sql(), params, prepare=False)
+            split = connection.execute(_ended_sql(), params, prepare=False).fetchall()
             connection.execute(_LEFT, params, prepare=False)
             beside = connection.execute(_BESIDE, params, prepare=False).fetchall()
-            whole = [(row[0], row[1]) for row in beside] + whole
+            whole = list(dict.fromkeys([*((row[0], row[1]) for row in split + beside), *whole]))
         if whole:
             return renew(connection, wg, whole, now=now, online=online)
         figures(connection, wg)
