@@ -4,10 +4,11 @@ reason of the fixed list `REASONS`, so that a silent night is seen.
 
 - The row of the coming night is open. One found open without `left_at` after its window shows that the repository was
   measured, so a night in which the hub never ran is named afterwards, as is every night between.
-- One call of `keep` adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row; a pass
-  calls it once, and up to three times for what earlier passes could not record. While more are missing, the newest one
-  it added stays open as the marker: the next call goes on after it, over the nights that have their row already, until
-  every night of the gap has one.
+- One call of `keep` adds `PER_PASS` nights of such a gap per repository at most, the oldest first, and only ones without
+  a row. A pass calls it once; when earlier passes could not record, it calls it up to three times per kept night, of
+  which it writes up to `observed.KEPT`: 31 * 3 * 30 = 2,790 nights per repository at most. While more are missing, the
+  newest one it added stays open as the marker: the next call goes on after it, over the nights that have their row
+  already, until every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
 - A night that has passed and is closed never changes: the marker is always a row of the same pass. Only what a

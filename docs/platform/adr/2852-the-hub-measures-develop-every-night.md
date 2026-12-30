@@ -33,7 +33,7 @@ Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a 
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
    Every night that passes without a run of a measured repository is kept with one reason of a fixed list and shown on the page and by `measure list` (`agent_hub.measuring.nights`), also for an organization that has not set the task of its runs.
    The reasons are `no_task` (no task is set), `run_under_way` (another run of the repository had not ended), `not_read` (the hub did not know develop, its lists or a repository beside it), `lists_not_read` and `lists_moved` (the hub did not hold the lists of the newest head at the last pass), `start_failed` (an error of the hub) and `no_pass` (the hub did not look within the window).
-   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, at most 30 per repository and pass, the oldest first; a pass that makes up for earlier ones adds more ("What a pass could not record").
+   The job opens the row of the coming night of each measured repository beforehand, so after an outage every night the hub was down is named too, the oldest first, at most 30 per repository and call of `nights.keep`; a pass calls it once, and one that makes up for earlier ones more often ("What a pass could not record").
    A pass starts the runs before it records anything: a record that fails is logged, takes no start away and is made up for by a later pass ("What a pass could not record").
    A night begins with that row: the nights before a repository was measured, and those before this rule was built, are not named, because the hub kept no reason for them.
    A repository that leaves the measured ones before a night and is back only after its window has no such night: the pass that finds it gone keeps the time with the coming night, and only a pass that finds it back before the window ended takes that away.
@@ -170,7 +170,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 - A record fails, at a lock or with any other error: it is kept and written by a later pass.
 - The answer to the commit of a record is lost: it is written once more.
   That changes no closed night and leaves the coming night as it was, also the time its repository left.
-  Only a gap of missed nights that is still being filled goes on: every call of `nights.keep` adds at most 30 nights per repository, and one write calls it at most three times, so the repetition adds at most 90 nights a later pass would have added.
+  Only a gap of missed nights that is still being filled goes on: every call of `nights.keep` adds at most 30 nights per repository, and the write of one kept night calls it at most three times, so its repetition adds at most 3 × 30 = 90 nights a later pass would have added.
+  One pass writes at most 31 kept nights, its own among them, so it adds at most 31 × 90 = 2,790 nights per repository.
 - The process ends: what is kept is lost.
   A night with a row then closes with the reason recorded before or with `no_pass`, and without a reason when it had a run; one without a row is added when an open row before it exists.
   A repository whose every pass was lost before its first row begins with the night after, and a night closed too early by the hub before `left_at` keeps its reason once its window has passed.
