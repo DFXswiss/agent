@@ -310,6 +310,25 @@ def test_a_row_whose_vm_was_not_waited_for_any_longer_says_why(scene: Scene) -> 
 
 
 @pytest.mark.parametrize(
+    ("reason", "why"),
+    [
+        (rules.TOO_LATE, "not entered within 24 hours after the start"),
+        (rules.NO_DEVICE, "no device had room within 12 hours"),
+    ],
+)
+def test_a_measured_row_whose_entering_vm_was_given_up_says_why(scene: Scene, reason: str, why: str) -> None:
+    """Of the two rows the VM left one without its line; the reason is that of the job that enters the row."""
+    measured = store.Report(TEST, "open", "a line", "pass"), None, None
+    run = scene.run(result("red", "fail", "pass"), measured)
+    scene.connection.execute(
+        "UPDATE hub.measuring_job SET state = 'unfinished', reason = %s WHERE run_id = %s AND kind = 'enter'",
+        (reason, run),
+    )
+    assert scene.publish() == 1
+    assert {"**Not finished: 1**", f"| `open` | {why} |"} <= set(scene.body())
+
+
+@pytest.mark.parametrize(
     "change",
     [
         (TEST, "x", "pass", None, ran("other", OLD, "pass"), ran("x", AT, "pass")),

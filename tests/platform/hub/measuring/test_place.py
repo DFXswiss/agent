@@ -418,17 +418,18 @@ def test_a_vm_with_more_cores_than_the_bound_in_all_goes_alone(scene: Moves) -> 
 
 
 def test_a_run_goes_on_by_day_under_the_same_bounds(scene: Moves) -> None:
-    """Every three hours of a day and a half: no hour lets the run grow, and none ends its waiting VMs."""
+    """Every three hours for fifteen hours, as from 02:00 over the end of the night at 05:00 to 17:00: no hour lets the
+    run grow, and its waiting VMs wait on until its last limit (`rules.MEASURED_WITHIN`)."""
     run_of(scene, *vms(60, 1))
-    for _ in range(12):
+    for _ in range(6):
         online(scene)
         assert placed(scene) == 4
         assert running(scene) == [[1, 1], [1, 1]]
         finish(scene, scene.short, scene.room)
         later(scene, timedelta(hours=3))
     assert scene.desk.rows("SELECT state, count(*) FROM hub.measuring_job GROUP BY state ORDER BY state") == [
-        ("done", 48),
-        ("waiting", 12),
+        ("done", 24),
+        ("waiting", 36),
     ]
 
 
@@ -673,36 +674,66 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
     assert not end(scene, device, job, rows=[line(UNIT)])
 
 
+def stop(scene: Moves, run: UUID) -> None:
+    """Stop a run by hand while a device holds a VM of it."""
+    person, org = UUID(str(scene.desk.scene.writer.id)), UUID(scene.desk.org)
+    assert written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=org))
+
+
 def stopped(scene: Moves) -> tuple[Actor, dict[str, Any], Any]:
     """A run whose only VM its device started, stopped by hand: the device, the job and the order of its VM."""
     run = run_of(scene, vm(4, UNIT))
     assert placed(scene) == 1
     device, job = host(scene)
     order = start(scene, device, job)
-    person, org = UUID(str(scene.desk.scene.writer.id)), UUID(scene.desk.org)
-    assert written(scene, lambda connection: store.stop(connection, run, person, scene.now(), org_id=org))
+    stop(scene, run)
     return device, job, order
 
 
+def deleted(scene: Moves, device: Actor, job: dict[str, Any], order: Any, number: int) -> None:
+    """The audit row the device writes after it deleted the VM of this placement of the job, as the runner makes it."""
+    row = measuring.job_item((job["job_id"], number), order, Built("failed", reason=WITHDRAWN), 1)
+    [(_seq, status, _error)] = scene.outbox.statuses(
+        item(scene.outbox.position(device) + 1, "audit", row), device=device
+    )
+    assert status == "ok"
+
+
 def test_a_vm_the_hub_gave_up_counts_until_its_device_has_ended_it(scene: Moves) -> None:
-    """The end is the audit row the device writes after it deleted the VM, as the runner makes it."""
     bound(scene)
     device, job, order = stopped(scene)
     run_of(scene, *vms(2, 4), name="invented-org/second")
     assert (placed(scene), placed(scene)) == (1, 0)
     assert host(scene)[0] is not device
-
-    def report(number: int) -> None:
-        key = job["job_id"], number
-        row = measuring.job_item(key, order, Built("failed", reason=WITHDRAWN), 1)
-        [(_seq, status, _error)] = scene.outbox.statuses(
-            item(scene.outbox.position(device) + 1, "audit", row), device=device
-        )
-        assert status == "ok"
-
-    report(job["placement"] + 1)  # the end of another placement says nothing of this one
+    deleted(scene, device, job, order, job["placement"] + 1)  # the end of another placement says nothing of this one
     assert placed(scene) == 0
-    report(job["placement"])
+    deleted(scene, device, job, order, job["placement"])
+    assert placed(scene) == 1
+    assert running(scene) == [[4], [4]]
+
+
+def test_every_vm_of_a_job_the_hub_gave_up_counts_until_its_own_end(scene: Moves) -> None:
+    """The first device went offline with its VM, and a stop took the repetition from the second one."""
+    bound(scene)
+    run = run_of(scene, vm(4, UNIT))
+    assert placed(scene) == 1
+    first, job = host(scene)
+    order = start(scene, first, job)
+    later(scene, rules.OFFLINE)
+    assert placed(scene) == 0
+    assert jobs(scene) == [("test", "waiting", "device_lost")]
+    online(scene)
+    assert placed(scene) == 1
+    second, again = host(scene)
+    assert second is not first
+    assert start(scene, second, again) is not None
+    stop(scene, run)
+    run_of(scene, *vms(2, 4), name="invented-org/second")
+    assert placed(scene) == 0  # each device may still run one
+    deleted(scene, first, job, order, job["placement"])
+    assert (placed(scene), placed(scene)) == (1, 0)
+    assert host(scene)[0] is first
+    deleted(scene, second, again, order, again["placement"])
     assert placed(scene) == 1
     assert running(scene) == [[4], [4]]
 

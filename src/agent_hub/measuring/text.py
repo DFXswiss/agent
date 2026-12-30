@@ -20,7 +20,12 @@ WHY = {
     rules.NO_DEVICE: f"no device had room within {rules.NO_ROOM // timedelta(hours=1)} hours",
     rules.TOO_LATE: f"not measured within {rules.MEASURED_WITHIN // timedelta(hours=1)} hours after the start",
 }
-"""What the text says of a row whose VM the hub no longer waited for, by the reason of its job."""
+"""What the text says of a row whose VM the hub no longer waited for, by the reason of the job that measures it."""
+WHY_ENTER = {
+    **WHY,
+    rules.TOO_LATE: f"not entered within {rules.ENTERED_WITHIN // timedelta(hours=1)} hours after the start",
+}
+"""The same for a row that was measured, by the reason of the job that enters it."""
 
 
 @dataclass(frozen=True)

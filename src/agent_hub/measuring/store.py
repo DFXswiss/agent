@@ -33,12 +33,14 @@ LOCK = 2852
 SMALL_CORES = 2
 """The cores of the VM that enters the results: it runs no test."""
 _LEFT = (
-    "left_device_id = CASE WHEN started_at IS NULL THEN left_device_id ELSE device_id END,"
-    " left_placement = CASE WHEN started_at IS NULL THEN left_placement ELSE attempts END,"
-    " left_started_at = coalesce(started_at, left_started_at)"
+    "left_devices = CASE WHEN started_at IS NULL THEN left_devices ELSE array_prepend(device_id, left_devices) END,"
+    " left_placements = CASE WHEN started_at IS NULL THEN left_placements"
+    " ELSE array_prepend(attempts, left_placements) END,"
+    " left_starts = CASE WHEN started_at IS NULL THEN left_starts ELSE array_prepend(started_at, left_starts) END"
 )
 """What an update sets when the hub gives up a VM its device started and may still run: it stays counted until the
-device has ended it (`agent_hub.measuring.place`). A job without a started VM keeps what it had."""
+device has ended it (`agent_hub.measuring.place`). It joins those the job gave up before, the newest first: the first
+may still run when the hub gives up the repetition. A job without a started VM keeps what it had."""
 
 
 @dataclass(frozen=True)

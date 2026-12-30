@@ -69,9 +69,9 @@ PAUSE_SECONDS = 0.010
 _ENDED = (
     "(SELECT true FROM hub.audit a WHERE a.org_id = j.org_id AND a.action = 'ci.job' AND a.detail->>'stage' = 'ended'"
     " AND a.target_id = 'ci:' || left(encode(sha256(convert_to(j.id::text, 'UTF8')), 'hex'), 24)"
-    " || ':' || lpad(to_hex(j.left_placement), 8, '0') LIMIT 1)"
+    " || ':' || lpad(to_hex(g.placement), 8, '0') LIMIT 1)"
 )
-"""Whether the device wrote the end of the VM the hub gave up last, after it deleted the VM
+"""Whether the device wrote the end of the VM `g` the hub gave up, after it deleted the VM
 (`agent_runner.ci.measuring`; the target of the row is that of `agent_runner.ci.central_build.target`). A scalar,
 so that its plan stays the index `audit_org_target_action_newest`."""
 
@@ -94,9 +94,11 @@ def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
         " FROM (SELECT j.device_id, j.org_id, j.kind, j.cores,"
         f" j.started_at IS NULL OR j.started_at > {SAMPLED_SQL} AS fresh"
         " FROM hub.measuring_job j JOIN hub.device d ON d.id = j.device_id WHERE j.state = 'placed'"
-        f" UNION ALL SELECT j.left_device_id, j.org_id, j.kind, j.cores, j.left_started_at > {SAMPLED_SQL}"
-        " FROM hub.measuring_job j JOIN hub.device d ON d.id = j.left_device_id"
-        f" WHERE j.left_started_at > %(alive)s AND {_ENDED} IS NULL) p"
+        # every VM the hub gave up (`store._LEFT`); the first start in a job's list is its newest: the index holds it
+        f" UNION ALL SELECT g.device_id, j.org_id, j.kind, j.cores, g.started_at > {SAMPLED_SQL}"
+        " FROM hub.measuring_job j CROSS JOIN LATERAL unnest(j.left_devices, j.left_placements, j.left_starts)"
+        " AS g (device_id, placement, started_at) JOIN hub.device d ON d.id = g.device_id"
+        f" WHERE j.left_starts[1] > %(alive)s AND g.started_at > %(alive)s AND {_ENDED} IS NULL) p"
         " GROUP BY p.device_id",
         {"skew": diskroom.SKEW.total_seconds(), "alive": now - rules.SILENT},
     ).fetchall()

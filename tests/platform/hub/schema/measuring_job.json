@@ -19,16 +19,16 @@
     ["started_at", "timestamp with time zone"],
     ["session_id", "uuid"],
     ["waits_since", "timestamp with time zone"],
-    ["left_device_id", "uuid"],
-    ["left_placement", "integer"],
-    ["left_started_at", "timestamp with time zone"]
+    ["left_devices", "ARRAY"],
+    ["left_placements", "ARRAY"],
+    ["left_starts", "ARRAY"]
   ],
   "indexes": [
     "(run_id)",
     "(seconds DESC, id) WHERE (state = 'waiting'::text)",
     "(device_id) WHERE (state = 'placed'::text)",
     "(org_id, started_at) WHERE (started_at IS NOT NULL)",
-    "(left_started_at) WHERE (left_started_at IS NOT NULL)"
+    "((left_starts[1])) WHERE (left_starts[1] IS NOT NULL)"
   ],
   "closed": [
     ["kind", ["test", "time", "enter"]],
@@ -38,7 +38,7 @@
   "notes": {
     "columns": [
       "ADR-2852, migration 20261226105500_measuring_runs: one VM of a measuring run; its placement, claim, session and losses since",
-      "20261226190000_measuring_placements; 20261230110000_measuring_capacity_bound: the started VM the hub gave up last"
+      "20261226190000_measuring_placements; 20261230110000_measuring_capacity_bound: the started VMs the hub gave up"
     ],
     "writer": [
       "a job moves from state to state and is never deleted (E-66)"

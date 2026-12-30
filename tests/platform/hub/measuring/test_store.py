@@ -418,9 +418,9 @@ def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], r
     assert store.waiting(writer, 5) == []
     assert store.place(writer, waits.job_id, DEVICE, NOW, SESSION) is None
     tasks = jobs["tasks"]
-    left = "left_device_id, left_placement, left_started_at"  # its device may still run the one the hub took back
-    assert job(writer, tasks.job_id, left) == (DEVICE, 1, NOW)
-    assert job(writer, waits.job_id, left) == (None, None, None)
+    left = "left_devices, left_placements, left_starts"  # its device may still run the one the hub took back
+    assert job(writer, tasks.job_id, left) == ([DEVICE], [1], [NOW])
+    assert job(writer, waits.job_id, left) == ([], [], [])
     assert not store.claim(writer, tasks, UUID(uuid7()), NOW)
     assert not store.finished(writer, tasks, [report(TASKS)], NOW)
     assert not store.lost(writer, tasks, "vm_lost", NOW)

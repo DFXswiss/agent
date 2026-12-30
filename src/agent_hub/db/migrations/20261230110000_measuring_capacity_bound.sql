@@ -12,9 +12,10 @@
 -- no, one row per controller's device, workgroup and size of the VM: while the row is young, no measuring VM is placed
 -- on a device that could run the check (`agent_hub.measuring.precedence`). IDs, a number and a time only.
 --
--- measuring_job: `left_device_id`, `left_placement` and `left_started_at` name the started VM of a job the hub gave up
--- last (a stop, a device offline), while its device may still run it: it counts within the bounds until the device's
--- `ci.job` row says that the VM ended (`agent_hub.measuring.place`). Its history trigger watches every column as well.
+-- measuring_job: `left_devices`, `left_placements` and `left_starts` name the started VMs of a job the hub gave up (a
+-- stop, a device offline), the newest first, while their devices may still run them: each counts within the bounds until
+-- its device's `ci.job` row says that it ended (`agent_hub.measuring.place`). A job loses at most two VMs, so the lists
+-- stay that short. Its history trigger watches every column as well.
 -- measuring_job_begun: whether a device started a VM of an organization a short time ago
 -- (`agent_hub.measuring.store.give_up`). The table holds one row per measuring VM, so the builds hold its writers for a
 -- moment only.
@@ -39,9 +40,10 @@ REVOKE ALL ON hub.ci_wait FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.ci_wait TO {writer};
 
 ALTER TABLE hub.measuring_job
-  ADD COLUMN left_device_id uuid,
-  ADD COLUMN left_placement integer,
-  ADD COLUMN left_started_at timestamptz,
-  ADD CONSTRAINT measuring_job_left CHECK (num_nonnulls(left_device_id, left_placement, left_started_at) IN (0, 3));
+  ADD COLUMN left_devices uuid[] NOT NULL DEFAULT '{}',
+  ADD COLUMN left_placements integer[] NOT NULL DEFAULT '{}',
+  ADD COLUMN left_starts timestamptz[] NOT NULL DEFAULT '{}',
+  ADD CONSTRAINT measuring_job_left CHECK (cardinality(left_devices) = cardinality(left_starts)
+    AND cardinality(left_placements) = cardinality(left_starts));
 CREATE INDEX measuring_job_begun ON hub.measuring_job (org_id, started_at) WHERE started_at IS NOT NULL;
-CREATE INDEX measuring_job_given_up ON hub.measuring_job (left_started_at) WHERE left_started_at IS NOT NULL;
+CREATE INDEX measuring_job_given_up ON hub.measuring_job ((left_starts[1])) WHERE left_starts[1] IS NOT NULL;
