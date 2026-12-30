@@ -188,6 +188,29 @@ def test_the_starts_that_may_wait_keep_nobody_from_the_page(checkpoints: Checkpo
     assert polled == [added[-1], *added[: left - 2 * len(automatic) - 1]]
 
 
+@pytest.mark.parametrize("many", ["the hub's own", "the admitted"])
+def test_many_starts_of_one_kind_hide_none_of_another(checkpoints: Checkpoints, many: str) -> None:
+    """More of one kind are open than the statement reads. Red on the old state for the hub's own: it read 100 rows in
+    all, the hub's own before the admitted ones, so none of these reached the page."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    made = {}
+    for kind, number in (("the hub's own", 120), ("the admitted", 121)):
+        reviewed(checkpoints, number)
+        made[kind] = ask(checkpoints, writer, number)[1]["id"]
+        checkpoints.outbox.hub.clock.advance(1)
+    desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = %s", made["the hub's own"])
+    desk.execute("UPDATE hub.ci_start SET by_admin = true WHERE id = %s", made["the admitted"])
+    desk.execute(
+        "INSERT INTO hub.ci_start SELECT (jsonb_populate_record(s, jsonb_build_object('id', gen_random_uuid(),"
+        " 'created_at', s.created_at - interval '1 minute'))).* FROM hub.ci_start s, generate_series(1, %s)"
+        " WHERE s.id = %s",
+        store.DEVICE_READ + 20,
+        made[many],
+    )
+    page = device_open(checkpoints)[1]
+    assert (page["automatic"] != [], page["poll_only"] != [], page["cut"]) == (True, True, True)
+
+
 def _elsewhere(checkpoints: Checkpoints) -> str:
     """Another workgroup of the organization, without a grant of the admin (nobody holds one)."""
     wg = new_id()
@@ -245,7 +268,7 @@ def test_the_device_reads_a_start_by_the_role_of_the_organization_apart(checkpoi
         found = device_open(checkpoints)[1]
         assert (found["starts"], found["reruns"], found["automatic"]) == ([], [], [])
         [item] = found["poll_only"]
-        assert (item["id"], item["rerun"], item["by_admin"]) == (made["id"], rerun, True)
+        assert (item["id"], item["rerun"], item["by_admin"], item["outside"]) == (made["id"], rerun, True, False)
 
 
 def test_a_duplicate_names_the_workgroup_of_the_open_start_to_its_readers_alone(checkpoints: Checkpoints) -> None:
@@ -365,7 +388,12 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
     [item] = found["poll_only"]
     assert (item["id"], item["repo"], item["checks"]) == (made["id"], OUTSIDE, ["ci"])
     assert (item["wg_id"], item["rerun"], item["by_admin"]) == (str(checkpoints.scene.wg), False, False)
-    assert found["starts"] == []
+    assert (item["outside"], found["starts"]) == (True, [])
+    # given by the admin role alone it keeps its workgroup for the comparison: a controller from before `outside` would
+    # compare none of a start marked `by_admin` (Review 2 of #4470)
+    desk.execute("UPDATE hub.ci_start SET by_admin = true")
+    [item] = device_open(checkpoints)[1]["poll_only"]
+    assert (item["wg_id"], item["by_admin"], item["outside"]) == (str(checkpoints.scene.wg), False, True)
     # the head pushed over: the start reads so, and its end names it, from the row
     desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s WHERE id = %s", NEWER, row)
     assert device_open(checkpoints)[1]["poll_only"] == []

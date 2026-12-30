@@ -43,9 +43,10 @@ class EndRequest(BaseModel):
     it with a reason only it can judge (`refused`: `unknown_check`, `other_workgroup` for a start of another workgroup
     than the one that bears the head's checks, `not_from_session` for a pull request no session of the platform
     created, `pull_request_left` for a start past the review rule whose pull request it saw closed or with another
-    head); the head and the open pull request the hub judges itself otherwise (`store.state_of`). Two reasons end
-    nothing: `repository_not_served`, since another controller may serve the repository (`store.UNSERVED`), and
-    `head_not_synced`, since the controller's poll does not follow the head yet (`store.WAITS`)."""
+    head, or of which it cannot prove after a restart that it did not); the head and the open pull request the hub
+    judges itself otherwise (`store.state_of`). Two reasons end nothing: `repository_not_served`, since another
+    controller may serve the repository (`store.UNSERVED`), and `head_not_synced`, since the controller's poll does not
+    follow the head yet (`store.WAITS`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["taken", "refused"]
