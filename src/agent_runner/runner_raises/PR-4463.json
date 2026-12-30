@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner relays neither an admin's start of a head without its Review 1 nor one the hub refused before ADR-4463 to its CI controller, so such a start expires after an hour without a word; it refuses the reasons a newer controller ends or holds a start with; and it does not know joined, so a release whose answer was lost starts nothing more"}

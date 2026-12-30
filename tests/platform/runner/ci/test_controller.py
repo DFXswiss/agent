@@ -416,7 +416,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit")[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")
     assert _statuses(github, "agent/lint")[-1] == ("failure", "failed in 2m05s: 1 passed, 2 failed")
-    assert not archive.exists()  # every check ended
+    assert archive.exists()  # kept while the head is followed, for a start that comes later (ADR-4463)
     assert _statuses(github, "agent/ci") == [  # the aggregate of the transition default `both`
         ("pending", HELD),  # no check starts before the head's Review 1 comment, light ones included (ADR-902)
         ("pending", "2 of 2 running"),
@@ -2760,11 +2760,14 @@ def test_a_pull_the_runner_never_answers_ends_the_poll_and_is_counted(tmp_path: 
     assert github.statuses != []
 
 
-def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(tmp_path: Path) -> None:
+def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A queued check whose head's archive could not be fetched names GitHub's kind of failure (`Head.archive_error`,
     set by the failed fetch itself), and a later fetch that succeeds clears it and the check starts. Here: both heavy
-    checks ended `error`, so the head dropped its archive; a person's new command queues `unit` again, and the fetch
-    of the archive for it meets GitHub's quota."""
+    checks ended `error` and no room is left for the archives of ended heads, so the head dropped its archive; a
+    person's new command queues `unit` again, and the fetch of the archive for it meets GitHub's quota."""
+    monkeypatch.setattr(controller_module, "KEPT_ARCHIVES_MAX", 0)
     control, link, github, clock, logs = _controller(tmp_path)
     github.files["develop"] = HEAVY_DEFINITION
     orders = [Order(1, 7, SHA, (), 2_000_000.0)]
@@ -2784,7 +2787,7 @@ def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(
     _tick(control, poll=False)
     head = control.heads[(REPO, 7)]
     assert head.done
-    assert head.archive is None  # every check ended: the archive is dropped
+    assert head.archive is None  # every check ended and no room is left: the archive is dropped
     orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
     github.fail["archive"] = ["rate_limited"]
     clock[0] += 10.0

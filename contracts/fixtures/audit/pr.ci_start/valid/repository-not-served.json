@@ -1,0 +1,6 @@
+{
+  "event": "refused",
+  "state": "open",
+  "reason": "repository_not_served",
+  "checks": 1
+}
