@@ -145,7 +145,11 @@ device with room by the order of ADR-1452, the caller's own device one candidate
 `room_elsewhere` false (no other device had room, or it would have been placed there). Otherwise the caller's own
 device is still the only device a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main
 session reaches another device only by the move of its task (`_move`). The kind `ci` stays on its controller until
-ML-20.
+ML-20. The test VM of a `test.run` (scope `run`) stays on its session's device as well while `placed_test_runs` is off
+(`_held_test_vm`), also while `work_vm_anywhere` is on: every call of a placed VM and its whole workspace pass over the
+stream `calls`, which holds twelve VMs per device and role (`agent_hub.runplace.stream.CALL_ENDS_OF_ROLE`), and a run
+keeps its place for its whole duration. Placed that way, more than half of the test runs of one production workgroup
+failed on 2026-12-30 between 16:00 and 18:52 UTC.
 The switch gates only new placements. A ticket the hub placed while it was on and that comes back on this path (the
 switch went off, its caller lacks `work.placed` or `KEPT_DISK_VERSION`, or its poll names no scope) is never
 answered as the caller's own grant: a grant on another device than its caller, a live placement or a size of another
@@ -469,9 +473,9 @@ def _admit(
         # the switch `work_vm_anywhere` is off, the caller lacks `work.placed` or its runner is below
         # `runner_version.KEPT_DISK_VERSION` or unknown, a subagent's work VM starts on its session's device, so only
         # the caller's device is judged for the grant - and a disk it can never hold ends the start. With the switch
-        # on, the feature and the version a work start never reaches here (`agent_hub.workplace.store`, where nothing
-        # is pinned but the kind `ci`). Without a grant the other devices are judged for the record (their reservations
-        # read then, the caller's not again).
+        # on, the feature and the version only the test VM of a `test.run` reaches here (`_held_test_vm`), every other
+        # work start is placed (`agent_hub.workplace.store`, where nothing is pinned but the kind `ci`). Without a grant
+        # the other devices are judged for the record (their reservations read then, the caller's not again).
         local = local_disk()
         return judged((IMPOSSIBLE, DISK) if local == disk.NEVER else stay(local))
     if cooling or _answered_busy(db, req.session_id, now):
@@ -1540,6 +1544,13 @@ TEST_VM_SCOPE = "run"
 """The scope a source names for the test VM of one `test.run` (`Request.scope`)."""
 
 
+def _held_test_vm(req: Request, switches: Switches | None) -> bool:
+    """Whether a start is the test VM of a `test.run` that stays on its session's own device (module docstring, "Room
+    elsewhere"): its source names it so (`Request.scope` `run`) and the switch `placed_test_runs`, which alone lets the
+    hub place test runs, is off. Read from the switches in memory, no statement."""
+    return req.scope == TEST_VM_SCOPE and (switches is None or not switches.enabled(PLACED_TEST_RUNS))
+
+
 def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
     """Whether a start of the kind `work` above the cap is the test VM of a `test.run` (module docstring, "The one-core
     rule"): the session's `test.run` runs (`_test_running`) and its source names it the test VM (`Request.scope` `run`)
@@ -1907,7 +1918,12 @@ def dispatch(
     # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before.
     # A start without a scope is one of a runner that names none (`_exempt`): never placed, settled the same way; one
     # of an eligible caller whose own device is unready waits for a poll that names it (`_awaits_scope`)
-    placed = req.kind == "work" and req.scope is not None and work.anywhere(db, switches, device)
+    placed = (
+        req.kind == "work"
+        and req.scope is not None
+        and not _held_test_vm(req, switches)
+        and work.anywhere(db, switches, device)
+    )
     if leave and not placed:
         req = later.refusing(db, device, req)  # a poll never renews a grant whose refusal is still open
     if req.action == "close":
