@@ -145,7 +145,7 @@ describe('the open pull requests of one repository', () => {
       '/o/o/pulls/repos/example-org/app?person=mine&wg=a-wg',
     );
     expect(repoPullsPath('o', 'example-org/app', '', '', 'a-wg', true)).toBe(
-      '/o/o/pulls/open?orepo=example-org%2Fapp&wg=a-wg',
+      '/o/o/pulls/open?wg=a-wg&orepo=example-org%2Fapp',
     );
     expect(repoPullsPath('o', 'app', '', '', '', true)).toBeNull();
   });
