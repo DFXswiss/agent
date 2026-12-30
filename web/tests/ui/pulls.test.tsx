@@ -1758,7 +1758,13 @@ describe('Who worked on it (ADR-650)', () => {
       'behind',
     );
     const second = page(pushed.slice(10), [id(10), TASK], null);
-    t.client.on(TOOK_PART, (_body, target) => (target.includes('before=behind') ? second : first));
+    // the oldest first: the task of the link took part again between the two pages, so it stands on both
+    const oldest = page(pushed.slice(10), [TASK, id(10)], 'later');
+    const latest = page(newest, [...newest.map((entry) => entry.task_id).reverse(), TASK], null);
+    t.client.on(TOOK_PART, (_body, target) => {
+      if (target.includes('sort=oldest')) return target.includes('before=later') ? latest : oldest;
+      return target.includes('before=behind') ? second : first;
+    });
   }
 
   it('shows ten tasks and leads to all of them, read page by page, with a search', async () => {
@@ -1787,6 +1793,16 @@ describe('Who worked on it (ADR-650)', () => {
     await screen.findByTestId('pulls.involved.all.rows');
     readOn('pulls.involved.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
+    // the other order is the hub's as well: it is asked for it, and the pages come in it
+    const shown = () => screen.getAllByTestId('pulls.involved.task').map((node) => node.dataset.task);
+    const newest = shown();
+    fireEvent.change(screen.getByTestId('pulls.involved.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual([TASK, newest[10]]));
+    expect(t.client.of(TOOK_PART).at(-1)!.target).toContain('&sort=oldest');
+    readOn('pulls.involved.all.rows');
+    // a task that took part again meanwhile stands once, at its later place
+    await waitFor(() => expect(shown()).toEqual([...newest.slice(0, 11).reverse(), TASK]));
+    expect(t.client.of(TOOK_PART).at(-1)!.target).toContain('&before=later&sort=oldest');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } });
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(1));
     expect(screen.getByTestId('pulls.involved.task')).toHaveAttribute('data-task', TASK);

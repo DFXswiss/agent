@@ -1004,6 +1004,7 @@ existing passkey, `get()` over the challenge of `POST /v1/me/recovery/begin`, th
 device" uses the platform's hybrid/QR UI of `create()`; a passkey without PRF output is removed again, §3.3), "Remove" (`DELETE /v1/passkeys/{id}`; disabled for the last one,
 `last_passkey`).
 The section reads the ten newest passkeys with the hub's total (`GET /v1/me/passkeys?limit=10`), which also numbers them; "Show all {n}" leads to the list page `/settings/passkeys` (list `settings.passkeys`, §12.3c C3) with the same cells and the same "Remove".
+Its search covers what a row says; its orders are the newest first (the hub's), the oldest first and the last used first.
 `GET /v1/me` still names every passkey: the browser confirms an addition with any of them.
 With ADR-563 this section becomes "Sign-in methods" (§3.7).
 
@@ -4062,7 +4063,7 @@ Until the setting names a task no run can start, and the page says so.
   then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
   (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
   while scrolling, the task that took part last first or the other way round (`?sort=oldest`, the hub's order over
-  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list.
+  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list, whose list page has the same two orders.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4555,7 +4556,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, and the organization's devices (with a link to §7.3) stay closed until asked for (C6); why other members' times are private stands behind the (i) of the card's title; the time of the count stands below, and before the first count the card says the totals are being counted.
   The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions"; on a phone the cell names itself ("Access").
   The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, the first ten passkeys and the first ten agents with how each is connected and its times, and, in a disclosure, the ten newest valid browser sessions with the number of their passkey.
-  Each of these lists is asked for on its own (`GET /v1/orgs/{org}/access/{user}/entries?kind=&limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/members/:member/access/:kind` (list `members.access`), which has no search, since the hub names only numbers and times.
+  Each of these lists is asked for on its own (`GET /v1/orgs/{org}/access/{user}/entries?kind=&limit=10`), and "Show all {n}" with the hub's total leads to its list page `/o/:org/members/:member/access/:kind` (list `members.access`).
+  The search of that page covers the words of a row (its number, how it is connected, its number of sessions); the sessions stand newest or oldest first, the passkeys and agents by number in both directions and, where the hub gives the member's times, the last used first.
   The page "Members" asks for the figures of the ten members its table shows (`?members=&detail=false`) and again when the order brings others.
   The member whose access is open is asked for as well when the table no longer shows them.
   Its table is not ordered by the permanent access, since that needs the figures of every member; the list page `/o/:org/members/all` reads them all, 50 at a time, and offers that order.
@@ -4570,6 +4572,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The first ten members stand in the order of the column whose head was chosen, out of all of them; "Show all" leads to `/o/:org/members/all`, whose rows show the same facts and the same row menu, with a search by name and the orders of the heads.
   The link names the hub's number of the members (`GET /v1/orgs/{org}/members/count`), asked for only while there are more than ten; the members themselves come from the verified log.
   The ten newest invitations are asked for with `kind=user&state=current&limit=10`, and "Show all {n}" with the hub's total leads to `/o/:org/members/invites`; the orders of the heads are orders of the whole list there, which is read to its end while one is chosen.
+  A failed read of the figures is said above every member on `/o/:org/members/all`, whose rows come from the verified log, with "Try again".
+  Every list of invitations says why its read failed with "Try again"; the reason of a refused revocation is a line of its own without it, because reading the list again revokes nothing.
   The member rows of §7.1 are heavy rows as well: their list renders at most two pages of 50 (`MEMBER_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 200 rows of an org with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
@@ -4703,6 +4707,8 @@ The measured values open by themselves only for the warnings of the host beside 
 - List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
   The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the list page `/o/:org/devices/:device/vms` (`?vm=` for one VM), which lists every one.
   The list page reads the hub's pages of the device's VMs (`part=device`) or, with `?vm=`, of the sessions of that VM (`part=vm`) with its cursor, so it also reaches sessions the bounded overview of the organization leaves out.
+  Its search and its orders are those of the entries it lists - VMs, sessions or work VMs -, each of which stays with the rows below it (`monitoring/tree-list.ts`): an entry is found by what its own row says, never by a row below it, of which the page may hold the first ones only.
+  VMs stand newest first, oldest first or by name, sessions by their last activity in both directions or by name, work VMs by ID in both directions.
   With `?session=` it lists every work VM of that session (`part=session`), by ID; the link below the work VMs of a session leads there, on the page of the sessions of a VM only below a session with more than the 100 its page holds.
   A read that failed for one opened VM stays named until that VM is read or closed; the answer for another VM does not take it away.
   The retired devices are the organization's own ones (`?retired=only&kind=org`), so their number is the number of the list; the page of one device asks for that device alone (`?device=&limit=1`).
@@ -4823,7 +4829,7 @@ The page
 "Invitations" is in the category "Platform" of the main navigation, shown only to these users
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
-list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
+list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1), with a search by ID and state and the orders newest first, oldest first and by state; revoke.
 
 ### 7.5 Org switcher
 
@@ -4998,6 +5004,7 @@ all still shown, in these places:
   The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
   The page reads `GET /v1/platform/fleet?part=device&device=&limit=3` with the chosen `state`: the device, the first three VMs of each group and the hub's word on each group (`groups`: how many VMs it holds in that state, and whether one of them needs attention, also one the page did not read).
   A filter by state applies to all groups, and a group with a match opens; it offers every state a VM can have.
+  Until the hub has answered the state just chosen, each group is marked as busy, names only how many VMs it has at all and shows none of the state before.
   The search over the VMs (kind, state, organization, workgroup) matches names only the client reads, so it stands on their list page: "Search VMs" / "VMs suchen", beside the filter on one line (C2), leads there with the state.
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its free capacity.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
@@ -5762,6 +5769,7 @@ read names no source and says so).
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
   The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
+  The list page has a search over what a row says and the orders newest first, oldest first, by name and last used first.
   Card and list page read again as soon as the client learns that the live agents changed, for example by "Disconnect" of the shell's banner.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
@@ -5773,6 +5781,7 @@ read names no source and says so).
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
   "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
+  The list page is searched by the step, the agent and the target, and stands newest or oldest first.
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
 
 ### 8.4 Telegram (ADR-706)
@@ -6005,6 +6014,7 @@ the client shows nothing of this section and sends no `handling`.
   without a listed device", with the same rows, charts and live values and a link back.
   It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
   (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
+  Its search and its orders - the VMs first (the hub's), the sessions first, by name - are those of §7.3's list of VMs.
   When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
@@ -6466,6 +6476,7 @@ No page has a footer link to it: the app shell has no footer, and the footer of 
   hub (`limit=10` with `endpoint_sha256`, by which the hub names this browser's own row; rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on
   the device), and "Show all {n}" with the hub's total leads to every one of them, `/settings/preferences/push`; any of
   them is removed in both places.
+  That page is searched by the service, and stands newest first, oldest first, by name or with the last notified first.
   On an iPhone, push works only in the app added to the home screen; the section says so in
   Safari.
   The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page
@@ -8153,7 +8164,8 @@ of them (`14-community.md` §4.2).
   whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
   per query its text, start, outcome, number of entries and task by its title, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
-  The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
+  The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled, newest or oldest first.
+  Its search covers the text and the outcome of a query and stays in the page, never in the address, because the text of a query may name a person.
   The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.

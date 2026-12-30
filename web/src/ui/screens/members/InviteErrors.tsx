@@ -1,6 +1,6 @@
-// What failed on a list of invitations (`usePagedList`): the last revocation, whose reason stands until the next one, and
-// apart from it the read of the list, which says why and offers "Try again" (`ListFailed`). Reading the list again never
-// repeats a revocation, so the button belongs to the read alone.
+// What failed on a list of invitations (`usePagedList`): the last revocation, whose reason stands until the next one,
+// and apart from it the read of the list, which says why and offers "Try again" (`ListFailed`). Reading the list again
+// never repeats a revocation, so the button belongs to the read alone.
 import { ListFailed } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import type { PagedList } from './usePagedList';

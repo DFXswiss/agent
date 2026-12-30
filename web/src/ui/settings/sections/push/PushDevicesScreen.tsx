@@ -1,7 +1,6 @@
-// Every push device of the account, the list page `/settings/preferences/push` below the page "Preferences"
-// (06-web.md section 10.6): newest first, as the hub sends them - an account has at most 20, so one answer is the whole
-// list, which the search and the orders cover -, each with "Remove" in its row menu as in the section "Push
-// notifications".
+// Every push device of the account, the list page `/settings/preferences/push` below the page "Preferences" (06-web.md
+// section 10.6): newest first, as the hub sends them - an account has at most 20, so one answer is the whole list,
+// which the search and the orders cover -, each with "Remove" in its row menu as in the section "Push notifications".
 import '../../../../core/i18n/lazy/pushview';
 import { DEVICES_MAX, type PushDevice } from '../../../../core/push/api';
 import type { PushEnv } from '../../../../core/push/device';

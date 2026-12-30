@@ -113,6 +113,38 @@ describe('production logs of a workgroup', () => {
     expect(screen.getByTestId('wg-settings.logs.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings`);
   });
 
+  it('orders and searches every query, and keeps the text of the search out of the address', async () => {
+    const t = await taskWorld();
+    serveSettings(t);
+    const rows = [
+      { ...QUERY, attempt: 1, query: '{app="web"}' },
+      { ...QUERY, attempt: 2, outcome: null, entries: null, finished_at: null },
+      { ...QUERY, attempt: 3, query: '{app="hub"}' },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, (_body, target) => ({
+      released: true,
+      set_by: null,
+      set_at: null,
+      configured: true,
+      queries: target.includes('before=') ? rows.slice(2) : rows.slice(0, 2),
+      next_before: target.includes('before=') ? null : 'cursor',
+    }));
+    const { router } = openAll(t);
+    const shown = () =>
+      screen.getAllByTestId('wg-settings.logs.query').map((row) => /app="(\w+)"/.exec(row.textContent!)![1]);
+    await waitFor(() => expect(screen.queryAllByTestId('wg-settings.logs.query')).toHaveLength(2));
+    expect(shown()).toEqual(['web', 'api']);
+    fireEvent.change(screen.getByTestId('wg-settings.logs.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual(['hub', 'api', 'web']));
+    const search = screen.getByRole('searchbox', { name: 'Search by query or outcome' });
+    fireEvent.change(search, { target: { value: 'app="hub"' } });
+    await waitFor(() => expect(shown()).toEqual(['hub']));
+    // the text of a query may name a person
+    expect(`${router.state.location.search}${router.state.location.hash}`).toBe('?sort=oldest');
+    fireEvent.change(search, { target: { value: 'running' } });
+    await waitFor(() => expect(shown()).toEqual(['api']));
+  });
+
   it('names the task that asked by its title', async () => {
     const t = await taskWorld();
     serveSettings(t);

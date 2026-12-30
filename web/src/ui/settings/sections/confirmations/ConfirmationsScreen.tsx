@@ -1,8 +1,8 @@
 // Every open confirmation of a step of the person, the list page `/settings/confirmations` below the page "Account"
 // (06-web.md section 8.3, ADR-1750 gap G1): newest first, read page by page as the list is scrolled, each confirmed or
 // declined as in the section (`rows.tsx`). The search covers the step in words, the agent and the target; the orders
-// are the hub's and its reverse, the request that has waited longest first. While the feature `step_confirmation` is off there is no such page, as there
-// is no such section.
+// are the hub's and its reverse, the request that has waited longest first. While the feature `step_confirmation` is
+// off there is no such page, as there is no such section.
 import '../../../../core/i18n/lazy/confirmations';
 import '../../../../core/i18n/lazy/lists';
 import { useCallback } from 'react';
@@ -33,10 +33,7 @@ export function ConfirmationsScreen() {
   const { list, items, notice } = useConfirmations(LIMIT, on);
   const sorts = useListSorts(items, confirmationKey, { given: 'newest', back: true }, list.paging);
   const words = useStepText();
-  const text = useCallback(
-    ({ row, agent }: ConfirmationItem) => [words(row), agent, row.target].join(' '),
-    [words],
-  );
+  const text = useCallback(({ row, agent }: ConfirmationItem) => [words(row), agent, row.target].join(' '), [words]);
   if (!on) return <NotAvailable testId="confirmations.not-available" />;
   const none = list.rows === null ? 'lists.loading' : 'confirmations.none';
   return (

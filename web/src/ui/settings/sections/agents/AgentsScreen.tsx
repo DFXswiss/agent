@@ -1,7 +1,8 @@
 // Every agent ever connected to the account, the list page `/settings/agents` below the page "Account" (06-web.md
 // section 8.3): newest first, read page by page as the list is scrolled; `?state=live|ended` shows the orchestrators or
 // the earlier agents alone, which the hub filters. The search covers what a row says (`agentText`); the orders are the
-// hub's, its reverse, by name and by last use, each of the whole list. A live agent has "Disconnect" in its row menu, as in the section.
+// hub's, its reverse, by name and by last use, each of the whole list. A live agent has "Disconnect" in its row menu,
+// as in the section.
 import { useCallback, useMemo, useState } from 'react';
 import { AGENT_HALVES } from '../../../../core/agents/list';
 import '../../../../core/i18n/lazy/agents';

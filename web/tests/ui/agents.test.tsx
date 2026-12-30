@@ -571,6 +571,35 @@ describe('AgentsSection', () => {
     expect(states.filter((state) => state === 'revoked')).toHaveLength(60);
   });
 
+  it('orders and searches every agent, not only the ones read so far', async () => {
+    let agents: unknown[] = [];
+    const w = await world({ 'GET /v1/me/agents': (_m, target) => answerOf(agents, target) });
+    const made = (await manyAgents(w)) as Record<string, unknown>[];
+    const id = (at: number) => made[at]!.agent_id;
+    agents = made.map((agent, at) => {
+      if (at === 70) return { ...agent, last_used_at: '2027-01-01T00:00:00.000Z' };
+      if (at === 3) return { ...agent, last_used_at: null };
+      // its label does not open: it has no name to order by
+      return at === 5 ? { ...agent, label_ct: 'AAAA' } : agent;
+    });
+    mount(w, <AccountCards />, '/settings/agents');
+    await waitFor(() => expect(screen.getAllByTestId('agents.item').length).toBeGreaterThan(0));
+    const shown = () => screen.getAllByTestId('agents.item').map((item) => item.dataset.agent);
+    const sort = screen.getByTestId('agents.all.sort');
+    fireEvent.change(sort, { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()[0]).toBe(id(71)));
+    fireEvent.change(sort, { target: { value: 'used' } });
+    await waitFor(() => expect(shown()[0]).toBe(id(70)));
+    toEnd('agents.all.rows');
+    expect(shown().at(-1)).toBe(id(3));
+    fireEvent.change(sort, { target: { value: 'name' } });
+    await waitFor(() => expect(shown()[0]).toBe(id(0)));
+    toEnd('agents.all.rows');
+    expect(shown().at(-1)).toBe(id(5));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'agent 71' } });
+    await waitFor(() => expect(shown()).toEqual([id(71)]));
+  });
+
   it('lists the whole account audit on its page and reads on with the cursor', async () => {
     const w = await world({
       'GET /v1/me/agents': (_m, target) => answerOf([], target),

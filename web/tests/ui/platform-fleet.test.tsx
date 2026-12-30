@@ -1718,6 +1718,34 @@ describe('platform overview: one device', () => {
     await waitFor(() => expect(open()).toEqual(['agent', 'pool', 'work']));
   });
 
+  it('marks the groups while the hub answers another state, and names no number of the state before', async () => {
+    const w = await adminWorld();
+    const answer = w.client.routes.get(GET)!;
+    mount(w, at, `/platform/fleet/${DEVICE}?state=stopped`);
+    await screen.findByTestId('platform-fleet.device');
+    const line = (name: string) => within(group(name)).getByTestId('platform-fleet.group.vms.toggle');
+    expect(line('broken')).toHaveTextContent('1 of 1');
+    expect(group('broken')).toHaveAttribute('aria-busy', 'false');
+    let release: () => void = () => undefined;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    w.client.on(GET, async (...sent) => {
+      await wait;
+      return answer(...sent);
+    });
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'running' } });
+    await waitFor(() => expect(group('broken')).toHaveAttribute('aria-busy', 'true'));
+    // the group itself has one VM, whatever the state; how many match is not known yet
+    expect(line('broken')).toHaveTextContent(/^Set aside1$/);
+    // a group with a warning is open: it shows no VM of the state before
+    expect(within(group('agent')).getByTestId('platform-fleet.group.pending')).toHaveTextContent('Loading');
+    expect(within(group('agent')).queryByTestId('platform-fleet.group.none')).toBeNull();
+    expect(within(group('agent')).queryAllByTestId('platform-fleet.vm')).toHaveLength(0);
+    release();
+    await waitFor(() => expect(group('broken')).toHaveAttribute('aria-busy', 'false'));
+    expect(line('broken')).toHaveTextContent('0 of 1');
+    expect(screen.queryByTestId('platform-fleet.group.pending')).toBeNull();
+  });
+
   it('says above the device which VMs and organizations the hub cut, never which devices', async () => {
     const w = await adminWorld();
     // the VMs and the organizations a cut concerns are listed only on this page: it says so, as the lists of the

@@ -181,10 +181,7 @@ describe('platform invitations', () => {
     fireEvent.click(await screen.findByTestId('platform-invites.item.menu.more'));
     fireEvent.click(screen.getByTestId('platform-invites.item.revoke'));
     await waitFor(() =>
-      expect(screen.getAllByTestId('platform-invites.list.error').at(-1)).toHaveAttribute(
-        'data-code',
-        'invite_consumed',
-      ),
+      expect(screen.getByTestId('platform-invites.list.revoke-error')).toHaveAttribute('data-code', 'invite_consumed'),
     );
     const empty = await orgWorld();
     inviter(empty, true);
@@ -209,6 +206,10 @@ describe('platform invitations', () => {
     // neither still loading nor empty
     expect(screen.queryByTestId('lists.loading')).toBeNull();
     expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
+    failing.client.on('GET /v1/platform/invites', () => ({ invites: [row('a')], next_before: null, total: 1 }));
+    fireEvent.click(screen.getByTestId('platform-invites.list.error.retry'));
+    expect(await screen.findAllByTestId('platform-invites.item')).toHaveLength(1);
+    expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
     cleanup();
     const empty = await orgWorld();
     inviter(empty, true);
@@ -231,6 +232,30 @@ describe('platform invitations', () => {
     const link = screen.getByTestId('platform-invites.newest.show-all');
     expect(link).toHaveAttribute('href', '/platform/invites/all');
     expect(link).toHaveAttribute('data-total', '57');
+  });
+
+  it('orders and searches every invitation, not only the ones read so far', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    w.client.on('GET /v1/platform/invites', (_body, target) =>
+      String(target).includes('before=')
+        ? { invites: [row('c', { state: 'expired' }), row('d', { registered: true })], next_before: null }
+        : { invites: [row('a'), row('b', { state: 'used', used_at: formatTime(Date.now()) })], next_before: 'c1' },
+    );
+    mount(w, all, '/platform/invites/all');
+    const shown = () => screen.getAllByTestId('platform-invites.item').map((node) => node.dataset.invite);
+    await waitFor(() => expect(shown()).toEqual(['a', 'b']));
+    const sort = screen.getByTestId('platform-invites.all.sort');
+    fireEvent.change(sort, { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual(['d', 'c', 'b', 'a']));
+    // by the word of the state, the hub's order within one
+    fireEvent.change(sort, { target: { value: 'state' } });
+    await waitFor(() => expect(shown()).toEqual(['c', 'a', 'd', 'b']));
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'passkey registered' } });
+    await waitFor(() => expect(shown()).toEqual(['d']));
+    fireEvent.change(search, { target: { value: 'used' } });
+    await waitFor(() => expect(shown()).toEqual(['b']));
   });
 
   it('keeps the list page to verified inviters and reads nothing for anyone else', async () => {

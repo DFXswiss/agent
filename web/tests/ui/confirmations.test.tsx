@@ -471,6 +471,40 @@ describe('the list page of the confirmations', () => {
     expect(calls.map(([, target]) => target)).toContain('/v1/me/step-confirmations?before=next&limit=100');
   });
 
+  it('orders and searches every request, not only the ones read so far', async () => {
+    const [first, second, third] = many(3).reverse() as [typeof KNOWN, typeof KNOWN, typeof KNOWN];
+    const other = { ...third, route: '/v1/me/other', target: '/v1/me/other' };
+    let reads = 0;
+    mountSection(
+      {
+        'GET /v1/me/step-confirmations': () => {
+          reads += 1;
+          return reads === 1
+            ? { confirmations: [first, second], cut: true, next_before: 'next', total: 3 }
+            : { confirmations: [other], cut: false, next_before: null, total: 3 };
+        },
+      },
+      'Orchestrator',
+      [],
+      { features: { step_confirmation: true } },
+    );
+    await screen.findAllByTestId('confirmations.item');
+    const shown = () => screen.getAllByTestId('confirmations.item').map((item) => item.dataset.confirmation);
+    const ids = (...rows: (typeof KNOWN)[]) => rows.map((row) => row.confirmation_id);
+    expect(shown()).toEqual(ids(first, second));
+    fireEvent.change(screen.getByTestId('confirmations.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual(ids(other, second, first)));
+    for (const [text, found] of [
+      // the target of a step without words, a step in words, the agent
+      ['/v1/me/other', [other]],
+      [EN.t('confirmations.step.passkey-remove'), [second, first]],
+      ['orchestrator', [other, second, first]],
+    ] as const) {
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: text } });
+      await waitFor(() => expect(shown(), text).toEqual(ids(...found)));
+    }
+  });
+
   it('says so when no agent waits', async () => {
     mountSection(
       { 'GET /v1/me/step-confirmations': { confirmations: [], cut: false, next_before: null, total: 0 } },

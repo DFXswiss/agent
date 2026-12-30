@@ -3,8 +3,9 @@
 // a known VM – mostly paused sessions without a VM and sessions being continued. A list page of the monitoring page,
 // whose quiet link leads here: the hub's pages of these entries alone (`core/monitoring/unassigned.ts`), read on while
 // the list is scrolled, with the same rows and charts as below the open card of a device on the page "Devices"
-// (`tree.ts`, `rows.tsx`), searched and ordered entry by entry (`tree-list.ts`). Live: the `metrics` frames of the org's channel reach the loaded entries through the store
-// (`showEntities`); the loaded pages are read again every `POLL_MS`.
+// (`tree.ts`, `rows.tsx`), searched and ordered entry by entry (`tree-list.ts`). Live: the `metrics` frames of the
+// org's channel reach the loaded entries through the store (`showEntities`); the loaded pages are read again every
+// `POLL_MS`.
 import '../../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
