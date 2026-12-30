@@ -34,8 +34,9 @@ text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on
    (`400 credential_invalid`, `auth.approval_keys`), and `signature` verifies over exactly the text with its point,
    the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin (`401 signature_invalid`,
    `gate.verify_approval`);
-9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), and no
-   approval of the request has it yet (`key_used`);
+9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), no
+   approval of the request has it yet (`key_used`), and the gesture was never used before, in no encoding (`key_used`,
+   `hub.release_gesture`, `_gesture`);
 10. the device's mailbox of `target` holds the sealed signature entry of this key over this request, stored by the
     approving person (`409 conflict`, `signature_undelivered`, `delivered`): the device has its approval before the hub
     counts it, so no merge is ordered unless every counted approval was delivered by its own person (the owner's order,
@@ -46,7 +47,11 @@ same signature - is answered right after step 2 with the request's stored state,
 ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture. The same holds
 for an approval given again (`hub.release_approval_again`). Such a repeat only reads: it takes no lock and its
 transaction writes nothing (`agent_hub.audit.recorder.unchanged`); the one write left is the request pipeline's own
-audit row `request.write` (ADR-063 section 1).
+audit row `request.write` (ADR-063 section 1). Only the same text is such a repeat: the same gesture in another encoding
+- another line wrapping, a needless leading zero of an integer, the other valid form `n - s` of the ECDSA value - is
+refused `key_used` once its signature verified, since the key's fingerprint and the ECDSA value `r` of a gesture stay
+the same in every encoding (`_gesture`) and the primary key of `hub.release_gesture` admits each pair once (Review 2 of
+#4452, finding 1: before, such a text counted as a new gesture and could order a renewal without a new one).
 
 A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in the background as soon as the
 hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
@@ -147,6 +152,22 @@ _AGAIN = (
     " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The gesture of an approval given again with a key that approved before: recognized in a retry, never counted."""
+_GESTURE = (
+    "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING approval_id"
+)
+"""Keep the gesture of a verified approval (`_gesture`): nothing where the key and `r` were used before (its primary
+key), so the caller refuses it."""
+_GESTURE_USED = "SELECT 1 FROM hub.release_gesture WHERE fingerprint = %s AND gesture = %s"
+"""Whether the gesture was used before: the primary key, at most one row."""
+
+
+def _gesture(signature: str) -> bytes:
+    """What no encoding of a verified approval's signature changes: the ECDSA value `r` of its WebAuthn assertion, 32
+    bytes big-endian - fixed by the verification, new with every signature the passkey makes. Only after
+    `gate.verify_approval`, which parsed the same structure."""
+    inner = sshsig.parse_webauthn(sshsig.parse(sshsig.blob_of_armored(signature)).signature)
+    return inner.r.to_bytes(32, "big")
 _KEY = active_key("%(credential)s", "%(user)s")
 """The public key of the caller's active approval key (step 8)."""
 
@@ -402,9 +423,14 @@ def _stored(connection: Connection, row: tuple[Any, ...], user: UUID, body: Appr
     return connection.execute(_REPEATED, params).fetchone() is not None
 
 
-def _keep(connection: Connection, gesture: tuple[Any, ...]) -> None:
+def _keep(connection: Connection, gesture: tuple[Any, ...], used: bytes) -> None:
     """Store a verified approval; given again with a key that approved before, the stored one stays and still counts,
-    and the new gesture goes to `hub.release_approval_again`, where it adds none."""
+    and the new gesture goes to `hub.release_approval_again`, where it adds none. First its gesture `used` (`_gesture`):
+    one used before, also by a call that committed while this one ran, is refused `key_used`, and the transaction
+    writes nothing of it."""
+    kept = (gesture[6], used, gesture[0], gesture[2], gesture[3], gesture[8])
+    if connection.execute(_GESTURE, kept).fetchone() is None:
+        raise HubError("conflict", detail={"reason": "key_used"})
     added = connection.execute(
         "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
         " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id, fingerprint) DO NOTHING"
@@ -607,6 +633,9 @@ def approve(
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
+    used = _gesture(body.signature)
+    if connection.execute(_GESTURE_USED, (fingerprint, used)).fetchone() is not None:
+        raise HubError("conflict", detail={"reason": "key_used"})  # the same gesture in another encoding
     renews = _renews(connection, row, merged, own=body.act is not None)
     given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
     if row is None:
@@ -628,7 +657,7 @@ def approve(
         body.signature,
         now,
     )
-    _keep(connection, gesture)
+    _keep(connection, gesture, used)
     exception.store(
         connection,
         approval=gesture[0],

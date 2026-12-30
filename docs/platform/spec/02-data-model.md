@@ -2807,6 +2807,11 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `release_approval_again` (ADR-1821 section 7, migration `20261224102037_release_review`)
   - Columns: `id` PK, `release_id` → `release_request`, `org_id`, `wg_id`, `person_id`, `credential_id` bytea, `fingerprint`, `signature`, `at`
   - Notes: append-only; the gesture of an approval given again with a key that approved the release before; it counts nothing and only answers a retry whose reply was lost.
+- Table: `release_gesture` (ADR-1821 section 7, migration `20261230080000_release_gesture`)
+  - Columns: (`fingerprint`, `gesture` bytea of 32 bytes) PK, `approval_id` UNIQUE (its row of `release_approval` or `release_approval_again`), `org_id`, `wg_id`, `at`
+  - Notes: append-only; what no encoding of an approval's signature changes: the key and the ECDSA value `r` of its WebAuthn assertion.
+    The primary key admits every gesture once, so the same signature in another encoding is refused `key_used` (`agent_hub.release.approvals._keep`; Review 2 of #4452, finding 1).
+    The migration wrote the gestures of the stored approvals of both tables; of two rows with the same gesture the older one keeps it.
 - Table: `release_fact`, further columns (migration `20261224102037_release_review`)
   - Columns: `approved_by` bigint[] NULL and `approved_no_access` bigint[] NULL
   - Notes: the GitHub accounts whose newest opinion approves exactly `head_sha`, those that may push to the repository (and the platform's App `dfx-agent`, ADR-1821 section 7) and those that may not; another App is in neither; NULL is not read yet.
