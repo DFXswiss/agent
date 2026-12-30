@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.db.pool import transaction
 from agent_hub.measuring import night, nights, plan, repositories
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_night import NIGHT, begun
@@ -133,18 +134,72 @@ def test_every_night_the_hub_was_down_is_named_when_it_is_back(desk: Desk, seed:
     assert kept(desk)[-1] == (date(2027, 1, 17), None, None, True)
 
 
-def test_a_long_outage_names_a_bounded_number_of_nights_page_by_page(desk: Desk, seed: Seed) -> None:
-    begun(desk, EVENING)
-    begun(desk, datetime(2027, 3, 20, 12, 0, tzinfo=UTC))
-    found, page = [], listed(desk)
+def every(desk: Desk) -> list[tuple[str, str]]:
+    """Every night of the answer with its reason, page by page."""
+    found: list[tuple[str, str]] = []
+    page = listed(desk)
     while True:
         assert len(page["nights"]) <= 10
-        found += [row["night"] for row in page["nights"]]
+        found += [(row["night"], row["reason"]) for row in page["nights"]]
         if page["next_nights_before"] is None:
-            break
+            return found
         page = listed(desk, nights_before=page["next_nights_before"])
-    last = [(date(2027, 3, 20) - timedelta(days=n)).isoformat() for n in range(nights.LOOK_BACK)]
-    assert found == [*last, DAY]
+
+
+def test_a_long_outage_is_named_whole_over_bounded_passes(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    back = datetime(2027, 3, 20, 12, 0, tzinfo=UTC)
+    counts = []
+    for minute in range(4):
+        begun(desk, back.replace(minute=minute))
+        counts.append(len(every(desk)))
+    assert counts == [nights.PER_PASS, 2 * nights.PER_PASS, 66, 66]
+    last = [(date(2027, 3, 20) - timedelta(days=n)).isoformat() for n in range(66)]
+    assert last[-1] == DAY
+    assert every(desk) == [(day, nights.NO_PASS) for day in last]
+    assert [row for row in kept(desk) if row[3]] == [(date(2027, 3, 21), None, None, True)]
+
+
+def test_a_night_that_passes_while_a_gap_is_filled_keeps_its_own_reason(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    seed.run(NO_HEAD, {})
+    begun(desk, datetime(2027, 3, 20, 3, 30, tzinfo=UTC))  # within the window of the 20th
+    for minute in range(3):
+        begun(desk, datetime(2027, 3, 20, 4, minute, tzinfo=UTC))
+    first, *others = every(desk)
+    assert first == ("2027-03-20", plan.NOT_READ)
+    assert len(others) == 65
+    assert {reason for _day, reason in others} == {nights.NO_PASS}
+
+
+def test_the_runs_start_though_no_night_can_be_recorded(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    measure(monkeypatch, CORE, "alias:back")  # the lists of the other one are not read yet
+    begun(desk, EVENING)
+
+    def broken(*_: Any) -> None:
+        raise RuntimeError("invented")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(nights, "keep", broken)
+        patched.setattr(nights, "note", broken)
+        assert begun(desk) == 1
+    assert caplog.text.count("the nights without a run were not recorded") == 2
+    begun(desk, MORNING)  # the night stayed open for this pass
+    assert silent(desk) == [("back", DAY, nights.NO_PASS)]
+
+
+def test_the_runs_start_though_the_table_of_the_nights_is_locked(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(night, "RECORD_WAIT", "10ms")
+    with transaction(desk.hub.pool) as holder:
+        holder.execute("LOCK TABLE hub.measuring_night IN SHARE ROW EXCLUSIVE MODE")
+        assert begun(desk) == 1
+    assert kept(desk) == []
+    begun(desk, NIGHT.replace(minute=1))
+    assert kept(desk) == [(date(2027, 1, 14), None, None, True)]
 
 
 def test_a_night_with_a_run_is_none_whatever_became_of_it(desk: Desk, seed: Seed) -> None:

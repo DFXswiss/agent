@@ -2583,6 +2583,7 @@ An administrator names the task and the share of every device's VM memory that s
 An administrator starts a run by hand; the hub of production also starts one per repository and night with its job `measuring.night` (every 60 s, `agent_hub.measuring.night`), between 02:00 and 05:00 in Europe/Zurich, once it holds the lists of the newest head of develop.
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
+A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.

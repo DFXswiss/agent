@@ -1816,7 +1816,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one row per measured repository and night, kept by the job `measuring.night` in production alone (`agent_hub.measuring.nights`).
     The row of the coming night is open; it closes once its window has passed, with a `reason` only when the night had no run.
     `waits` is what the last pass within the window found: `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved` or `start_failed`; without any pass the reason is `no_pass`.
-    After an outage of the hub at most the last 30 nights are named.
+    After an outage of the hub every missed night gets its row, at most 30 per repository and pass; until then the newest one added stays open beside the coming night, and the next pass goes on from it.
 - Table: `measuring_row` (migration `20261226105500_measuring_runs`; the last four columns since `20261227030000_measuring_changes`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none), `enter_job_id` NULL → `measuring_job`, `was` NULL, `becomes` NULL (both or none), `milliseconds` NULL
   - Keys: index (`job_id`); index (`enter_job_id`) WHERE `enter_job_id` IS NOT NULL

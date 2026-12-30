@@ -12,11 +12,13 @@ repository and night, in every organization that has set the task of its runs.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
   lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
+  The runs start first: a record that fails or waits for a lock (`_record`) takes no start away.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
@@ -33,6 +35,8 @@ FROM, UNTIL = 2, 5
 """The hours between which a night's run starts; later it would take the devices from the work of the day."""
 LAST = time(4, 45)
 """The time from which a run starts without its lists, so that a night without values is seen."""
+RECORD_WAIT = "1s"
+"""How long a record of a night waits for a lock, so that a blocked one does not hold up the starts of the next pass."""
 
 
 def night(now: datetime) -> date | None:
@@ -47,13 +51,15 @@ def over(now: datetime) -> date:
     return local.date() if local.hour >= UNTIL else local.date() - timedelta(days=1)
 
 
-def _start(connection: store.Connection, org_id: UUID, repo_id: UUID, day: date, now: datetime) -> bool:
-    """Start and plan the night's run of a repository; False when it had one, or when it cannot start yet, which the
-    night keeps."""
+def _start(
+    connection: store.Connection, org_id: UUID, repo_id: UUID, day: date, now: datetime
+) -> tuple[bool, str | None]:
+    """Start and plan the night's run of a repository: whether it began, and why it cannot start yet; no reason either
+    when the night had its run."""
     repo = next((repo for repo in plan.repositories(connection, org_id) if repo.id == repo_id), None)
     had = connection.execute("SELECT 1 FROM hub.measuring_run WHERE repo_id = %s AND night = %s", (repo_id, day))
     if repo is None or had.fetchone() is not None:
-        return False
+        return False, None
     late = now.astimezone(ZONE).time() >= LAST
     if repo.running is not None:
         reason: str | None = nights.RUN_UNDER_WAY
@@ -65,41 +71,61 @@ def _start(connection: store.Connection, org_id: UUID, repo_id: UUID, day: date,
             outcome = plan.start(connection, org_id, repo, now, night=day)
             if outcome.started is not None and not outcome.started.joined:
                 plan.plan_run(connection, outcome.started.run_id, now)
-                return True
+                return True, None
             # a run somebody started by hand this moment is joined: the night waits for it
             reason = nights.RUN_UNDER_WAY if outcome.started is not None else outcome.reason
             if late and reason == plan.NOT_READ and plan.unread(connection, org_id, repo_id, day, now):
-                return True
+                return True, None
     assert reason is not None  # a start that gave no run names the reason
-    nights.note(connection, repo_id, day, reason)
     LOG.info("measuring: the night's run of repository %s waits: %s", repo_id, reason)
-    return False
+    return False, reason
+
+
+def _starts(
+    context: Any, measured: Sequence[tuple[UUID, UUID]], day: date, now: datetime
+) -> tuple[int, list[tuple[UUID, str]]]:
+    """Start the night's runs, each in a transaction of its own: their number, and why the others did not begin."""
+    count = 0
+    waits: list[tuple[UUID, str]] = []
+    for org_id, repo_id in measured:
+        reason: str | None
+        try:
+            with transaction(context.pool) as connection:
+                begun, reason = _start(connection, org_id, repo_id, day, now)
+            count += begun
+        except Exception:  # the other repositories have their night all the same
+            LOG.exception("measuring: the night's run of repository %s did not start", repo_id)
+            reason = nights.START_FAILED
+        if reason is not None:
+            waits.append((repo_id, reason))
+    return count, waits
+
+
+def _record(context: Any, write: Callable[..., None], *said: Any) -> None:
+    """One write of `agent_hub.measuring.nights` in a transaction of its own, which waits `RECORD_WAIT` for a lock at
+    most. A write that failed leaves the night as it was for the next pass."""
+    try:
+        with transaction(context.pool) as connection:
+            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (RECORD_WAIT,))
+            write(connection, *said)
+    except Exception:  # the runs have begun; the night stays open
+        LOG.exception("measuring: the nights without a run were not recorded")
 
 
 def start_waiting(context: Any) -> int:
-    """The job `measuring.night`: the number of runs it started, each in a transaction of its own. Before, at any hour,
-    it closes the nights that passed and opens the coming one."""
+    """The job `measuring.night`: the number of runs it started, each in a transaction of its own. Only then, and at any
+    hour, it records the nights: it closes those that passed, opens the coming one and notes why a run did not begin."""
     now = context.clock()
     if context.config.features.environment != ENVIRONMENT:
         return 0
     with transaction(context.pool) as connection:
         measured = plan.measured(connection)
-        nights.keep(connection, measured, over(now), now)
     day = night(now)
-    if day is None:
-        return 0
     count = 0
-    failed: list[UUID] = []
-    for org, repo_id in measured:
-        try:
-            with transaction(context.pool) as connection:
-                begun = _start(connection, org, repo_id, day, now)
-            count += begun
-        except Exception:  # the other repositories have their night all the same
-            LOG.exception("measuring: the night's run of repository %s did not start", repo_id)
-            failed.append(repo_id)
-    if failed:
-        with transaction(context.pool) as connection:
-            for repo_id in failed:
-                nights.note(connection, repo_id, day, nights.START_FAILED)
+    waits: list[tuple[UUID, str]] = []
+    if day is not None:
+        count, waits = _starts(context, measured, day, now)
+    _record(context, nights.keep, measured, over(now), now)  # first: a reason is noted in the open row of its night
+    for repo_id, reason in waits:
+        _record(context, nights.note, repo_id, day, reason)
     return count
