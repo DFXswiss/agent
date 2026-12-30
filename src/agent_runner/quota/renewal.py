@@ -28,12 +28,12 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    its place on this device, nothing is handed over. A failure of the hand-over is logged and changes nothing else.
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
-   /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
-   → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
-   the row goes; is it the login the renewal was made of (`follows`: it still holds the refresh token the renewal
-   replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
-   exactly the renewed one, by a device that lost the race - no proof once the record was stored again after the renewed
-   login, `cache.generation_ended`), the new tokens are merged into it (its other fields win)
+   /v1/device/subscriptions/{id}` without a request (`subscriptions.put_sealed`). Written → the row goes.
+   `version_conflict` → the current record decides: does it hold the new access and the new refresh token, an
+   earlier write arrived and the row goes; is it the login the renewal was made of (`follows`: it still holds the
+   refresh token the renewal replaced, an owner changed its name, note or use; or its version is the mark `relogin` that
+   took the place of exactly the renewed one, by a device that lost the race - no proof once the record was stored again
+   after the renewed login, `cache.generation_ended`), the new tokens are merged into it (its other fields win)
    and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. It goes as well when
    the provider kept the refresh token and the record was renewed again since (`outdated`). The mark alone
    proves nothing: a login stored in between may be the one that was refused, and its mark is no word about this
@@ -373,11 +373,13 @@ async def _write(context: Any, item: Subscription, body: Mapping[str, object], *
     """Write `body` as the version after `item` over exactly that record; None after a `version_conflict`. `renewed`:
     it holds the login the provider gave for the refresh token of `item` (`cache.send_expecting`), no mark."""
     owner, (version, sig), base = item.owner, item.state, item.record
-    if not item.primary:
-        return await subscriptions._put(
-            context, owner, item.id, item.state, body, request_id=None, renewed=renewed, words=base
-        )
     sealed = await subscriptions.seal(context, owner, item.id, item.state, body)
+    if renewed:
+        ahead.stored(context, (item.id, version + 1, cache.signature(sealed)))
+    if not item.primary:
+        return await subscriptions.put_sealed(
+            context, owner, item.id, version, sealed, sig=sig, renewed=renewed, words=base
+        )
     kind = str(base["header"]["kind"])
     return await cache.put_renewal(context, owner, kind, sealed, version, sig=sig, renewed=renewed, words=base)
 
@@ -504,6 +506,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
     try:
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
+            ahead.stored(context, current.login)
             await _end(context, item, WRITTEN, stands=current.version)
             return None
         reset = await ended(context, item.base_record)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -12,13 +13,14 @@ import httpx
 import pytest
 
 from agent_runner.credentials import subscriptions
-from agent_runner.quota import after_limit, after_login, ahead, tasks
+from agent_runner.quota import after_limit, after_login, ahead, renewal, tasks
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE
+from ..credentials.kit import ALICE, WALL
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND
+from .test_login_refusals import all_waiting_rows, lose_one_answer
 from .test_passing_renewal_failures import EVERY_LOGIN, NOW, PRIMARY, Provider, Scene, login_of, run
 
 
@@ -196,15 +198,79 @@ def test_a_round_that_makes_up_renews_one_login_that_is_only_due(store_dsn: str,
         found = ahead.of(scene.env.context)
         found.running, found.rounds = True, ahead.MOST_ROUNDS
         found.waiting.add("somebody else")
-        asked = []
-        for step in range(4):
+        made = []
+        for step in range(8):
             ahead.begin_round(scene.env.context)
             await scene.tick(NOW + step)
             ahead.end_round(scene.env.context, done=True)
-            asked.append(provider.asked)
-        assert asked == [1, 1, 2, 2]
+            made.append((len(provider.reads), provider.asked))
+        # the first round renews one and reads the other login, which is new; then no round makes more than one read or
+        # renewal, and the read of a renewed login is one of them (Review 2 of #4459)
+        sums = [sum(one) for one in made]
+        assert (sums[0], sums[-1]) == (2, 5)
+        assert all(after - before <= 1 for before, after in pairwise(sums))
+        assert (provider.asked, sorted(provider.reads[1:])) == (2, ["access-1", "access-2"])
 
     run(store_dsn, kind, ORG_A, body, login=due("0"))
+
+
+async def _renewed(scene: Scene, provider: Provider) -> None:
+    """The round that makes up renewed the login, which is not read yet; the next round finds out what is due."""
+    context = scene.env.context
+    provider.refused = set()
+    found = ahead.of(context)
+    found.running, found.rounds = True, ahead.MOST_ROUNDS
+    found.waiting.add("somebody else")
+    ahead.begin_round(context)
+    await scene.tick(NOW)
+    ahead.end_round(context, done=True)
+    assert (provider.asked, "access-1" in provider.reads) == (1, False)
+    found.rounds = ahead.MOST_ROUNDS - 1
+    ahead.begin_round(context)
+
+
+@EVERY_LOGIN
+def test_a_login_stored_again_under_the_version_of_a_renewal_is_read_at_once(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """Review 1 of #4462: the record is removed and stored again, and its login has the version this device renewed. It
+    is a new one, while the renewed one waits for its turn."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        await _renewed(scene, provider)
+        await scene.tick(NOW + 1)
+        assert "access-1" not in provider.reads
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=2, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        await scene.tick(NOW + 2)
+        assert provider.reads[-1:] == ["access-new"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("noticed", [False, True], ids=["found", "noticed"])
+def test_a_renewal_whose_answer_was_lost_is_no_new_login(store_dsn: str, kind: str, owner: str, noticed: bool) -> None:
+    """The hub stored the renewal. The device finds it with the next try of its write, or reads the record before."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        lose_one_answer(scene)
+        await _renewed(scene, provider)
+        assert await all_waiting_rows(scene) == 1
+        if noticed:
+            await scene.notice()
+            await scene.tick(NOW + 1)
+            assert "access-1" not in provider.reads
+        await scene.tick(NOW + renewal.RETRY_S + 1)
+        await scene.tick(NOW + renewal.RETRY_S + 2)
+        assert await all_waiting_rows(scene) == 0
+        assert (provider.asked, "access-1" in provider.reads) == (1, False)
+        ahead.of(scene.env.context).waiting.clear()
+        await scene.tick(NOW + renewal.RETRY_S + 3)
+        assert provider.reads[-1:] == ["access-1"]
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
 
 
 async def _both(scene: Scene, at: float) -> None:
@@ -264,9 +330,22 @@ def test_a_renewal_that_keeps_failing_leaves_the_others_their_turn(store_dsn: st
     run(store_dsn, kind, ORG_A, body, login=due("0"))
 
 
+def test_logins_that_become_due_anew_do_not_push_in() -> None:
+    """Review 2 of #4459: before each round another login in front became due, and the one behind them never had its
+    turn. What is no longer due leaves the queue."""
+    context, taken = SimpleNamespace(), list[str]()
+    found = ahead.of(context)
+    found.running, found.waiting = True, {ORG_A}
+    for step in range(6):
+        ahead.begin_round(context)
+        taken += [name for name in (f"front-{step}", "behind") if ahead.takes(context, name)]
+        ahead.end_round(context, done=True)
+        assert len(found.queue) <= 3
+    assert "behind" in taken
+
+
 def test_the_rounds_that_make_up_take_turns() -> None:
-    """Each of three that are always due is taken before one is taken again; the round that finds none left begins
-    again with the next one."""
+    """Each of three that are always due is taken before one is taken again."""
     context, taken = SimpleNamespace(), list[str]()
     found = ahead.of(context)
     found.running, found.waiting = True, {ORG_A}
@@ -282,7 +361,7 @@ def test_the_rounds_that_make_up_take_turns() -> None:
     ahead.begin_round(context)
     assert all(ahead.takes(context, name) for name in ("a", "b", "c"))
     ahead.end_round(context, done=True)
-    assert (found.rounds, found.served) == (0, set())
+    assert (found.rounds, found.queue) == (0, [])
 
 
 def test_a_round_that_fails_after_its_one_read_lets_a_new_login_go_first() -> None:
@@ -307,7 +386,7 @@ def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch
     async def tick(*_args: Any) -> None:
         if fails[0] and ahead.of(context).whole:
             raise OSError("the store is away")
-        asked.append(ahead.only_new(context))
+        asked.append(ahead.takes(context, "a"))
 
     async def main() -> None:
         monkeypatch.setattr(tasks, "tick", tick)
@@ -320,6 +399,6 @@ def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch
         fails[0] = False
         await rounds.run()
         await rounds.run()
-        assert asked == [True, True, False, True]
+        assert asked == [False, False, True, False]
 
     asyncio.run(main())

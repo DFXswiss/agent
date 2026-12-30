@@ -1680,7 +1680,7 @@ async def put_renewal(
     """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
     subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
     with `{record, expected_version, renewal: true}` - the first program's renewal write on
-    `/v1/device/subscriptions/{id}` (`subscriptions._put` with `request_id` None) with the one field this endpoint
+    `/v1/device/subscriptions/{id}` (`subscriptions.put_sealed` with `request_id` None) with the one field this endpoint
     needs, since a write without a request was never valid on it (`contracts/api/device-credential-put.request.json`,
     `contracts/changes/second-program-direct-access.md`). The stored version (cached at once), None after
     `version_conflict` (the caller reads the current record and decides); any other refusal is

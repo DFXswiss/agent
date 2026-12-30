@@ -245,7 +245,8 @@ class SubscriptionPoller(OwnLogins):
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
             state = await self._of_record(owner, state)
-            if state.polled_version == version and ahead.only_new(self.context):
+            renewed = ahead.renewed(self.context, self._read(owner, state.record_id or "", version))
+            if (renewed or state.polled_version == version) and ahead.only_new(self.context):
                 continue  # read already: a new login goes first
             if await self.renew_due(owner, version, now):
                 continue  # read at the next tick, with the new token
@@ -258,7 +259,9 @@ class SubscriptionPoller(OwnLogins):
                 await self.gave_none(owner, outcome.RATE_LIMITED, now, version)
                 continue
             known = state.polled_version == version or now < state.limited_until  # else a new login: read at once
-            if known and (now < state.next_at or not ahead.takes(self.context, f"read:{state.record_id or owner}")):
+            if known and now < state.next_at:
+                continue
+            if (known or renewed) and not ahead.takes(self.context, f"read:{state.record_id or owner}"):
                 continue
             await self.poll(owner, state, now)
         held = {state.record_id for state in self.owners.values()}
