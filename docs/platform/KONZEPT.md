@@ -37,7 +37,7 @@ Anker werden nie umbenannt oder neu vergeben.
 | Teil | Inhalt |
 |---|---|
 | [A – Das Konzept](#teil-a--das-konzept) | Vollständige Konzeptfassung mit 47 Ideen, im Wortlaut |
-| [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Regeln E-01 … mit Datum, Wortlaut, Bezug und Umsetzung |
+| [B – Regeln und Entscheide](#teil-b--regeln-und-entscheide-des-auftraggebers) | Rules E-01 … with date, reference and implementation |
 | [C – Auslegungen](#teil-c--auslegungen-bis-der-auftraggeber-anders-entscheidet) | A1–A25 |
 | [D – Pflege](#teil-d--pflege) | Wie eine neue Vorgabe eingetragen wird; offene Abweichungen |
 
@@ -424,10 +424,9 @@ Dieses Dokument beschreibt die vereinbarten Produktanforderungen; es behauptet n
 ## Teil B – Regeln und Entscheide des Auftraggebers
 
 Jünger als das Konzept; bei Widerspruch gilt die jüngere ausdrückliche Aussage.
-Jede Regel hat eine feste Kennung,
-das Datum (Uhrzeit in mitteleuropäischer Zeit, wo bekannt), die Regel in einem Satz, den Wortlaut des Auftraggebers
-(Kleinschreibung und Tippfehler wie im Original; „[…]“ markiert eine Kürzung, meist eines internen Namens), den
-Bezug zum Konzept und wo sie umgesetzt ist.
+Every rule has a fixed ID, its date (with the time in Central European Time where known), the rule in one sentence, its reference to the concept and where it is implemented.
+A new entry quotes nobody ([Teil D](#teil-d--pflege) point 1).
+Older entries still have a field `Wortlaut`, where „[…]“ marks a shortening, mostly of an internal name; they are no model for a new entry.
 „Gebaut“ heißt: auf dem Integrationsstand vorhanden; „offen“ heißt:
 das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
@@ -5066,11 +5065,9 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 ## Teil D – Pflege
 
 1. **Zuerst hier.**
-   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
-   (nächste freie Nummer `E-NN`, nie wiederverwendet), Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
-   Satz, der Wortlaut (gekürzt nur um interne Namen, Adressen, Konten oder Personen; jede Kürzung als „[…]“
-   kenntlich), Bezug (welche Idee oder welchen Absatz sie ersetzt oder ergänzt, mit Anker) und Umsetzung (Paket, ADR;
-   „offen“, solange nicht gebaut).
+   Every new rule of the client comes into this file first, on the same day.
+   Its entry has a new ID (the next free number `E-NN`, never reused), the date (and the time where known), the rule in one clear sentence, the reference (`Bezug`: which idea or paragraph it replaces or amends, with its anchor) and the implementation (`Umsetzung`: package, ADR; „offen“ while it is not built).
+   The rule is stated in English in the writer's own words: a new entry has no field `Wortlaut` and quotes nobody, also when the order asks for it ([A38, "Language"](../a38.md#language)).
    Ausnahme: Die Regel [zu den Einträgen eines Pull Requests](#regel-pull-request-records) trägt auf Entscheid des Auftraggebers vom 2026-12-23 keine Nummer, sondern einen Anker mit Namen; sie nennt ihr Datum als „Entschieden am“ und hat keine Zeile im Block R-E.
    Die vergebenen Kennungen bleiben.
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block

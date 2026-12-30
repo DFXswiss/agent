@@ -339,6 +339,64 @@ def test_unrecorded_passes_that_saw_a_repository_come_and_leave(
     assert len(kept(desk)) == 1
 
 
+@pytest.mark.parametrize(
+    ("passes", "since"),
+    [
+        (((56, True), (57, False), (59, False)), 57),
+        (((55, True), (56, False), (57, True), (58, False), (59, False)), 58),  # it was back in between
+        (((56, False), (57, False)), 56),  # no kept pass found it
+        (((57, False), (58, True)), None),
+    ],
+)
+def test_a_repository_keeps_when_it_left_though_no_pass_could_record_it(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, passes: tuple[tuple[int, bool], ...], since: int | None
+) -> None:
+    """The minutes are those before the end of the window; the first pass after it writes what they saw."""
+    seed.run(NO_SETTING, {})
+    begun(desk, EVENING)
+    with unrecorded(monkeypatch):
+        for minute, here in passes:
+            measure(monkeypatch, *([CORE] if here else []))
+            begun(desk, LAST_PASS.replace(minute=minute))
+    begun(desk, MORNING)
+    left = desk.fleet.rows("SELECT left_at FROM hub.measuring_night WHERE night = %s", PASSED)
+    assert left == [(None if since is None else LAST_PASS.replace(minute=since),)]
+
+
+def written(desk: Desk, seen: observed.Seen) -> list[tuple[Any, ...]]:
+    """Every row once this is written, for the first time or again after a commit whose answer was lost."""
+    with transaction(desk.hub.pool) as connection:
+        seen.write(connection)
+    return desk.fleet.rows("SELECT * FROM hub.measuring_night ORDER BY repo_id, night")
+
+
+def test_a_repeated_record_goes_on_with_a_gap_and_changes_nothing_else(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    [here] = desk.fleet.rows("SELECT org_id, repo_id FROM hub.measuring_night")
+    seen = observed.Seen(noon(89).date())
+    seen.add([(here[0], here[1])], [], noon(89))
+    before: set[tuple[Any, ...]] = set()
+    for reached in (30, 60, None):
+        rows = written(desk, seen)
+        assert [row[0] for row in kept(desk) if row[3]] == [noon(n).date() for n in (reached, 90) if n is not None]
+        assert before <= closed(desk)
+        before = closed(desk)
+    assert every(desk) == missed(0, 89)
+    assert written(desk, seen) == rows
+
+
+def test_a_repeated_record_of_a_repository_that_left_changes_nothing(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    [here] = desk.fleet.rows("SELECT org_id, repo_id FROM hub.measuring_night")
+    seen = observed.Seen(noon(1).date())
+    for minute, found in ((0, [(here[0], here[1])]), (1, []), (2, [])):
+        seen.add(found, [], noon(1, minute))
+    rows = written(desk, seen)
+    left = desk.fleet.rows("SELECT night, left_at FROM hub.measuring_night WHERE closed_at IS NULL")
+    assert left == [(noon(2).date(), noon(1, 1))]
+    assert written(desk, seen) == rows
+
+
 def test_the_runs_start_before_what_is_kept_is_written(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     whole, calls = night._start, list[str]()
 

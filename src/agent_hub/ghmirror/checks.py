@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from agent_hub.dfx_app import display
 from agent_hub.ghmirror import reviews
 from agent_hub.ghmirror.facts import (
     ACTION_RE,
@@ -190,6 +191,22 @@ def _conclusion(item: Mapping[str, Any], status: str) -> str | None:
     return _word(item.get("conclusion")) if status == "completed" else None
 
 
+def _app(of_run: object, of_suite: object) -> tuple[int | None, str | None]:
+    """The ID and the slug of a check run's App: the run names it, or its suite where the run names no ID. The hub's App
+    is taken only when neither source contradicts it (`display.foreign`), judged before anything is dropped: else the
+    App is the one of the source that does, and none where that one cannot be read, so the run is a check (ADR-3794)."""
+
+    def read(named: object) -> tuple[int | None, str | None]:
+        return _id(_obj(named).get("id")), _text(_obj(named).get("slug"), LOGIN_BYTES)
+
+    found = read(of_run)
+    found = read(of_suite) if found[0] is None else found
+    if display.own(*found):
+        for other in filter(display.foreign, (of_run, of_suite)):
+            return (None, None) if display.own(*read(other)) else read(other)
+    return found
+
+
 def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
     item = _obj(payload.get("check_run"))
     run_id = _need(_id(item.get("id")), "check_run.id")
@@ -198,9 +215,7 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         return _need(value, f"check_run.{field}", "check_run", run_id)
 
     status = _status(item, "check_run", run_id)
-    suite, app = _obj(item.get("check_suite")), _obj(item.get("app"))
-    if _id(app.get("id")) is None:  # an App names itself on the run or on its suite
-        app = _obj(suite.get("app"))
+    suite = _obj(item.get("check_suite"))
     completed = _time(item.get("completed_at")) if status == "completed" else None
     return CheckRunFact(
         run_id,
@@ -208,8 +223,7 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         need(_sha(item.get("head_sha")), "head_sha"),
         need(_text(item.get("name"), NAME_BYTES), "name"),
         _id(suite.get("id")),
-        _id(app.get("id")),
-        _text(app.get("slug"), LOGIN_BYTES),
+        *_app(item.get("app"), suite.get("app")),
         status,
         _conclusion(item, status),
         need(completed or _time(item.get("started_at")) or _time(suite.get("updated_at")), "started_at"),

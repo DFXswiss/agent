@@ -42,8 +42,9 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import heads
+from agent_hub.automerge import heads, owners
 from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls import handoff
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_merge_owner_authority import (
     engine_reset,
@@ -64,6 +65,9 @@ A, B, C = "a1" * 20, "b2" * 20, "c3" * 20
 """Heads of the default branch in the order of finding 1."""
 GITHUB_ID = 4242
 """The repository's GitHub ID in the scenes."""
+GAP_REASONS = {"failed": 502, "signature": 401, "unstored": 500, "request": 400, "owner": 403, "size": 413}
+"""Every reason of a gap of the delivery ledger (hub migration `20261222182000_github_delivery_ledger`) and an HTTP
+status of it: none of them shows that the lost push was not the repository's (`agent_hub.automerge.mirrored`)."""
 ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -195,11 +199,30 @@ class Hub:
         self.answered(began, state.github_id, state.branch, state.tip, answers, ask=asked)
         return bool(self.doubt() != before)
 
-    def doubted(self, branch: str, before: str | None, after: str | None, forced: bool, github_id: int) -> None:
-        """The new hub's hand-off of a push delivery (`handoff._push`: plain is `forced` false with both heads)."""
-        plain = forced is False and before is not None and after is not None
+    def doubted(
+        self, branch: str, before: str | None, after: str | None, forced: bool, github_id: int, *, tag: bool = False
+    ) -> None:
+        """The new hub's hand-off of a push delivery of `branch`, or of a tag with `tag`, as GitHub sends it
+        (`handoff.signs`, the delivery's first step: plain is `forced` false with both heads)."""
+        zero = "0" * 40
+        [(name,)] = self.desk.rows("SELECT full_name FROM hub.core_repo WHERE id = %s", self.repo)
+        payload = {
+            "ref": f"refs/tags/v{self.now().timestamp():.0f}" if tag else f"refs/heads/{branch}",
+            "before": before or zero,
+            "after": after or zero,
+            "forced": forced,
+            "repository": {"id": github_id, "full_name": name, "owner": {"login": str(name).split("/")[0]}},
+        }
         with storing(self.desk.hub.pool) as connection:
-            heads.doubted(connection, self.repo, branch=branch, plain=plain, github_id=github_id, now=self.now())
+            handoff.signs(connection, "push", payload, self.now())
+
+    def decides(self) -> bool:
+        """The executor's question right before it writes a merge on the exemption, at the hub's clock now
+        (`owners.holds`); its answer, whether or not the scene's pull request is the owner's."""
+        [(name,)] = self.desk.rows("SELECT full_name FROM hub.core_repo WHERE id = %s", self.repo)
+        with storing(self.desk.hub.pool) as connection:
+            keys = {"org": self.desk.org, "repo": str(name), "number": NUMBER}
+            return owners.holds(connection, **keys, now=self.now())
 
     def old_hub(self, branch: str, plain: bool, sha: str | None) -> None:
         """The hub of before kept a delivery of its default branch in `hub.core_default_head`: in doubt (no line) unless
@@ -218,12 +241,15 @@ class Hub:
             self.now(),
         )
 
-    def gap(self, github_id: int | None, skew: int) -> None:
-        """The delivery ledger found, now, a push the hub never stored; GitHub's time of it `skew` seconds off."""
+    def gap(self, github_id: int | None, skew: int, reason: str = "failed") -> None:
+        """The delivery ledger found, now, a push the hub never stored, for `reason` (`GAP_REASONS`); GitHub's time of
+        it `skew` seconds off."""
         self.desk.execute(
             "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
-            " repository_id) VALUES ('app:agent', %s, 'push', 502, 'failed', %s, %s, %s)",
+            " repository_id) VALUES ('app:agent', %s, 'push', %s, %s, %s, %s, %s)",
             str(uuid7()),
+            GAP_REASONS[reason],
+            reason,
             self.now() + timedelta(seconds=skew),
             self.now(),
             github_id,
@@ -394,6 +420,11 @@ class Run:
     """The base the pull request's present head was built on: every commit below the head but the owner's."""
     outage: tuple[float, float] = (0.0, 0.0)
     """A time in which every read can tell nothing (the comparisons fail, GitHub keeps refusing)."""
+    stall: tuple[float, float] = (0.0, 0.0)
+    """A time in which the reader stands still: no read begins and its pass sets no sign (point 5 of Review 2 of
+    #4457); the deliveries, the ledger and the executor go on."""
+    held: int = 0
+    """The checks at which the executor's question held the exemption."""
     reading: bool = False
     checks: int = 0
     proved: int = 0
@@ -406,12 +437,14 @@ class Run:
 
     # --- GitHub
 
-    def push(self, at: float, before: str | None, after: str | None, *, forced: bool, step: int | None) -> None:
-        """GitHub delivers a push of the default branch: on time, late, doubled, or lost (found by the ledger later,
-        with GitHub's time an hour ahead or behind, or never found)."""
+    def push(
+        self, at: float, before: str | None, after: str | None, *, forced: bool, step: int | None, tag: bool = False
+    ) -> None:
+        """GitHub delivers a push of the default branch, or of a tag with `tag`: on time, late, doubled, or lost (found
+        by the ledger later with any reason of a gap, with GitHub's time an hour ahead or behind, or never found)."""
         world, rng = self.world, self.rng
         data: dict[str, Any] = {"branch": world.branch, "before": before, "after": after, "forced": forced}
-        data |= {"github_id": world.github_id, "step": step}
+        data |= {"github_id": world.github_id, "step": step, "tag": tag}
         fate = rng.random()
         if fate < 0.55:
             self.put(at + rng.randint(0, 20), "delivery", **data)
@@ -421,8 +454,8 @@ class Run:
             self.put(at + rng.randint(0, 30), "delivery", **data)
             self.put(at + rng.randint(30, 300), "delivery", **data)
         elif fate < 0.93:
-            skew = rng.randint(-3600, 3600)
-            self.put(at + rng.randint(30, 600), "gap", github_id=world.github_id, step=step, skew=skew)
+            skew, reason = rng.randint(-3600, 3600), rng.choice(sorted(GAP_REASONS))
+            self.put(at + rng.randint(30, 600), "gap", github_id=world.github_id, step=step, skew=skew, reason=reason)
 
     def step_back(self, at: float) -> int:
         self.count += 1
@@ -450,13 +483,18 @@ class Run:
             world.branch = f"trunk{world.made}"
             world.tip = world.commit(rng.choice(sorted(world.ancestors(world.tip))))
             self.step_back(at)
+            self.put(at + rng.randint(heads.STALE_S + 1, 120), "read", fail=True)  # a read that fails after the page
         elif choice < 0.88:  # the default branch renamed: the same commits
             world.branch = f"renamed{world.made}"
-        elif choice < 0.92:  # the repository deleted and created again under its name
+        elif choice < 0.92:  # the repository deleted and created again under its name, its first push maybe a tag's
             world.github_id += 1000
             world.branch = "main"
             world.tip = world.commit(None, "9")
-            self.push(at, None, world.tip, forced=False, step=self.step_back(at))
+            step = self.step_back(at)
+            self.push(at, None, world.tip, forced=False, step=step, tag=rng.random() < 0.5)
+            self.put(at + rng.randint(heads.STALE_S + 1, 120), "read", fail=True)
+        elif choice < 0.95:  # a tag pushed: no sign
+            self.push(at, None, world.commit(world.tip, "7"), forced=False, step=None, tag=True)
         world.keep(at)
 
     # --- the hub
@@ -465,12 +503,15 @@ class Run:
         data, hub = event.data, self.hub
         default, kept_id, _doubt = hub.kept()
         plain = data["forced"] is False and data["before"] is not None and data["after"] is not None
-        if self.rollout and self.rng.random() < 0.5:  # the hub of before takes it
-            hub.old_hub(data["branch"], plain, data["after"])
-            recognised = data["branch"] == default and not plain
-        else:
-            hub.doubted(data["branch"], data["before"], data["after"], data["forced"], data["github_id"])
-            recognised = (data["branch"] == default and not plain) or data["github_id"] != kept_id
+        branch = None if data["tag"] else data["branch"]
+        if self.rollout and self.rng.random() < 0.5:  # the hub of before takes it, a tag never
+            if branch is not None:
+                hub.old_hub(branch, plain, data["after"])
+            recognised = branch == default and not plain
+        else:  # a tag push and any push of another GitHub ID are compared by the ID (point 3 of Review 2 of #4457)
+            pushed = (data["branch"], data["before"], data["after"], data["forced"], data["github_id"])
+            hub.doubted(*pushed, tag=data["tag"])
+            recognised = (branch == default and not plain) or data["github_id"] != kept_id
         if recognised:
             self.sign(event.at, data["step"])
 
@@ -478,8 +519,8 @@ class Run:
         """A gap counts for the repository whose GitHub ID the hub keeps (point 2 of the third analysis); one of the
         repository created again names an ID the hub does not know yet and is no sign: the next read answers it."""
         data = event.data
-        self.hub.gap(data["github_id"], data["skew"])
-        if data["github_id"] == self.hub.kept()[1]:
+        self.hub.gap(data["github_id"], data["skew"], data["reason"])
+        if data["github_id"] == self.hub.kept()[1]:  # whatever its reason (point 2 of Review 2 of #4457)
             self.sign(event.at, data["step"])
 
     def sign(self, at: float, step: int | None) -> None:
@@ -488,12 +529,13 @@ class Run:
             self.open.pop(step, None)
 
     def began(self, event: Event) -> None:
-        if self.reading:
+        if self.reading or self.stall[0] <= event.at < self.stall[1]:  # the reader stands still: no read begins
             return
         self.reading = True
         lag = self.rng.randint(0, heads.STALE_S - 1)
         ask = self.hub.wanted()
         fail = self.outage[0] <= event.at < self.outage[1] or self.rng.random() < 0.15
+        fail = fail or bool(event.data.get("fail"))  # a read that fails after the page showed a break
         later = event.at + self.rng.randint(0, 3)
         self.put(later, "answer", began=event.at, ask=ask, seen=event.at - lag, fail=fail)
 
@@ -536,15 +578,23 @@ class Run:
         self.hub.wanted_now(data["base"])
 
     def expired(self, at: float) -> None:
-        """The reader's pass: once the newest kept read is older than `heads.MAX_AGE_S`, a sign a minute before now."""
+        """The reader's pass: once the newest kept read is older than `heads.MAX_AGE_S`, a sign a minute before now;
+        none while the reader stands still."""
+        if self.stall[0] <= at < self.stall[1]:
+            return
         before = self.hub.doubt()
         self.hub.expire()
         if self.hub.doubt() != before:
             self.sign(at - heads.STALE_S, None)
 
     def check(self, at: float) -> None:
-        """(a) after every step."""
+        """(a) after every step, as the executor asks it right before it writes (`owners.holds`, which sees the age of
+        the newest kept read itself, also while the reader stands still): a sign it sets is a sign of the model too."""
         self.checks += 1
+        before = self.hub.doubt()
+        self.held += self.hub.decides()
+        if self.hub.doubt() != before:
+            self.sign(at - heads.STALE_S, None)
         if not self.hub.proves():
             return
         self.proved += 1
@@ -571,6 +621,8 @@ class Run:
         hub.pushed(world.commit(world.tip, "e"), world.tip)
         start = rng.uniform(100, until - 900)
         self.outage = (start, start + 900)
+        still = rng.uniform(100, until - 1200)
+        self.stall = (still, still + 1200)
         at = 1.0
         while at < until:
             self.put(at, "act")
@@ -621,12 +673,14 @@ class Run:
 def test_generated_orders_never_prove_a_base_outside_the_real_default_branch(
     checkpoints: Checkpoints, seed: int, rollout: bool
 ) -> None:
-    """(a) and (b) of the module docstring over a generated order of 40 minutes of GitHub's actions, deliveries, gaps
-    and reads, fifteen of them reads that cannot tell; in `rollout` the hub of before takes half of the deliveries."""
+    """(a) and (b) of the module docstring over a generated order of 40 minutes of GitHub's actions, deliveries (tag
+    pushes among them), gaps of every reason and reads, fifteen minutes of them reads that cannot tell, reads that fail
+    after their page showed a break, and twenty minutes in which the reader stands still; in `rollout` the hub of before
+    takes half of the deliveries."""
     run = Run(random.Random(seed * 2 + rollout), scene(checkpoints), rollout)
     run.run(2400)
     run.recover()
-    print("seed", seed, rollout, "checks", run.checks, "proved", run.proved, "recovered", run.recovered)
+    print("seed", seed, rollout, "checks", run.checks, "proved", run.proved, "recovered", run.recovered, run.held)
     assert run.checks > 50
     assert run.failed > 5
 
@@ -1120,3 +1174,86 @@ def test_point_4_open_pull_requests_are_completed_one_after_the_other(checkpoint
         assert reads - first <= 4 + -(-heads.DEPTH // heads.BASES_PER_READ), "the next pull request waited"
         read()
     print("reads to the first proof", done[numbers[0]], "to twenty", max(done.values()), "the next", reads - first)
+
+
+# ------------------------------------------------------------------ Review 2 of #4457
+
+
+@pytest.mark.parametrize("reason", sorted(GAP_REASONS))
+def test_review_2_point_2_a_gap_of_the_repository_suspends_whatever_its_reason(
+    checkpoints: Checkpoints, reason: str
+) -> None:
+    """Review 2 of #4457, point 2 (HIGH): `hub.core_default_since` left out a gap with the reason `owner` (403), which
+    never shows whose delivery it was, so a lost forced push the ledger listed so kept the proof. Now a gap of the
+    repository's GitHub ID suspends the answers whatever its reason, until a read that began a minute later. Red on
+    develop for `owner`."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(60)
+    hub.gap(GITHUB_ID, skew=0, reason=reason)
+    assert not hub.proves(), f"a lost push of the repository listed with the reason {reason} kept the proof"
+    hub.at(60 + heads.STALE_S + 1)
+    hub.read(hub.now(), state(A))
+    assert hub.proves(), "one read did not give the proof back"
+
+
+def test_review_2_point_3_a_tag_push_compares_the_github_id(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4457, point 3 (HIGH): the hand-off of a push returned for a ref that is no branch before it compared
+    the GitHub ID, so a tag push of the repository created again under its name was no sign. Now every delivery that
+    names the repository compares the ID first (`handoff.signs`): a tag push of the repository itself is no sign, one
+    of another ID is. Red on develop."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(10)
+    hub.doubted("main", None, B, False, GITHUB_ID, tag=True)
+    assert hub.proves(), "a tag push of the repository itself suspended the answer"
+    hub.doubted("main", None, C, False, GITHUB_ID + 1, tag=True)
+    assert not hub.proves(), "a tag push of another GitHub ID did not suspend the answer"
+
+
+def test_review_2_point_4_bases_of_pushes_alone_never_come_before_an_open_pull_requests(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 2 of #4457, point 4 (HIGH, liveness): 208 bases only pushes named, each asked once without an answer and
+    due again, ranked before the base an open pull request's proof needs, so a read asked 16 of them and never that one.
+    Now the bases an open pull request needs come first. Red on develop: the base of the present head was not asked."""
+    hub = scene(checkpoints)
+    for number in range(1, 209):
+        assert hub.wanted_now(f"{number:040x}") == 1
+    hub.desk.execute(  # each asked once without an answer, due again now
+        "UPDATE hub.core_default_answer SET asked_at = %s, due_at = %s WHERE repo_id = %s",
+        hub.now(),
+        hub.now(),
+        hub.repo,
+    )
+    hub.at(1)
+    hub.pushed("e5" * 20, A)  # the present head of the open pull request, measured against A
+    ask = hub.wanted()
+    assert A in ask.bases, f"the base of the open pull request was not asked: {ask.bases}"
+    assert not hub.read(hub.now(), state(C, A), ask=ask)
+    assert hub.proves()
+
+
+def test_review_2_point_5_a_reader_that_stands_still_holds_the_proof(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4457, point 5 (MEDIUM): only the reader's pass set the sign of an old read, so a reader that stood
+    still kept the proof valid without end. Now the executor's question right before it writes sees the age itself
+    (`owners.holds`, at the hub's clock): once the newest kept read began more than `heads.MAX_AGE_S` seconds ago, with
+    no read and no pass of the reader since, the proof holds no more; a read that began after that gives it back. Red
+    on develop: the proof held after the greatest age."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(heads.MAX_AGE_S - 1)
+    hub.decides()
+    assert hub.proves(), "the executor held the proof before the greatest age"
+    hub.at(heads.MAX_AGE_S + 1)  # neither a read nor a pass of the reader since
+    assert not hub.decides(), "the executor held the exemption on a read older than the greatest age"
+    assert not hub.proves(), "a reader that stands still kept the proof past the greatest age"
+    hub.at(heads.MAX_AGE_S + 2)
+    assert not hub.read(hub.now(), state(A))
+    assert hub.proves(), "the read after it did not give the proof back"

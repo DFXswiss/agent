@@ -1935,6 +1935,6 @@ def test_an_older_ledger_that_names_every_heavy_check_loads(tmp_path: Path) -> N
     key = (REPO, 7)
     assert control.pending == {key: (SHA, {"lint"})}
     assert control.bearers == {key: (SHA, {"lint": WG})}
-    assert control.past_review[key].given == {"lint"}
+    assert (control.past_review, control.cut) == ({}, {key: (SHA, {"lint"})})  # a restart ends the release that waited
     assert (control.poll_only[key].orders, control.poll_only[key].runs) == ({"lint"}, {"lint"})
     assert control.start_intents[ident].end == UNKNOWN_CHECK

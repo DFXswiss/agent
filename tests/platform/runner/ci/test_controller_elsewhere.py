@@ -79,7 +79,9 @@ def _head(control: Controller) -> Head:
 def test_the_link_goes_with_the_check_when_another_device_has_room(tmp_path: Path) -> None:
     control, link, github, _logs = _setup(tmp_path)
     head = _head(control)
-    assert asyncio.run(control._elsewhere(head, SIZE)) == URL
+    assert asyncio.run(control._elsewhere(head, SIZE)) is True
+    assert github.linked == []  # asked only for a check that goes there now (`_start`)
+    assert asyncio.run(control._link_away(head)) == URL
     assert link.ops("capacity")[-1] == {"cpus": 4, "owner": PR_OWNER.body()}
     assert github.linked == [(REPO, SHA)]
 
@@ -98,10 +100,10 @@ def test_no_link_without_room_elsewhere_or_without_an_answer_of_the_runner(tmp_p
     control, link, github, _logs = _setup(tmp_path)
     head = _head(control)
     link.elsewhere = False
-    assert asyncio.run(control._elsewhere(head, SIZE)) is None
+    assert asyncio.run(control._elsewhere(head, SIZE)) is False
     link.fail["capacity"] = [LinkDown("x"), LinkRefused("vm_size_invalid")]
-    assert asyncio.run(control._elsewhere(head, SIZE)) is None
-    assert asyncio.run(control._elsewhere(head, SIZE)) is None
+    assert asyncio.run(control._elsewhere(head, SIZE)) is False
+    assert asyncio.run(control._elsewhere(head, SIZE)) is False
     assert github.linked == []  # GitHub is asked only once another device has room
 
 
@@ -110,20 +112,20 @@ def test_no_link_when_github_does_not_give_one(tmp_path: Path) -> None:
     head = _head(control)
     github.link = GitHubUnavailable("unreachable")
     before = control.metrics.github["archive"]
-    assert asyncio.run(control._elsewhere(head, SIZE)) is None
+    assert asyncio.run(control._link_away(head)) is None
     assert control.metrics.github["archive"] == before + 1
     assert any(line.startswith("ci.github_failed call=archive_url") for line in logs)
     github.link = None  # an answer that is no link
-    assert asyncio.run(control._elsewhere(head, SIZE)) is None
+    assert asyncio.run(control._link_away(head)) is None
 
 
 def test_no_link_for_a_client_without_it_or_a_head_without_owner_or_archive(tmp_path: Path) -> None:
     control, link, github, _logs = _setup(tmp_path)
     head = _head(control)
     for changed in (Head(head.repository, 7, SHA, None, archive=head.archive), Head(head.repository, 7, SHA, None)):
-        assert asyncio.run(control._elsewhere(changed, SIZE)) is None
+        assert asyncio.run(control._elsewhere(changed, SIZE)) is False
     without = Head(head.repository, 7, SHA, head.attribution)  # no archive yet
-    assert asyncio.run(control._elsewhere(without, SIZE)) is None
+    assert asyncio.run(control._elsewhere(without, SIZE)) is False
     control.github = FakeGitHub(github.spool)  # a GitHub client without `archive_url`
-    assert asyncio.run(control._elsewhere(head, SIZE)) is None
+    assert asyncio.run(control._elsewhere(head, SIZE)) is False
     assert not [body for body in link.ops("capacity") if "owner" in body]

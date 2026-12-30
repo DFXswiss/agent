@@ -637,18 +637,23 @@ APP_SLUG = "dfx-agent"
 def shown(app_id: object, name: object, slug: object = None) -> bool:
     """Whether a check run is one of the hub's App that only shows a dispatched run or the state of the light checks on
     the page of the pull request (ADR-3794; the hub's `agent_hub.dfx_app.display.shown`): no check of the head and never
-    a verdict. The App's own verdicts are named `agent/<name>`. `slug` names the App where its ID is not known."""
+    a verdict. The App's own verdicts are named `agent/<name>`. The ID or the `slug` alone names the App, and neither
+    may name another."""
     text = str(name).strip().lower()
-    own = app_id == APP_ID or (app_id is None and slug == APP_SLUG)
-    return own and (text == LIGHT_STATUS or not text.startswith("agent/"))
+    return _own(app_id, slug) and (text == LIGHT_STATUS or not text.startswith("agent/"))
+
+
+def _own(app_id: object, slug: object) -> bool:
+    return (app_id, slug) != (None, None) and app_id in (None, APP_ID) and slug in (None, APP_SLUG)
 
 
 def is_display(run: object) -> bool:
-    """`shown` of a check run as GitHub's REST API gives it."""
+    """`shown` of a check run as GitHub's REST API gives it; never where its suite names another App."""
     data = ops.obj(run)
-    app_data = data.get("app")
-    app_data = app_data if isinstance(app_data, dict) else {}
-    return shown(app_data.get("id"), data.get("name"), app_data.get("slug"))
+    suite = data.get("check_suite")
+    named = [data.get("app"), suite.get("app") if isinstance(suite, dict) else None]
+    of_run, of_suite = ((app.get("id"), app.get("slug")) if isinstance(app, dict) else (None, None) for app in named)
+    return shown(of_run[0], data.get("name"), of_run[1]) and (of_suite == (None, None) or _own(*of_suite))
 
 
 GATE = (
