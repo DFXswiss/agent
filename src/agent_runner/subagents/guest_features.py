@@ -92,6 +92,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   request and how to see the merge (`OLDER_MERGE`); the hub's executor still carries the request out.
   A guest before `HUB_PULL_STATE` knows no `hub_read_at` in the brief result of `github.get_pull_request` (ADR-1417
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
+  A guest before `TODO_TEXTS` knows neither `text` nor `text_state` of a to-do in the result of `task.todo_list`
+  (#4476): `without_todo_texts(answer)` leaves both out, so its sessions get the list they always got.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -281,7 +283,8 @@ async def answer_for(
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
-    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`), in the order of
+    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`),
+    in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -326,6 +329,7 @@ def older_forms(
         (READABLE, without_body_window),
         (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
+        (TODO_TEXTS, without_todo_texts),
     )
 
 
@@ -654,6 +658,24 @@ def without_hub_read_at(answer: Mapping[str, Any]) -> dict[str, Any]:
     result = out.get("result")
     if isinstance(result, dict) and "hub_read_at" in result:
         out["result"] = {key: value for key, value in result.items() if key != "hub_read_at"}
+    return out
+
+
+TODO_TEXTS = Change("PR-4476")
+"""The guest change that knows `text` and `text_state` of a to-do in the result of `task.todo_list` (#4476)."""
+TODO_TEXT_FIELDS = frozenset({"text", "text_state"})
+"""The fields of a listed to-do a guest before `TODO_TEXTS` does not know."""
+
+
+def without_todo_texts(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `TODO_TEXTS` accepts: the to-dos of a `task.todo_list` result
+    without `TODO_TEXT_FIELDS`; every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    listed = result.get("todos") if isinstance(result, dict) else None
+    if isinstance(result, dict) and isinstance(listed, list):
+        kept = [{key: value for key, value in todo.items() if key not in TODO_TEXT_FIELDS} for todo in listed]
+        out["result"] = {**result, "todos": kept}
     return out
 
 

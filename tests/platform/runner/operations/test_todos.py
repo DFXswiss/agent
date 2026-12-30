@@ -6,6 +6,7 @@ that takes it and fails while the hub answers open to-dos."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -15,6 +16,9 @@ from agent_runner.operations import register
 from agent_runner.operations.executors import EXECUTORS, TODO_MESSAGES
 from agent_runner.orgs.db import session as store_session
 from agent_runner.queries import todo_words, todos
+from agent_runner.queries.device_api import HUB_INVALID, HUB_UNAVAILABLE
+from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..reconcile.rig import DEVICE, Rig, pid, seal
 from .kit import ORG, TASK, WG, run, setup
@@ -83,9 +87,11 @@ def _review(position: int, finding: int, record: str) -> dict[str, Any]:
     return _todo(position, "review", record_id=record, finding_position=finding, pull=pull)
 
 
-def _sealed(env: Any, seq: int, ref: str, kind: str, body: dict[str, Any], *, author: str = DEVICE) -> str:
+def _sealed(
+    env: Any, seq: int, ref: str, kind: str, body: dict[str, Any], *, author: str = DEVICE, **seals: Any
+) -> str:
     """An event of the session's task, published at the hub; its ID."""
-    event = seal(env.world.orgs[ORG], author, kind, label=f"{ref}/{seq}", body=body, ref=ref, task=TASK)
+    event = seal(env.world.orgs[ORG], author, kind, label=f"{ref}/{seq}", body=body, ref=ref, task=TASK, **seals)
     env.world.add_event(WG, seq, event)
     return str(event["header"]["id"])
 
@@ -162,6 +168,81 @@ def test_a_session_that_reads_only_its_task_gets_no_words_of_another_one(rig: Ri
         assert _texts(op) == [("Its own.", "available"), (todo_words.SENTENCES["unreadable"], "unreadable")]
 
     run(rig, body)
+
+
+def test_a_text_that_does_not_open_is_locked(rig: Rig) -> None:
+    """An event sealed with a key this device does not hold: the to-do says so, the rest of the list is as always."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        sealed, own = _todo(1, "person"), _todo(2, "person")
+        _sealed(env, 101, sealed["id"], "task.todo", {"text": "Hidden."}, author="alice", key=b"k" * 32)
+        _sealed(env, 102, own["id"], "task.todo", {"text": "Readable."}, author="alice")
+        answer = {"todos": [sealed, own], "next_after": None, "open_todos": 2}
+        kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert op.state == "succeeded", op
+        assert _texts(op) == [(todo_words.SENTENCES["locked"], "locked"), ("Readable.", "available")]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("served", "message"),
+    [
+        (HubRefusal(503, "unavailable"), HUB_UNAVAILABLE.message),
+        (HubTransportError("connect"), HUB_UNAVAILABLE.message),
+        ({"unknown": 1}, HUB_INVALID.message),
+        (None, HUB_UNAVAILABLE.message),
+    ],
+    ids=["refused", "unreachable", "invalid", "no-link"],
+)
+def test_a_failed_fetch_fails_the_list_and_never_reads_as_a_missing_text(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, served: Any, message: str
+) -> None:
+    """The hub refuses the event, cannot be reached, answers out of contract, or the device has no link (None): the
+    operation fails `hub_unreachable` and may be asked again."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        original = env.hub.route
+
+        def route(method: str, target: str, payload: Any) -> Any:
+            if not target.startswith("/v1/device/pull"):
+                return original(method, target, payload)
+            if isinstance(served, Exception):
+                raise served
+            return 200, served
+
+        env.hub.route = route
+        if served is None:
+            monkeypatch.setattr(todos, "runtime", lambda _context: None)
+        answer = {"todos": [_todo(1, "person")], "next_after": None, "open_todos": 1}
+        kit_.hub.decisions.append({"state": "accepted", "todo": answer})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert (op.state, op.error_code) == ("failed", "hub_unreachable")
+        assert (op.answer or {}).get("error", {}).get("message") == message
+
+    run(rig, body)
+
+
+def test_an_older_guest_gets_the_list_without_the_texts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A guest before `TODO_TEXTS` checks its answers against contracts without `text` and `text_state` and would refuse
+    the whole list: `answer_for` leaves both out for it, and every other answer stays as it is."""
+    changes = {"vm-old": [], "vm-new": [guest_features.TODO_TEXTS.name]}
+
+    async def current_guest(_db: Any, vm_id: str, version: Any = guest_features.CURRENT) -> bool:
+        return version != guest_features.TODO_TEXTS or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    result = {"todos": [{**SHOWN, "text": "Words.", "text_state": "available"}], "next_after": None, "open_todos": 1}
+    answer = {"operation_id": TODO, "status": "succeeded", "result": result}
+    nothing: Any = None
+    older = asyncio.run(guest_features.answer_for(nothing, "vm-old", answer, "task.todo_list"))
+    assert older == {**answer, "result": {**result, "todos": [SHOWN]}}
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", answer, "task.todo_list")) == answer
+    for other in ({"status": "pending"}, {"status": "succeeded", "result": {"todo": SHOWN, "open_todos": 1}}):
+        assert guest_features.without_todo_texts(other) == other
 
 
 def test_an_older_hub_is_not_asked_for_the_verdicts() -> None:

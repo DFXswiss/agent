@@ -651,6 +651,7 @@ The details this concept left open, decided in its sense when the list was built
 - A review's to-do has the words of its finding: `text` of the finding in `record`, 1 to 300 characters, sealed in the parameters of the `review.verdict` and never in the registration.
   The hub names the verdict by the review record (`review_texts`, #4476): its operation decided at the time of the record in the record's session, so to-dos from before the change are read as well.
   A finding without `text`, as every verdict before the change has it, shows the verdict's whole summary (`review_summary`).
+  A to-do opened again by a later record keeps its record of origin and its words; the later verdict's summary says why it is not done.
 - `task.todo_list` and `agent-platform todo list` return every to-do with its text and never with null: without readable words the text says why (`agent_runner.queries.todo_words`).
 - A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
 - `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
