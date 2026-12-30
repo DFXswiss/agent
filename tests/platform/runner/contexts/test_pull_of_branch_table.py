@@ -509,7 +509,9 @@ def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apar
                     wrong.append(described(write, answer, right))
         stats = f"{len(writes)} writes, {with_truth} with a known truth, {right_ones} right, {cleared} clear; {seen}"
         print(stats)
-        assert wrong[:5] == [], stats
+        for item in wrong[:5]:
+            print("wrong:", item)
+        assert len(wrong) == 0, stats
         assert len(writes) > 1000, stats
         assert cleared > 5, stats
         assert right_ones >= FLOOR * with_truth, stats
