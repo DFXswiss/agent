@@ -55,6 +55,8 @@ RULES = Jsonb(
     }
 )
 """The outcome of every rule of a feature branch, as a decision keeps them (`tree.stored`)."""
+SHOWN = (RULES, None)
+"""What the page shows beside the decision, as many outcomes again (`decide.SHOWN_KEPT`)."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:

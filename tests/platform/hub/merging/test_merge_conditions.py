@@ -6,6 +6,7 @@ the form of its contract.
 - The entries carry the outcomes the stored decision keeps, the checks and the review records of the head, the reason a
   required check has not started and how long a running one usually takes.
 - A new head makes everything that rests on the decision unknown until the hub judged it.
+- Without fresh facts the entries show the newest facts of the head with their time, and nothing of them is met.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.automerge import hubfacts, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
@@ -237,8 +239,89 @@ def test_a_pull_request_the_hub_has_not_judged_yet_is_unknown_and_never_met(chec
     found = read(checkpoints)
     assert (found["repo"], found["number"], found["head_sha"]) == ("dfxswiss/agent", NUMBER, HEAD)
     assert (found["stage"], found["judged"], found["assessed_at"]) == ("feature", False, None)
-    assert {entry(found, kind)["state"] for kind in ("no_draft", "review1_given", "all_checks")} == {"unknown"}
+    assert {entry(found, kind)["found"]["code"] for kind in ("text", "change_class", "all_checks")} == {"never_read"}
+    assert {entry(found, kind)["state"] for kind in ("text", "change_class", "all_checks")} == {"unknown"}
+    # what the hub's own rows say needs no facts
+    assert entry(found, "review1_given")["found"]["code"] == "review_missing"
+    assert entry(found, "no_draft")["state"] in ("met", "open")
+    assert (found["facts_built_at"], found["facts_outdated"], found["done"]) == (None, False, 0)
     assert len(found["points"]) == 10
+
+
+STATEMENTS = (conditions.PULL, conditions.CHECKS, conditions.REVIEWS, conditions.WORKGROUP, conditions.REQUESTS)
+
+
+def aged(checkpoints: Checkpoints, *, head: str = HEAD, base: str = "develop") -> str:
+    """The decision without fresh facts of the pull request (`unknown`, blocker `facts`) with the outcomes on facts of
+    `head` and `base` from 20 minutes ago; the time of these facts as the answer has it."""
+    built = checkpoints.outbox.hub.clock() - timedelta(minutes=20)
+    decided(checkpoints, {**rules(), "rules": [["facts", "unknown", "not_read_yet"]]}, blockers=("facts",))
+    shown = [*rules()["rules"], ["not_admin", "pass", None]]
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_decision SET verdict = 'unknown', assessed_sha = NULL, shown_rules = %s,"
+        " shown_facts_built_at = %s WHERE number = %s",
+        Jsonb({**rules(), "head": head, "rules": shown}),
+        built,
+        NUMBER,
+    )
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull_facts SET built_at = %s, base_ref = %s WHERE number = %s", built, base, NUMBER
+    )
+    return format_time(built)
+
+
+def test_a_draft_with_aged_facts_shows_its_real_state_and_no_merge(checkpoints: Checkpoints) -> None:
+    """Red before: every entry that rests on the facts was unknown while the hub kept the facts of this head."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    built = aged(checkpoints)
+    set_pull(checkpoints, NUMBER, draft=True, mergeable="clean")
+    review(checkpoints, 1, ("money",))
+    found = read(checkpoints)
+    assert (found["facts_built_at"], found["facts_outdated"]) == (built, True)
+    text = entry(found, "text")
+    assert (text["state"], text["found"]["code"], text["refreshing"], text["read_at"]) == (
+        "running", "text_ok", True, built,
+    )  # fmt: skip
+    assert (entry(found, "no_draft")["state"], entry(found, "no_conflict")["state"]) == ("open", "met")
+    assert entry(found, "review1_given")["found"]["code"] == "review_blocked"
+    assert entry(found, "fresh_facts")["state"] == "running"
+    assert not {"unread", "never_read"} & {node["found"]["code"] for node in entries(found["points"])}
+    assert found["done"] == sum(point["state"] in ("met", "not_needed") for point in found["points"])
+    kept = checkpoints.outbox.desk.rows(
+        "SELECT verdict, blockers FROM hub.core_pull_decision WHERE number = %s", NUMBER
+    )
+    assert [tuple(row) for row in kept] == [("unknown", ["facts"])], "what the page shows decides nothing"
+
+
+@pytest.mark.parametrize("changes", [{"head": NEW_HEAD}, {"base": "staging"}], ids=["another head", "another base"])
+def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints, changes: dict[str, str]) -> None:
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    aged(checkpoints, **changes)
+    found = read(checkpoints)
+    assert (entry(found, "text")["found"]["code"], found["facts_built_at"]) == ("never_read", None)
+
+
+def test_the_tree_is_read_in_five_statements_by_key(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page asks for nothing but the hub's own rows of this pull request (ADR-1191)."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    aged(checkpoints)
+    asked: list[object] = []
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        execute = connection.execute
+
+        def counted(statement: Any, *values: Any, **named: Any) -> Any:
+            asked.append(statement)
+            return execute(statement, *values, **named)
+
+        monkeypatch.setattr(connection, "execute", counted)
+        now = checkpoints.outbox.hub.clock()
+        conditions.source(connection, UUID(str(checkpoints.scene.wg)), "dfxswiss/agent", NUMBER, now)
+    assert tuple(asked) == STATEMENTS
 
 
 def test_the_tree_shows_the_stored_outcomes_the_records_and_the_checks_of_the_head(checkpoints: Checkpoints) -> None:
@@ -377,7 +460,9 @@ def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkp
     set_pull(checkpoints, NUMBER, head_sha=NEW_HEAD)
     found = read(checkpoints)
     assert (found["head_sha"], found["judged"]) == (NEW_HEAD, False)
-    assert entry(found, "review1_given")["state"] == "unknown"
+    given = entry(found, "review1_given")
+    assert (given["state"], given["found"]["code"]) == ("open", "review_missing"), "no record names the new commit"
+    assert entry(found, "text")["found"]["code"] == "never_read"
     assert entry(found, "review1_given")["link"] is None, "the record is of the older commit"
     assert entry(found, "same_commit")["state"] == "running"
 
