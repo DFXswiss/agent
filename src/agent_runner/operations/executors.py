@@ -179,8 +179,8 @@ async def milestone_answer(ctx: OperationContext) -> dict[str, Any]:
 
 
 TODO_MESSAGES = {
-    "pull": "The pull request is not one of this task as the hub knows it: a to-do is done only by a pull request of"
-    " its own task.",
+    "pull": "The hub knows the pull request neither as one of this task nor as a merged one of the repository the"
+    " to-do came from: a to-do is done by a pull request of its own task, or by a merged one of another task there.",
     "head": "The head is not the pull request's head the hub knows: name its current head, or ask again once the hub"
     " has read the push.",
     "first_refused": "The hub refused this operation's work when it was first registered, and the facts it was refused"

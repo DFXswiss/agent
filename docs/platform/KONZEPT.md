@@ -2329,7 +2329,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
-  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head einmal von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
+  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
+  Since 2026-12-30 a restart of the runner hands its checks over to the next runner, and one it still cuts runs again each time (`ci_retry.uncounted`, second amendment of the ADR).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
@@ -5469,6 +5470,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
+- Regel / Stelle: [E-101](#e-101) The former pull request pages while `pulls_one_page` is off
+  - Gebauter Stand heute: The pages that stand only while the feature is off still compute in the client, because the hub stores no order, filter or total for the reads they use ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 15):
+    `web/src/ui/screens/pulls/PullsScreen.tsx` orders its rows by "needs action first";
+    `web/src/ui/screens/pulls/PullsAllScreen.tsx` filters and orders the loaded links and counts them;
+    `web/src/ui/screens/pulls/PullsObligationsScreen.tsx` counts the loaded links;
+    `web/src/ui/screens/pulls/PullsPeopleScreen.tsx` orders the persons by name and counts them;
+    `web/src/ui/screens/open-pulls/RepoPullsScreen.tsx` orders by the oldest number and by the last change (its one number is the count of the hub).
+    With the feature on, the hub filters, orders and counts in their place.
+  - Schließt: the removal of these pages with the switch, which the owner orders
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
   - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
@@ -5585,7 +5595,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     scheitert das Fortsetzen einer Session, die schon gearbeitet hat, mit einem Grund, den der Runner selbst meldet, gibt der Hub sie keinem anderen Gerät und zählt es nicht;
     beendet dagegen der Watchdog des Hubs ein Fortsetzen, das nicht zurückkommt (`stalled`), geht der nächste Versuch an ein anderes Gerät, ohne dass es zählt ([ADR-371](adr/371-stuck-tasks-the-platform-repairs-itself.md), Nachtrag vom 2026-12-22, `health.STALLED_RESUME`)
     (sonst geht nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
-    dreizehn Merkmale meldet ein Runner nur unter einer Bedingung seines Geräts (Konfiguration, Anmeldeprogramm, CI-Bereich, Beleg des Golden Image), sie stehen mit Ziel und Paket in `tests/platform/runner_features/device_local.json`, und die Plattform-Übersicht nennt jedes abweichende Gerät (`feature_difference`);
+    neun Merkmale meldet ein Runner nur unter einer Bedingung seines Geräts (Konfiguration, Anmeldeprogramm, Beleg des Golden Image), sie stehen mit Ziel und Paket in `tests/platform/runner_features/device_local.json`, und die Plattform-Übersicht nennt jedes abweichende Gerät (`feature_difference`);
     ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
     ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`);
     der gehostete Orchestrator bleibt auf seinem Gerät – seit dem Entscheid des Owners vom 2026-12-22 ([ADR-940 §7](adr/940-monitor-mode.md), Nachtrag) auch bis zu 24 Stunden nach dem Ende seiner Hauptsitzung,

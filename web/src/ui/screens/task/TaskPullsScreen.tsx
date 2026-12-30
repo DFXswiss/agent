@@ -1,11 +1,15 @@
 // The full list of the pull requests linked to a task (06-web.md section 5.6; calm pages C4): route
 // `/o/:org/t/:task/pulls/linked`, the sub-page of the task page, whose tab "Pull requests" shows the ten newest and
-// "Show all {n}" to here (`ui/pulls/LinkList.tsx`). Every link of the task with the same rows, read from the hub in
+// "Show all" to here (`ui/pulls/LinkList.tsx`). Every link of the task with the same rows, read from the hub in
 // pages while scrolling, newest first (the one order of the hub), with a search over `owner/name#n`. A failed
-// first read is said instead of the list, a failed later one above it, both with "Try again".
+// first read is said instead of the list, a failed later one above it, both with "Try again". The one number of the page
+// is the total the hub stores of the task's links (contracts/changes/PULLS-LINK-STATES.md); without one, or while it is
+// behind the rows the page holds already, there is none.
 import { useMemo } from 'react';
+import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { LINK_PAGE } from '../../../core/pulls/queries';
+import { storedTotal } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
@@ -21,7 +25,7 @@ import { TaskOfPage } from './work/TaskOfPage';
 const searchText = ({ link }: LinkEntry): string => (link.pull === null ? '' : pullLabel(link.pull));
 
 function TaskPullsPage({ row }: { readonly row: TaskRow }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { org_id: org, wg_id: wg, task_id: id } = row;
   const task = useTaskWords(row);
   const { state, userId } = useOrgView(org);
@@ -29,6 +33,8 @@ function TaskPullsPage({ row }: { readonly row: TaskRow }) {
   const query = useMemo(() => ({ task: id, limit: LINK_PAGE }), [id]);
   const links = useLinkQuery(org, wg, query);
   const { list, items } = links;
+  const stored = storedTotal(list);
+  const failed = list.status === 'error' && items.length > 0;
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: false })),
     [items, org, writer],
@@ -40,10 +46,23 @@ function TaskPullsPage({ row }: { readonly row: TaskRow }) {
         to: `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(id)}?tab=pulls`,
         label: t('watching.page.back'),
       }}
-      {...(list.status === 'error' && items.length > 0 && { intro: <LinkError links={links} /> })}
+      {...((stored !== null || failed) && {
+        intro: (
+          <>
+            {stored !== null && (
+              <p className="text-sm text-gray-700" data-testid="task.pulls.page.total" data-total={stored}>
+                {t('pulls.list.total', { count: formatNumber(stored, locale) })}
+              </p>
+            )}
+            {failed && <LinkError links={links} />}
+          </>
+        ),
+      })}
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       text={searchText}
+      // the hub's stored total is the one number of the page, never that of the loaded rows (E-101)
+      uncounted
       listId="task.pulls"
       items={entries}
       getKey={linkKey}

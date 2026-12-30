@@ -66,6 +66,13 @@ describe('needRank and byNeed', () => {
       'closed',
     ]);
     expect(needRank(links[0]!)).toBeGreaterThan(needRank(links[9]!));
+    // a link the hub stores as ended needs nobody, whatever merge state it kept from before
+    const over = link('over', { watch: watch('conflict'), state: 'ended', stateReason: 'merged' });
+    expect(needRank(over)).toBe(needRank(links[1]!));
+    // one the hub stores as open again is none of the ended ones, whatever was reported or kept before
+    const again = { outcome: 'closed', outcomeAt: '2026-12-14T08:00:00Z', state: 'open', stateReason: null } as const;
+    expect(needRank(link('again', { ...again, watch: watch('conflict') }))).toBe(needRank(links[9]!));
+    expect(needRank(link('again', { ...again, watch: watch('closed') }))).toBe(needRank(links[0]!));
   });
 });
 

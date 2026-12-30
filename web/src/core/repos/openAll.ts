@@ -2,7 +2,7 @@
 // order of 2026-12-22; contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all`, the full list of
 // the one page "Pull Requests" while the feature `pulls_one_page` is on.
 //
-// - `loadOpenAll`: one page of the feature or the release pull requests with the hub's filters and order; `total` is the
+// - `loadOpenAll`: one page of the pull requests of a kind with the hub's filters and order; `total` is the
 //   hub's stored figure for exactly these filters, null for a set of filters it keeps none for (ADR-1516 section 13),
 //   and `uncounted` names the repositories it holds no current read of. Each row carries the hub's state, blockers,
 //   responsible task and person and who acts next.
@@ -21,8 +21,8 @@ import type { TasksContext } from '../tasks/pull';
 import { FORM, setPerson, unknownParameter } from './openCounts';
 import { OverviewError } from './overview';
 
-/** The kinds of list: the feature pull requests and the release pull requests (the stored fact `release`). */
-export const KINDS = ['feature', 'release'] as const;
+/** The kinds of list: every pull request, the feature and the release pull requests (the stored fact `release`). */
+export const KINDS = ['all', 'feature', 'release'] as const;
 export type OpenKind = (typeof KINDS)[number];
 /** The states of a row in the order `sort=state` orders them (ADR-1516 sections 10 and 13). */
 export const STATES = ['draft', 'conflict', 'red', 'review_defects', 'review_missing', 'waiting', 'ready'] as const;
@@ -167,7 +167,9 @@ export interface OpenAllQuery {
   readonly kind: OpenKind;
   readonly repo?: string;
   readonly state?: string;
-  /** A user ID, `NO_TASK`, or absent. */
+  /** One of `NEXT`. */
+  readonly next?: string;
+  /** A user ID, `NO_TASK` (never with `wg`), or absent. */
   readonly person?: string | null;
   /** The workgroup the person's pull requests are of (null or absent: the default one); it goes only with a person. */
   readonly wg?: string | null;
@@ -281,7 +283,7 @@ function pull(value: unknown): OpenAllPull {
 export function openAllQuery(query: OpenAllQuery, after: string | null, limit: number | null = null): URLSearchParams {
   const found = new URLSearchParams();
   if (query.kind !== 'feature') found.set('kind', query.kind);
-  for (const name of ['repo', 'state', 'age'] as const) {
+  for (const name of ['repo', 'state', 'next', 'age'] as const) {
     const value = query[name];
     if (value !== undefined && value !== '') found.set(name, value);
   }

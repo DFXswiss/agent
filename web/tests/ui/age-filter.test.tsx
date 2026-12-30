@@ -73,6 +73,13 @@ async function scene(t: TaskWorld) {
     next: null,
     counted_at: null,
   }));
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => ({
+    total: OPEN[ageIn(target)]!,
+    uncounted: 0,
+    pulls: [],
+    more: false,
+    next: null,
+  }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, (_body: unknown, target: string) => {
     const age = ageIn(target);
     const points = [
@@ -255,20 +262,25 @@ describe('the age filter (switch on)', () => {
         reads(t, '/open-counts').some((target) => ageIn(target) === '24h' && target.includes(`person=${t.me.id}`)),
       ).toBe(true),
     );
-    const key = queryKey(t.wg, linkSearch({ person: t.me.id, age: '24h', sort: 'need', limit: 10, people: 10 }));
+    const key = queryKey(t.wg, linkSearch({ person: t.me.id, age: '24h', sort: 'newest', limit: 10, people: 10 }));
     await waitFor(() => expect(t.store.getState().pulls.lists[key]?.status).toBe('ready'));
-    // the repository's link carries the person and the age, and its page reads and keeps them
+    // the repository's link leads to the list of the open pull requests with the person, the age and the repository
     const link = await screen.findByTestId('open-pulls.name');
     const href = link.getAttribute('href')!;
-    expect(new URLSearchParams(href.split('?')[1]).get('age')).toBe('24h');
+    expect(Object.fromEntries(new URL(href, 'https://hub.example').searchParams)).toEqual({
+      person: t.me.id,
+      age: '24h',
+      orepo: 'example-org/app',
+    });
     cleanup();
     const { router } = mount(t, ROUTES, href);
     expect(await screen.findByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '24h');
-    await waitFor(() => expect(reads(t, '/open-list').map(ageIn)).toContain('24h'));
-    expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('1');
+    await waitFor(() => expect(reads(t, '/open-all').at(-1)).toContain('repo=example-org%2Fapp'));
+    expect(reads(t, '/open-all').map(ageIn)).toContain('24h');
+    expect(await screen.findByTestId('pulls.open.total')).toHaveTextContent('1');
     fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.7d'));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('7d'));
-    await waitFor(() => expect(reads(t, '/open-list').map(ageIn)).toContain('7d'));
+    await waitFor(() => expect(reads(t, '/open-all').map(ageIn)).toContain('7d'));
   });
 
   it('shows the slots before the figures by age as a gap with since when they exist', async () => {
@@ -285,66 +297,68 @@ describe('the age filter (switch on)', () => {
   });
 });
 
-describe('the age filter on the page of one repository', () => {
+describe('the age filter on the list of the open pull requests of one repository', () => {
   it('stays while a read waits and after a read failed, and a choice reads again', async () => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
     let mode: 'wait' | 'fail' | 'answer' = 'wait';
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, (_body: unknown, target: string) => {
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
       if (mode === 'wait') return new Promise(() => undefined);
       if (mode === 'fail') throw new Error('down');
-      return { repo: 'example-org/app', open: OPEN[ageIn(target)]!, pulls: [], more: false, next: null };
+      return { total: OPEN[ageIn(target)]!, uncounted: 0, pulls: [], more: false, next: null };
     });
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/app?age=3d`);
     // a read that waits: the control stands with its choice, no count yet
     const group = await screen.findByTestId('open-pulls.age.choice');
     expect(group).toHaveAttribute('data-age', '3d');
-    expect(screen.queryByTestId('open-pulls.repo.open')).toBeNull();
+    expect(screen.queryByTestId('pulls.open.total')).toBeNull();
     // a new choice while the read waits keeps the control and asks the hub again
     mode = 'fail';
     fireEvent.click(within(group).getByTestId('open-pulls.age.choice.7d'));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('7d'));
-    await waitFor(() => expect(reads(t, '/open-list').map(ageIn)).toContain('7d'));
+    await waitFor(() => expect(reads(t, '/open-all').map(ageIn)).toContain('7d'));
     // a failed read: the failure is said and the control stays
-    expect(await screen.findByTestId('open-pulls.repo.failed')).toBeInTheDocument();
+    expect(await screen.findByTestId('pulls.open.failed')).toBeInTheDocument();
     expect(screen.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '7d');
-    expect(screen.queryByTestId('open-pulls.repo.open')).toBeNull();
+    expect(screen.queryByTestId('pulls.open.total')).toBeNull();
     // the next choice reads again and shows the hub's count
     mode = 'answer';
     fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.24h'));
-    await waitFor(() => expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent('1'));
+    await waitFor(() => expect(screen.getByTestId('pulls.open.total')).toHaveTextContent('1'));
     expect(screen.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '24h');
   });
 });
 
 describe('the age filter on the list pages', () => {
   it.each([
-    ['pulls/repos', 'open-pulls.all'],
-    ['pulls/repos/example-org/app', 'open-pulls.repo'],
-    ['w/:wg/pulls/all', 'pulls.all'],
-    ['w/:wg/pulls/obligations', 'pulls.obligations'],
-    ['w/:wg/pulls/people', 'pulls.people'],
-  ])('leaves no number of the rows on %s, only what the hub counted', async (path, testId) => {
+    ['pulls/repos', 'open-pulls.all', 'open-pulls.all.row'],
+    ['pulls/open', 'pulls.open', 'pulls.open.empty'],
+    ['w/:wg/pulls/all', 'pulls.all', 'pulls.item'],
+    ['w/:wg/pulls/obligations', 'pulls.obligations', 'pulls.empty'],
+    ['w/:wg/pulls/people', 'pulls.people', 'pulls.people.row'],
+  ])('counts no rows on %s, and a screen reader hears each age', async (path, testId, first) => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
     const at = `/o/${t.org}/${path.replace(':wg', t.wg)}`;
     const { router } = mount(t, ROUTES, at);
-    expect(await screen.findByTestId(`${testId}.count`)).toBeInTheDocument();
+    expect((await screen.findAllByTestId(first)).length).toBeGreaterThan(0);
     const said = () => screen.getByTestId(`${testId}.changed`).firstElementChild;
-    expect(said()).toBeNull();
+    const counted = () => screen.queryByTestId(`${testId}.count`);
+    expect([said(), counted()]).toEqual([null, null]);
     await act(() => router.navigate(`${at}?age=3d`));
-    // the list of the age is there: a screen reader hears it, and no number stands
+    // the list of the age is there: a screen reader hears it, and the one number is the hub's
     await waitFor(() => expect(said()).not.toBeNull());
-    const first = said();
-    expect(screen.queryByTestId(`${testId}.count`)).toBeNull();
+    const aged = said();
+    expect(counted()).toBeNull();
     if (testId === 'pulls.all')
       await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^1 in total$/));
-    // "All" brings the number back, and is heard as well
+    // "All" is heard as well
     await act(() => router.navigate(at));
-    expect(await screen.findByTestId(`${testId}.count`)).toBeInTheDocument();
-    expect(said()).not.toBe(first);
+    await waitFor(() => expect(said()).not.toBe(aged));
+    expect(said()).not.toBeNull();
+    expect(counted()).toBeNull();
   });
 });
 

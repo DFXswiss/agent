@@ -147,6 +147,23 @@ def test_a_list_carries_the_text_of_every_todo_and_never_null(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_the_newest_event_counts_also_on_a_later_page(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The events of one to-do fill more than one page: each page is read, and the newest words are shown."""
+    monkeypatch.setattr(todos, "EVENTS", 2)
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        todo = _todo(1, "person")
+        for seq, text in enumerate(("One.", "Two.", "Three.", "Four.", "Five."), start=101):
+            _sealed(env, seq, todo["id"], "task.todo", {"text": text}, author="alice")
+        kit_.hub.decisions.append({"state": "accepted", "todo": {"todos": [todo], "next_after": None, "open_todos": 1}})
+        op = await kit_.run(await kit_.session(), "task.todo_list", {})
+        assert op.state == "succeeded", op
+        assert _texts(op) == [("Five.", "available")]
+
+    run(rig, body)
+
+
 def test_a_session_that_reads_only_its_task_gets_no_words_of_another_one(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env, executors=EXECUTORS)
@@ -193,9 +210,10 @@ def test_a_text_that_does_not_open_is_locked(rig: Rig) -> None:
         (HubRefusal(503, "unavailable"), HUB_UNAVAILABLE.message),
         (HubTransportError("connect"), HUB_UNAVAILABLE.message),
         ({"unknown": 1}, HUB_INVALID.message),
+        ({"events": [], "more": True}, HUB_INVALID.message),
         (None, HUB_UNAVAILABLE.message),
     ],
-    ids=["refused", "unreachable", "invalid", "no-link"],
+    ids=["refused", "unreachable", "invalid", "more-without-an-event", "no-link"],
 )
 def test_a_failed_fetch_fails_the_list_and_never_reads_as_a_missing_text(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, served: Any, message: str

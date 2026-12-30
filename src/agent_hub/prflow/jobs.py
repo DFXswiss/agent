@@ -44,10 +44,11 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 `plan.RECORDS` and are recorded in the mode `live` (`plan.hub_starts`, `store.record_new`), and the job
 `prflow.dispatch` carries them out through the coordinator role of the shared provider (`dispatch`), without
 `hub_pr_live`; every other intent keeps the mode above. The start waits for no fresh facts (`start`): a pass plans it on
-the kept ones, takes the heads with a clean Review 1 and no planned start first, whatever the position of the cycle
-(`store.unstarted`), and records a start still missing two minutes after it became possible as an error
-(`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of each pull request
-(`cistatus`), and `prflow.run_checks` every run started by `workflow_dispatch` (`runchecks`, ADR-3794).
+the kept ones, takes the heads with a clean Review 1 or the results of a measuring run and no planned start first,
+whatever the position of the cycle (`store.unstarted`), and records a start still missing two minutes after it became
+possible as an error (`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of
+each pull request (`cistatus`), and `prflow.run_checks` every run started by `workflow_dispatch` (`runchecks`,
+ADR-3794).
 """
 
 from __future__ import annotations
@@ -201,8 +202,8 @@ def _start(
     """What a pass adds for the start of the light checks while the records decide (`start`): the start on the kept
     facts, whatever their age, while the head has no fresh assessment (with one the planner plans it, in `planned`), or
     the question `ci_lost` once every attempt of that start was lost; else the question of a head whose clean Review 1
-    record brought no start in time, logged as an error. Each only once per key, and never that last question in the
-    pass that adds one of the others."""
+    record or measuring run brought no start in time, logged as an error. Each only once per key, and never that last
+    question in the pass that adds one of the others."""
     if any(plan.hub_starts(intent) for intent in planned):
         return []
     try:
@@ -226,7 +227,7 @@ def _start(
     if question is None or question.key in done.keys:
         return []
     LOG.error(
-        "prflow start missing repo=%s number=%d head=%s: a clean Review 1 and no light checks after %d s",
+        "prflow start missing repo=%s number=%d head=%s: its light checks may start and none did after %d s",
         pull.full_name,
         pull.view.number,
         question.head_sha,

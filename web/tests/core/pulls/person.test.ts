@@ -98,6 +98,23 @@ describe('the figures and the store', () => {
     expect(parseCounts({ ...counts, open: undefined })).toBeUndefined();
     // a figure is a part of the open ones
     expect(parseCounts({ ...counts, stale: 4 })).toBeUndefined();
+    // the links of an unknown state and the merged ones with something pending stand beside the open ones
+    // (PULLS-LINK-STATES): as the hub sent them, all of them or none
+    const reasons = { not_core: 40, not_tied: 20, not_read_yet: 5, read_failed: 4 };
+    const whole = { ...counts, unknown: 69, unknown_reasons: reasons, obligation: 7 };
+    expect(parseCounts(whole)).toEqual({ ...counts, unknown: 69, unknownReasons: reasons, obligation: 7 });
+    for (const extra of [
+      { unknown: undefined },
+      { obligation: undefined },
+      { unknown_reasons: undefined },
+      { unknown: -1 },
+      { obligation: '7' },
+      { unknown_reasons: 5 },
+      { unknown_reasons: { ...reasons, not_tied: undefined } },
+      { unknown_reasons: { ...reasons, read_failed: 0.5 } },
+    ]) {
+      expect(parseCounts({ ...whole, ...extra })).toBeUndefined();
+    }
   });
 
   it('refuses a row whose person or age is of another form', () => {

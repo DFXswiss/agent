@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from agent_runner.ci import tasks
+from agent_runner.ci.area import Area
 from agent_runner.ci.link import LinkRefused, RunnerLink
 
 
@@ -121,6 +122,41 @@ OWNER = {
 RUN = "0193000c-0000-7000-8000-0000000000aa"
 
 
+def test_checks_taken_up_are_left_again_when_the_socket_cannot_be_opened(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task starts again after a failure: nothing may follow the checks twice."""
+    _write(home, {"socket": str(home / "ci.sock"), "gid": os.getgid()})
+    workvms = SimpleNamespace(deps=SimpleNamespace(db=None, shell_for=None))
+    monkeypatch.setattr(tasks, "workvms_for", lambda _context: workvms)
+    monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
+    for name in ("pulls_for", "placer_for"):
+        monkeypatch.setattr(tasks, name, lambda _context, _env: None)
+    monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
+    monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: None)
+    from agent_runner.sessions import service  # noqa: PLC0415
+
+    monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env=SimpleNamespace()))
+    steps: list[str] = []
+
+    async def take_up(_area: Area) -> list[Any]:
+        steps.append("take_up")
+        return []
+
+    async def close(_area: Area) -> None:
+        steps.append("close")
+
+    async def no_socket(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("the socket cannot be opened")
+
+    monkeypatch.setattr(Area, "take_up", take_up)
+    monkeypatch.setattr(Area, "close", close)
+    monkeypatch.setattr(tasks, "serve", no_socket)
+    with pytest.raises(OSError, match="the socket cannot be opened"):
+        asyncio.run(tasks.run_ci(_context(home)))
+    assert steps == ["take_up", "close"]
+
+
 def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     socket = home / "ci.sock"
     _write(home, {"socket": str(socket), "gid": os.getgid()})
@@ -151,6 +187,20 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
     monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
     monkeypatch.setattr(tasks, "placer_for", lambda _context, _env: None)
     monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
+    folder, steps = object(), list[str]()
+    monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: folder)
+
+    async def take_up(area: Area) -> list[Any]:
+        assert area.keep is folder
+        steps.append("take_up")
+        assert not socket.exists()  # a check asked for before it is taken up would count as lost
+        return []
+
+    async def close(_area: Area) -> None:
+        steps.append("close")
+
+    monkeypatch.setattr(Area, "take_up", take_up)
+    monkeypatch.setattr(Area, "close", close)
     from agent_runner.sessions import service  # noqa: PLC0415
 
     monkeypatch.setattr(service, "service_for", lambda _context: SimpleNamespace(env=Env()))
@@ -197,6 +247,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         assert tasks.checks_login(context) is None
 
     asyncio.run(main())
+    assert steps == ["take_up", "close"]
     assert [kind for kind, _body in enqueued] == ["audit", "event"]
     header = enqueued[1][1]["header"]
     assert (header["kind"], header["ref"], header["task"], header["session"]) == (

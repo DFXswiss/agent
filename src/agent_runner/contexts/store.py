@@ -32,7 +32,7 @@ Every function runs in the caller's transaction.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -828,87 +828,250 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
     return [Touch(**row) for row in await cursor.fetchall()]
 
 
-_STATED = (
-    "(SELECT {shut} AS shut, created_at AS stated_at FROM runner.operation WHERE type = '{type}'"
-    " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = found.number::text"
-    " AND jsonb_typeof(params->'number') = 'number' AND {seen} AND created_at <= %(at)s"
-    " ORDER BY created_at DESC LIMIT 1)"
+BRANCH_OF = (
+    "CASE type WHEN 'github.create_pull_request' THEN params->>'head'"
+    " WHEN 'github.get_pull_request' THEN result->'head'->>'ref' ELSE result->>'branch' END"
 )
-_CREATED = (
-    "(SELECT {shut} AS shut, {stated} AS stated_at FROM runner.operation o{join}"
+"""The branch a row names with its pull request (`pull_of_branch`): the head of a creation, of a read, of a merge
+preparation - the expression of the index `operation_pull_branch` (runner migration
+`20261230062000_operation_pull_branch`)."""
+_NAMING = ("github.create_pull_request", "github.get_pull_request", "github.merge_base")
+_CANDIDATES = (
+    "SELECT DISTINCT CASE type WHEN 'github.create_pull_request' THEN result->>'number' ELSE params->>'number' END"
+    " FROM runner.operation WHERE state = 'succeeded'"
+    " AND type IN ('github.create_pull_request', 'github.get_pull_request', 'github.merge_base')"
+    f" AND lower(params->>'repo') = lower(%(repo)s) AND ({BRANCH_OF}) = %(branch)s AND {{scope}}"
+    " AND jsonb_typeof(CASE type WHEN 'github.create_pull_request' THEN result->'number' ELSE params->'number' END)"
+    " = 'number'"
+)
+"""The numbers of the pull requests rows of the scope name with the branch, by the index `operation_pull_branch`."""
+_KNOWN = (
+    "SELECT o.type, o.task_id::text, o.created_at, o.result->>'number', o.params->>'head', NULL,"
+    " o.result->>'head_repo_id', o.result->>'id', lower(COALESCE(o.result->>'fork', o.params->>'repo')),"
+    " o.result->>'existing' = 'true', p.outcome, p.outcome_at, o.id::text"
+    " FROM runner.operation o LEFT JOIN runner.pr_outcome p ON p.operation_id = o.id"
+    " AND p.outcome IN ('merged', 'closed')"
     " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
-    " AND lower(o.params->>'repo') = lower(%(repo)s) AND o.result->>'number' = found.number::text"
+    " AND lower(o.params->>'repo') = lower(%(repo)s) AND o.result->>'number' = ANY(%(numbers)s)"
     " AND jsonb_typeof(o.result->'number') = 'number'"
-    " AND {stated} <= %(at)s{seen} ORDER BY {stated} DESC LIMIT 1)"
+    " UNION ALL SELECT type, task_id::text, created_at, params->>'number',"
+    " CASE type WHEN 'github.get_pull_request' THEN result->'head'->>'ref' END,"
+    " CASE type WHEN 'github.update_issue' THEN params->>'state' WHEN 'github.get_pull_request' THEN result->>'state'"
+    " ELSE CASE WHEN result->>'pull_request' = 'true' THEN result->>'state' END END,"
+    " CASE type WHEN 'github.get_pull_request' THEN result->>'head_repo_id' END, NULL, NULL, false, NULL, NULL,"
+    " id::text FROM runner.operation"
+    " WHERE type IN ('github.update_issue', 'github.get_pull_request', 'github.get_issue')"
+    " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = ANY(%(numbers)s)"
+    " AND jsonb_typeof(params->'number') = 'number'"
+    " UNION ALL SELECT type, task_id::text, created_at, params->>'number', result->>'branch', 'open',"
+    " result->>'head_repo_id', NULL, NULL, false, NULL, NULL, id::text"
+    " FROM runner.operation WHERE type = 'github.merge_base' AND state = 'succeeded'"
+    " AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = ANY(%(numbers)s)"
+    " AND jsonb_typeof(params->'number') = 'number'"
 )
-OBSERVED = (
-    _STATED.format(
-        type="github.update_issue", shut="params->>'state' = 'closed'", seen="params->>'state' IN ('open', 'closed')"
-    ),
-    _STATED.format(
-        type="github.get_pull_request",
-        shut="result->>'state' = 'closed'",
-        seen="result->>'state' IN ('open', 'closed')",
-    ),
-    _STATED.format(
-        type="github.get_issue",
-        shut="result->>'state' = 'closed'",
-        seen="result->>'state' IN ('open', 'closed') AND result->>'pull_request' = 'true'",
-    ),
-    _CREATED.format(shut="false", stated="o.created_at", join="", seen=""),
-    _CREATED.format(
-        shut="true",
-        stated="p.outcome_at",
-        join=" JOIN runner.pr_outcome p ON p.operation_id = o.id",
-        seen=" AND p.outcome IN ('merged', 'closed')",
-    ),
-)
-"""The newest observation of the state of the candidate pull request `found.number` of `repo` of each kind this
-device's store keeps, stated at or before `at`, each one probe of an index of runner migration
-`20261224091000_operation_pull_state` (`operation_pull_state`, `operation_pull_created`): a `github.update_issue` that
-closed or reopened it, a `github.get_pull_request` that read it closed or open, a `github.get_issue` that read it as a
-pull request closed or open (its plain `state` and `pull_request`, `operations.records.REFERENCES`), a
-`github.create_pull_request` that opened it or found it open (open at its time), and the outcome `merged` or `closed` of
-a pull request this device opened (`runner.pr_outcome`, `contexts.outcomes`) at its time."""
-OPEN_NOW = (
-    "NOT COALESCE((SELECT shut FROM ("
-    + " UNION ALL ".join(OBSERVED)
-    + ") stated ORDER BY stated_at DESC LIMIT 1), false)"
-)
-"""A candidate number `found.number` of `pull_of_branch` with `open_only` the store does not know closed at `at`: the
-newest of its observations (`OBSERVED`) is not `closed`, or there is none. Facts the store keeps already, never a read
-of GitHub (KONZEPT E-93), and only for the distinct numbers the branch names, each number once and each observation by
-index, so the many candidate rows of one number cost no more than one."""
+"""Every row of this device that names one of the candidate numbers, of any task: its creations (with the outcome
+`merged` or `closed` of `runner.pr_outcome`), the closings and reopenings it made (`github.update_issue`), its reads
+(`github.get_pull_request`, `github.get_issue` of a pull request) and merge preparations - by the indexes
+`operation_pull_created`, `operation_pull_state` and `operation_pull_prepared`, one statement for every candidate."""
 
 
-_BOTH = "%(head_id)s::text IS NOT NULL AND result->>'head_repo_id' IS NOT NULL"
-HEAD_RULE = (
-    f"CASE WHEN {_BOTH} AND result->>'head_repo_id' = %(head_id)s::text THEN 0"
-    f" WHEN {_BOTH} AND (%(own)s OR NOT %(kept)s) THEN NULL WHEN NOT ({{fits}}) THEN NULL WHEN {_BOTH} THEN 3"
-    f" ELSE {{named}} END"
-)
-"""The rank of a candidate row for the write's head repository (`pull_of_branch`, its table); `fits` and `named` per
-kind (`_KINDS`). Only the repository's identity counts - never a commit. Rank 3 only for a write to a fork."""
-_KINDS = [
-    (kind, number, head, typed, HEAD_RULE.format(fits=fits, named=named))
-    for kind, number, head, typed, fits, named in (
+@dataclass(frozen=True, slots=True)
+class _Known:
+    """A row of `_KNOWN`: what one operation tells of a candidate pull request."""
+
+    kind: str
+    task_id: str
+    at: datetime
+    number: str
+    branch: str | None
+    state: str | None
+    head_id: str | None
+    pull_id: str | None
+    name: str | None
+    existing: bool
+    outcome: str | None
+    outcome_at: datetime | None
+    id: str
+
+
+def _facts(row: _Known) -> tuple[str | None, str | None, str | None]:
+    """What a row names that never changes for one pull request: GitHub's ID of the pull request (`result.id` of a
+    creation), its head branch (without the owner of a fork's `<owner>:<branch>`) and the ID of its head's
+    repository."""
+    pull_id = row.pull_id if row.kind == "github.create_pull_request" else None
+    branch = None if row.branch is None or row.kind not in _NAMING else row.branch.split(":", 1)[-1]
+    return pull_id, branch, row.head_id
+
+
+_NOTHING = (None, None, None)
+
+
+def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
+    """The rows of one number, split by pull request, each with the moment it was over (None: not known over) and,
+    for a newer one not known opened, the last proof of the one before it, after which it began (else None). A
+    repository made anew numbers its pull requests from 1 again, so the pull requests of one number follow each other in
+    time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
+    are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
+    the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
+    row that proves the newer one, the older one is over, where no row proves the older one after it (else they do not
+    follow each other and neither ends the other); a row that names no ID and no branch, or a branch both name, belongs
+    to the one whose time it lies in (if that one names its branch); a closing between the older one's last proof and a
+    newer one not known opened counts against both."""
+    opening = [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
+    parts: dict[int, list[_Known]] = {}
+    for row in rows:
+        parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
+    spans: list[tuple[datetime, bool, datetime, list[_Known] | None]] = []  # begun, opened then, last proof, rows
+    bare: list[_Known] = []
+    for part in parts.values():
+        joined, loose = _joined(part)
+        bare += loose
+        for members, sound in joined:
+            proving = [row for row in members if _facts(row) != _NOTHING] or members
+            begun = min(row.at for row in proving)
+            opened = any(row.at == begun and row in opening for row in proving)
+            spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
+    spans.sort(key=lambda span: span[0])
+    for row in bare:
+        index = max((place for place, span in enumerate(spans) if span[0] <= row.at), default=0)
+        holders = [index]
+        if row.state == "closed" and index + 1 < len(spans) and not spans[index + 1][1] and row.at > spans[index][2]:
+            holders.append(index + 1)  # the newer one may have begun before it: no link is better than a wrong one
+        branch = _facts(row)[1]
+        for held in holders:
+            pull = spans[held][3]
+            if pull is not None and (branch is None or any(_facts(other)[1] == branch for other in pull)):
+                pull.append(row)
+    follows = [place > 0 and spans[place - 1][2] < spans[place][0] for place in range(len(spans))]
+    return [
         (
-            "github.create_pull_request",
-            "result->>'number'",
-            "params->>'head'",
-            "result->'number'",
-            "lower(COALESCE(result->>'fork', params->>'repo')) = lower(%(head)s)",
-            1,
-        ),
-        ("github.get_pull_request", "params->>'number'", "result->'head'->>'ref'", "params->'number'", "%(own)s", 2),
-        ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'", "%(own)s", 2),
+            kept,
+            spans[place + 1][0] if place + 1 < len(spans) and follows[place + 1] else None,
+            spans[place - 1][2] if follows[place] and not opened else None,
+        )
+        for place, (_begun, opened, _last, kept) in enumerate(spans)
+        if kept
+    ]
+
+
+def _joined(rows: list[_Known]) -> tuple[list[tuple[list[_Known], bool]], list[_Known]]:
+    """The rows between two openings (`_pulls`), split by their facts: rows of an equal pull request ID or an equal
+    branch and head ID are one pull request, a row that names only the branch joins the one of that branch (with none
+    it is one of its own). Each with whether its facts agree (False: they contradict each other, left out), and the rows
+    that name no branch, or one that two of them name, which `_pulls` places by time."""
+    facts = [_facts(row) for row in rows]
+    if all(len({fact[place] for fact in facts} - {None}) < 2 for place in range(3)):
+        return [(rows, True)], []
+    groups: list[tuple[set[tuple[str, ...]], list[_Known]]] = []
+    loose: list[tuple[_Known, str | None]] = []
+    for row, (pull_id, branch, head_id) in zip(rows, facts, strict=True):
+        keys: set[tuple[str, ...]] = {("pull", pull_id)} if pull_id is not None else set()
+        if branch is not None and head_id is not None:
+            keys.add(("head", branch, head_id))
+        if not keys:
+            loose.append((row, branch))
+            continue
+        joined = [group for group in groups if group[0] & keys]
+        groups = [group for group in groups if not group[0] & keys]
+        members = [row, *(other for group in joined for other in group[1])]
+        groups.append((keys.union(*(group[0] for group in joined)), members))
+    pulls: list[tuple[list[_Known], bool]] = []
+    branches: list[set[str]] = []
+    for _keys, members in groups:
+        named = [_facts(row) for row in members]
+        pulls.append((members, all(len({fact[place] for fact in named} - {None}) < 2 for place in range(3))))
+        branches.append({fact[1] for fact in named if fact[1] is not None})
+    for row, branch in loose:
+        if branch is None:
+            continue
+        holders = [index for index, names in enumerate(branches) if branch in names]
+        if not holders:
+            pulls.append(([], True))
+            branches.append({branch})
+            holders = [len(pulls) - 1]
+        if len(holders) == 1:
+            pulls[holders[0]][0].append(row)
+    shared = [row for row, branch in loose if branch is None or sum(branch in names for names in branches) > 1]
+    return [pull for pull in pulls if pull[0]], shared
+
+
+def _observed(rows: list[_Known]) -> list[tuple[datetime, bool, bool]]:
+    """`(time, open, own)` of every state the rows observed: a creation opened it or found it open, a merge preparation
+    found it open (`github.merge_base` refuses a closed one), a read or a closing or reopening states it, the outcome
+    `merged` or `closed` of a creation shut it at its time. `own`: the device itself opened it again then
+    (`github.update_issue` with `open`); a creation that found it open, a merge preparation or a read proves it open,
+    never since when."""
+    seen: list[tuple[datetime, bool, bool]] = []
+    for row in rows:
+        if row.kind == "github.create_pull_request":
+            seen.append((row.at, True, False))
+            if row.outcome_at is not None:
+                seen.append((row.outcome_at, False, False))
+        elif row.kind == "github.merge_base":
+            seen.append((row.at, True, False))
+        elif row.state in ("open", "closed"):
+            seen.append((row.at, row.state == "open", row.kind == "github.update_issue" and row.state == "open"))
+    return seen
+
+
+def _fits(rows: list[_Known], head: str | None, head_id: str | None, kept: bool, own: bool) -> bool | None:
+    """Whether the head of the pull request may lie in the repository the write moved, by everything the rows name of
+    it (`pull_of_branch`, its table): True where an ID or a name of it is the moved one's, False where one excludes it,
+    None where nothing is known of it."""
+    if head is None:
+        return True
+    ids = {row.head_id for row in rows if row.head_id is not None}
+    names = {row.name for row in rows if row.kind == "github.create_pull_request" and row.name is not None}
+    if head_id is not None and head_id in ids:
+        return True
+    if head_id is not None and ids and not kept:
+        return False
+    if names:
+        return head.lower() in names
+    if head_id is not None and ids:
+        return False
+    return None if own else False
+
+
+def _judged(
+    rows: list[_Known],
+    span: tuple[datetime | None, datetime | None],
+    branch: str,
+    at: datetime,
+    scope: Callable[[str], bool],
+) -> tuple[bool, bool, float, float] | None:
+    """The place of one pull request among the candidates (`pull_of_branch`, its table), None where it is none: never
+    a pull request no row of the scope names with the branch, over at or before the write (a newer one of its number
+    began, `_pulls`), a newer one not known opened whose older one was still proven at or after the write (it did not
+    exist then, and when it was opened is not known), merged then, or known closed then and not opened again by the
+    device itself after it. One opened (or opened again) after the write is placed by that moment alone, after every
+    one that could be open at the write."""
+    over, begun_after = span
+    named = [row for row in rows if row.kind in _NAMING and row.branch == branch]
+    mine = [row for row in named if scope(row.task_id)]
+    if not mine or (over is not None and over <= at) or (begun_after is not None and begun_after >= at):
+        return None
+    if any(row.outcome == "merged" and row.outcome_at is not None and row.outcome_at <= at for row in rows):
+        return None  # a merged pull request never opens again, whatever a later read from the cache says
+    seen = _observed(rows)
+    before = [item for item in seen if item[0] <= at]
+    newest = max(before) if before else None  # the newest; at the same moment open over closed
+    if newest is not None and not newest[1]:
+        reopened = [moment for moment, is_open, made in seen if moment > at and is_open and made]
+        if not reopened:
+            return None
+        return True, False, 0.0, min(reopened).timestamp()  # opened again after the write: by that time alone
+    opened = [row.at for row in rows if row.kind == "github.create_pull_request" and not row.existing]
+    if opened and min(opened) > at:
+        return True, False, 0.0, min(opened).timestamp()  # opened after the write: by its opening alone
+    after = [row.at for row in named if row.at > at]
+    last = max((row.at for row in mine if row.at <= at), default=None)
+    return (
+        False,
+        last is None,
+        0.0 if last is None else -last.timestamp(),
+        min(after).timestamp() if after else float("inf"),
     )
-]
-_NAMED = (
-    "SELECT ({number})::bigint AS number, task_id, created_at, {rank} AS rank FROM runner.operation"
-    " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
-    " AND {branch} = %(branch)s AND jsonb_typeof({typed}) = 'number'"
-)
 
 
 async def pull_of_branch(
@@ -919,87 +1082,130 @@ async def pull_of_branch(
     *,
     at: datetime,
     others: bool,
-    timed: bool = False,
-    open_only: bool = False,
     head_repo: str | None = None,
     head_repo_id: int | None = None,
     head_repo_kept: bool = False,
 ) -> int | None:
-    """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
-    it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
-    (`github.merge_base`). Without `others` only the operations of the task count, its newest; with `timed` (a row
-    outside the core repositories while the hub keeps them, `contexts.involvement`) the newest made at or before `at`
-    (the push or rebase) instead, so a delayed registration never names a pull request the task opened on the same
-    branch later, and only without one the earliest after `at` (a first push before the pull request is opened). With
-    `others` only those of other tasks, the one nearest in time to `at`, so a branch name reused later or earlier names
-    the pull request of its own time. With `open_only` (every push and rebase, `contexts.involvement`; since Review 2
-    of #4439 in the core repositories too) a pull request the store knows closed at or before `at` counts for none
-    (`OPEN_NOW`, decided once per distinct candidate number, then the candidate rows are filtered by it), so a branch
-    name reused after its pull request was closed, or a newer read of a closed pull request of the same branch name,
-    never takes the write from the open one.
+    """The pull request of `repo` whose head is `branch` at the push or rebase made at `at`, as the operations of this
+    device name it (Review 2 of #4454: pull requests are judged, not rows; Review 1 of #4461). Without `others` only
+    the operations of the task make a pull request a candidate, with `others` only those of other tasks (once the
+    task's own wait is over, `contexts.involvement`); the same rule then judges both, in and outside the core
+    repositories and whether the hub keeps pull requests outside them or not.
 
-    With `head_repo`, the repository the push or rebase moved (a fork, or `repo` itself), each candidate row gets a
-    rank by the identity of its head's repository alone (`HEAD_RULE`), the lowest rank wins, and within it the order
-    above decides, as before #4403. `head_repo_id` is GitHub's immutable ID of the moved repository, a candidate's the
-    plain `result.head_repo_id` (`operations.records.DEVICE_ONLY`); `head_repo_kept`: the write's ID came from the
-    response cache (`github.ops.confirmed`) and may name a repository deleted since - in practice only a fork is made
-    anew within the cache's minutes, so for a write to `repo` itself a different known ID excludes the row, kept or
-    fresh (Review 1 of #4454: no link is better than a wrong one). A creation names the repository of
-    its head (`result.fork`, else `repo`); a read (GitHub's, or the hub's, which names no ID) and a merge preparation
-    name none.
+    A candidate is a pull request an operation of the scope names with the branch: one it opened
+    (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into (`github.merge_base`). Each
+    is then judged with every row of the device that names its number, of any task (`_KNOWN`): the IDs of its head's
+    repository (creations, reads, merge preparations), the names of that repository (its creations: the fork, else
+    `repo`), when it was opened (a creation that did not find it open already), its states (`_observed`) and whether
+    it was merged (`runner.pr_outcome`). Rows of one number before and from a creation that did not find it open, and
+    rows that name two IDs of a pull request, two head branches or two IDs of its head's repository, are of two pull
+    requests, joined only by these facts; the pull requests of one number follow each other in time (`_pulls`).
+    `head_repo` is
+    the repository the write moved (a fork, or `repo` itself), `head_repo_id` GitHub's immutable ID of it,
+    `head_repo_kept` that the ID came from the response cache (`github.ops.confirmed`), so the name may have been given
+    to a repository made anew since.
 
-    | The IDs of the write and the row | The row by the names                                       | Rank  |
-    |---|---|---|
-    | equal (the write's fresh or kept) | any                                                       | 0     |
-    | different, the write's fresh     | any                                                        | never |
-    | different, for a write to `repo` itself (fresh or kept) | any                                 | never |
-    | none on one side                 | a creation whose head repository is the moved one          | 1     |
-    | none on one side                 | a read or merge preparation, for a write to `repo` itself  | 2     |
-    | different, the write's kept, for a write to a fork | a creation whose head repository is the moved one | 3 |
-    | not equal                        | a creation of another head repository                      | never |
-    | not equal                        | a read or merge preparation, for a write to a fork         | never |
-    | any; the row's pull request known closed at `at` (`OPEN_NOW`, with `open_only`) | -           | never |
+    | Step | Rule |
+    |---|---|
+    | two pull requests | rows of one number that contradict each other, or lie before and from a creation that |
+    | | did not find it open, are never one pull request |
+    | one after another | from the first row that proves the newer one of a number, the older one is over (where |
+    | | no row proves the older one after it); a row |
+    | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in; a closing |
+    | | after the older one's last proof and before a newer one not known opened counts against both |
+    | over | over at or before `at`: never; nor a newer one not known opened whose older one was still proven at or |
+    | | after `at` (it did not exist then) |
+    | merged | merged at or before `at`: never, also after a later read that says open |
+    | closed | its newest observed state at or before `at` is closed: never, unless reopened (below) |
+    | reopened | closed at `at`, and the device itself opened it again later: counts as opened then |
+    | open | a creation, a merge preparation or a read at or before `at` saw it open, or nothing is known by then |
+    | equal ID | the write's ID (fresh or kept) is one of the candidate's: fits, also after a rename |
+    | other fresh ID | the candidate names IDs, the write's fresh ID is none of them: never |
+    | names | else, where the candidate names its repository: fits where the moved name is one of them, else never |
+    | other kept ID | a kept ID none of the candidate's, and no name of its repository: never |
+    | nothing to compare | no name, and no ID where the write names one: only for a write to `repo` itself, and only |
+    | | while no candidate fits by an ID or a name |
+    | order, open | first those that could be open at `at`: the newest row of the scope at or before `at`, then |
+    | | the first row of the device after it that names it with the branch |
+    | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one |
 
-    A commit decides nothing (Review 2 of #4448): the task's history cannot show that a commit lies in one repository
-    only (a fast-forward copies it), so neither a pull request's head commit nor the write's own commits place a write
-    or lift a row over another. So a write never names a pull request of a repository known to be another one, and
-    where the rank does not decide, the order of before #4403 does. Not decided by it, and left as it is: two reads
-    without an ID of two pull requests of `branch` (one in `repo`, one in a fork) for a write to `repo` - the newest,
-    as before #4403; a write to a fork whose pull request is known only from a read or merge preparation without the
-    fork's ID waits (no link is better than one to a head that may lie in `repo`)."""
-    union = " UNION ALL ".join(
-        _NAMED.format(number=number, type=kind, branch=head, typed=typed, rank="0" if head_repo is None else rank)
-        for kind, number, head, typed, rank in _KINDS
+    "Opened it again": its own reopening (`github.update_issue` with `open`) after `at`; a read, which may come from the
+    cache, a creation that found it open or a merge preparation proves it open, never since when. "Opened after": a
+    creation that did not find it open, after `at`; it keeps the first push of a branch, made before its pull request
+    is opened, with the pull request opened next. Identity only excludes, and a candidate known by nothing is only a
+    fallback; no commit decides.
+    Without `head_repo` identity decides nothing. Facts the store keeps already, two statements by index
+    (`_CANDIDATES`, `_KNOWN`); no read of GitHub."""
+    found = await proof_of_branch(
+        conn,
+        task_id,
+        repo,
+        branch,
+        at=at,
+        others=others,
+        head_repo=head_repo,
+        head_repo_id=head_repo_id,
+        head_repo_kept=head_repo_kept,
     )
-    # without `head_repo` every row ranks alike: the statement of before #4403
-    if others:
-        where, order = "task_id <> %(task)s", "abs(extract(epoch FROM created_at - %(at)s))"
-    elif timed:
-        where = "task_id = %(task)s"
-        order = "created_at > %(at)s, CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at"
-    else:
-        where, order = "task_id = %(task)s", "created_at DESC"
-    where += " AND rank IS NOT NULL"
-    statement = f"SELECT number FROM ({union}) found WHERE {where} ORDER BY rank, {order} LIMIT 1"
-    if open_only:
-        statement = (
-            f"WITH named AS MATERIALIZED (SELECT number, task_id, created_at, rank FROM ({union}) found WHERE {where}),"
-            f" still_open AS (SELECT number FROM (SELECT DISTINCT number FROM named) found WHERE {OPEN_NOW})"
-            f" SELECT number FROM named WHERE number IN (SELECT number FROM still_open) ORDER BY rank, {order} LIMIT 1"
-        )
-    values = {
-        "branch": branch,
-        "repo": repo,
-        "task": task_id,
-        "at": at,
-        "head": head_repo,
-        "head_id": None if head_repo_id is None else str(head_repo_id),
-        "kept": head_repo_kept,
-        "own": head_repo is not None and head_repo.lower() == repo.lower(),
-    }
-    cur = await conn.execute(statement, values)
-    row = await cur.fetchone()
-    return None if row is None else int(row[0])
+    return None if found is None else found[0]
+
+
+async def proof_of_branch(
+    conn: AsyncConnection[Any],
+    task_id: str,
+    repo: str,
+    branch: str,
+    *,
+    at: datetime,
+    others: bool,
+    head_repo: str | None = None,
+    head_repo_id: int | None = None,
+    head_repo_kept: bool = False,
+) -> tuple[int, tuple[str, ...]] | None:
+    """`pull_of_branch` with its proof: the number and the operations whose rows judged the pull request it names, so a
+    test tells which pull request of a number used twice the rule meant."""
+    values: dict[str, Any] = {"branch": branch, "repo": repo, "task": task_id}
+    scope = "task_id <> %(task)s::uuid" if others else "task_id = %(task)s::uuid"
+    cur = await conn.execute(_CANDIDATES.format(scope=scope), values)
+    numbers = sorted({str(row[0]) for row in await cur.fetchall() if row[0] is not None})
+    if not numbers:
+        return None
+    cur = await conn.execute(_KNOWN, {**values, "numbers": numbers})
+    by_number: dict[str, list[_Known]] = {}
+    for row in await cur.fetchall():
+        known = _Known(*row)
+        by_number.setdefault(known.number, []).append(known)
+    task = str(task_id)
+
+    def in_scope(row_task: str) -> bool:
+        return (row_task != task) if others else (row_task == task)
+
+    head_id = None if head_repo_id is None else str(head_repo_id)
+    own = head_repo is not None and head_repo.lower() == repo.lower()
+    fitting: list[tuple[tuple[bool, bool, float, float], int, tuple[str, ...]]] = []
+    unknown: list[tuple[tuple[bool, bool, float, float], int, tuple[str, ...]]] = []
+    for number, rows in by_number.items():
+        try:
+            value = int(number)
+        except ValueError:
+            continue
+        if value < 1:
+            continue
+        for pull, over, after in _pulls(rows):
+            place = _judged(pull, (over, after), branch, at, in_scope)
+            if place is None:
+                continue
+            fits = _fits(pull, head_repo, head_id, head_repo_kept, own)
+            proof = tuple(sorted(row.id for row in pull))
+            if fits is True:
+                fitting.append((place, value, proof))
+            elif fits is None:
+                unknown.append((place, value, proof))
+    chosen = fitting or unknown
+    if not chosen:
+        return None
+    _place, value, proof = min(chosen)
+    return value, proof
 
 
 async def head_of_branch(

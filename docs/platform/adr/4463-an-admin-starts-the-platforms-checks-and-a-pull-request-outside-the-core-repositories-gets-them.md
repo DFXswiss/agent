@@ -198,7 +198,7 @@ The release (`Exemption`), from the hub's confirmation to the runner's answer, w
 | answer lost | nothing was sent | `joined` finds the check: it is followed, never started again | R1 |
 | the start never left | the release waits again | not reached: the socket was never open | R2 |
 | controller restart | kept with its key and workgroup | `joined` alone, under the same key | R1, R3 |
-| runner restart | not touched | `joined` finds none: the release is lost, the check ends `runner_restarted` | R1 |
+| runner restart | not touched | `joined` finds the check taken up; if none, the release is lost, the check ends `runner_restarted` | R1 |
 | the check ended over an hour ago | not reached | the same as a runner restart | R1 |
 | the `check` arrives after `joined` | not reached | refused `key_closed` | R4 |
 | the closed key is asked for again | goes to the next key and starts there | never sent again | R12 |

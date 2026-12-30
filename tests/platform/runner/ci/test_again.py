@@ -220,10 +220,35 @@ def test_a_check_the_restarted_runner_no_longer_knows_runs_again_by_the_hubs_own
     link.finish("ck-000000000002")
     clock[0] += 10.0
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after runner_restarted")
+    # the run that was cut gave no result: it is run 1 again
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 1/3 after runner_restarted")
     clock[0] += 61.0
     _tick(control, poll=False)
     assert _keys(link)[-1] == f"{REPO}#7@{SHA}/{VERSION}/unit#1"
+
+
+def test_restarts_use_up_none_of_the_runs_a_real_fault_has(tmp_path: Path) -> None:
+    """More restarts than the schedule has runs leave the check open; the faults it counts still have all of them, and
+    after the last one the check ends `error`."""
+    control, link, github, clock, _logs = _scene(tmp_path, {**_hub_schedule(), "attempts": 2})
+    _started(control, link, github, clock)
+    link.finish("ck-000000000002")
+    ends = ["runner_restarted"] * 4 + ["vm_lost", "runner_restarted"]
+    shown = ["retry 1/2 after runner_restarted"] * 4 + ["retry 2/2 after vm_lost", "retry 2/2 after runner_restarted"]
+    check = 1
+    for number, (reason, status) in enumerate(zip(ends, shown, strict=True), start=1):
+        link.finish(f"ck-{check:012x}", "error", reason=reason, duration_ms=0, summary=None)
+        clock[0] += 10.0
+        _tick(control, poll=False)
+        assert _statuses(github, "agent/unit")[-1] == ("pending", status)
+        clock[0] += 301.0
+        _tick(control, poll=False)
+        assert _keys(link)[-1] == f"{REPO}#7@{SHA}/{VERSION}/unit#{number}"
+        check = number + 2
+    link.finish(f"ck-{check:012x}", "error", reason="vm_lost", duration_ms=0, summary=None)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost) after 2 attempts")
 
 
 class LateLink(ScheduleLink):
@@ -282,7 +307,7 @@ def test_a_kept_error_end_is_judged_without_a_schedule_after_its_limit(tmp_path:
     late = LateLink(SCHEDULE, late=1_000)
     late.results, late.next_check = link.results, link.next_check
     control.link = late
-    late.fail["result"] = [LinkRefused("not_found")]
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
     link.finish("ck-000000000002")
     clock[0] += 10.0
     _tick(control, poll=False)
@@ -292,9 +317,30 @@ def test_a_kept_error_end_is_judged_without_a_schedule_after_its_limit(tmp_path:
     assert _statuses(github, "agent/unit")[-1][0] == "pending"  # not yet
     clock[0] += 20.0
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit")[-1] == ("error", "error (runner_restarted)")
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost)")
     assert any(line == "ci.check_unjudged_ended number=7 check=unit" for line in logs)
     assert late.ops("check") == []  # never run again without the hub's schedule
+
+
+def test_a_check_a_restart_cut_waits_for_the_schedule_however_late_the_runner_is(tmp_path: Path) -> None:
+    """The restart is what keeps the schedule away: an end it caused never becomes final because the runner needs
+    longer than `UNJUDGED_KEEP_S` to come back."""
+    control, link, github, clock, logs = _scene(tmp_path)
+    _started(control, link, github, clock)
+    late = LateLink(_hub_schedule(), late=5)
+    late.results, late.next_check = link.results, link.next_check
+    control.link = late
+    late.fail["result"] = [LinkRefused("not_found")]
+    link.finish("ck-000000000002")
+    for _ in range(5):
+        clock[0] += UNJUDGED_KEEP_S
+        _tick(control, poll=False)
+        waiting = ("pending", "ended (runner_restarted), waiting for the retry schedule")
+        assert _statuses(github, "agent/unit")[-1] == waiting
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 1/3 after runner_restarted")
+    assert not any(line.startswith("ci.check_unjudged_ended") for line in logs)
 
 
 def test_a_restart_of_the_controller_keeps_the_hubs_wait(tmp_path: Path) -> None:
@@ -427,11 +473,10 @@ def _heavy_cut(control: Controller, link: FakeLink, late: int) -> LateLink:
 
 
 @pytest.mark.parametrize("late", [0, 2])
-def test_a_heavy_check_a_restart_of_the_runner_cut_runs_again_once(tmp_path: Path, late: int) -> None:
-    """The heavy checks of DFXswiss/backend#7169 of 2026-12-28 stayed `error (runner_restarted)` after each release of
-    the platform. The hub's schedule runs such a check again once by itself, on the same head, under a new key and with
-    a status that says so - also when the restarted runner has no device state yet (`late`); cut a second time it stays
-    `error`, and only a person's new command runs it again."""
+def test_a_heavy_check_restarts_of_the_runner_cut_runs_again_each_time(tmp_path: Path, late: int) -> None:
+    """The heavy checks of DFXswiss/backend#7169 of 2026-12-28 and 2026-12-30 stayed `error (runner_restarted)`. The
+    hub's schedule runs such a check again by itself, on the same head, under a new key and with a status that says so -
+    also when the restarted runner has no device state yet (`late`), and also when it is cut again and again."""
     control, link, github, clock, _orders = _ordered(tmp_path)
     restarted = _heavy_cut(control, link, late)
     for _ in range(late):
@@ -441,23 +486,42 @@ def test_a_heavy_check_a_restart_of_the_runner_cut_runs_again_once(tmp_path: Pat
         assert _statuses(github, "agent/unit")[-1] == waiting
     clock[0] += 10.0
     _tick(control, poll=False)
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
     assert restarted.ops("check") == []  # not before the hub's wait
+    for number in (1, 2, 3):
+        assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 1/2 after runner_restarted")
+        clock[0] += 61.0
+        _tick(control, poll=False)
+        assert _keys(restarted)[-1] == f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#{number}"
+        assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+        restarted.finish(f"ck-{number + 2:012x}", "error", reason="runner_restarted", duration_ms=0, summary=None)
+        clock[0] += 10.0
+        _tick(control, poll=False)
+    assert len(restarted.ops("check")) == 3
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 1/2 after runner_restarted")
+
+
+def test_a_hub_that_counts_every_run_bounds_a_cut_heavy_check(tmp_path: Path) -> None:
+    """A hub from before `uncounted`: the controller keeps to the bound it was sent and has no rule of its own."""
+    control, link, github, clock, _orders = _ordered(tmp_path)
+    restarted = _heavy_cut(control, link, 0)
+    assert restarted.schedule is not None
+    del restarted.schedule["uncounted"]
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
     clock[0] += 61.0
     _tick(control, poll=False)
-    assert _keys(restarted) == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
     restarted.finish("ck-000000000003", "error", reason="runner_restarted", duration_ms=0, summary=None)
     for _ in range(3):
         clock[0] += 400.0
         _tick(control)
-    assert len(restarted.ops("check")) == 1  # once, never a third run
+    assert len(restarted.ops("check")) == 1
     assert _statuses(github, "agent/unit")[-1] == ("error", "error (runner_restarted) after 2 attempts")
 
 
-def test_a_restart_of_the_controller_keeps_the_one_run_a_cut_heavy_check_gets(tmp_path: Path) -> None:
+def test_a_restart_of_the_controller_keeps_the_wait_of_a_cut_heavy_check(tmp_path: Path) -> None:
     """A release of the platform restarts the controller as well: the heavy check waiting for its run again comes back
-    from the ledger with its count, its wait and its status, and still gets one run and no fresh budget."""
+    from the ledger with its wait and its status, and a further cut leaves it open too."""
     control, link, _github, clock, orders = _ordered(tmp_path)
     wall = [1_000_000.0]
     control.wall = lambda: wall[0]
@@ -477,7 +541,7 @@ def test_a_restart_of_the_controller_keeps_the_one_run_a_cut_heavy_check_gets(tm
     wall[0] += 20.0
     _tick(again)
     assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []  # 40 s are left
-    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 1/2 after runner_restarted")
     wall[0] += 41.0
     clock2[0] += 41.0
     _tick(again, poll=False)
@@ -488,7 +552,7 @@ def test_a_restart_of_the_controller_keeps_the_one_run_a_cut_heavy_check_gets(tm
     clock2[0] += 10.0
     wall[0] += 10.0
     _tick(again, poll=False)
-    assert _statuses(github2, "agent/unit")[-1] == ("error", "error (runner_restarted) after 2 attempts")
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 1/2 after runner_restarted")
 
 
 def _heavy_waits(tmp_path: Path, **changes: Any) -> list[float]:
@@ -513,7 +577,7 @@ def test_an_ordered_heavy_check_runs_again_on_a_draft_when_runner_and_controller
     link2.next_check = 10
     clock2[0] = clock[0]
     _tick(again)
-    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/2 after runner_restarted")
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 1/2 after runner_restarted")
     clock2[0] += 61.0
     _tick(again)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]

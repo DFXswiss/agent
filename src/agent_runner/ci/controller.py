@@ -237,16 +237,18 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the cores, the duration
   and the VM. GitHub gets no line of the output, and nobody keeps the complete output (the hub stores no full log,
   ADR-080 addendum of 2026-12-12): the head's page shows the state, the counts and the size of the output. A check
-  the runner no longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never
-  repeated silently: the hub's schedule runs it again visibly (**again**).
+  the runner no longer knows (`not_found`: it did not outlive a restart of the runner, which hands its checks over to
+  the next one, `area`) ends `error` (`runner_restarted`) and is never repeated silently: the hub's schedule runs it
+  again visibly (**again**).
 - **again** (contracts/changes/CI-RETRY.md): the hub decides whether a check that ended `error` runs again and sends
   its schedule in the device state (`ci_retry`: the closed reasons of an infrastructure fault, the number of runs and
   the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A light check that ended `error` with
   a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
-  names the attempts. A heavy check runs again by itself only by its own part of the schedule (`heavy`): once, after a
-  restart of the runner cut it, also one the release rule `staging` -> `main` started (ADR-1929); after every other
-  end only by a new command (step 2a, ADR-902).
+  names the attempts. A run whose end the schedule does not count (`uncounted`: a restart of the runner cut it) uses up
+  none of them, so no number of restarts leaves a check in `error`. A heavy check runs again by itself only by its own
+  part of the schedule (`heavy`): after a restart of the runner cut it, also one the release rule `staging` -> `main`
+  started (ADR-1929); after every other end only by a new command (step 2a, ADR-902).
   `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and `cancelled` never run again
   by themselves, and without the hub's schedule nothing does.
 
@@ -466,7 +468,9 @@ UNJUDGED_KEEP_S = 300.0
 """How long the retry decision of an `error` end waits while the runner has no device state after its start
 (`Run.awaiting`): the runner fetches its first device state within seconds of its start; one that has none after this
 long is not coming back with it soon, so the end is judged as without a schedule (it stays `error`; a person's command
-runs it again)."""
+runs it again). An end `RUNNER_RESTARTED` waits without this limit."""
+RUNNER_RESTARTED = "runner_restarted"
+"""The end of a check that a restart of the runner cut (`area.RESTARTED`)."""
 METRICS_FILE = "agent_ci.prom"
 UNKNOWN_COMMIT = "unknown"
 """The commit of `ci.started` and `agent_ci_build_info` when the program environment named none (`running_commit`)."""
@@ -730,8 +734,8 @@ class Run:
     (`Controller._again`) or ordered again by a new command (`Controller._grow_runs`): part of its key
     from the first time on, so the runner never joins the earlier check again."""
     tries: int = 0
-    """How often the hub's retry schedule queued the check again after an infrastructure fault (`Controller._again`);
-    the run that follows is run `tries + 1` of the schedule's `attempts`."""
+    """How often the hub's retry schedule queued the check again after an infrastructure fault that it counts
+    (`Controller._again`); the run that follows is run `tries + 1` of the schedule's `attempts`."""
     not_before: float | None = None
     """A check the schedule queued again starts no earlier than this (the controller's clock)."""
     not_before_wall: float | None = None
@@ -740,7 +744,8 @@ class Run:
     """The retry decision of an `error` end that came while the hub's schedule was not known yet (the runner had no
     device state after its start, `retry` answered `not_ready`): the end itself is audited and counted at once
     (`Controller._take_end`), only whether the schedule runs the check again waits until the schedule, or its definite
-    absence, is known, at most `UNJUDGED_KEEP_S` (`Controller._judge`, Review 1 rounds 1 and 11 of #1061). The ledger
+    absence, is known, at most `UNJUDGED_KEEP_S` unless a restart of the runner cut the check (`Controller._judge`,
+    Review 1 rounds 1 and 11 of #1061). The ledger
     keeps it (`ended`, `pending`), so a restart judges it instead of starting the check afresh."""
     final: bool = False
     """An `error` end judged for good (`_again`: the bound reached, a reason the schedule does not list, no schedule for
@@ -3564,7 +3569,7 @@ class Controller:
         self.log(f"ci.release_lost number={head.number} check={run.check.name}")
         run.unsure = False
         self._drop_release(head, run.check.name)
-        await self._ended(head, run, {"state": "error", "reason": "runner_restarted"})
+        await self._ended(head, run, {"state": "error", "reason": RUNNER_RESTARTED})
 
     @staticmethod
     def _key(head: Head, run: Run) -> str:
@@ -4628,7 +4633,7 @@ class Controller:
         except LinkDown:
             return False
         except LinkRefused as refused:
-            reason = "runner_restarted" if refused.code == "not_found" else refused.code
+            reason = RUNNER_RESTARTED if refused.code == "not_found" else refused.code
             await self._ended(head, run, {"state": "error", "reason": reason})
             return True
         if answer.get("state") == "running":
@@ -4661,8 +4666,10 @@ class Controller:
     def _judge(self, head: Head, run: Run, awaiting: Awaiting) -> None:
         """Judge the waiting retry decision of the run (`awaiting`, its `Run.awaiting`) once the hub's schedule, or its
         definite absence, is known, or once it waited `UNJUDGED_KEEP_S` (then as without a schedule: the check stays
-        `error`, a person's command runs it again). The end was audited when it came; judging it audits nothing."""
-        late = self.clock() - awaiting.since >= UNJUDGED_KEEP_S
+        `error`, a person's command runs it again). A check a restart of the runner cut waits without that limit: a
+        runner that is slow to come back never makes its end final. The end was audited when it came; judging it audits
+        nothing."""
+        late = run.reason != RUNNER_RESTARTED and self.clock() - awaiting.since >= UNJUDGED_KEEP_S
         if not (self.schedule_known or late):
             return
         if late and not self.schedule_known:
@@ -4715,11 +4722,13 @@ class Controller:
         and was audited: one that ended `error` with a reason the schedule lists and ran fewer than its `attempts`
         times is queued again under a new key (`Run.attempt`) that starts no earlier than `backoff_s[n - 1]` seconds
         from now (the last value for every later retry), its status `pending` "retry <n>/<attempts> after <reason>";
-        once it ran `attempts` times its `error` names them. That run also fulfils an order of the check that waited for
+        once it ran `attempts` times its `error` names them. A run that ended with a reason of `uncounted` (a restart
+        of the runner cut it, so it gave no result) uses up none of the `attempts`: the check runs again however often
+        that happens, under the number it had. That run also fulfils an order of the check that waited for
         the runner's answer (`_fulfilled`). A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
         they ended. A heavy check has a schedule of its own (`_runs_for`): the hub lists only the restart of the
-        runner, once; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
+        runner; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
         The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820
         section 4)."""
         schedule = self._runs_for(run.check)
@@ -4729,14 +4738,15 @@ class Controller:
         if schedule is None or run.reason not in schedule["reasons"]:
             run.final = True
             return
-        if run.tries + 1 >= schedule["attempts"]:
+        counted = run.reason not in schedule.get("uncounted", ())
+        if counted and run.tries + 1 >= schedule["attempts"]:
             run.final = True
             self._name_attempts(run)
             return
         waits = schedule["backoff_s"]
         wait = waits[min(run.tries, len(waits) - 1)]
         reason = run.reason
-        run.tries += 1
+        run.tries += counted
         self._next_key(head, run)
         run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
         run.audited = False  # the next run is audited when it ends

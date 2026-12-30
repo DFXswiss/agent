@@ -217,7 +217,8 @@ describe('the one page "Pull Requests" (switch on)', () => {
       linkReads(t).some((call) => call.target.includes('state=obligation') && call.target.includes('person=')),
     ).toBe(true);
     const lists = () => t.store.getState().pulls.lists;
-    const key = (person: string | null) => queryKey(t.wg, linkSearch({ person, sort: 'need', limit: 10, people: 10 }));
+    const key = (person: string | null) =>
+      queryKey(t.wg, linkSearch({ person, sort: 'newest', limit: 10, people: 10 }));
     await waitFor(() => expect(lists()[key(t.me.id)]?.counts?.open).toBe(2));
     expect(lists()[key(null)]?.counts?.open).toBe(2);
     // another person's list is empty with zeros: the hub's figures of that person, never a part of the whole list
@@ -284,7 +285,6 @@ describe('the one page "Pull Requests" (switch on)', () => {
       [`/o/${t.org}/pulls/people`, `/w/${t.wg}/pulls/people`, 'pulls.people'],
       [`/o/${t.org}/pulls/obligations#q=app`, `/w/${t.wg}/pulls/obligations`, 'pulls.obligations'],
       [`/o/${t.org}/pulls/repos?person=mine`, '/pulls/repos', 'open-pulls.all'],
-      [`/o/${t.org}/pulls/repos/example-org/r1`, '/pulls/repos/example-org/r1', 'open-pulls.repo'],
     ];
     for (const [from, path, list] of cases) {
       const { router: at } = mount(t, ROUTES, from);
@@ -293,6 +293,11 @@ describe('the one page "Pull Requests" (switch on)', () => {
       expect(at.state.location.search, from).toBe(from.includes('?') ? from.slice(from.indexOf('?')) : '');
       cleanup();
     }
+    // the former page of one repository is the list of every open pull request with that repository as its filter
+    const { router: repo } = mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/r1`);
+    expect(await screen.findByTestId('pulls.open')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(repo.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
+    expect(new URLSearchParams(repo.state.location.search).get('orepo')).toBe('example-org/r1');
   });
 });
 
@@ -422,15 +427,16 @@ describe('the lists of the one page with more than ten entries', () => {
     expect(peopleAsked(t)).toEqual(['10']);
   }, 30_000);
 
-  it('asks for one person on the list page, which shows no numbers per person and none under a filter', async () => {
+  it('asks for one person on the list page, which shows no numbers per person, and keeps the total beside a search', async () => {
     const t = await taskWorld();
     await many(t, 12);
     switches(t, true);
     mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls/all?state=untold&sort=oldest`);
-    expect(await screen.findAllByTestId('pulls.item')).toHaveLength(12);
+    expect(await screen.findByTestId('pulls.all.total')).toHaveTextContent(/^12 in total$/);
     expect(peopleAsked(t)).toEqual(['1']);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'App#12' } });
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(1));
+    expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^12 in total$/);
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   }, 30_000);
 
@@ -490,11 +496,11 @@ describe('the lists of the one page with more than ten entries', () => {
     await scene(t);
     switches(t, true);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
-    fireEvent.change(await screen.findByTestId('pulls.all.sort'), { target: { value: 'newest' } });
-    await waitFor(() => expect(router.state.location.search).toBe('?person=all&sort=newest'));
-    await waitFor(() => expect(queryIn(linkReads(t).at(-1)!.target).get('sort')).toBe('newest'));
-    // the first order leaves the address as it is
-    fireEvent.change(screen.getByTestId('pulls.all.sort'), { target: { value: 'need' } });
+    fireEvent.change(await screen.findByTestId('pulls.all.sort'), { target: { value: 'need' } });
+    await waitFor(() => expect(router.state.location.search).toBe('?person=all&sort=need'));
+    await waitFor(() => expect(queryIn(linkReads(t).at(-1)!.target).get('sort')).toBe('need'));
+    // the first order leaves the address as it is: the newest first, as every list of pull requests
+    fireEvent.change(screen.getByTestId('pulls.all.sort'), { target: { value: 'newest' } });
     await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });
 });
@@ -836,7 +842,7 @@ describe('the list pages of a workgroup (switch on)', () => {
     }
   });
 
-  it('shows the exact total of the hub, and a failed further page above the rows', async () => {
+  it('shows the total exactly as the hub stored it, none for null, and a failed further page above the rows', async () => {
     const t = await taskWorld();
     await scene(t);
     const first = { ...(await sealedRow(t, { task: TASK, ref: A })), person_id: t.me.id };
@@ -849,8 +855,10 @@ describe('the list pages of a workgroup (switch on)', () => {
     });
     switches(t, true);
     mount(t, ROUTES, page(t, 'all'));
+    // the hub's number stands also against the one row the list holds
     expect(await screen.findByTestId('pulls.all.total')).toHaveTextContent(/^10,001 in total$/);
     expect(screen.getByTestId('pulls.all.total')).toHaveAttribute('data-total', '10001');
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
     expect(screen.queryByTestId('pulls.error.list')).toBeNull();
     readOn('pulls.all.rows');
     const error = await within(screen.getByTestId('pulls.all.intro')).findByTestId('pulls.error.list');
@@ -860,6 +868,144 @@ describe('the list pages of a workgroup (switch on)', () => {
     readOn('pulls.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
     expect(screen.queryByTestId('pulls.error.list')).toBeNull();
+    cleanup();
+    // two filters at once: the hub stores no total for them and the page shows no number
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [first], next_cursor: null }));
+    mount(t, ROUTES, page(t, 'all', '?state=conflict&auto=waiting'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(1));
+    expect(screen.queryByTestId('pulls.all.total')).toBeNull();
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
+  });
+
+  it('names how many links have an unknown state, and lists them apart with the reason of each', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const open = {
+      ...(await sealedRow(t, { task: TASK, ref: A })),
+      person_id: t.me.id,
+      state: 'open',
+      state_reason: null,
+      opened_at: '2026-12-20T08:00:00.000Z',
+      opened_known: true,
+    };
+    const lost = {
+      ...(await sealedRow(t, { task: TASK, ref: B })),
+      person_id: t.me.id,
+      state: 'unknown',
+      state_reason: 'not_core',
+      opened_at: null,
+    };
+    const figures = { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 0 };
+    const reasons = { not_core: 60, not_tied: 5, not_read_yet: 3, read_failed: 1 };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      queryIn(target).get('state') === 'unknown'
+        ? { items: [lost], next_cursor: null, total: queryIn(target).has('reason') ? 60 : 69 }
+        : {
+            items: [open],
+            next_cursor: null,
+            total: 1,
+            counts: { ...figures, unknown: 69, unknown_reasons: reasons, obligation: 0 },
+          },
+    );
+    switches(t, true);
+    const { router } = mount(t, ROUTES, page(t, 'all', '?person=mine'));
+    // the open list holds the open one, says so without a merge state, and names the number of the others
+    const row = await screen.findByTestId('pulls.item');
+    expect(row).toHaveAttribute('data-state', 'open');
+    expect(within(row).getByTestId('pulls.state')).not.toHaveClass('sr-only');
+    expect(within(row).getByTestId('pulls.age')).toHaveAttribute('data-at', '2026-12-20T08:00:00.000Z');
+    const link = screen.getByTestId('pulls.unknown.link');
+    expect(link).toHaveTextContent('State unknown, not in this list: 69');
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-state', 'unknown'));
+    const at = router.state.location;
+    expect(at.pathname).toBe(page(t, 'all'));
+    expect(Object.fromEntries(new URLSearchParams(at.search))).toEqual({ person: 'mine', held: 'unknown' });
+    const asked = () => Object.fromEntries(queryIn(linkReads(t).at(-1)!.target));
+    expect(asked()).toMatchObject({ state: 'unknown', person: t.me.id, sort: 'newest', total: 'true' });
+    // the hub's total and the reason of the row in words; the row reads nothing by itself
+    expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^69 in total$/);
+    expect(screen.getByTestId('pulls.unknown-reason')).toHaveTextContent('The hub does not read this repository');
+    expect(screen.getByTestId('pulls.unknown-reason')).toHaveAttribute('data-reason', 'not_core');
+    expect(screen.queryByTestId('pulls.unknown.link')).toBeNull();
+    expect(explained('pulls.all.info')).toContain('They count in no figure of open pull requests');
+    expect(within(screen.getByTestId('pulls.all.sort')).getAllByRole('option')).toHaveLength(2);
+    // the filter "Why" is the hub's
+    await act(() => router.navigate(page(t, 'all', '?person=all&held=unknown&reason=not_core')));
+    await waitFor(() => expect(asked()).toMatchObject({ state: 'unknown', reason: 'not_core' }));
+    await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^60 in total$/));
+    // a reason the filter does not know is never asked for
+    await act(() => router.navigate(page(t, 'all', '?person=all&held=unknown&reason=gone')));
+    await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^69 in total$/));
+    expect(linkReads(t).some((call) => call.target.includes('gone'))).toBe(false);
+  });
+
+  it('says the reason of an unknown state once, and "Opened" only where the hub knows the opening', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const lost = { person_id: t.me.id, state: 'unknown', opened_at: null };
+    const merge = {
+      setting: 'on',
+      conditions: null,
+      effective: true,
+      state: 'waiting',
+      refusals: 0,
+      updated_at: '2026-12-20T10:00:00.000Z',
+    };
+    const same = {
+      ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })),
+      ...lost,
+      state_reason: 'not_tied',
+      auto_merge: { ...merge, reason: 'not_tied' },
+    };
+    const other = {
+      ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
+      ...lost,
+      state_reason: 'not_tied',
+      auto_merge: { ...merge, reason: 'checks' },
+    };
+    // the hub answers the link's own time where it holds no opening, and says so
+    const items = [
+      { ...same, opened_at: same.created_at, opened_known: false },
+      { ...other, opened_at: '2026-12-01T08:00:00.000Z', opened_known: true },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 2 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all', '?person=all&held=unknown'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    const [first, second] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent(/^Auto-merge: waiting$/);
+    expect(within(second!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: waiting –');
+    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
+    expect(within(second!).getByTestId('pulls.age')).toHaveAttribute('data-kind', 'opened');
+  });
+
+  it('takes "Opened" from the hub alone, never from equal times or from who made the link', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    // in a list by state the hub answers GitHub's opening as `created_at` too
+    const at = '2026-12-01T08:00:00.000Z';
+    const held = { person_id: t.me.id, state: 'open', state_reason: null, created_at: at, opened_at: at };
+    const person = { ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })), ...held };
+    const session = { ...(await sealedRow(t, { task: TASK, ref: B })), ...held };
+    const older = { ...(await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 99 } })), ...held };
+    const items = [
+      { ...person, opened_known: true },
+      { ...session, opened_known: false },
+      // a hub from before the field says nothing of it
+      older,
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 3 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all', '?person=all'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));
+    const ages = screen.getAllByTestId('pulls.age');
+    expect(ages.map((age) => [age.dataset.kind, age.dataset.at])).toEqual([
+      ['opened', at],
+      ['linked', at],
+      ['linked', at],
+    ]);
+    expect(ages[0]).toHaveTextContent(/^Opened/);
   });
 
   it('never finds a link without details by the search', async () => {
@@ -875,11 +1021,10 @@ describe('the list pages of a workgroup (switch on)', () => {
     }));
     switches(t, true);
     mount(t, ROUTES, page(t, 'all'));
-    expect(await screen.findByTestId('pulls.all.count')).toHaveTextContent(/^2 entries$/);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Org/' } });
-    await waitFor(() =>
-      expect(screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull)).toEqual(['Org/App#7']),
-    );
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(1));
+    expect(screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull)).toEqual(['Org/App#7']);
     expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   });
 
@@ -904,34 +1049,37 @@ describe('the list pages of a workgroup (switch on)', () => {
     expect(linkReads(t)).toEqual([]);
   });
 
-  it('shows the open and the old ones of every person, in the order of the hub or by name', async () => {
+  it('shows the open and the old ones of every person, in the order of the hub only', async () => {
     const t = await taskWorld();
+    // `t.ada` is the signed-in user of this world, and the hub names each person once
+    const other = await idOf('colleague');
     await scene(t);
-    const [anna] = await actors('anna'); // `t.ada` is `t.me` here, and the client refuses a person named twice
-    named(t, { [t.me.id]: 'Zora', [anna!.id]: 'Anna' });
+    named(t, { [t.me.id]: 'Zora', [other]: 'Anna' });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
       ...NONE,
       counts: { open: 3, conflict: 0, untold: 0, waiting: 0, stale: 1 },
       stale_people: [{ person_id: t.me.id, count: 1 }],
       open_people: [
         { person_id: t.me.id, count: 2 },
-        { person_id: anna!.id, count: 1 },
+        { person_id: other, count: 1 },
       ],
     }));
     switches(t, true);
     mount(t, ROUTES, page(t, 'people'));
     await waitFor(() => expect(screen.getAllByTestId('pulls.people.row')).toHaveLength(2));
     const persons = () => screen.getAllByTestId('pulls.people.row').map((row) => row.dataset.person);
-    expect(persons()).toEqual([t.me.id, anna!.id]);
-    const [some, none] = screen.getAllByTestId('pulls.people.stale');
+    expect(persons()).toEqual([t.me.id, other]);
+    // the hub names the older ones only of the persons that have any: no zero of the client for the others
+    const some = screen.getByTestId('pulls.people.stale');
     expect(some).toHaveTextContent(/^older than 24 h 1 · should be 0$/);
     expect(some).toHaveClass('text-red-800');
-    expect(none).toHaveTextContent(/^older than 24 h 0$/);
-    expect(none).toHaveClass('text-gray-600');
-    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
-    await waitFor(() => expect(persons()).toEqual([anna!.id, t.me.id]));
-    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'count' } });
-    await waitFor(() => expect(persons()).toEqual([t.me.id, anna!.id]));
+    expect(some.closest('[data-testid="pulls.people.row"]')).toHaveAttribute('data-person', t.me.id);
+    // no order of the client's own: an address that asks for one by name shows the hub's
+    expect(screen.queryByTestId('pulls.people.sort')).toBeNull();
+    cleanup();
+    mount(t, ROUTES, page(t, 'people', '?sort=name'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.people.row')).toHaveLength(2));
+    expect(persons()).toEqual([t.me.id, other]);
   });
 
   it('never says "no person" where the hub answers no numbers per person', async () => {
