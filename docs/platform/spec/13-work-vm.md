@@ -1918,9 +1918,13 @@ it runs on the device whose controller holds its head archive.
   - `path` is a relative folder of the workspace by the rules of `files`; a kept file itself and the workspace as a whole cannot be named.
   - The files take the way of `from_vm` (§3): merged on the device and imported by the guest, without links, `.git` and protected names, within 512 MiB and 100 000 entries for the folder.
     A file that Git ignores arrives, because the run named it.
-  - No file of the workspace is dropped but one that lies where the run has a folder, or the reverse.
+  - A workspace file the run does not have stays; `deleted` counts only a file that lies where the run has a folder, or the reverse.
     A file keeps the execute bit of the workspace file at its path; a new one is not executable.
+  - As with `from_vm`, the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
+    What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
+    A change the session makes in the folder between the export and the import is lost as well.
   - The answer names as `missing` (the first 100, with `missing_count`) what the run did not keep at, below or above the folder.
+    A call that takes longer than the session waits for it is answered `timeout` by the guest and goes on: its answer, and `missing` with it, does not arrive; the same call again, while the run is kept, names it.
   - `not_found` when this device keeps no files of the run for the task (the cases of `present` false above) or none below the folder, with the reason; `params_invalid` without `run_id` or `path`, and for `run_id` with another direction.
   - `target` has no meaning here, and no work VM is needed or started.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).

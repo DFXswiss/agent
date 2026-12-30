@@ -6,10 +6,17 @@ decides whether the run is one of the session's task and still kept. The files b
 paths they had in the run, by the same merge and the same guest import as the files of a work VM (`from_vm`): `.git` and
 protected names never arrive, no link is created, the limits of the import hold, a file keeps the mode of the workspace
 file at its path and is not executable without one. Unlike `from_vm` a file Git ignores arrives, because the run named
-it, and no file of the workspace is dropped but one that lies where the run has a folder, or the reverse.
+it, and a workspace file the run does not have stays: `deleted` counts only one that lies where the run has a folder, or
+the reverse.
+
+As with `from_vm` the import replaces the whole folder with the merged one, and the merge knows only what the guest
+exported. So what an export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts
+it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty
+folders. A change the session makes in the folder between the export and the import is lost as well.
 
 The content is data: nothing here reads or runs it. What is missing below the folder is in the answer; a run whose files
-are not here, and a folder without files, are the tool error `not_found` with the reason.
+are not here, and a folder without files, are the tool error `not_found` with the reason. A call that takes longer than
+the session waits for it is answered `timeout` by the guest: it goes on, but its answer with `missing` does not arrive.
 """
 
 from __future__ import annotations

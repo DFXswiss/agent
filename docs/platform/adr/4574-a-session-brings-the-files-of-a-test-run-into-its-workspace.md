@@ -27,7 +27,9 @@ No session could commit them.
    The device merges them with the workspace's folder, and the guest's import checks them again: no link, no `.git`, no protected name, the same limits.
    There are two differences.
    A file that Git ignores arrives, because the run named it.
-   No file of the workspace counts as deleted, because a run says nothing about what it did not name; only a file that lies where the run has a folder, or the reverse, gives way.
+   A workspace file the run does not have stays, because a run says nothing about what it did not name; `deleted` counts only a file that lies where the run has a folder, or the reverse.
+   One loss is the same as with `from_vm`: the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
+   What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
 4. **No machine is used.**
    The files lie on the session's device, so no work VM starts and `target` has no meaning.
 5. **Nothing is passed over.**
@@ -56,3 +58,5 @@ No session could commit them.
   A session of the task on another device, or the session after a move, gets `not_found`, which names that case.
 - A file at the top of the workspace cannot be brought back; it belongs into a folder.
 - A call that takes longer than the session waits for it is answered `timeout` and goes on, as every `workvm_sync`.
+  Its answer does not arrive, so the session does not learn from it what is `missing`; the same call again, while the run is kept, names it.
+- A change the session makes in the folder between the export and the import is lost, as with `from_vm`.

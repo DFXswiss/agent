@@ -8,8 +8,9 @@ first commit never triggered. The guest therefore watches the changes themselves
 A **change** of a repository is
 
 * a file written below ``repos/<owner>/<name>/`` of the session's workspace (the checkout directory of
-  ``github.checkout``) - with a file tool or brought back from the work VM with ``workvm_sync``: the PostToolUse addon
-  ``hook_addons/draft_pr.py`` hands its path to ``observe`` (api.sock op ``draft_pr.observe``), or
+  ``github.checkout``) - with a file tool, or brought back with ``workvm_sync`` from the work VM (``from_vm``) or from an
+  earlier test run (``from_run``, ADR-4574): the PostToolUse addon ``hook_addons/draft_pr.py`` hands its path to
+  ``observe`` (api.sock op ``draft_pr.observe``), or
 * a ``github.commit`` with a change the platform accepted - answered ``succeeded`` or ``duplicate`` with
   ``files_changed`` above 0, or ``pending`` without ``allow_empty``: the tool ``request_operation`` reports it to
   ``event`` (api.sock op ``draft_pr.event``, ``kind`` ``commit``). The signed empty initial commit the rule asks for

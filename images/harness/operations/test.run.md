@@ -17,8 +17,7 @@
   `files` names result files the platform takes out of the VM before it goes, also after a red run, and keeps for a day;
   `files_from` puts those of earlier runs of this task into `/workspace/.test-runs/<run_id>/<path>` of a later one, for
   example to combine the coverage of several runs in a last one.
-  To read or commit them yourself, bring a folder of them into your workspace with `workvm_sync`:
-  `{"direction": "from_run", "run_id": "tr-0123456789ab", "path": "repos/example-org/example-repo/baselines"}`.
+  To read or commit them: topic `work-vm`.
   Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
   VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
   `model` gives the command model access of its own, for tests that call a model: `models`, each one your session's own
