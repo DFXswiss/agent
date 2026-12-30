@@ -1217,6 +1217,27 @@ def test_a_result_cut_or_kept_out_is_asked_again_whatever_ceiling_cut_it(
     assert _merge_handed(made)
 
 
+@pytest.mark.parametrize("relisted", [True, False])
+def test_an_older_listing_kept_out_reopens_only_where_it_lists_other_repositories(
+    world: World, key: rsa.RSAPrivateKey, *, relisted: bool
+) -> None:
+    """Review 2 of #4456 (`_agrees`): with the same permissions, the newer check B lists without `shop` and is taken;
+    the older check A lists after `shop` is selected again and is kept out by that take. Its other list leaves the
+    installation open, and the next `reach` brings `shop` back and closes it. Two equal listings open nothing. Red
+    without the comparison of the repositories in `_agrees`: the kept-out listing counted as agreeing."""
+    made = _verified(world, key)
+    before, after = ("unlist",), ("relist",) if relisted else ()
+    steps = (*before, "A+", "B+", "Br", "Bw", "Bk", *after, "Ar", "Aw", "Ak", "S")
+    assert _fenced(world, made, steps) == ([False], [])
+    assert made.further_pending() is relisted
+    found = made.reach()
+    assert found is not None
+    assert (GIFT in found[0]) is relisted
+    assert not made.further_pending()
+    assert _reached(made) is relisted
+    assert _kept_level(made, "contents") == "write"
+
+
 @pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])
 def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_soon(
     world: World, key: rsa.RSAPrivateKey, failing: str
