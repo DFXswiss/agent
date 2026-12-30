@@ -101,6 +101,6 @@
   "start.reason.other_workgroup": "Another workgroup bears the checks of this pull request; start them there.",
   "start.reason.not_from_session": "No session of the platform created the pull request, so nobody bears its checks; start the repository's own GitHub workflows at GitHub.",
   "start.reason.expired": "No CI controller took the start in time.",
-  "start.reason.forbidden": "You have no write rights in the workgroup.",
+  "start.reason.forbidden": "You have no write rights in the workgroup, or it is archived.",
   "start.reason.mode_needs_instruction": "An agent acting as a session starts no checks here."
 }

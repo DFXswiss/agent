@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import shlex
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from .seeding import assign_device, default_wg, new_task
 from .test_pr_merge import Scene, row, tasked
 from .test_task_ci import body as ci_body
 
+ROOT = Path(__file__).resolve().parents[3]
 HEAD = "a" * 40
 TIME = "2026-12-23T18:00:00.000Z"
 PULL = "DFXswiss/agent#42"
@@ -137,6 +139,13 @@ def test_every_refusal_of_the_hub_names_its_reason_and_what_to_do(
     assert found["next"] == NEXT_FOR_REASON[("hub_refused", f"ci_start_{shown.removeprefix('ci_start_')}")]
 
 
+def test_the_contract_names_every_reason_of_a_refusal() -> None:
+    """Red on `9fa28bff`: the hub answered four reasons the closed list of `contracts/common.json` did not have."""
+    common = json.loads((ROOT / "contracts" / "common.json").read_text(encoding="utf-8"))
+    known = common["$defs"]["error"]["properties"]["detail"]["properties"]["reason"]["enum"]
+    assert {*cistart.REASONS, *cistart.FORBIDDEN} - set(known) == set()
+
+
 STEPS = {
     "ci_start_not_kept": ("Check the reference", "GitHub"),
     "ci_start_no_access": ("--wg <wg_id>", "admin"),
@@ -147,7 +156,7 @@ STEPS = {
     "ci_start_not_open": ("Reopen it",),
     "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes"),
     "ci_start_review1_missing": ("review.verdict", "--past-review"),
-    "ci_start_duplicate": ("pr ci-starts",),
+    "ci_start_duplicate": ("pr ci-starts <pull> --wg <wg_id>",),
     "ci_start_session": ("ci.rerun", "local agent", "hosted orchestrator", "--past-review"),
     "ci_start_wg_write": ("admin", "write access"),
     "ci_start_org_admin": ("without `--past-review`", "an admin runs"),
@@ -162,6 +171,27 @@ def test_every_refusal_of_this_path_has_a_step_that_names_the_way() -> None:
     for reason, words in STEPS.items():
         told = NEXT_FOR_REASON[("hub_refused", reason)]
         assert [word for word in words if word not in told] == [], reason
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["found", "--wg"])
+def test_a_duplicate_names_the_workgroup_whose_list_shows_the_start(tool: Tool, scene: Scene, given: bool) -> None:
+    """Red on `9fa28bff`: the step named no workgroup, and without `--wg` the list is that of the pull request's
+    task."""
+    task, other = uuid7(), uuid7()
+    tasked(scene, task)
+    ref = _kept_outside(scene, task)
+    elsewhere = {"error": "conflict", "detail": {"reason": "other_workgroup", "wg_id": other}}
+    serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 409, elsewhere)
+    waits = {"error": "conflict", "detail": {"reason": "duplicate"}}
+    serve(scene.hub, "POST", f"/v1/workgroups/{other}/ci-starts", 409, waits)
+    found = tool.run("pr", "ci-start", ref, "--head", HEAD, *(("--wg", other) if given else ()))[1]
+    assert (found["ok"], found["reason"], found["wg_id"]) == (False, "duplicate", other)
+    assert "pr ci-starts <pull> --wg <wg_id>" in found["next"]
+
+
+def test_the_help_of_the_start_names_the_admins_way() -> None:
+    [told] = [entry.doc.summary for entry in lookup.entries(cli.build_parser()) if entry.command == "pr ci-start"]
+    assert ("admin role" in told, "--past-review" in told) == (True, True)
 
 
 def test_another_failure_of_the_hub_comes_as_it_is(tool: Tool, hub: HubFake, wg: str) -> None:
@@ -331,6 +361,11 @@ def test_the_workgroup_the_hub_names_is_asked_once_unless_the_user_named_one(
     serve(scene.hub, "POST", f"/v1/workgroups/{other}/ci-starts", 200, start(repo="dfxswiss/other", number=7))
     found = tool.run("pr", "ci-start", ref, "--head", HEAD, *(("--wg", scene.wg) if given else ()))[1]
     assert (found["ok"], found["wg_id"]) == (not given, other)
+    if not given:  # the start stands in the list of the workgroup it went to, not in that of the task's
+        shown = f"pr ci-starts {ref} --wg {other}"
+        assert found["lines"][-1].endswith(shown)
+        serve(scene.hub, "GET", f"/v1/workgroups/{other}/ci-starts", 200, {"starts": [start()], "cut": False})
+        assert len(tool.run(*shown.split())[1]["starts"]) == 1  # the command as printed
     serve(scene.hub, "POST", f"/v1/workgroups/{other}/ci-starts", 409, elsewhere)
     before = len(scene.hub.requests)
     assert tool.run("pr", "ci-start", ref, "--head", HEAD)[1]["reason"] == "other_workgroup"

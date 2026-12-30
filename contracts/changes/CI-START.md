@@ -103,6 +103,8 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   `past_review` is true when the Review 1 was missing and passed over, `unserved` when a CI controller of the workgroup does not serve the repository.
 - `POST /v1/workgroups/{wg}/ci-starts`: `403 forbidden` names its `reason` (`wg_write`, `org_admin`, `wg_archived`).
   A pull request the hub keeps is `409 conflict` with `not_coordinated`, `no_task` or `other_workgroup` instead of `404 not_found`.
+  That holds for a member's rerun too: one of a release that only tasks of other workgroups lead is `other_workgroup`, no longer `404` as the addendum of 2026-12-29 says.
+- `common.json`: new reasons `wg_archived`, `not_coordinated`, `no_task` and `other_workgroup` of an error.
 - `common.json`: new optional error detail `wg_id`: the workgroup that bears the checks, beside `other_workgroup`, only for whoever may read it.
 - `api/device-ci-starts.response.json`: new required lists `past_review` and `outside` in the form of `reruns`, whose `checks` may be empty (every heavy check); each start stands in no other list, and the six lists together hold at most 20.
   An older runner or controller does not read them, so such a start waits for a newer one or expires after an hour.

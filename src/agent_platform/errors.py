@@ -1144,8 +1144,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "ci_start_duplicate"): (
         "A start of this head waits for the CI controller already; nothing was started. `agent-platform pr ci-starts "
-        "<pull>` shows it: it is taken on the controller's next poll or expires within an hour, and then the command "
-        "may be run again."
+        "<pull> --wg <wg_id>` shows it, with the `wg_id` of this answer: it is taken on the controller's next poll or "
+        "expires within an hour, and then the command may be run again."
     ),
     ("hub_refused", "ci_start_session"): (
         "An agent acting as a session of a task starts no checks here; nothing was started. A session runs ended "

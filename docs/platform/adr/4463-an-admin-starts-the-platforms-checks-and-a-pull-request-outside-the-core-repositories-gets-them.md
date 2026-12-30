@@ -66,6 +66,7 @@ The hub does not know which repositories a controller serves.
 
 10. An admin's start releases exactly the checks it orders, each once, under one key.
     The release belongs to the head, the definition and the bearing workgroup it was given for, and ends when one of them changes.
+    A check that waits already takes the release when its run begins, whether or not the poll has applied the start by then.
     A retry of the platform, a rerun and any other start of the same check wait for the Review 1 again.
 11. The release is written to the ledger as spent before the check goes to the runner, and the write counts only once the file and its directory are on the disk.
     While that fails nothing starts, and the status names it (`ledger`).

@@ -633,14 +633,15 @@ def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints
 
 def test_a_release_runs_again_without_a_linked_task_and_nothing_else_does(checkpoints: Checkpoints) -> None:
     """The case of 2026-12-28: a release pull request no task leads. Its rerun is stored for the member's workgroup,
-    which the controller compares with the repository's own; a pull request that is no release stays `not_found`."""
+    which the controller compares with the repository's own; a pull request that is no release is refused `no_task`."""
     writer = checkpoints.scene.writer
     release(checkpoints, 64, "develop", "staging", fork=None, branch=HEAD)
     pull(checkpoints, 65)
     unled(checkpoints, 68, like=64)
     unled(checkpoints, 69, like=65)
-    assert ask(checkpoints, writer, 68)[0] == 404
-    assert ask(checkpoints, writer, 69, checks=["flow"], rerun=True)[0] == 404
+    unled_one = (409, {"error": "conflict", "detail": {"reason": "no_task"}})  # kept, so never `404` (ADR-4463)
+    assert ask(checkpoints, writer, 68) == unled_one
+    assert ask(checkpoints, writer, 69, checks=["flow"], rerun=True) == unled_one
     status, body = ask(checkpoints, writer, 68, checks=["flow"], rerun=True)
     assert (status, body["rerun"]) == (200, True)
 
@@ -653,7 +654,8 @@ def test_a_release_another_workgroup_s_task_leads_is_not_run_again(checkpoints: 
     assert ask(checkpoints, writer, 66, checks=["flow"], rerun=True)[0] == 200  # led by a task of this workgroup
     away, _session = checkpoints.outbox.scene.start_session(wg=str(checkpoints.scene.draft.default_wg))
     release(checkpoints, 67, "staging", "main", fork=False, branch=None, task=away)
-    assert ask(checkpoints, writer, 67, checks=["flow"], rerun=True)[0] == 404
+    status, body = ask(checkpoints, writer, 67, checks=["flow"], rerun=True)
+    assert (status, body["detail"]["reason"]) == (409, "other_workgroup")
 
 
 def test_reruns_and_starts_share_the_device_s_page(checkpoints: Checkpoints) -> None:

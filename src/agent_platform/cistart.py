@@ -139,9 +139,10 @@ def _workgroup(account: Account, repo: str, number: int, wg: str | None) -> str:
         raise
 
 
-def refusal(error: PlatformError) -> PlatformError:
+def refusal(error: PlatformError, place: str) -> PlatformError:
     """The hub's refusal of a start with its `reason` and, as `next`, what to do about it (module docstring); any other
-    failure as it came. `wg_id`: the workgroup the hub names with `other_workgroup`."""
+    failure as it came. `wg_id`: the workgroup the hub names with `other_workgroup`, and with `duplicate` the one the
+    start was sent to (`place`), whose list shows the start that waits."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
     known = {"conflict": REASONS, "forbidden": FORBIDDEN}.get(str(code), ())
     if reason not in known:
@@ -149,8 +150,8 @@ def refusal(error: PlatformError) -> PlatformError:
         if reason is None:
             return error
     step = NEXT_FOR_REASON[("hub_refused", f"ci_start_{str(reason).removeprefix('ci_start_')}")]
-    named = error.detail.get("wg_id")
-    fields = {"wg_id": named} if reason == ELSEWHERE and isinstance(named, str) else {}
+    named = {ELSEWHERE: error.detail.get("wg_id"), "duplicate": place}.get(str(reason))
+    fields = {"wg_id": named} if isinstance(named, str) else {}
     return PlatformError(
         "hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason, next=step, **fields
     )
@@ -160,7 +161,7 @@ def _send(account: Account, place: str, body: dict[str, Any]) -> dict[str, Any]:
     try:
         return account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
     except PlatformError as error:
-        raise refusal(error) from None
+        raise refusal(error, place) from None
 
 
 def ci_start(
@@ -205,7 +206,8 @@ def ci_start(
         f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}"
         + (" rerun" if rerun else "")
         + (" past the missing Review 1" if start.get("past_review") is True else ""),
-        "  > the CI controller takes it on its next poll: pr ci-starts " + shown,
+        # the workgroup it was sent to, which need not be the one of the pull request's task
+        f"  > the CI controller takes it on its next poll: pr ci-starts {shown} --wg {place}",
     ]
     return {"pull": shown, "wg_id": place, "start": start, "lines": lines}
 
@@ -288,12 +290,13 @@ def register(tree: Tree) -> None:
         "ci-start",
         _start,
         "start the checks of exactly this head (every heavy one, or each --check) as the comment /agent-ci run does;"
-        " the hub checks write rights, the open pull request, its head and the head's Review 1 (only while"
-        " ci_start_action is on)",
+        " the hub checks write rights in the workgroup or the admin role of the organization, the open pull request,"
+        " its head and the head's Review 1, which an admin passes over with --past-review (only while ci_start_action"
+        " is on)",
         writes=True,
         example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>",
         words=WORDS,
-        then="agent-platform pr ci-starts <owner>/<name>#<n>",
+        then="agent-platform pr ci-starts <owner>/<name>#<n> --wg <wg_id>",
     )
     start.add_argument("pull", help=pulls.PULL_HELP)
     start.add_argument("--head", required=True, help="the head SHA the checks run on (the current head)")

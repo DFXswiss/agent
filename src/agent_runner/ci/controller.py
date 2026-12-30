@@ -1318,8 +1318,9 @@ class Exemption:
 
     1. `given`: its order still waits in `Controller.pending` (`ALL_HEAVY` until the head's checks name them,
        `Controller._exempt`).
-    2. `runs`: the order was applied (`Controller._apply_exempt`); the release belongs to the queued run of exactly this
-       `Run.attempt`. Starts of the admin that wait for the same check are one release: its next start spends them all.
+    2. `runs`: the order was applied by a poll (`Controller._apply_exempt`), or the run was about to fulfil it on a tick
+       before that (`Controller._bind_release`); the release belongs to the queued run of exactly this `Run.attempt`.
+       Starts of the admin that wait for the same check are one release: its next start spends them all.
     3. `sent`: it is spent. `Controller._spend` writes this key into the ledger before the start goes to the runner; a
        ledger that cannot be written sends nothing. All that is left is to ask the runner for the same key again while
        its answer is missing (`Run.unsure`), also after a restart; the answer, whatever it is, removes the entry.
@@ -3326,6 +3327,16 @@ class Controller:
         self._wait(run, WAIT_LEDGER, "the CI controller cannot write its ledger")
         return False
 
+    def _bind_release(self, head: Head, run: Run) -> None:
+        """The queued run is about to fulfil the pending orders of its check, and its key is final (`_fulfilled`): what
+        an admin's start released for these orders goes to this run now. `Exemption.given` holds a release only while
+        its order waits, so once the order is marked `SERVED` the release would be lost, and the check held for good
+        although the hub shows the start as taken."""
+        found, name = self._exempt(head), run.check.name
+        if found is not None and name in found.given:
+            found.given.discard(name)
+            found.runs[name] = run.attempt
+
     def _apply_exempt(self, head: Head) -> None:
         """The pending orders of the head were applied (`_handled`, before they go): the release of each check belongs
         to the queued run the head has of it now (`Exemption.runs`), except one whose order stays pending because the
@@ -3368,22 +3379,28 @@ class Controller:
             self._add_pending(key, head.sha, tuple(sorted(head.unanswered)))
             head.unanswered.clear()
 
-    def _fulfilled(self, head: Head, run: Run) -> None:
+    def _fulfilled(self, head: Head, run: Run, *, begins: bool = True) -> None:
         """A run of the check begins - the hub's schedule queued it again (`_again`), or a queued one starts (`_start`):
         it is the one the pending orders of the check waited for, so they never add another one after it (`SERVED`). The
         orders stay until the next poll, which still applies them when the base's definition changed meanwhile. The
-        run takes no key whose end the runner may keep where the orders ask for a new one (`_renew_key`). The same holds
+        run takes no key whose end the runner may keep where the orders ask for a new one (`_renew_key`), and takes over
+        what an admin's start released for them (`_bind_release`). The same holds
         for a hub's start whose `taken` the hub has not confirmed yet (`StartIntent.served`), but that one never changes
         the key, since another controller may have taken it: where the run may join an end the start runs again, it
-        fulfils nothing, and the start counts once it is confirmed."""
+        fulfils nothing, and the start counts once it is confirmed. An admin's start past the review rule is not
+        fulfilled by a run that only waits (`begins` false, `_again`): that run may be held for the Review 1 the start
+        passes over, and is released once the start is confirmed."""
         name = run.check.name
         sha, names = self.pending.get((head.repository.key, head.number), ("", set()))
         if sha == head.sha and orders_check(run.check, names):
             run.ordered = True
             if SERVED + name not in names:
                 self._renew_key(head, run, open_names(name, names))
+                self._bind_release(head, run)  # before the mark, which ends what waits for the order
                 names.add(SERVED + name)
         for intent in self._taken_starts(head):
+            if intent.past and not begins:
+                continue
             orders = set(intent.names) or {ALL_HEAVY}
             fulfils = orders_check(run.check, orders) and not self._joins_end(head, run, orders)
             if fulfils and name not in intent.served:
@@ -4411,7 +4428,7 @@ class Controller:
         run.not_before_wall = self.wall() + wait  # the ledger keeps it: a restart waits out the rest (`_resume`)
         run.again = (str(reason), int(schedule["attempts"]))  # the ledger keeps it: a restart shows the same status
         run.want = again_status(run)
-        self._fulfilled(head, run)
+        self._fulfilled(head, run, begins=False)
         self.log(
             f"ci.check_again number={head.number} check={run.check.name} run={run.tries + 1} reason={reason}"
             f" wait_s={wait}"

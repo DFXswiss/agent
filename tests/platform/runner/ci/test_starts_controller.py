@@ -42,7 +42,16 @@ from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA, WG
-from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _statuses, _tick
+from .test_controller import (
+    DEFINITION,
+    HEAVY_DEFINITION,
+    NEW,
+    TICK_ORDER,
+    FakeLink,
+    _controller,
+    _statuses,
+    _tick,
+)
 
 START = "01930000-0000-7000-8000-000000000001"
 OTHER = "01930000-0000-7000-8000-000000000002"
@@ -2092,6 +2101,109 @@ def test_the_admin_s_starts_that_wait_for_one_check_are_one_release(
     assert _pass_over(control, link, clock, past_start(FOURTH)) == ("taken", None)
     assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == 2  # the refused one and the one that runs
     assert control.past_review == {}
+
+
+def _waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, definition: bytes
+) -> tuple[Controller, StartsLink, Any, list[float]]:
+    """`lint` waits for the Review 1 already - a light check by itself, a heavy one because a member started it - on the
+    last of three open pull requests, and the ticks run in the order of the service: one comes after the first pull
+    request of each poll, before the poll applies the orders of this one."""
+    control, link, github, clock, _logs = _unreviewed(tmp_path, definition)
+    github.open = [Pull(9, "9" * 40, "develop"), Pull(8, NEW, "develop"), *github.open]
+    link.first["9" * 40] = False
+    if definition is not DEFINITION:
+        link.hub.starts[START] = start(checks=("lint",))
+    monkeypatch.setitem(TICK_ORDER, "production", True)
+    _ticks(control, clock, 3)
+    (run,) = [run for run in control.heads[KEY].runs if run.check.name == "lint"]
+    assert (run.state, control.heads[KEY].held(run), _started(link)) == ("queued", True, [])
+    return control, link, github, clock
+
+
+WAITING = {"light": DEFINITION, "ordered before": HEAVY_DEFINITION}
+
+
+@pytest.mark.parametrize("names", [("lint",), ("lint", "unit"), ()], ids=["one", "both", "every heavy one"])
+@pytest.mark.parametrize("kind", list(WAITING))
+def test_an_admins_start_releases_a_check_that_waits_already_whatever_tick_comes_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, names: tuple[str, ...]
+) -> None:
+    """Review 1 of #4463, red on `9fa28bff`: the tick before the poll reached the pull request marked the order as
+    fulfilled, which ended the release before it was read; the start was `taken` and the check never began, also not
+    by a second start. It begins once: a member's rerun of the served check waits for the Review 1."""
+    control, link, _github, clock = _waiting(tmp_path, monkeypatch, WAITING[kind])
+    if kind == "light" and not names:
+        assert _pass_over(control, link, clock, past_start(checks=names)) == ("taken", None)
+        assert (_started(link), control.past_review) == ([], {})  # it orders heavy checks alone, and there is none
+        return
+    assert _pass_over(control, link, clock, past_start(checks=names)) == ("taken", None)
+    for check_id in list(link.keys.values()):
+        link.finish(check_id, "failed")
+    _ticks(control, clock, 3)
+    begun = [name for _number, _sha, name in _started(link)]
+    assert sorted(begun) == sorted(names or ("lint", "unit"))
+    assert {number for number, _sha, _name in _started(link)} == {7}
+    for check_id in list(link.keys.values()):
+        link.finish(check_id, "failed")
+    _ticks(control, clock, 2)
+    assert (control.past_review, control.pending) == ({}, {})
+    link.hub.starts[THIRD] = rerun(THIRD)
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[THIRD][0], _lints(link)) == ("taken", 1)
+    assert _pass_over(control, link, clock, past_start(FOURTH)) == ("taken", None)
+    assert _lints(link) == 2
+
+
+@pytest.mark.parametrize("kind", list(WAITING))
+def test_a_release_a_tick_could_not_spend_waits_for_the_next_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The ledger is not written on the tick that would start the waiting check: nothing begins, and the release stays
+    with the run and is spent once."""
+    control, link, _github, clock = _waiting(tmp_path, monkeypatch, WAITING[kind])
+    save = control._save_ledger
+
+    def fails() -> bool:
+        return save() if not any(found.sent for found in control.past_review.values()) else False
+
+    with monkeypatch.context() as broken:
+        broken.setattr(control, "_save_ledger", fails)
+        assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+        assert _started(link) == []
+        assert {key: found.runs for key, found in control.past_review.items()} == {KEY: {"lint": 0}}
+    _ticks(control, clock, 3)
+    assert (_started(link), control.past_review) == ([(7, SHA, "lint")], {})
+
+
+@pytest.mark.parametrize("kind", list(WAITING))
+def test_a_start_of_another_workgroup_releases_no_waiting_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    control, link, _github, clock = _waiting(tmp_path, monkeypatch, WAITING[kind])
+    assert _pass_over(control, link, clock, past_start(wg=THIRD)) == ("refused", "other_workgroup")
+    assert (_started(link), control.past_review) == ([], {})
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["confirmed", "answer lost"])
+def test_an_admins_start_releases_the_retry_that_waits_when_it_comes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost: bool
+) -> None:
+    """The released check ends by a fault of the platform on the tick between the admin's new start and the poll that
+    applies it, and the hub's schedule queues it again: that run is the one the new start asked for, so it takes the
+    release along, once; also when the hub's answer to the start's end was lost."""
+    control, link, _github, clock = _waiting(tmp_path, monkeypatch, DEFINITION)
+    link.schedule = {"attempts": 3, "backoff_s": [30], "reasons": ["runner_restarted"]}
+    assert _pass_over(control, link, clock, past_start()) == ("taken", None)
+    assert _lints(link) == 1
+    link.finish(next(iter(link.keys.values())), "error", reason="runner_restarted")
+    link.lose = int(lost)
+    assert _pass_over(control, link, clock, past_start(THIRD)) == ("taken", None)
+    _ticks(control, clock, 4)
+    assert (len(set(_lint_keys(link))), len(_lint_keys(link)), control.past_review) == (2, 2, {})
+    link.finish(link.keys[_lint_keys(link)[-1]], "error", reason="runner_restarted")
+    _ticks(control, clock, 6)
+    assert len(_lint_keys(link)) == 2  # the next retry waits for the Review 1 again
 
 
 def test_a_start_the_runner_refuses_spends_its_release(tmp_path: Path) -> None:

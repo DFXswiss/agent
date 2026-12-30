@@ -101,6 +101,6 @@
   "start.reason.other_workgroup": "Eine andere Arbeitsgruppe trägt die Prüfungen dieses Pull Requests; starte sie dort.",
   "start.reason.not_from_session": "Keine Sitzung der Plattform hat den Pull Request erstellt, darum trägt niemand seine Prüfungen; starte die eigenen GitHub-Workflows des Repositorys auf GitHub.",
   "start.reason.expired": "Kein CI-Controller hat den Start rechtzeitig übernommen.",
-  "start.reason.forbidden": "Du hast keine Schreibrechte in der Arbeitsgruppe.",
+  "start.reason.forbidden": "Du hast keine Schreibrechte in der Arbeitsgruppe, oder sie ist archiviert.",
   "start.reason.mode_needs_instruction": "Ein Agent, der als Sitzung handelt, startet hier keine Prüfungen."
 }

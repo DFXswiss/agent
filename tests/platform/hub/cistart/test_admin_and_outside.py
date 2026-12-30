@@ -428,9 +428,18 @@ BEFORE = {
         " rerun) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s) RETURNING id, org_id, wg_id,"
         " repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id"
     ),
+    "end": (
+        "UPDATE hub.ci_start s SET state = %s, reason = %s, ended_at = %s, device_id = %s FROM hub.core_repo r"
+        " JOIN hub.core_pull p ON p.repo_id = r.id WHERE s.id = %s AND s.wg_id = ANY(%s::uuid[]) AND s.state = 'open'"
+        " AND s.created_at > %s AND r.org_id = s.org_id AND r.full_name = s.repo AND r.unlisted_at IS NULL"
+        " AND r.coordinated AND p.number = s.number AND p.state = 'open' AND p.head_sha = s.head_sha"
+        " RETURNING s.id, s.org_id, s.wg_id, s.repo, s.number, s.head_sha, s.checks, s.actor_id, s.state, s.reason,"
+        " s.created_at, s.ended_at, s.device_id"
+    ),
+    "end outdated": "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'",
 }
 """The statements of the hub before this change on `hub.ci_start` (`agent_hub.cistart.store` at `f072d3aaf5`:
-`OPEN_OF_WGS`, `OUTDATED`, `INSERT`)."""
+`OPEN_OF_WGS`, `OUTDATED`, `INSERT`, `END`, `END_OUTDATED`)."""
 
 
 def test_the_hub_before_this_change_runs_beside_the_new_starts(checkpoints: Checkpoints) -> None:
@@ -450,3 +459,16 @@ def test_the_hub_before_this_change_runs_beside_the_new_starts(checkpoints: Chec
     [(made, *_)] = desk.rows(BEFORE["insert"], *wrote)
     kept = desk.rows("SELECT past_review, unserved_by FROM hub.ci_start WHERE id = %s", made)
     assert kept == [(False, None)]
+    # its ends on the migrated table and under the widened check of the reason
+    ends = ((str(made), "taken", None, 1), (past, "refused", "unknown_check", 1), (beyond, "taken", None, 0))
+    for ident, state, reason, ended in ends:
+        found = desk.rows(BEFORE["end"], state, reason, now, new_id(), ident, [str(scene.wg)], since)
+        assert [(str(row[0]), row[8], row[9]) for row in found] == [(ident, state, reason)] * ended
+    desk.execute(BEFORE["end outdated"], "expired", now, beyond)
+    ended_so = desk.rows("SELECT state, reason FROM hub.ci_start WHERE id = %s", beyond)
+    assert ended_so == [("expired", None)]
+    # the ends of the new hub stand beside them: the reason the old check refused
+    again = new_id()
+    desk.rows(BEFORE["insert"], again, *wrote[1:])
+    assert device_end(checkpoints, again, "refused", "other_workgroup")[0] == 200
+    assert desk.rows(BEFORE["open"], [str(scene.wg)], since, 100) == []
