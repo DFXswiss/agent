@@ -80,8 +80,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 - The check of the launcher: `make launcher-check`.
   No automatic job runs it (ADR-1998, amendment on runners of their own): not the light check of a pull request, not the merge queue, not a push, so a broken launcher is no longer seen on a pull request.
-  The job `e2e static` of `platform-web.yml`, a heavy suite a person starts (`gh workflow run platform-web.yml --ref <branch>`, or a run of all heavy suites), runs it.
-  After the check, that job runs the guard of `tests/platform/launcher` that reads the build (`python3 -I scripts/light_consistency.py launcher`).
+  The heavy test run `web/static checks of the end-to-end tests` runs it, in the hub's nightly measuring run or with `python3 scripts/due_tests.py run`, never in a workflow ([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)).
+  After the check, that run starts the guard of `tests/platform/launcher` that reads the build (`python3 -I scripts/light_consistency.py launcher`).
   The row of the run `web/static checks of the end-to-end tests` in `docs/platform/test-results.csv` documents the last result; whoever changes the launcher can run `make launcher-check` in a clone before the merge.
   It runs `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).

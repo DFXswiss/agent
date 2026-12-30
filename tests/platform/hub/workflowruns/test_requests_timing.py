@@ -56,7 +56,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.merging.support import HEAD, repo_id
 from tests.platform.hub.quiet import quiet
 
-from .support import AGENT, APP, FORK, GITHUB, HOOK, IDS, LEAD, OUTSIDE, SUITE, Estate
+from .support import AGENT, APP, FORK, GITHUB, HOOK, IDS, LEAD, OUTSIDE, SECOND, SUITE, Estate
 
 RUNS, STALE, FORKS, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 5_000, 100_000, 100_000, 500
 REASONS, REPOSITORIES, PULLS, LINKS, TAKEN, WAITING = 20_000, 2_000, 10_000, 50, 50_000, target.AHEAD - 1
@@ -339,7 +339,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     """The statements of the routes and the job on the seeded tables, with the parameters these give them."""
     of = {"github": GITHUB[AGENT], "owner": "dfxswiss", "branch": "develop"}
     asked = {"org": estate.org, "repo": AGENT, "branch": "develop", "without": slots.NOBODY, "file": SUITE}
-    files = [slots.PATH + SUITE, slots.PATH + "test.yml"]
+    files = [slots.PATH + SUITE, slots.PATH + SECOND]
     run = {"run": 1_000_500, "attempt": 0}
     queued, claimed = reopened(owner, now, jobs.TABLES[False])
     waiting, taken = reopened(owner, now, jobs.TABLES[True])

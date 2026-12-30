@@ -179,3 +179,31 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    The judgement accepts less than before, so the version is new (`login-form-file-states` after `login-form-formed-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
    The type change of point 1 takes one more (`login-form-type-changes`): a list one file short behind the second entry of a type change was read before and is cut now, so the judgement accepts less there as well.
    The full comparison page of point 1 takes another (`login-form-full-pages`): a page of 300 entries or more stood in for the list before and proves nothing now.
+
+## Amendment of 2026-12-30: the definition at the tip of the base branch
+
+On the defect #4579 repairs.
+Points 3 and 5 of the amendment of 2026-12-28 change as follows, with a new version of the evidence; the rest stands.
+
+1. **The hub judges by the definition the controller stamps (amends point 3).**
+   The CI controller reads `.agent/ci.json` at the tip of the base branch, by its name.
+   The hub read it at the base's SHA of GitHub's answer of the pull request, which GitHub does not move with a push to the base.
+   So after a change of the file every open head whose recorded base was older was held as `aggregate_earlier` for good, whatever the controller posted, and a green result of the old definition still counted there.
+   The build now asks GitHub for the tip of the base branch itself (`GET …/git/ref/heads/{base}`, `hubfacts._tip`) and reads the definition at exactly that SHA.
+   The tip is always asked and never shared between builds (`AppRead.fresh`), and the file is still never read by the base's name, whose shared answer could be of before a push.
+   An aggregate stamped under any other definition than the one at the tip never counts.
+   A tip that does not read holds the head as `aggregate_unread`, as a definition that does not read does; the hub never falls back to GitHub's recorded base.
+2. **The last read asks for the tip again (amends point 5).**
+   Whether the definition changed during the build is judged by the tip read at first and the tip read at last (`hubfacts._definition_moved`), not by the bases GitHub records in its two answers.
+   A tip that moved with the same definition keeps the build; another definition, or one that does not read at the new tip, raises `Moved`.
+   The comparison of the judged files still follows GitHub's recorded base, since GitHub lists the files of a pull request from it.
+3. **A push to the base and a merge of the hub outdate the kept facts (new).**
+   A push that takes the merge state of an open pull request from current to not current moves its `changed_at`, so its facts are built again at once.
+   A push while the merge state is not current changed nothing, so facts built since the push before could decide under the old definition until the queued read.
+   For a repository whose light checks the platform runs, such a push now moves `changed_at` as well (`agent_hub.pulls.handoff`), whatever files it changes, since a delivery's list of files may be cut.
+   A merge of the hub in such a repository does the same at once for every other open pull request of the base (`agent_hub.merging.executor._base_moved`), before the next request of that base runs, so none merges under the definition the merge replaced while the push event is on its way.
+   A remembered build stands on the proven tip of its base, so a push never renews it.
+   A push whose delivery is lost shows with the reader's reconciliation, and facts older than `MAX_AGE_S` decide nothing in any case.
+4. **A new version (`definition-at-base-tip` after `login-form-full-pages`).**
+   Facts kept by the hub before may hold a head wrongly or pass one wrongly, so they decide nothing and are due at once after the deployment.
+   The heads held until then are judged anew without a push of their own.

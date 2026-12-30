@@ -142,6 +142,21 @@ def test_place_says_it_does_not_know_when_the_answer_was_lost() -> None:
     assert quiet.calls == []
 
 
+def test_a_ticket_is_settled_without_a_key_and_an_unclear_answer_says_so() -> None:
+    """The question names the ticket of the request and nothing sealed. A lost answer (None) and a hub that refuses the
+    question (empty) say nothing about the check."""
+    row = {"id": "p", "state": "ended", "reason": "cancelled", "target_id": None, "result_sealed": None}
+    hub = _Hub(HubTransportError("hub_unreachable"), HubRefusal(503, "unavailable"), HubRefusal(400, "x"), dict(row))
+    placer = placed.Placer(hub, _no_key, lambda _line: None)
+
+    async def asked() -> list[object]:
+        return [await placer.withdraw("s", CHECK_KEY, NONCE, 2, "stopped") for _ in range(4)]
+
+    assert asyncio.run(asked()) == [None, None, {}, row]
+    body = {"ticket": placed.ticket_of(CHECK_KEY, NONCE), "session_id": "s", "cpus": 2, "reason": "stopped"}
+    assert hub.calls == [(placed.CANCEL, body)] * 4
+
+
 def test_the_other_requests_answer_as_the_hub_had_said_no_when_it_is_not_reached() -> None:
     lost = HubTransportError("hub_unreachable")
     placer = placed.Placer(_Hub(lost, lost, lost, HubRefusal(404, "not_found")), _key, lambda _line: None)

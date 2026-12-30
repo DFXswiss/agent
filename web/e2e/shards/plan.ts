@@ -1,8 +1,8 @@
-// The shards of the Playwright suite in CI (07-testing.md, `platform-web-e2e.yml`): each shard is a job on a runner of
-// its own with its own PostgreSQL and its own hubs (the lanes of `fixtures/env.ts` that its projects need), so no lane
-// shares the runner's four cores with a lane of another shard. The job `merge` then proves that the shards together
-// ran the whole suite, every test exactly once (`inventoryGaps`), and runs the gates of the global teardown over the
-// merged data of all shards: the merged coverage gate and the volume gate (`merge.ts`). Nothing here imports
+// The shards of the Playwright suite (07-testing.md; no workflow runs them, ADR-4554): each shard is a job on a runner
+// of its own with its own PostgreSQL and its own hubs (the lanes of `fixtures/env.ts` that its projects need), so no
+// lane shares the runner's four cores with a lane of another shard. The job `merge` then proves that the shards
+// together ran the whole suite, every test exactly once (`inventoryGaps`), and runs the gates of the global teardown
+// over the merged data of all shards: the merged coverage gate and the volume gate (`merge.ts`). Nothing here imports
 // Playwright, so Vitest checks it (`tests/scripts/e2e-shards.test.ts`).
 //
 // A shard names Playwright projects and, for a lane too long for one runner, a part of them (`--shard i/n`): Playwright
@@ -24,7 +24,7 @@ const projects = (...names: string[]): string[] => names.map((name) => `--projec
 const PERFORMANCE = ['performance', 'performance-mobile', 'performance-mobile-iphone'];
 
 /**
- * The shards, in the order of the workflow's matrix. The volume lanes and the desktop device lane run one test at a time
+ * The shards, in their fixed order. The volume lanes and the desktop device lane run one test at a time
  * (one worker each) and took the longest; they are split in parts. The time to interactive runs alone, on a quiet
  * runner (`--no-deps`: its dependency on the rest of the suite is replaced by the job `merge`, which fails when any
  * shard failed).

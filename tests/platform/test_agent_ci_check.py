@@ -177,22 +177,17 @@ def test_the_path_filters_are_those_of_the_workflows() -> None:
     )
     # no trigger of platform-static.yml has a paths filter (no pull_request trigger at all since ADR-957)
     assert all("paths" not in (spec or {}) for spec in workflow("platform-static.yml")[True].values())
-    # platform-web.yml runs only by hand since ADR-889, or called by `heavy-results.yml` (ADR-2559);
-    # the check `web` keeps the paths it had on pull requests
-    on = workflow("platform-web.yml")[True]
-    assert set(on) == {"workflow_dispatch", "workflow_call"}
-    assert on["workflow_dispatch"] is None
+    # the check `web` keeps the paths platform-web.yml had on pull requests; the workflow is gone (ADR-4554)
     assert ci.WEB_PATHS == (
         "web/**",
         "contracts/**",
         "tests/vectors/**",
         "src/agent_platform/guide.md",
-        ".github/workflows/platform-web.yml",
     )
 
 
 def test_the_legacy_rule_names_the_platform_areas() -> None:
-    """The rule the job `scope` of test.yml applied until that suite became manual-only (ADR-863): the files the legacy
+    """The rule the job `scope` of test.yml applied until ADR-863: the files the legacy
     run loads always count, the platform areas of ADR-001 never, every other file does."""
     assert ci.LEGACY_ALWAYS == (
         "scripts/pytest_shard.py",
@@ -232,7 +227,7 @@ def test_legacy_needed(files: list[str], legacy: bool) -> None:
         ("Makefile", True, False),
         ("sub/Makefile", False, False),
         ("docs/platform/x.md", False, False),
-        (".github/workflows/platform-web.yml", False, True),
+        (".github/workflows/platform-static.yml", True, False),
     ],
 )
 def test_matches_reads_paths_as_github_does(path: str, static: bool, web: bool) -> None:
@@ -255,7 +250,7 @@ def test_a_suite_with_nothing_to_check_passes_at_once(root: Path) -> None:
     # a change of Markdown files alone runs `static`: `make platform-lint` checks their layout (ADR-1040)
     assert ci.needed("static", ["docs/platform/adr/817-x.md"]) is None
     assert ci.needed("static", ["README.md"]) is None
-    assert ci.needed("web", ["docs/x.md"]) == "no file platform-web.yml checks changed"
+    assert ci.needed("web", ["docs/x.md"]) == "no file the web checks read changed"
     assert ci.needed("legacy", ["docs/platform/x.md"]).startswith("only platform areas changed")
     assert ci.needed("platform", ["docs/x.md"]) is None  # the plan decides
     assert ci.needed("static", []) is None  # an unreadable change runs everything

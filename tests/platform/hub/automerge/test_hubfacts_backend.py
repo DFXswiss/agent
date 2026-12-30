@@ -78,8 +78,8 @@ STATES = pytest.mark.parametrize(
 GREEN = ("agent/format", "agent/checks", "agent/ci")
 MIGRATION = "migration/1700000000000-example-change.js"
 TIP, MOVED = "c" * 40, "d" * 40
-"""The base's SHA that GitHub's answer of the pull request names and the base's proven tip (`standing.tips`), and its
-SHA after a push."""
+"""The base's SHA that GitHub's answer of the pull request names, which is also the tip of the base branch and its
+proven tip (`standing.tips`) until a push, and the tip after one."""
 IDS = 100
 """GitHub's ID of the oldest status of a head the world posts; each later one has the next."""
 
@@ -125,6 +125,11 @@ def listing(read: Answers, listed: list[dict[str, Any]], repo: str = JUDGED) -> 
     return read
 
 
+def tip_at(sha: object) -> dict[str, Any]:
+    """GitHub's answer of `GET …/git/ref/heads/{base}` for a branch at `sha` (`hubfacts._tip`)."""
+    return {"ref": "refs/heads/develop", "object": {"type": "commit", "sha": sha}}
+
+
 def finished(repo: str = JUDGED, *, body: str | None = "Summary", files: list[str] | None = None) -> Answers:
     """The read of a finished head: green statuses of the platform, no GitHub run on the head or the merge commit."""
     base = f"/repos/{repo}"
@@ -150,6 +155,8 @@ def finished(repo: str = JUDGED, *, body: str | None = "Summary", files: list[st
             base: {"allow_merge_commit": False, "allow_squash_merge": True, "default_branch": "develop"},
             f"{base}/rules/branches/develop": [],
             f"{base}/rules/branches/staging": [],
+            f"{base}/git/ref/heads/develop": tip_at(TIP),
+            f"{base}/git/ref/heads/staging": tip_at(TIP),
         },
         files={".github/auto-merge.json": json.dumps({"schema": "auto-merge/v1", "classes": {}})},
         pulls=[found],
@@ -437,9 +444,9 @@ def test_a_new_or_foreign_status_builds_again(statuses: tuple[ci.Status, ...]) -
 
 
 def test_a_changed_definition_of_the_base_builds_again() -> None:
-    """The definition is read at the base's SHA of the build's answer of the pull request and stands on the base only
-    where that SHA is the proven tip: a build that judged the definition of another commit than the tip is not
-    remembered, and a push that moves the tip after a remembered build builds again."""
+    """The definition is read at the tip the build read itself and stands on the base only where that SHA is the proven
+    tip: a build that judged the definition of another commit than the proven tip is not remembered, and a push that
+    moves the tip after a remembered build builds again."""
     held = mirrored_with(mirror_status(77))
     assert covered(held, {"develop": MOVED}) == [None, {}]
     assert not seen_of(held).same("inputs", held, {"develop": MOVED}, LATER)
@@ -630,21 +637,33 @@ def test_the_list_agrees_only_with_the_same_newest_status(
     assert hubfacts._agrees(newest, shown) is agrees
 
 
-# -- the definition at the base's SHA (finding 2 of Review 2 of #3884) ------------------------------------------------
+# -- the definition at the tip of the base branch (finding 2 of Review 2 of #3884, #4579) ----------------------------
 
 
 A_DEFINITION, B_DEFINITION = json.dumps({"checks": [{"name": "format"}]}), json.dumps({"checks": [{"name": "lint"}]})
+REF = "/git/ref/heads/"
+"""The part of GitHub's path that names a branch's ref (`hubfacts._tip`)."""
 
 
 class AtSha(Answers):
     """The world whose `.agent/ci.json` differs by the ref it is read at (`by_ref`) and whose last read of the pull
-    request (`fresh`) shows `change`; it records the refs the definition was read at and how the last read was asked."""
+    request (`fresh`) shows `change`; it records the refs the definition was read at and how the last read was asked.
+    The base branch is at `tips` one read after the other, the last one for good; by default at `TIP` first and then
+    where `change` moved GitHub's recorded base, if it did. `tip_reads` counts them."""
 
-    def __init__(self, read: Answers, by_ref: dict[str, str], change: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        read: Answers,
+        by_ref: dict[str, str],
+        change: dict[str, Any] | None = None,
+        tips: tuple[object, ...] | None = None,
+    ) -> None:
         super().__init__(answers=read.answers, files=read.files, pulls=read.pulls)
         self.by_ref, self.change = by_ref, change or {}
+        self.tips = [TIP, self.change.get("base", {"sha": TIP}).get("sha")] if tips is None else list(tips)
         self.refs: list[str] = []
         self.whole: list[bool] = []
+        self.tip_reads = 0
 
     async def file(self, repo: str, path: str, ref: str) -> Any:
         if path != gate.PATH:
@@ -653,27 +672,123 @@ class AtSha(Answers):
         return self.by_ref.get(ref)
 
     async def fresh(self, path: str, params: Any = None, *, whole: bool = False) -> Any:
+        if REF in path:
+            self.tip_reads += 1
+            now = self.tips.pop(0) if len(self.tips) > 1 else self.tips[0]
+            if isinstance(now, Exception):
+                raise now
+            return tip_at(now)
         self.whole.append(whole)
         return {**(await self.get(path)), **self.change}
 
 
-def stamped_by(definition: str, by_ref: dict[str, str], change: dict[str, Any] | None = None) -> AtSha:
+def stamped_by(
+    definition: str,
+    by_ref: dict[str, str],
+    change: dict[str, Any] | None = None,
+    tips: tuple[object, ...] | None = None,
+) -> AtSha:
     """A finished head whose controller stamped its aggregate with the digest of `definition`."""
     digest = gate.version_of(definition.encode("utf-8"))
-    return AtSha(listing(finished(), [posted("success", digest=digest)]), by_ref, change)
+    return AtSha(listing(finished(), [posted("success", digest=digest)]), by_ref, change, tips)
 
 
 def base_at(sha: str | None) -> dict[str, Any]:
     return {"base": {"ref": "develop", "repo": {"default_branch": "develop"}, **({} if sha is None else {"sha": sha})}}
 
 
-def test_the_definition_is_read_at_the_base_s_sha_of_the_build_s_answer(rules: JudgedRules) -> None:
+def test_the_definition_is_read_at_the_sha_of_the_base_s_tip(rules: JudgedRules) -> None:
     """A read of the base's files by its name may be an answer another build of the pass read before a push (`MEMO_S`):
-    the build reads the definition at the SHA its own answer of the pull request names, so the aggregate stamped with
-    that definition counts, whatever the branch's name answered."""
+    the build reads the definition at the SHA of the tip it asked itself, so the aggregate stamped with that definition
+    counts, whatever the branch's name answered. The tip is read once at first and once at the last read."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, "develop": B_DEFINITION})
     assert build(read)["checks"] == "success"
-    assert (read.refs, read.whole) == ([TIP], [True])
+    assert (read.refs, read.whole, read.tip_reads) == ([TIP], [True], 2)
+
+
+def test_a_definition_changed_on_the_base_counts_though_github_names_the_old_base(rules: JudgedRules) -> None:
+    """The defect of #4579: GitHub leaves `base.sha` of an open pull request at the commit the base had at its last
+    change. After a push that changed `.agent/ci.json` the controller stamps the aggregate with the definition at the
+    tip, so the hub judges by that one too. Before, it read the definition at `base.sha`, held the head as
+    `aggregate_earlier` and never merged it."""
+    read = stamped_by(B_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(MOVED,))
+    facts, faults = built_with_faults(read)
+    assert (facts["checks"], facts["light_missing"], held(facts), faults) == ("success", False, [], [])
+    assert read.refs == [MOVED]
+
+
+def test_an_aggregate_of_the_old_definition_does_not_count_though_github_names_the_old_base(
+    rules: JudgedRules,
+) -> None:
+    """The other side of #4579: a green result of the definition before the push to the base, at which GitHub's
+    `base.sha` still stands, passes no head; the controller judges it anew. Before, it counted and could merge."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["light_missing"]) == ("pending", True)
+    assert held(facts) == [[platform_light.STATUS, check_details.AGGREGATE_EARLIER]]
+
+
+def test_a_definition_that_changes_during_the_build_moves_it_though_github_names_the_old_base(
+    rules: JudgedRules,
+) -> None:
+    """The last read asks for the tip again: `base.sha` of the last answer is the first one's, the branch moved to
+    another definition, so the build is not kept."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: B_DEFINITION}, tips=(TIP, MOVED))
+    with pytest.raises(hubfacts.Moved):
+        build(read)
+    assert read.refs == [TIP, MOVED]
+
+
+@pytest.mark.parametrize(
+    ("tips", "refs"), [((MOVED,), [MOVED]), ((TIP, MOVED), [TIP, MOVED])], ids=["before the build", "during the build"]
+)
+def test_a_base_that_moved_without_a_change_of_the_definition_changes_nothing(
+    rules: JudgedRules, tips: tuple[object, ...], refs: list[str]
+) -> None:
+    """Most pushes to the base leave `.agent/ci.json` alone: the aggregate counts on and the build stands, at the price
+    of one read of the file per new tip."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, tips=tips)
+    assert build(read)["checks"] == "success"
+    assert read.refs == refs
+
+
+def test_a_base_without_the_file_counts_the_digest_of_none(rules: JudgedRules) -> None:
+    """A repository without `.agent/ci.json` has the digest of no file, at every tip (`gate.version_of(None)`)."""
+    read = AtSha(finished(), {}, tips=(TIP, MOVED))
+    assert build(read)["checks"] == "success"
+    assert read.refs == [TIP, MOVED]
+
+
+@pytest.mark.parametrize(
+    "tip",
+    [GitHubAppError("unavailable", 502), GitHubAppError("not_found", 404), None, "D" * 40, 7],
+    ids=["a failure", "no such branch", "no SHA", "a SHA out of form", "no text"],
+)
+def test_a_tip_that_does_not_read_holds_the_head_as_unread(rules: JudgedRules, tip: object) -> None:
+    """Without the tip nothing says under which definition the aggregate must stand: the head is held, no file is read,
+    least of all at GitHub's `base.sha`, and the build is built again soon (`UNREAD`)."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(tip,))
+    facts, faults = built_with_faults(read)
+    assert (facts["checks"], held(facts)) == ("pending", [[platform_light.STATUS, check_details.AGGREGATE_UNREAD]])
+    assert (faults, read.refs, read.tip_reads) == ([hubfacts.UNREAD], [], 1)
+
+
+def test_a_tip_that_no_longer_reads_at_the_last_read_moves_the_build(rules: JudgedRules) -> None:
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(TIP, GitHubAppError("unavailable", 502)))
+    with pytest.raises(hubfacts.Moved):
+        build(read)
+
+
+def test_a_rate_limit_at_the_read_of_the_tip_ends_the_build(rules: JudgedRules) -> None:
+    """A limit of GitHub holds the reader, as at every other read (`rules.read.HOLDING`); it is no unread tip."""
+    with pytest.raises(GitHubAppError):
+        build(stamped_by(A_DEFINITION, {TIP: A_DEFINITION}, tips=(GitHubAppError("rate_limited", 403),)))
+
+
+def test_the_tip_of_a_branch_with_a_special_name_is_asked_by_its_quoted_path() -> None:
+    """A branch name may hold a sign that ends a URL's path; its slashes stay, as GitHub names the ref."""
+    read = Answers(answers={f"/repos/{JUDGED}/git/ref/heads/release/a%23b": tip_at(TIP)})
+    assert asyncio.run(hubfacts._tip(read, JUDGED, "release/a#b")) == TIP
 
 
 COMPARED = f"/repos/{JUDGED}/compare/{MOVED}...{HEAD}"
@@ -1048,11 +1163,12 @@ def test_a_base_that_moved_to_another_definition_moves_the_build(rules: JudgedRu
         build(read)
 
 
-def test_an_answer_that_names_no_base_sha_holds_the_head(rules: JudgedRules) -> None:
+def test_an_answer_that_names_no_base_sha_changes_nothing_of_the_definition(rules: JudgedRules) -> None:
+    """The definition no longer rests on GitHub's `base.sha`: where an answer names none, the tip decides alone."""
     read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION})
     read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"].update(base_at(None))
-    facts = build(read)
-    assert (facts["checks"], held(facts), read.refs) == ("pending", [[platform_light.STATUS, "aggregate_unread"]], [])
+    assert build(read)["checks"] == "success"
+    assert read.refs == [TIP]
 
 
 @pytest.mark.parametrize("figure", hubfacts.JUDGED_FIGURES)
@@ -1062,10 +1178,11 @@ def test_other_figures_of_the_files_at_the_last_read_move_a_judged_build(rules: 
 
 
 def test_another_repository_is_asked_its_last_read_as_before(rules: JudgedRules) -> None:
-    """No definition is read, the deliveries may stand for the last read, and other figures change nothing."""
+    """No tip and no definition is read, the deliveries may stand for the last read, and other figures change
+    nothing."""
     read = AtSha(finished(OTHER), {}, {"additions": 5, **base_at(MOVED)})
     assert held(build(read, OTHER, noticing=())) == []  # built, not moved
-    assert (read.refs, read.whole) == ([], [False])
+    assert (read.refs, read.whole, read.tip_reads) == ([], [False], 0)
 
 
 # -- the controller's newest status on an early page (finding 4 of Review 2 of #3884) --------------------------------
@@ -1264,7 +1381,7 @@ def test_the_judgement_follows_the_text_and_the_files(
     found = read.pulls[0]
     if changed is not None:
         found["changed_files"] = changed  # GitHub listed fewer files than the pull request changes
-    found["base"] = {**found["base"], "ref": base}  # the base's SHA names the definition (`hubfacts._definition`)
+    found["base"] = {**found["base"], "ref": base}  # its tip names the definition (`hubfacts._tip`)
     rules.config = {"lifecycle": dict(lifecycle), "auto_merge": {"bases": ["develop", "staging"]}}
     facts = build(read)
     assert facts["checks"] == state

@@ -41,6 +41,9 @@ MARKED = {**GREEN, hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}
 OLDER = {**GREEN, hubfacts.EVIDENCE_CHECK: "an earlier version"}
 PREVIOUS = {**GREEN, hubfacts.EVIDENCE_CHECK: "unidentified-creator-moved-files"}
 """Facts of the version before the forms of a login and of a file entry (Review 2 of #4212)."""
+AT_BASE_SHA = {**GREEN, hubfacts.EVIDENCE_CHECK: "login-form-full-pages"}
+"""Facts of the version that judged the aggregate by the definition at GitHub's `base.sha` (#4579): green under an old
+definition, so nothing decides on them."""
 NOTICED = {**GREEN, mergerules.NOTICE_OWED: True}
 """Facts without the mark as a deciding statement reads them for a repository a rule of the notice selects now."""
 UNNOTICED = {**GREEN, mergerules.NOTICE_OWED: False}
@@ -65,6 +68,7 @@ def row(facts: dict[str, Any]) -> tuple[Any, ...]:
         (OLDER, None, False),
         (PREVIOUS, BACKEND, False),
         (PREVIOUS, OTHER, False),
+        (AT_BASE_SHA, BACKEND, False),
         (NOTICED, OTHER, False),
         (NOTICED, None, False),
         ({**NOTICED, **MARKED}, OTHER, True),
@@ -82,6 +86,7 @@ def row(facts: dict[str, Any]) -> tuple[Any, ...]:
         "an older version, no repository named",
         "the version before the forms, platform checks",
         "the version before the forms, another repository",
+        "the version that judged the definition at GitHub's recorded base",
         "a repository the notice selects",
         "a repository the notice selects, no name",
         "a repository the notice selects, current version",
@@ -148,6 +153,7 @@ def test_the_version_of_the_evidence_changes_no_key_of_the_facts() -> None:
         (BACKEND, {}, True),
         (BACKEND, {hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}, False),
         (BACKEND, {hubfacts.EVIDENCE_CHECK: "an earlier version"}, True),
+        (BACKEND, {hubfacts.EVIDENCE_CHECK: "login-form-full-pages"}, True),
         (None, {}, False),
         (None, {hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}, False),
         (None, {hubfacts.EVIDENCE_CHECK: "an earlier version"}, True),
@@ -156,6 +162,7 @@ def test_the_version_of_the_evidence_changes_no_key_of_the_facts() -> None:
         "a hub before the mark, platform checks",
         "the current version",
         "an older version",
+        "the version that judged the definition at GitHub's recorded base",
         "a hub before the mark, another repository",
         "the current version, another repository",
         "an older version, another repository",
@@ -165,7 +172,8 @@ def test_facts_without_the_current_evidence_are_due_at_once(
     scene: Scene, repo: str | None, facts: dict[str, Any], due: bool
 ) -> None:
     """Facts built just now, after the reader's newest change: due at once only where no decision may take them, so
-    after a deployment that changes the version the facts a hub before it kept are rebuilt in its first passes."""
+    after a deployment that changes the version the facts a hub before it kept are rebuilt in its first passes. So the
+    heads the hub held under an old definition of the checks (#4579) are judged anew without a push of their own."""
     if repo is not None:  # the reader keeps a repository's name in lower case (`core_repo_full_name_check`)
         scene.desk.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", repo.lower(), str(scene.repo.id))
     _ahead(scene)
