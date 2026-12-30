@@ -1625,6 +1625,9 @@ checks`), which also says who can merge it when only a person can (`not_admin`, 
 Use it only when your user asks for it.
 `pr list` and `pr show` also carry what the merge of a link left open (ADR-1153: a merge never waives Review 2 or its fixes): `obligation` (`state` `review`, `fix` or `met`, `opened_at`, `fix`) and `obligation_line` (`Merged, review pending`, `Merged, fix pending`, or null).
 A merged pull request is no open pull request, so plain `pr list` does not list it; `pr list --obligations` (with `--wg`, `--task` or `--org`) lists exactly the merged pull requests whose reviews or fixes are still owed, and `pr show` names the obligation of the one pull request.
+Plain `pr list` holds only pull requests the hub holds as open.
+`pr list --unknown` (with `--wg`, `--task` or `--org`) lists the links whose state the hub does not know, each with `link_state_reason`: `not_core` (the hub does not read the repository), `not_tied` (nobody named the pull request to the hub, see `pr name`), `not_read_yet` or `read_failed`.
+Every link carries `link_state` (`open`, `ended`, `unknown`), its reason and `link_age` (`24h`, `3d`, `7d`: open for longer than that; null before) as the hub stored them, all null from an older hub.
 
 The platform keeps no readable list of pull requests: each link is encrypted with the workgroup's key, and the tool
 opens it on this computer.
@@ -1669,7 +1672,7 @@ The responsible person of a pull request is the person set for its link, else th
 (an agent account counts for its person).
 `people` is null while the platform has the feature `pulls_stale_by_person` off (see `features` of the hub's
 configuration) and from an older hub, which sends no breakdown.
-`--by-person` reads no link and no state, so `--task`, `--all`, `--obligations`, `--fresh`, `--no-status` and `--wait`
+`--by-person` reads no link and no state, so `--task`, `--all`, `--unknown`, `--obligations`, `--fresh`, `--no-status` and `--wait`
 are refused with it (`invalid_argument`, `reason: by_person`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:

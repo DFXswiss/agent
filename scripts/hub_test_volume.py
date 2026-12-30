@@ -35,6 +35,7 @@ The data set is built the way the clients build it - nothing bypasses the encryp
   `scripts/hub_test_events.py` does for subagent sessions;
 - the pull-request links are made by the founder through the hub's `link_by_user` (the route's store step) with the
   body sealed under the workgroup key and the tag of 04-crypto.md section 4.11a, like a browser links an address;
+  what the hub read of each pull request is a row without content, inserted directly;
 - the fleet (after the join, never cached: presence and samples are of the running hub): the further platform devices
   enroll and are certified like every device of the double (`create_device`); the foreign organizations are created
   through `create_org` by founders of their own, a private one with a platform invitation bound to its founder as a
@@ -130,6 +131,13 @@ the cache's `MAX_AGE` of 12 hours (`scripts/hub_test_volume_cache.py`) and a run
 YOUNG_LINKS_BACK = timedelta(hours=2)
 """How far back the younger half starts: past the 15 minutes of ADR-608's bound as before, and inside 24 hours with
 more than eight hours to spare after the cache's `MAX_AGE` of 12 hours, so it never turns old during a volume run."""
+Held = tuple[str | None, str | None]
+"""What the hub holds of a named pull request (`hub.pr_link_pull`): its `state` and the `read_error` of its read."""
+LINKS_OPEN: tuple[Held | None, ...] = (("open", None),)
+LINKS_UNKNOWN: tuple[Held | None, ...] = (None, (None, None), (None, "not_installed"), (None, "failed"))
+"""What makes a link's state unknown, by the reasons `not_tied` (nobody named its pull request to the hub),
+`not_read_yet`, `not_core` and `read_failed`."""
+LINKS_ENDED: tuple[Held | None, ...] = (("merged", None), ("closed", None))
 
 COUNTS: dict[str, int] = {
     "chat_per_kind": 10_000,
@@ -148,6 +156,8 @@ COUNTS: dict[str, int] = {
     "community_messages": 2_000,
     "community_mutes": 120,
     "pr_links": 1_000,
+    "pr_links_unknown": 160,
+    "pr_links_ended": 40,
     "task_links": 1_000,
     "task_changes": 180,
     "log_queries": 500,
@@ -226,6 +236,9 @@ subscriptions that served the organization in (about 1.27 million rows, as in pr
 primary record of the second program) carry `value_usage_sessions` sessions of the volume org in every five-minute slot
 of the last `value_usage_days` days and `value_usage_foreign` sessions of another organization; the shared
 subscriptions get none, so "Who used how much" keeps its data.
+`pr_links`, `pr_links_unknown`, `pr_links_ended`: the linked pull requests of the volume workgroup by the state the hub
+stores (`Seeder.pr_links`, contracts/changes/PULLS-LINK-STATES.md): the open ones of its lists and figures, the ones of
+unknown state, more than one page of 100 and a quarter for each reason, and the ended ones, in no list of the workgroup.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
 `pull_notes`: the notes of tasks about the first pull request of `core_pulls` (ADR-2925), so its card shows five and its
@@ -818,7 +831,10 @@ class Seeder:
         self.live = [
             (tasks[2 + index], self.session(org, tasks[2 + index])) for index in range(counts["live_sessions"])
         ]
-        self.pr_links(founder, org, tasks[:2], counts["pr_links"], members)
+        self.pr_links(
+            founder, org, tasks[:2], counts["pr_links"],
+            members=members, others=(counts["pr_links_unknown"], counts["pr_links_ended"]),
+        )  # fmt: skip
         lap("pr links")
         self.links_and_changes(founder, org, tasks, counts)
         lap("task links and changes")
@@ -1780,24 +1796,39 @@ class Seeder:
         return "\n".join(lines)[:BIG]
 
     def pr_links(
-        self, founder: Actor, org: Org, tasks: Sequence[str], count: int, members: Sequence[Actor] = ()
+        self,
+        founder: Actor,
+        org: Org,
+        tasks: Sequence[str],
+        count: int,
+        *,
+        members: Sequence[Actor] = (),
+        others: tuple[int, int] = (0, 0),
     ) -> None:
-        """`count` pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task, one
-        second apart in their order. The older half starts `OLD_LINKS_BACK` (3 days) back and the younger half
-        `YOUNG_LINKS_BACK` (2 hours) back, so the first half is older than 24 hours and the second half is not, with
-        hours to spare on both sides for the whole time a cached data set is used: the pages of the old ones per
-        responsible person (PR-STALE-BY-PERSON) have rows and the figure "Older than 24 h" is exactly half the links.
-        Every second old link has a person of its own set by hand, in turn one of the first `STALE_PERSONS` members (the
-        task's person the others), so the breakdown names more than ten persons and its "Show all {n}" leads to the
-        sub-page. The links' relative order, their tasks and the tasks' persons stay as they were."""
+        """`count` open pull requests linked by the founder (`link_by_user`, sealed bodies), 3 of 4 to the big task, and
+        after them `others` to the small task: so many of unknown state, in turn for each of its four reasons, and so
+        many ended ones, in turn merged and closed. The hub holds what makes them so in its own row of the pull request
+        a member named (`hub.pr_link_pull`, written directly: the lane reads no GitHub), and none for the reason
+        `not_tied`; the hub's jobs read and settle links of closed tasks only, so the rows stay as they are, and the job
+        `contexts.link_states` stores the states and figures from them.
+
+        The links of each kind are one second apart in their order. The older half starts `OLD_LINKS_BACK` (3 days) back
+        and the younger half `YOUNG_LINKS_BACK` (2 hours) back, so the first half is older than 24 hours and the second
+        half is not, with hours to spare on both sides for the whole time a cached data set is used: the pages of the
+        old ones per responsible person (PR-STALE-BY-PERSON) have rows and the figure "Older than 24 h" is exactly half
+        the open ones. Every second old open link has a person of its own set by hand, in turn one of the first
+        `STALE_PERSONS` members (the task's person the others), so the breakdown names more than ten persons and its
+        "Show all {n}" leads to the sub-page."""
         key = org.keys[("wg", org.wg, 1)]
         link_key, body_key = context_format.pr_link_key(key), context_format.pr_link_body_key(key)
         at, half = now(), count // 2
+        kinds = [(LINKS_OPEN, count), (LINKS_UNKNOWN, others[0]), (LINKS_ENDED, others[1])]
+        links = [(held[place % len(held)], place, size) for held, size in kinds for place in range(size)]
         with self.pool.connection() as connection, connection.transaction():
-            for index in range(count):
-                start = at - (OLD_LINKS_BACK if index < half else YOUNG_LINKS_BACK)
+            for index, (held, place, size) in enumerate(links):
+                made = at - (OLD_LINKS_BACK if place < size // 2 else YOUNG_LINKS_BACK) + timedelta(seconds=place)
                 repo, number = f"volume-org/repository-{index % 20:02d}", index + 1
-                task = tasks[0] if index % 4 else tasks[1]
+                task = tasks[0] if index % 4 and index < count else tasks[1]
                 tag = context_format.pr_link_tag(link_key, repo, number)
                 sealed = context_format.seal_pr_link(
                     body_key, wg_id=org.wg, epoch=1, tag=tag, task_id=task, origin=f"user:{founder.id}", repo=repo,
@@ -1805,9 +1836,18 @@ class Seeder:
                 )  # fmt: skip
                 context_store.link_by_user(
                     connection, UUID(founder.id), UUID(org.wg), epoch=1, tag=tag, sealed=sealed, task_id=task,
-                    now=start + timedelta(seconds=index),
+                    now=made,
                 )  # fmt: skip
-                if members and index < count // 2 and index % 2:
+                if held is not None:
+                    state, error = held
+                    read = None if state is None else made
+                    connection.execute(
+                        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by,"
+                        " named_at, state, github_at, read_at, read_error)"
+                        " VALUES (%s, 1, %s, %s, %s, %s, 'member', %s, %s, %s, %s, %s, %s)",
+                        (org.wg, tag, org.id, repo, number, founder.id, made, state, read, read, error),
+                    )
+                if members and index < half and index % 2:
                     person = members[(index // 2) % min(STALE_PERSONS, len(members))]
                     connection.execute(
                         "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = 1 AND tag = %s",

@@ -107,8 +107,8 @@ installation's, a delivery the organizations whose installation reaches its repo
 organization's row naming the same pull request keeps its state.
 
 **Settling** (`settle`, in the same job, after the read): a link of a closed task without an outcome, whose watch does
-not hold it `merged`, takes the state of its named pull request on its watch row (`hub.pr_link_watch`, the state the
-open list and every figure read, `agent_hub.contexts.store.OPEN_FILTER`): `merged` or `closed` when it ended, and
+not hold it `merged`, takes the state of its named pull request on its watch row (`hub.pr_link_watch`, an input of the
+state `agent_hub.contexts.linkstates` stores for the lists and figures): `merged` or `closed` when it ended, and
 `checking` (open again) for a stored `closed` the hub now reads open (a reopened pull request); a stored `merged` is
 final. A settled row drops the conflict and the device's earlier `reason` with it. At most `SETTLE_MAX` links per
 pass, one statement in a transaction of its own (`_SETTLE`, "Locks" below); the live frame `pr_watch` of each is sent
@@ -444,14 +444,17 @@ def named_by_member(
     now: datetime,
     effects: Effects | None = None,
     online_seconds: int = 0,
+    named: list[tuple[int, str]] | None = None,
 ) -> dict[str, int]:
     """`POST /v1/workgroups/{wg}/pr-links/pulls` (module docstring, "Naming"; `wg:write` checked by the route): the
     counts `{named, unchanged, kept, no_link}` of the items. Its locks in the one order (module docstring, "Locks"):
     the request's links `FOR UPDATE` in key order in one statement (`_LINKS`, as a person's unlink locks its link
     before the audit lock), their tasks and the form of every name read and checked, then the audit lock, then the
-    names lock, then the naming rows `FOR UPDATE` in key order in one statement (`_Plan`); the items are decided in
-    the request's order as `name` decides one, and written with one statement each for the new names, the renames,
-    their watch rows and the audit rows (`append_audits`), so the names lock is held for a few statements only.
+    names lock, then the naming rows `FOR UPDATE` in key order in one statement (`_Plan`). The items are decided in the
+    request's order as `name` decides one, and written with one statement each for the new names, the renames, their
+    watch rows and the audit rows (`append_audits`), so the names lock is held for a few statements only. The links
+    named go into `named`: the caller stores their states and the figures after the commit, when neither lock is held
+    any more (`agent_hub.contexts.linkstates.store_later`).
     A rename sets the link's watch row `checking` again and clears the old pull request's cause: its `pr_watch` frame,
     with the link's `untold` as the list shows it (`watch.untold`, `online_seconds` its device presence), goes into
     `effects`, sent after the commit."""
@@ -479,6 +482,8 @@ def named_by_member(
         result = plan.name((item.epoch, item.tag), (cast(str, repo), number))
         counts[result] += 1
         if result == "named":
+            if named is not None:
+                named.append((item.epoch, item.tag))
             audits.append(
                 AuditRow(
                     at=now,

@@ -85,7 +85,8 @@ def test_a_person_reads_and_switches_the_auto_fix_of_a_pull_request(real: RealHu
     ada, org, wg, task = linked(real)
     tool = ada.tool
     hold(real, org, task)
-    listed = run_ok(tool, "pr", "list", "--wg", wg, "--no-status")
+    # every link: plain `pr list` leaves out those whose state the hub does not know (PULLS-LINK-STATES), as #43
+    listed = run_ok(tool, "pr", "list", "--wg", wg, "--all", "--no-status")
     by_number = {item["number"]: item for item in listed["links"]}
     assert (listed["auto_fix_error"], listed["auto_fix_unverified"]) == (None, 0)
     held = by_number[42]
@@ -126,7 +127,7 @@ def test_a_person_reads_and_switches_the_auto_fix_of_a_pull_request(real: RealHu
     assert run_ok(tool, "pr", "show", ADDRESS, "--no-status")["auto_fix"]["setting"] == "off"
     on = run_ok(tool, "pr", "auto-fix", "octo-org/login.service#42", "on")["pulls"][0]
     assert on["auto_fix"]["setting"] == "on"
-    listed = run_ok(tool, "pr", "list", "--wg", wg, "--no-status")["links"]
+    listed = run_ok(tool, "pr", "list", "--wg", wg, "--all", "--no-status")["links"]
     assert [item["auto_fix"]["setting"] for item in listed if item["number"] == 42] == ["on"]
     # the pull request the central state does not hold: read null, set 404 - both auto_fix_not_kept
     for args in ((), ("off",)):
@@ -139,7 +140,9 @@ def test_with_the_feature_off_nothing_of_it_exists(real_off: RealHub) -> None:
     tool = ada.tool
     hold(real_off, org, task)
     shown = run_ok(tool, "pr", "show", ADDRESS, "--no-status")
-    for item in (shown, shown["links"][0], *run_ok(tool, "pr", "list", "--wg", wg, "--no-status")["links"]):
+    listed = run_ok(tool, "pr", "list", "--wg", wg, "--all", "--no-status")["links"]
+    assert len(listed) == 2
+    for item in (shown, shown["links"][0], *listed):
         assert (item["auto_fix"], item["auto_fix_line"], item["auto_fix_step"]) == (None, None, None)
     code, refused = tool.run("pr", "auto-fix", ADDRESS, "off")
     assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", autofix.SWITCHED_OFF)

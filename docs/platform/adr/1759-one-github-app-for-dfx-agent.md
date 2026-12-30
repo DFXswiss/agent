@@ -189,7 +189,8 @@ The App stays the organization's, and the provider goes on serving one organizat
   Amended on 2026-12-23: decision O-3 of ADR-2032 is yes, so this sentence no longer holds for the permissions of that plan's section 7: Members and Administration at read for the organization's events, and "Webhooks" at write for the list and the redelivery of an organization webhook, which the hub's own executor sends.
   No operation of the catalogue asks for them yet; one that uses "Webhooks" for the access to an organization webhook needs the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it, and is not built before then.
   "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; it is not set before then.
-- Only the role `approval` writes checks, and no other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
+- Only the role `approval` writes checks that decide something; the role `coordinator` writes, with `run.display` alone, check runs that only show something and can carry no name of a verdict (ADR-3794).
+  No other role posts a commit status named `agent/approval`, so no writer forges an approval (`approval_forgery`).
 - Every write path and every GraphQL mutation of a client is fixed per operation (`WRITES`, `MUTATIONS`): no path under `git/refs`, no contents write and no `updateRef`, `createCommitOnBranch` or `mergePullRequest` is among them.
   The one exception is `measuring.results`, whose bodies are fixed as well (`agent_hub.dfx_app.results`): a tree with the two lists of the repository, a commit without an author, and the one branch `measuring/results`, never by force; every ID in them is one GitHub gave the same client.
 
