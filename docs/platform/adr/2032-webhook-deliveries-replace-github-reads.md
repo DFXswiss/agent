@@ -374,53 +374,19 @@ The comparison of two commits needs the right to the `contents`, which the list 
 
 Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 
-Amended on 2026-12-30 (#4451), after a security review of #4412: the rules of `head_checks` (S4) are stricter, and it answers `success` nowhere where it did not before.
-They are the mirror's alone: every reader of GitHub's own lists keeps its rule, so a commit the mirror leaves unknown is judged exactly as before.
+Amended on 2026-12-30 (#4451): the state `ci.head_checks` names for a commit is a witness and no verdict; whoever decides about the commit judges its rows.
 
-- A check run replaces an older one only when both are beyond doubt of the same App and of the same workflow file; the runs of an App other than GitHub Actions have no workflow.
-  Two Apps may use one name, so before a newer pass of one hid the failure of the other.
-- Whether two rows name one App is asked in one place of the mirror, `agent_hub.ghmirror.apps.same_app`, of the ID and the slug, each possibly missing: yes, no, or unknown where they contradict each other or nothing is known to both.
-  Only a yes lets something pass, and an unknown holds back:
-  - A run that misses its ID or its slug, or whose ID, slug and workflow contradict each other or an App the hub knows, replaces none and is replaced by none.
-  - For the mirror a run is a display ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md)) only when all that is known of its App names the hub's App.
-    One that may be the hub's for all its App says counts, but proves no check by itself.
-  - A run that may be one of GitHub Actions, by its ID, its slug or for want of both, keeps the commit unknown until its workflow file is known.
-- A delivery that contradicts itself about the App of its check run is unsettled, as a tie is: the commit is unknown until a newer delivery of the run names one App.
-  - It contradicts itself where a part is there and unreadable (an ID 0, an empty slug, another type), where the run and its suite name two IDs or two slugs, and where an ID and a slug are not both of an App the hub knows, whichever of the two objects names them.
-    A part that is missing or null contradicts nothing.
-  - The run is written in its order all the same and opens the reason `tie` (`checks.CheckRunFact.contested`).
-    To refuse the delivery (`field_missing`) was not taken: the next fact written, also an older one or one of the same time, would close that reason, and the state would depend on the order of the deliveries.
-  - Its digest differs from that of a run that is not contested, and every other run keeps the digest it had, so a second hook's copy of a stored run stays the same fact.
-- A suite belongs to one commit and one workflow: where the newest of its workflow runs names no file, they name several, or one of them is of another commit, the commit is unknown.
-- A status in a context of the hub's own (`agent/hub`, `agent/light-checks`) is left out only when the hub's App posted it, `dfx-agent[bot]`.
-  One of another or of an unknown account counts, also below a newer one of the hub, until a newer one of such an account passes or the head moves.
-  Whoever posted it, it proves no check: a head with nothing else is unknown.
-  No other account ever posted these contexts for the platform: both come from the hub's operation `status.hub` alone, which has written as this App since ADR-1759, so no head is held by the hub's own words.
+- The state repeats the pull reader's rollup (`derive.counted_results`), which knows no App: a newer passed run hides a failed or unfinished one of its name also where another App posted it.
+- The rows name every run of the commit, the hidden one too, and leave out older displays alone.
+  The build of the facts (`automerge.mirrored`, `.heldchecks`) and the session's read (`ghmirror.sessionchecks`) compare the state and the counts with the reader's and then judge the rows, so such a run still holds a merge.
+- A stricter state in the mirror was built and dropped: it closes nothing for these consumers, and wherever it differs from the reader's they ask GitHub's lists instead.
+  Those are read by other rules: a run with the slug `dfx-agent` and no ID counts in the mirror's rows and is left out as a display there, so a failure would have become a success.
+- Tests of the whole build and of the session's read hold the property, for the head and the merge commit, with the mirror as the source.
 
-GitHub names the ID and the slug of the App in every delivery of a check run and gives each suite one commit, so an ordinary head is held by none of this.
+Older gaps, not changed by it:
 
-The bound stays as it was: a commit with more than 300 check runs, the displays of the hub's App among them, is unknown (`too_many`).
-A bound of its own for the displays was built and dropped: it would let a head pass that was unknown before, to save reads on a commit nobody has seen.
-
-No caller of `head_checks` is held by an unknown commit; each reads GitHub's own lists instead:
-
-- `agent_hub.automerge.mirrored`, for the head and for GitHub's merge commit: the read answers nothing, and the build of the facts asks GitHub.
-- `agent_hub.automerge.heldchecks.head_of`, for a draft: the same.
-- `agent_hub.ghmirror.sessionchecks`, for a session's checks and runs: the hub answers `not_current`, and the device asks GitHub.
-
-What the readers of GitHub's lists know of an App is an older gap, which this neither repairs nor worsens:
-
-- The hub's `dfx_app.display` and the device's `github/merge.py` take a run for a display by the hub's ID alone, or by its slug where there is no ID.
-  To judge both parts there as the mirror does was built and dropped: a passed run with the hub's ID beside another slug then counted as a check, and turned a head green that had none.
-- The pull reader and the device's brief read (`pulls/graphql.py`, `pullquery.py`), `pulls/handoff.py` for a check suite and `rules/policy.py` go by the ID alone.
-- `pr_lifecycle.py` tells a display and groups its runs by the ID alone.
-- The gate (`rules/gate.py`), the device's `merge.py` and `coordinator/store.py` know the App of a verdict by its slug alone.
-- A status in the hub's two names is left out by all of them, whoever posted it.
-
-The pull reader's rollup (`agent_hub.pulls.derive`) keeps its own rule for now: `hub.core_check` stores neither the App of a run nor the account of a status, so it cannot tell them apart without a migration and a new read of every open head.
-The two differ only on a head on which two Apps use one name, an App or a workflow is not known for certain, or another account uses a name of the hub.
-For the head the same three callers compare the two, find that difference, and read GitHub's own lists instead.
-For GitHub's merge commit nothing compares the two rollups: `agent_hub.automerge.mirrored` takes the mirror's answer once it is current and every check of the pull reader's rows is in it with the same result or replaced by a newer one of its name (`_agrees`), so there the stricter rule alone decides.
+- The hub, the device and the coordinator tell a display by the App's ID alone in some places and by its slug alone in others, and a status in one of the hub's two names is left out whoever posted it.
+- The reader's rollup itself knows no App; it would need the App stored in `hub.core_check`, so a migration.
 
 ## 10. Open decisions of the owner
 

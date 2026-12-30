@@ -23,11 +23,6 @@ GitHub adds later has no rank: the payload is refused as `field_missing` with th
 rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a workflow run, one row per run
 and attempt, its rank, then `as_of` (`updated_at`). A status is written once: GitHub never changes a status, a new one
 has a new ID. A reason of a workflow run names its run and attempt as its object (`reason_object`), as its row is keyed.
-
-**A contested App** (`CheckRunFact.contested`, `agent_hub.ghmirror.apps.contested`): a check run whose delivery names
-its App, on the run and on its suite, in parts that are unreadable or contradict each other is written in its order like
-every other and is as unsettled as a tie (`agent_hub.ghmirror.checkstore`): its commit is `unknown` until a newer
-delivery of the run names one App.
 """
 
 from __future__ import annotations
@@ -38,7 +33,6 @@ from datetime import datetime
 from typing import Any
 
 from agent_hub.ghmirror import reviews
-from agent_hub.ghmirror.apps import SLUG_BYTES, contested
 from agent_hub.ghmirror.facts import (
     ACTION_RE,
     Facts,
@@ -97,8 +91,6 @@ class CheckRunFact:
     status: str
     conclusion: str | None
     as_of: datetime
-    contested: bool = False
-    """Whether the delivery contradicts itself about the App (module docstring); no column."""
 
     @property
     def order(self) -> tuple[Any, ...]:
@@ -198,13 +190,6 @@ def _conclusion(item: Mapping[str, Any], status: str) -> str | None:
     return _word(item.get("conclusion")) if status == "completed" else None
 
 
-def _app(run: Mapping[str, Any], suite: Mapping[str, Any]) -> tuple[int | None, str | None]:
-    """The ID and the slug of the App of a check run as its row keeps them: those the run names, or where it names no
-    readable ID those its suite names. What they leave out is judged before (`CheckRunFact.contested`)."""
-    own, of = ((_id(app.get("id")), _text(app.get("slug"), SLUG_BYTES)) for app in (run, suite))
-    return of if own[0] is None else own
-
-
 def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
     item = _obj(payload.get("check_run"))
     run_id = _need(_id(item.get("id")), "check_run.id")
@@ -213,8 +198,9 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         return _need(value, f"check_run.{field}", "check_run", run_id)
 
     status = _status(item, "check_run", run_id)
-    suite = _obj(item.get("check_suite"))
-    app_id, app_slug = _app(_obj(item.get("app")), _obj(suite.get("app")))
+    suite, app = _obj(item.get("check_suite")), _obj(item.get("app"))
+    if _id(app.get("id")) is None:  # an App names itself on the run or on its suite
+        app = _obj(suite.get("app"))
     completed = _time(item.get("completed_at")) if status == "completed" else None
     return CheckRunFact(
         run_id,
@@ -222,12 +208,11 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         need(_sha(item.get("head_sha")), "head_sha"),
         need(_text(item.get("name"), NAME_BYTES), "name"),
         _id(suite.get("id")),
-        app_id,
-        app_slug,
+        _id(app.get("id")),
+        _text(app.get("slug"), LOGIN_BYTES),
         status,
         _conclusion(item, status),
         need(completed or _time(item.get("started_at")) or _time(suite.get("updated_at")), "started_at"),
-        contested(item),
     )
 
 

@@ -260,7 +260,7 @@ STATES = {
     "statuses": State(statuses=[checks.status(1, "pending", 1), checks.status(2, "success", 2, context="other")]),
     "migrations": State(statuses=[checks.status(1, "failure", 1, context="agent/migrations")]),
     "no-checks": State(runs=[], flows=[]),
-    "merge-commit-red": State(merged=[failed("integration", 9, sha=MERGE, suite=600)]),
+    "merge-commit-red": State(merged=[failed("integration", 9, sha=MERGE)]),
     "light-status": State(statuses=[checks.status(9, "pending", 2, context=derive.LIGHT_STATUS)]),
 }
 ALONE = {
@@ -629,11 +629,9 @@ def test_a_check_that_runs_again_is_not_read_as_its_old_green_result(
 def test_a_check_the_ledger_has_not_reached_leaves_the_workflow_runs_to_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
-    # of GitHub Actions, as the workflow run of its suite says: only then the other run of its name replaces it
-    lint = checks.run(1, "completed", 4, conclusion="success", app=ci.ACTIONS)
-    scene = Scene(stored, monkeypatch, State(runs=[lint]))
+    scene = Scene(stored, monkeypatch, State())
     scene.clock.advance(100)
-    news = {"check_run": lint, "status": checks.status(9, "success", 6), "workflow_run": DONE}
+    news = {"check_run": GREEN[0], "status": checks.status(9, "success", 6), "workflow_run": DONE}
     # another run of the same name, a context the counts then hold, another workflow run
     sent = json.loads(json.dumps(news[event]))
     if event != "status":
@@ -705,11 +703,11 @@ def test_a_check_of_the_merge_commit_the_ledger_has_not_reached_is_github_s(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
     news = {
-        "check_run": checks.run(9, "completed", 4, conclusion="success", sha=MERGE, suite=600),
+        "check_run": checks.run(9, "completed", 4, conclusion="success", sha=MERGE),
         "status": {**checks.status(9, "success", 4), "sha": MERGE},
-        "workflow_run": flow(1, "completed", 4, conclusion="success", suite=600, run_id=990, sha=MERGE),
+        "workflow_run": flow(1, "completed", 4, conclusion="success", suite=500, run_id=990, sha=MERGE),
     }
-    green = checks.run(8, "completed", 4, conclusion="success", name="other", sha=MERGE, suite=600)
+    green = checks.run(8, "completed", 4, conclusion="success", name="other", sha=MERGE)
     scene = Scene(stored, monkeypatch, State(merged=[green]))
     scene.clock.advance(100)
     stored.deliver((event, news[event]))
@@ -838,7 +836,7 @@ def test_a_merge_commit_s_check_the_hub_knows_otherwise_is_asked_at_github(
         stored.deliver(("status", {**checks.status(9, "success", 2, context="lint"), "sha": MERGE}))
         scene.healthy()
     else:
-        green = checks.run(9, "completed", 4, conclusion="success", name="lint", sha=MERGE, suite=600)
+        green = checks.run(9, "completed", 4, conclusion="success", name="lint", sha=MERGE)
         scene = Scene(stored, monkeypatch, State(merged=[green]))
     assert scene.held().merge_of(MERGE) is not None
     scene.execute(
@@ -867,32 +865,51 @@ def test_a_merge_commit_the_mirror_is_unsure_of_is_asked_at_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # a run of GitHub Actions whose workflow run is not held
-    unknown = failed("integration", 9, sha=MERGE, suite=777, app=ci.ACTIONS)
+    unknown = failed("integration", 9, sha=MERGE, suite=777, app=(15368, ci.ACTIONS_SLUG))
     found = Scene(stored, monkeypatch, State(merged=[unknown])).held()
     assert found.merge_of(MERGE) is None
 
 
-@pytest.mark.parametrize("app", [(6080269, "other-ci"), (6080269, ""), (0, "dfx-agent"), (777, "github-actions")])
-@pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside a check"])
-@pytest.mark.parametrize("sha", [HEAD, MERGE], ids=["head", "merge commit"])
-def test_a_run_whose_app_contradicts_itself_is_judged_on_github_s_lists_as_before(
-    stored: Desk, monkeypatch: pytest.MonkeyPatch, sha: str, beside: bool, app: tuple[int, str]
+WHO: dict[str, tuple[dict[str, Any], dict[str, Any] | None]] = {
+    "another App": ({"id": 778, "slug": "other-ci"}, None),
+    "a workflow": ({"id": checks.ACTIONS[0], "slug": checks.ACTIONS[1]}, None),
+    "a slug of the hub's without an ID": ({"slug": "dfx-agent"}, None),
+    "a slug of the hub's in another App's suite": ({"slug": "dfx-agent"}, {"id": 777, "slug": "other-ci"}),
+}
+"""Who posted the older run: the App it names, and the App its suite names."""
+
+
+@pytest.mark.parametrize("conclusion", ["failure", None])
+@pytest.mark.parametrize("where", [(HEAD, True), (HEAD, False), (MERGE, True), (MERGE, False)])
+@pytest.mark.parametrize("who", WHO)
+def test_a_failed_or_unfinished_run_reaches_the_facts_whoever_posted_it_and_whatever_passed_later(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, who: str, where: tuple[str, bool], conclusion: str | None
 ) -> None:
-    """The stricter rule is the mirror's alone (#4451): it leaves the commit unknown, and the build reads GitHub's own
-    lists, where a run with the hub's ID is no check, whatever slug stands beside it: neither the passed check the
-    repository requires of the head nor a failed one of the merge commit."""
-    result = "success" if sha == HEAD else "failure"
-    torn = checks.run(9, "completed", 4, conclusion=result, name="lint", sha=sha, app=app, suite=700)
-    other = checks.run(8, "completed", 4, conclusion="success", name="unit", sha=sha, suite=701)
-    listed = [torn, other] if beside else [torn]
-    scene = Scene(stored, monkeypatch, State(runs=listed) if sha == HEAD else State(merged=listed))
-    held = scene.held()
-    assert (held.head if sha == HEAD else held.merge_of(MERGE)) is None
-    (asked, _counted, _all), (told, counted, _requests) = scene.built(None), scene.built(held)
-    assert json.dumps(told.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
-    assert f"/repos/{REPO}/commits/{sha}/check-runs" in counted
-    without = "pending" if sha == HEAD else "success"
-    assert told.facts["checks"] == (without if app[0] == 6080269 else result)
+    """The mirror's state is the reader's rollup, in which a newer pass of any App hides the run; the build judges the
+    rows (`ghmirror.ci`, "The state is a witness"). Two of the cases are Review 2 of #4451 at `7c909cd1`: GitHub's own
+    list reads those runs as displays of the hub, so a build sent there would lose the failure."""
+    sha, newer = where  # the commit, and whether another App's newer run of the name passed
+    status = "in_progress" if conclusion is None else "completed"
+    older = checks.run(8, status, 4, conclusion=conclusion, name="integration", sha=sha, suite=700)
+    app, of = WHO[who]
+    older["check_run"]["app"] = app
+    older["check_run"]["check_suite"] |= {} if of is None else {"app": of}
+    passed = checks.run(9, "completed", 4, conclusion="success", name="integration", sha=sha, suite=701)
+    runs = [older, passed] if newer else [older]
+    flows = [flow(1, "completed", 4, conclusion="success", suite=700, run_id=990, sha=sha, path=OTHER_FLOW)]
+    flows = flows if who == "a workflow" else []
+    state = State(runs=[*GREEN, *runs], flows=[DONE, *flows]) if sha == HEAD else State(merged=runs, merged_flows=flows)
+    scene = Scene(stored, monkeypatch, state)
+    with stored.desk.hub.pool.connection() as connection:
+        found = ci.head_checks(connection, checks.REPO_ID, STORED.partition("/")[0], sha, scene.clock(), enabled=True)
+    assert found.state == ("success" if newer else "failure" if conclusion else "pending")
+    if sha == HEAD:
+        scene.reader(ci=found.state, ci_counts=json.dumps(found.counts))  # the reader's rollup is the same one
+    built, counted, _requests = scene.built(scene.held())
+    assert f"/repos/{REPO}/commits/{sha}/check-runs" not in counted
+    assert built.facts["checks"] != "success"
+    assert conclusion is None or built.facts["checks"] == "failure"
+    assert built.facts["red_checks"] is (conclusion is not None)
 
 
 def test_a_list_is_read_in_pages_and_never_past_a_change_or_the_bound(
