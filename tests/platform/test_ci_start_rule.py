@@ -176,7 +176,7 @@ CONTROL_SCRIPTS = {
     "scripts/response_times.py": "f211a84dc75850ed8d08221719b86ddfb3f225b68f464f154e46c8343294e66f",
     "scripts/response_times_check.py": "6d0f86dfc9fb546159674052543a6818f949ba82c27081f58539ab9e222d2a4e",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
-    "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
+    "tests/platform/hub_call_inventory.py": "b92bcc520a6f9706f1ff9dacd6e59e80745d30d8e0fa25fb7acefe44cc331e79",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
