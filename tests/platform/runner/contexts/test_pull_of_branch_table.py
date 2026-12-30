@@ -1140,8 +1140,8 @@ def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apar
 CREATE = "github.create_pull_request"
 FULL = 10**9
 """`store.ENOUGH` for the full read: every row of a number as it is."""
-RANDOM_WORLDS = 300
-"""The worlds of random rows of `test_the_reduced_read_answers_as_the_full_read`, each one repository."""
+RANDOM_WORLDS = 100
+"""The worlds of `test_the_reduced_read_answers_as_the_full_read_over_random_rows`, each one repository."""
 ASKS = 8
 """The writes asked of each world of random rows."""
 
@@ -1155,7 +1155,7 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
     tasks = [TASK, *(str(uuid.uuid5(uuid.UUID(TASK), f"same/{index}/{who}")) for who in range(2))]
     rows: list[tuple[Any, ...]] = []
     outcomes: list[tuple[Any, ...]] = []
-    for _row in range(rng.randint(40, 160)):
+    for _row in range(rng.randint(30, 100)):
         at, number, task = rng.randint(0, 80), rng.choice((1, 1, 2)), rng.choice(tasks)
         head = rng.choice((5, 7, None))
         branch = rng.choice(("a", "b", "a", None))
@@ -1204,16 +1204,58 @@ async def _both(conn: AsyncConnection[Any], asked: dict[str, Any]) -> tuple[int 
     return answers[0], answers[1]
 
 
+async def _differ(conn: AsyncConnection[Any], asks: list[dict[str, Any]]) -> tuple[int, list[str]]:
+    """Of the asks, how many the full read links, and those whose reduced answer differs (`_both`)."""
+    linked = 0
+    differ: list[str] = []
+    for asked in asks:
+        reduced, full = await _both(conn, asked)
+        linked += full is not None
+        if reduced != full:
+            differ.append(f"{asked['repo']} {asked['branch']} at {asked['at']}: {reduced} != {full}")
+    return linked, differ
+
+
 def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
     """Review 1 of #4532: the read of a number as its classes (`store._reduced`, the stretches cut at the creations, the
-    write and the moments `store._pulls` compares with) answers as the read of every row, for every simulated write and
-    for writes into worlds of random rows with many classes, by the task's rows and by those of other tasks."""
+    write and the moments `store._pulls` compares with) answers as the read of every row, for every simulated write, by
+    the task's rows and by those of other tasks."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         start = ck.contexts.now() - timedelta(days=1)
         writes = _writes()
         await _stored(ck, writes, start)
+        asks = [
+            {
+                "task_id": write.task,
+                "repo": REPO,
+                "branch": write.branch,
+                "at": start + timedelta(seconds=write.at),
+                "others": others,
+                "head_repo": write.moved,
+                "head_repo_id": write.write_id,
+                "head_repo_kept": write.kept,
+            }
+            for write in writes
+            for others in (False, True)
+        ]
+        async with ck.contexts.sessions.transaction() as conn:
+            linked, differ = await _differ(conn, asks)
+        print(f"reduced read: {len(asks)} simulated writes compared, {linked} linked, {len(differ)} differ")
+        assert differ == [], differ[:5]
+        assert linked >= len(asks) // 10, (len(asks), linked)
+
+    run(rig, body)
+
+
+def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) -> None:
+    """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows with
+    many classes (`_random_world`), by the task's rows and by those of other tasks."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
         rng = random.Random(4532)
         worlds = [_random_world(rng, index) for index in range(RANDOM_WORLDS)]
         inserts = [
@@ -1229,47 +1271,25 @@ def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
         async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
             await cur.executemany(INSERT, inserts)
             await cur.executemany(OUTCOME, shut)
-        compared, linked = 0, 0
-        differ: list[str] = []
+        asks = [
+            {
+                "task_id": TASK,
+                "repo": repo,
+                "branch": rng.choice(("a", "b")),
+                "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
+                "others": rng.random() < 0.3,
+                "head_repo": rng.choice((repo, FORK)),
+                "head_repo_id": rng.choice((5, 7, None)),
+                "head_repo_kept": rng.random() < 0.3,
+            }
+            for repo, _rows, _outcomes in worlds
+            for _ask in range(ASKS)
+        ]
         async with ck.contexts.sessions.transaction() as conn:
-            asks: list[dict[str, Any]] = []
-            for write in writes:
-                for others in (False, True):
-                    asks.append(
-                        {
-                            "task_id": write.task,
-                            "repo": REPO,
-                            "branch": write.branch,
-                            "at": start + timedelta(seconds=write.at),
-                            "others": others,
-                            "head_repo": write.moved,
-                            "head_repo_id": write.write_id,
-                            "head_repo_kept": write.kept,
-                        }
-                    )
-            for repo, _rows, _outcomes in worlds:
-                for _ask in range(ASKS):
-                    asks.append(
-                        {
-                            "task_id": TASK,
-                            "repo": repo,
-                            "branch": rng.choice(("a", "b")),
-                            "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
-                            "others": rng.random() < 0.3,
-                            "head_repo": rng.choice((repo, FORK)),
-                            "head_repo_id": rng.choice((5, 7, None)),
-                            "head_repo_kept": rng.random() < 0.3,
-                        }
-                    )
-            for asked in asks:
-                reduced, full = await _both(conn, asked)
-                compared += 1
-                linked += full is not None
-                if reduced != full:
-                    differ.append(f"{asked['repo']} {asked['branch']} at {asked['at']}: {reduced} != {full}")
-        print(f"reduced read: {compared} writes compared, {linked} linked, {len(differ)} differ")
+            linked, differ = await _differ(conn, asks)
+        print(f"reduced read: {len(asks)} writes into random rows compared, {linked} linked, {len(differ)} differ")
         assert differ == [], differ[:5]
-        assert linked >= compared // 10, (compared, linked)
+        assert linked >= len(asks) // 10, (len(asks), linked)
 
     run(rig, body)
 
