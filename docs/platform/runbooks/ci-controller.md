@@ -611,7 +611,8 @@ settings.
 
 Since #4534 the hub runs the controller itself ([16 §18.1c](../spec/16-ci-runners.md), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a and P11b).
 It leads once no device's controller has asked it for starts for 5 minutes, so nobody switches anything on; time in which the hub was down itself does not count.
-A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so both statuses end.
+A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so the check runs of both end.
+The hub reports check runs without a setting ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status goes out only for a name of which one stands on the head already.
 Keep this order; the checks pause for the 5 minutes of step 4 and for nothing else.
 
 1. **Release**: the hub, the central executor and the runner of every device run a release with #4534.
@@ -633,6 +634,8 @@ Keep this order; the checks pause for the 5 minutes of step 4 and for nothing el
 
    No controller follows the checks that still ran there: their VMs go at the end of their time at the latest, and the hub runs the open heads again.
    A head whose checks had ended is checked once more by the hub.
+   Check runs the controller left unfinished are ended by the hub as `cancelled` once it leads: on a head it checks after its own `agent/ci` stands there, on an open head it does not check after an hour.
+   It does so for the repositories it checks itself; for any other one do the last point of section 9 before this step.
 5. **Prove it**, from 5 minutes later on, before anything else goes:
    - an open pull request of a repository the platform checks has `agent/ci` with a time after step 4, and its page shows the checks on any device;
    - `sudo launchctl print system/swiss.dfx.agent-ci` on the device answers that there is no such service;
@@ -714,6 +717,7 @@ With `"reports": "check_runs"` the controller reports check runs of the App inst
 Without the key the controller reports statuses, so an update of the controller alone changes nothing.
 The target is `check_runs` for each repository the controller serves, that is for each entry of `repositories` in its configuration.
 `both` keeps the yellow dot beside the check run and is no target.
+The key is for the controller of a device only: where the hub runs the checks itself (section 8.1) it always reports check runs.
 
 The configuration `/var/agent-ci/config.json` exists on the controller's host only and is versioned nowhere, so nothing in a repository shows or changes this setting.
 
@@ -765,7 +769,7 @@ What to expect and to look for:
 - **Back to statuses:** set `"reports": "statuses"` and restart.
   The controller ends its unfinished check runs as `cancelled` and posts statuses again.
 - **Before a repository is taken out of the configuration, or the controller is uninstalled**, set it back to `statuses`, restart and wait for one poll.
-  Otherwise its unfinished check runs stay until GitHub ends them after 14 days.
+  Otherwise its unfinished check runs stay until the hub leads and ends them (section 8.1), and in a repository the hub does not check until GitHub ends them after 14 days.
 
 ## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
 

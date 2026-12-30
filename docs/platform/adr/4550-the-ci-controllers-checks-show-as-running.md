@@ -3,13 +3,15 @@
 Status: Accepted (2026-12-30).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
+It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: The CI controller reports its checks as check runs of the App `dfx-agent`: queued, running and ended each show as such on GitHub.
   The check run that says "running" is created `in_progress`, because GitHub tells the hub of a creation and an end only.
   The controller keeps which check runs are its own over a restart and ends every one of them.
-  Where a repository's setting `reports` stays `statuses`, the default, nothing changes.
+  Where a repository's setting `reports` stays `statuses`, the default, nothing changes at the controller of a device.
+  The hub's own controller, which leads once no device's does, writes check runs in the same way and has no setting.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -48,8 +50,9 @@ It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 
    That a run is asked for is written before the request is sent.
    After a request without an answer the controller reads its App's runs of that name first and takes up what it finds, so it never creates a second run blindly.
    Without the file, as after its loss, the App's runs on a commit are read once and the unfinished ones of the names reported there are ended.
-5. **Every check run is ended by the controller** (the table below).
+5. **Every check run is ended by the controller that wrote it** (the tables below).
    The hub's sweep of displays leaves out every name that begins with `agent/`.
+   What a device's controller left behind when it stopped, the hub ends once it leads.
 6. **A refused check run loses no result.**
    Where GitHub answers `403`, the report goes out as a commit status, the log says `ci.check_run_forbidden`, and `agent_ci_github_errors_total{call="check_run"}` counts it.
    Once GitHub takes check runs again, the run is brought up to the last report, and the status follows it.
@@ -60,8 +63,29 @@ It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 
    So it is never a false green and never `pending` for ever; the yellow dot is gone with the next head, which gets check runs alone.
    Back to `statuses`, the unfinished runs are ended first and the status is posted after.
 8. No feature switch: `reports` is the existing setting of a repository and chooses how a result is written.
+9. **The hub's own controller writes check runs only** (`agent_hub.cicontrol.statuses`, `checkruns`).
+   It leads once no device's controller has asked for its starts for 5 minutes ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a), and points 2, 3 and 7 hold for it.
+   Every reader takes check runs, so it needs no setting.
+   - It keeps its check runs in `hub.ci_report`, one row each, stored before the request goes out.
+     A creation without a usable answer is looked up in the mirror of GitHub's deliveries for two minutes and sent again only when none arrived.
+   - A commit status goes out only for a name of which one stands on the head already.
+     `agent/migrations` stays a commit status there: it says `success` or `failure` and never waits.
+   - Each write takes its room from the one budget of the hub's writes to GitHub (`agent_hub.prflow.live`, at most 380 an hour).
+     When it is used up the pass ends, and the next one begins with the ends, then the new phases, then other words.
+10. **The right of the hub's controller is the narrowest one** (`agent_hub.dfx_app.ci_checks`).
+    `ci.checks` holds metadata at read and checks at write, creates and changes check runs and sends one form of body only.
+    It refuses, before anything reaches GitHub:
+    - `agent/approval`, in whatever case and with spaces around it,
+    - `agent/light-checks`, which stays with `run.display`, `agent/migrations`, `agent/hub`, the names in `display.VERDICTS` and every other name that is not `agent/ci` or `agent/<check>` in the form a definition allows,
+    - a change that does not name the check run again, so no check run of another name can turn green,
+    - a body without the digest of the definition, unless it ends a check run as `cancelled`.
+
+    A definition whose light check has one of these names is invalid, and `agent/ci` says so.
+    The operation knows the form of a name and not the definition of the head.
 
 ## Who ends a check run
+
+The controller of a device:
 
 | What happens | Who ends the run, and when |
 |---|---|
@@ -74,6 +98,19 @@ It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 
 | Another followed pull request reports the name on the same commit | The report of that pull request, which is posted again |
 | The controller restarts | The file names the runs: the resumed check goes on with its run, and the next complete poll ends what nobody reports |
 | GitHub lost the run or refuses its end for good | It is forgotten; there is nothing left to end |
+
+The hub's own controller (job `cicontrol.statuses`, every pass):
+
+| What happens | Who ends the run, and when |
+|---|---|
+| The check ends, or its run is lost and counted as ended | The next pass, with the result |
+| It starts, waits again, is retried or started anew | The pass that creates the run of the new phase ends the one before right after it |
+| A new head, a closed or merged pull request | The next pass, with the last word of each check |
+| A new definition | The next pass after the new runs stand, `cancelled` with "no result of its own" |
+| The hub restarts between the request and the answer | The next pass finds the run in the mirror and goes on with it |
+| The answer came so late that a second run was made, or a device's controller stopped and left its runs | The hub while it leads: at once where its own newer `agent/ci` stands, after 5 minutes on a head that is over, after an hour on an open head it does not check |
+| A device's controller asks again | The hub finishes the heads it took and takes no new one |
+| GitHub does not take the end | The hub tries every minute for an hour, then every hour for 15 days |
 
 ## What the hub reads
 
@@ -92,6 +129,8 @@ The hub reads the controller's checks from check runs, from statuses or from bot
    A list that does not read, or that contradicts the mirror on an ended run, counts none: the head waits and is judged again.
    A run the mirror shows as `queued` and GitHub as `in_progress` is no contradiction, since GitHub reports that change to nobody.
 4. **`agent/migrations`** (`automerge/rules/checks.py`, `automerge/rules/migrations.py`, `web/src/core/pulls/checks.ts`) counts in either form; where both stand, the worse one.
+   One case is different: a `success` of the App posted more than 60 seconds after an unfinished run began wins over that run, as a controller that stopped leaves it.
+   A run that ended is never lifted.
 5. **Of two runs of one name the higher ID stays** (`pulls/handoff.py`, `pulls/graphql.py`), so an earlier run that ends late replaces no newer one that runs.
 6. **A queued check of the controller is no work that goes on** (`coordinator/store.py`), since it can wait for the very review it would hold back.
 
@@ -101,13 +140,14 @@ The hub reads the controller's checks from check runs, from statuses or from bot
   There is one read more for each new head.
   An installation may send at least 5 000 requests an hour (ADR-871) and create content 500 times an hour (ADR-3794): with six checks the writes of 15 heads an hour stay below the lower limit, where statuses allow 19.
   The writes go through the same budget as before ([ADR-1051](1051-github-budget-shared-across-the-executors.md)), and a write that has to wait is sent by a later tick.
-- A repository taken out of the configuration, or a controller that is uninstalled, leaves its unfinished runs until GitHub ends them after 14 days.
-  The runbook therefore lets the checks end first.
+- Writes of the hub's controller: four for each check and for `agent/ci` (waiting, running, the end of the waiting run, the result) instead of three, and one for each further change of the words.
+  Ends come first when the budget is used up, so a head may show "waiting" longer than it waits, but no ended check shows as running for long.
+- A controller that is uninstalled leaves its unfinished runs to the hub, which ends them once it leads.
+  In a repository the hub does not check (`light.PLATFORM`) they stay until GitHub ends them after 14 days, so the runbook lets the checks end first.
+- A run of the hub whose creation was answered more than two minutes late, after a device's controller took the lead back, stays until the hub leads again or GitHub ends it.
 - The hub's release with these readers has to run before the setting changes: an older hub finds no `agent/ci`, so it orders the light checks again and merges nothing there.
 - The merge gate of the runner reads both already (`merge.app_runs_of`), the newest run of a name by its ID.
-- The hub leads the checks itself once no device's controller has asked for its starts for 5 minutes ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a).
-  The phases of point 2 hold for its reports as well: a `pending` status for a check that waits or runs would bring the yellow dot back.
-- What is proven here is what the controller sends and what a double of GitHub makes of it.
+- What is proven here is what the controllers send and what a double of GitHub makes of it.
   Two things GitHub alone can show are checked on a pull request after the change of the setting (runbook): the drawn symbol, and that the page keeps the newer, running check run of a name when the one before it is ended after it.
 
 ## Alternatives
@@ -117,4 +157,7 @@ The hub reads the controller's checks from check runs, from statuses or from bot
 - No check run before the check starts: a waiting check would not show at all, and its reason ("no room for a 4-core CI VM") would be lost.
 - Reading the App's runs of every head after a restart instead of a file: reads for every open head at each start, and none of them names a commit whose pull request was closed meanwhile.
 - The numbers in the ledger `open-heads.json`: it holds the heads with an open check only, and a run can outlive its head.
+- A setting `reports` for the hub's controller: every reader takes check runs, so `statuses` would only bring the yellow dot back.
+- `run.display` for the hub's controller: it writes what no gate reads, and a right for both could give a display the name of a verdict.
+- The hub's sweep of displays as the closer of these runs: it does not know who leads, so it would end runs a device's controller still reports.
 - One last status "see the check run" at the change of the setting: as `success` it is a false green, as `pending` it stays for ever.

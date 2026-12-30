@@ -1736,9 +1736,10 @@ async def _own_runs(
     read: Any, repo: str, head: str, name: str = platform_light.STATUS
 ) -> dict[int, dict[str, Any]] | None:
     """The check runs `name` (the aggregate's, or that of the migrations for `_migration_statuses`) the platform's App
-    wrote on the head, every one of them (`filter=all`), by GitHub's ID, from GitHub's list, which alone names the digest in `external_id`: the hub's mirror keeps none, and the
-    query with a page keeps it from answering (`heldchecks.Head.answer`). None where an entry of that name has no ID or
-    names no App, so its owner is unproven, or the list goes on beyond `CHECK_PAGES` pages."""
+    wrote on the head, every one of them (`filter=all`), by GitHub's ID, from GitHub's list, which alone names the digest
+    in `external_id`: the hub's mirror keeps none, and the query with a page keeps it from answering
+    (`heldchecks.Head.answer`). None where an entry of that name has no ID or names no App, so its owner is unproven, or
+    the list goes on beyond `CHECK_PAGES` pages."""
     path = f"/repos/{repo}/commits/{head}/check-runs"
     own: dict[int, dict[str, Any]] = {}
     for number in range(1, CHECK_PAGES + 1):
