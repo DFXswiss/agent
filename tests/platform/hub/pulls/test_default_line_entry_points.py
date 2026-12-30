@@ -572,7 +572,7 @@ def test_s5_a_partial_first_page_keeps_what_it_proves_before_it_fails(
 
 @pytest.mark.parametrize("failed", ["default branch", "comparison", "no part"])
 def test_a_partial_first_page_that_failed_on_the_default_branch_keeps_another_github_id(
-    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch, failed: str
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, *, monkeypatch: pytest.MonkeyPatch, failed: str
 ) -> None:
     """Follow-up of #4558: a first page GitHub answered in part whose error also names the default branch, one of its
     comparisons or no part at all made `graphql.parse_chain` answer nothing, so the other GitHub ID of the repository
@@ -625,7 +625,7 @@ def test_a_partial_first_page_that_failed_on_the_default_branch_keeps_another_gi
     assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID the partial page named"
 
 
-@pytest.mark.parametrize("event",["push of a tag", "workflow_run", "issues"])
+@pytest.mark.parametrize("event", ["push of a tag", "workflow_run", "issues"])
 def test_review_2_point_3_every_delivery_of_another_github_id_is_a_sign(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, event: str
 ) -> None:

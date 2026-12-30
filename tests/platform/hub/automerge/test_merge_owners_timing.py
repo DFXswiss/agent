@@ -194,6 +194,8 @@ WALKED = walked(WALK_PULLS, 0)
 WIDE = walked(heads.PULLS_PER_READ, 3)
 """`walked`: one slice of open pull requests whose heads each name four boundaries, three of them without a row, the
 most probes the walk takes (third analysis of #4457, point 7)."""
+
+
 def kept(number: str = "NULL") -> str:
     """`heads.ANSWERS_MAX` answers kept in the repository of `walked`, the pull request of each `number` (an expression
     of `g`; NULL: a push's alone), each with its `due_at` and `named_at` (follow-up of #4558): the first `STEPPED`
@@ -794,12 +796,13 @@ def scans(plan: dict[str, Any]) -> list[tuple[str, int, int]]:
 def test_the_turns_of_a_read_step_over_the_kept_answers(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, number: str
 ) -> None:
-    """Follow-up of #4558, point (a): ADR-695 put the three turns of a read (`heads._OPEN`) at three ranges of at most 17
-    rows; but each range steps over every answer that is valid, by the order of its turn, before it finds the due ones,
-    up to every kept answer of the repository. Measured: `heads.wanted` of a repository without open pull requests whose
-    `heads.ANSWERS_MAX` answers are all contained but the last 17 of every turn's order (`kept`), the answers of pushes
-    alone (the turns `pushed` and `waited` step over them) and of pull requests (`waited` and `lowest`); printed per
-    range of `_OPEN`: its index, the rows it gave and the rows its filter removed, and the statement's time."""
+    """Follow-up of #4558, point (a): ADR-695 put the three turns of a read (`heads._OPEN`) at three ranges of at
+    most 17 rows; but each range steps over every answer that is valid, by the order of its turn, before it finds
+    the due ones, up to every kept answer of the repository. Measured: `heads.wanted` of a repository without open
+    pull requests whose `heads.ANSWERS_MAX` answers are all contained but the last 17 of every turn's order
+    (`kept`), the answers of pushes alone (the turns `pushed` and `waited` step over them) and of pull requests
+    (`waited` and `lowest`); printed per range of `_OPEN`: its index, the rows it gave and the rows its filter
+    removed, and the statement's time."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
     values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
@@ -814,7 +817,8 @@ def test_the_turns_of_a_read_step_over_the_kept_answers(
         opened = {"repo": UUID(str(repo)), "void": None, "now": now, "n": heads.BASES_PER_READ + 1}
         with connection.transaction(force_rollback=True):
             connection.execute(heads.NO_JIT)
-            explained = psycopg.ClientCursor(connection).execute("EXPLAIN (ANALYZE, FORMAT JSON) " + heads._OPEN, opened)
+            explain = "EXPLAIN (ANALYZE, FORMAT JSON) " + heads._OPEN
+            explained = psycopg.ClientCursor(connection).execute(explain, opened)
             [(plan,)] = explained.fetchall()
         for index, given, removed in scans(plan[0]["Plan"]):
             print("turns", case, "index", index, "rows", given, "removed by filter", removed)
