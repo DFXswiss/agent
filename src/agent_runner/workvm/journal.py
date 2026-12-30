@@ -581,14 +581,15 @@ class Calls:
             if tool in BROWSER_RULES:
                 if self.browsers is None:
                     return _error("unavailable", NOT_ENABLED)
-                return {"status": "ok", "result": await self.browsers.call(env, session, tool, arguments)}
-            if runfiles.asked(tool, arguments):
+                result = await self.browsers.call(env, session, tool, arguments)
+            elif runfiles.asked(tool, arguments):
                 files = None if self.files is None else self.files()
                 if files is None:
-                    return _error("unavailable", NOT_ENABLED)
+                    raise CallFailed("unavailable", NOT_ENABLED)
                 result = await runfiles.bring(self.workvms.deps, files, env, session, arguments)
-                return {"status": "ok", "result": result}
-            return {"status": "ok", "result": await self.workvms.call(env, session, tool, arguments)}
+            else:
+                result = await self.workvms.call(env, session, tool, arguments)
+            return {"status": "ok", "result": result}
         except CallFailed as failed:
             return _error(failed.error, failed.message)
         except Exception as error:  # a call must always be answered; type, place and a refused thread go to the log
