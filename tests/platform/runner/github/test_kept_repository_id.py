@@ -24,6 +24,7 @@ FORK_ANSWER = {
     "parent": {"full_name": REPO},
     "owner": {"login": MEMBER},
     "permissions": {"push": True},
+    "size": 1,  # a repository with content: only its answer is kept fresh (`quota.keeps`)
     "html_url": f"https://github.example/{MEMBER}/hello",
 }
 READ_ONLY = {**ANSWER, "permissions": {"pull": True, "push": False}}
