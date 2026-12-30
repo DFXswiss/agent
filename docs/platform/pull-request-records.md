@@ -438,7 +438,7 @@ This part is built and active without a switch.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
   They count a review the hub carried over to a head that only takes the base branch in or changes only CSV files, whose record is a row at that head (section "A review carried over to a later head").
   The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
-  Nothing stands for a missing Review 2: `one_review_authors` waives it neither for a merge nor for Ready ([the A38 method](../a38.md#which-reviews-ready-and-a-merge-need)).
+  `one_review_authors` stands for no missing Review 2, neither for a merge nor for Ready; whether they wait for Review 2 is in [the A38 method](../a38.md#which-reviews-ready-and-a-merge-need).
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
   Nothing on GitHub changes with a record, so no delivery asks for that read: after its commit the record puts the pull request into the central reader's queue, and that enqueue is all the request does for it (DFXswiss/agent#2477).
   The start of the light checks is held back only by a run of a light workflow of the repository that was not skipped; the canceller's skipped `cancel older runs / ... / nothing to run` on every head is none (DFXswiss/agent#2477).

@@ -1065,8 +1065,10 @@ pair.
    continues; finalization to `await_merge` clears stale reply recovery fields.
    `n_a` alone does not grant Ready or done.
    This coordinator goes on without a second review only for an opener listed in
-   `one_review_authors`; what that key changes, and that it waives no review of
-   the platform, is in [the A38 method](a38.md#which-reviews-ready-and-a-merge-need).
+   `one_review_authors`.
+   That key waives no review in the hub's Ready and merge of agent.dfx.swiss, nor
+   wherever review records decide; what it changes is in
+   [the A38 method](a38.md#which-reviews-ready-and-a-merge-need).
 8. **CI**: exact-head PR check rollup **and** paginated head workflow inventory
    (path+event, newest run id, then attempt within that run), classified by one
    shared observer used by both ordinary `phase_ci` and Ready-side fresh

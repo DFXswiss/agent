@@ -515,7 +515,7 @@ The lines are those of commit `e83726b99`.
 | 778-779 | Where these rules name a defect of a review, they mean a … | topic `reviews` | outside a block: "a defect that holds the merge" |
 | 780 | Review 1 runs until it finds no merge blocker; the limit of … | topic `reviews` | |
 | 781-782 | Where a review is still a comment, `defects` of that comment counts … | topic `reviews-by-comment` | |
-| 785-786 | Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without … | deleted | repository-specific: `CONTRIBUTING.md` |
+| 785-786 | Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without … | deleted | the rule: `docs/a38.md`, "Which reviews Ready and a merge need" |
 
 ### The to-do list of your task
 

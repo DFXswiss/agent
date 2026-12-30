@@ -2,7 +2,7 @@
 # Reviews
 
 A pull request gets Review 1 and Review 2 of its head; the hub may let Review 2 follow the merge.
-Each finds no defect that holds the merge at the current head; a rule of its repository's `CONTRIBUTING.md` wins.
+Each must find no defect that holds the merge at the current head; a rule of its repository's `CONTRIBUTING.md` wins.
 A pull request stacked on another one (`Depends on`) gets no review, Ready or merge before that one is merged and the
 branch brought over; answer a platform job that asks for one earlier with the stack and what it waits for.
 

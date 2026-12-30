@@ -1033,7 +1033,7 @@ Each names this head, or a commit after the pull request base that this head sti
 CI on this head must be green.
 Two review runs are required.
 The first review run is required, and so is the second.
-This local command line has one exception, an opener listed in `one_review_authors`; it waives no review on agent.dfx.swiss.
+This local command line has one exception, an opener listed in `one_review_authors`; it waives no review in the hub's Ready and merge of agent.dfx.swiss, nor wherever review records decide.
 [docs/a38.md, "Which reviews Ready and a merge need"](docs/a38.md#which-reviews-ready-and-a-merge-need), alone says who reads that key and which reviews Ready and a merge need there.
 Without those skills, the target repository’s written contributing rules apply.
 `agent allow --action pr-ready` only checks that a task is in `pushing` or `pr-review`; it is not the leave-draft verdict.

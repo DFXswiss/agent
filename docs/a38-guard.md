@@ -340,7 +340,7 @@ Optional [`.github/pr-guard.json`](../examples/pr-guard.json) on the trusted def
     A missing file, a missing key, or an empty list keeps that requirement.
     Omitted, or `[]`, is that standard: Ready requires two review comments.
     A login in this array is the only exception, and only for the pull request opener: one review comment is then enough for this guard.
-    It waives no review of the platform; who else reads the key is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
+    It waives no review in the hub's Ready and merge of agent.dfx.swiss, nor wherever review records decide; who else reads the key is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need).
     Logins match case-insensitively and are stored lowercase.
     At most 64.
     Each is a GitHub login of 1–39 characters: letters, digits, and hyphens that are not leading, trailing, or doubled.

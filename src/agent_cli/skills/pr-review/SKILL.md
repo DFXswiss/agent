@@ -323,7 +323,8 @@ keys for the second run are `n_a` with evidence exactly
 `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
 That list is the exception of this local command line and of the comment-based guard;
 without it `done` waits for both gates.
-It waives no review on agent.dfx.swiss: which reviews Ready and a merge need there, and what counts as listed, is in
+It waives no review in the hub's Ready and merge of agent.dfx.swiss, nor wherever review records decide.
+Which reviews Ready and a merge need there, and what counts as listed, is in
 [the A38 method](../../../../docs/a38.md#which-reviews-ready-and-a-merge-need) alone.
 The frozen `dfx-local-ci/v1` format and legacy verifier do not
 themselves determine applicability.
@@ -414,7 +415,7 @@ A coordinator A38 task never sets
 Once both review runs on **this** head are `approved` and CI on this head is
 green, insert a `review.post` with `event: APPROVE` alongside the first review run comment.
 A coordinator A38 task posts no `APPROVE`; the guard owns Ready.
-One review is enough for that step only for an opener on the exception list above.
+One review is enough for that step only for an opener listed in `one_review_authors` (the exception above).
 That is a review this account submits on the pull request, not a merge and not
 completion: the agent still does not merge, and a human still does.
 Claim
