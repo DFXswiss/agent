@@ -1016,14 +1016,14 @@ def test_the_planned_platform_tests_stay_below_the_limit_of_the_job() -> None:
 def test_the_light_job_stays_light() -> None:
     """Every job of the light check keeps its safety net of 10 minutes against a hung job on every event, which is no
     budget (CONTRIBUTING.md, "Default CI budget", tests/platform/test_ci_budget.py), and none calls another script of
-    the repository."""
+    the repository. The `web_paths` are compared, not called."""
     jobs = [pr_job(name) for name in (*PARTS, "check")]
     assert all(job["timeout-minutes"] == 10 for job in jobs)
     scripts = {
         found
         for job in jobs
         for step in job["steps"]
-        for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
+        for found in re.findall(r"scripts/[\w./-]+", re.sub(r"web_paths=\([^)]*\)", "", str(step.get("run") or "")))
     }
     assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/list_checks.py"}
 

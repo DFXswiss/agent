@@ -4,11 +4,10 @@
 // (`max_ms`). No number of them stands in the web tests.
 import { readFileSync } from 'node:fs';
 
-const ROOT = new URL('../../../', import.meta.url);
-const read = (path: string): string => readFileSync(new URL(path, ROOT), 'utf8');
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 /** The maximum in ms the text of `scripts/list_entries.py` names. */
-export function defaultMaxMs(source: string = read('scripts/list_entries.py')): number {
+export function defaultMaxMs(source: string = read('../../../scripts/list_entries.py')): number {
   const found = /^DEFAULT_MAX_MS = ([0-9.]+)$/m.exec(source);
   if (found === null) throw new Error('scripts/list_entries.py names no DEFAULT_MAX_MS');
   return Number(found[1]);
@@ -44,7 +43,7 @@ const addresses = (template: string): RegExp =>
  *  templates that match, the one with the fewest parameters (`/v1/tasks/rank` before `/v1/tasks/{task}`). An address of
  *  no row throws: every endpoint has one. */
 export function maximaOf(
-  list: string = read('docs/platform/measurements/response-times.csv'),
+  list: string = read('../../../docs/platform/measurements/response-times.csv'),
 ): (method: string, pathname: string) => number {
   const rows = [...maximaIn(list, 'response-times.csv')].map(([name, ms]) => {
     const [method = '', template = ''] = name.split(' ');
@@ -62,7 +61,7 @@ export function maximaOf(
  *  in the list of the page times; the default for a page that has no row yet (`scripts/page_times.py --pages` gives it
  *  one). */
 export function pageMaximaOf(
-  list: string = read('docs/platform/measurements/page-times.csv'),
+  list: string = read('../../../docs/platform/measurements/page-times.csv'),
   otherwise: number = defaultMaxMs(),
 ): (project: string, page: string) => number {
   const maxima = maximaIn(list, 'page-times.csv');

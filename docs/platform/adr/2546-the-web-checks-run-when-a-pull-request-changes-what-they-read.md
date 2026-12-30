@@ -30,6 +30,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 1. The web part of `check` on a feature dispatch compares the head with its merge base with develop over these paths:
    - `web/` and `e2e/platform/`;
    - `contracts/`, `src/agent_platform/guide.md` and `docs/platform/calm-pages-work-packages.md`, which their files import or read;
+   - since 2026-12-30 `docs/platform/measurements/response-times.csv`, `docs/platform/measurements/page-times.csv` and `scripts/list_entries.py`, whose maximum times a listed test reads through `web/e2e/volume/maximum.ts`;
    - `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile` and `platform-pr-check.yml`, which say what runs and how.
 2. When the branch changed none of them, the part says so in one line and runs only `make platform-static-e2e-py`.
    These checks stay for every pull request because mypy follows the imports of the harness into `src/`; they need no `npm ci`.
