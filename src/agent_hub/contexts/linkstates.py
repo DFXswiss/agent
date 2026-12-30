@@ -642,6 +642,13 @@ _GOES_ON = (
     " WHERE o.wg_id = l.wg_id AND o.epoch = m.epoch AND o.tag = m.tag) <> 'ended' OFFSET 0"
 )
 """A link of the pull request of `{link}` that is stored as going on, by lookups of keys."""
+_NAMED_AS_READ = (
+    "EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = s.wg_id AND p.epoch = s.epoch AND p.tag = s.tag"
+    " AND (s.repo_id IS NULL OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.id = s.repo_id"
+    " AND r.org_id = p.org_id AND r.full_name = p.repo AND p.number = s.number))"
+)
+"""The name of the stored link `s` says the pull request its state was read from (the condition of `_facts_sql`), also
+where that was no core one yet or its repository is listed under another ID now. The user closes the bracket."""
 _REOPENED = (
     "SELECT s.wg_id, s.epoch, s.tag FROM"
     " (SELECT s.wg_id, s.epoch, s.tag FROM hub.pr_link_state s WHERE s.state = 'ended' AND s.reason = 'closed'"
@@ -650,18 +657,22 @@ _REOPENED = (
     " AND r.reader <> 'not_configured')"
     " OR ((s.wg_id, s.epoch, s.tag) IN (SELECT p.wg_id, p.epoch, p.tag FROM hub.pr_link_pull p"
     " WHERE p.state = 'open' AND p.read_error IS NULL)"
-    " AND EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = s.wg_id AND p.epoch = s.epoch AND p.tag = s.tag"
-    " AND (s.repo_id IS NULL OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.id = s.repo_id"
-    " AND r.org_id = p.org_id AND r.full_name = p.repo AND p.number = s.number))"
-    f" AND NOT {READER_HOLDS}))) OFFSET 0) s"
+    f" AND {_NAMED_AS_READ} AND NOT {READER_HOLDS}))"
+    # what the reader holds current as open (`READER_HOLDS`), found by the name: the stored ID is missing or an old one
+    " OR ((s.wg_id, s.epoch, s.tag) IN (SELECT p.wg_id, p.epoch, p.tag FROM hub.core_pull c JOIN hub.core_repo r"
+    " ON r.id = c.repo_id JOIN hub.pr_link_pull p ON p.org_id = r.org_id AND p.repo = r.full_name"
+    " AND p.number = c.number WHERE c.state = 'open' AND r.unlisted_at IS NULL AND r.read_error IS NULL"
+    f" AND r.read_failure IS NULL AND r.reader = 'ok') AND {_NAMED_AS_READ}))) OFFSET 0) s"
     f" WHERE NOT EXISTS ({_GOES_ON.format(link='s')}) LIMIT %(most)s"
 )
-"""The links stored as closed whose pull request a row of the hub holds as open. One whose end a device reported, or the
-other source of the hub read, after that row was read stays closed until the row is read again, so it is looked at in
-the passes until then. The open row of a repository the reader does not keep now says nothing (`Fact.held`), nor does an
-own read of another pull request than the one the state was read from (the condition of `_facts_sql`) or of one the
-reader holds current, and a closed link beside one that goes on stays closed and is worked out with that one in every
-pass, so none of them takes a place of the `most`."""
+"""The links stored as closed whose pull request a row of the hub holds as open: the reader's row by the stored ID, the
+own read, or the row the reader holds current by the link's name, for a state read before the repository became a core
+one or was listed under a new ID. One whose end a device reported, or the other source of the hub read, after that row
+was read stays closed until the row is read again, so it is looked at in the passes until then. The open row of a
+repository the reader does not keep now says nothing (`Fact.held`), nor does an own read of another pull request than
+the one the state was read from (`_NAMED_AS_READ`) or of one the reader holds current, whose own row decides, and a
+closed link beside one that goes on stays closed and is worked out with that one in every pass, so none of them takes a
+place of the `most`."""
 _UNFILLED = (
     "SELECT l.wg_id, l.epoch, l.tag, s.person_id IS NULL FROM hub.pr_link l LEFT JOIN hub.pr_link_state s"
     " ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag WHERE %(after)s::uuid IS NULL"

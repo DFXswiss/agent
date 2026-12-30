@@ -861,6 +861,50 @@ def test_an_own_read_that_says_nothing_of_a_closed_link_does_not_look_for_it_as_
     assert opened() == []
 
 
+@pytest.mark.parametrize(("core", "own"), [("open", "open"), ("open", "closed"), ("closed", "open")])
+@pytest.mark.parametrize("before", ["no core repository", "listed under another ID"])
+def test_a_closed_link_is_opened_again_in_the_next_pass_once_the_reader_keeps_its_repository(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, before: str, core: str, own: str
+) -> None:
+    """The state was stored without an ID of the reader's repository, or with the one of a row that is unlisted now, and
+    neither the walk nor a request reaches the link: the row the reader holds current as open is found by the link's
+    name, whatever the own read says, one it holds as closed keeps the link closed, and another pull request's name
+    finds nothing."""
+    task, _session = checkpoints.outbox.session()
+    link, hub, desk = linked(checkpoints, task, 1), checkpoints.outbox.hub, checkpoints.outbox.desk
+    held_open(checkpoints)
+    desk.execute("UPDATE hub.pr_link_pull SET state = 'closed'")
+    [(name, number)] = desk.rows("SELECT repo, number FROM hub.pr_link_pull WHERE tag = %s", link)
+
+    def listed(state: str) -> UUID:
+        now, repo = hub.clock(), uuid4()
+        seed = Seed(hub.pool, str(checkpoints.scene.org), now)
+        seed.repo(name, id=str(repo), reader="ok", reconcile_seconds=60, read_at=now, reconciled_at=now)
+        seed.pull(str(repo), number, id=str(uuid4()), state=state, closed_at=None if state == "open" else now)
+        return repo
+
+    def opened() -> dict[UUID, list[tuple[int, str]]]:
+        with hub.pool.connection() as connection:
+            return LinkStates()._ended(connection)
+
+    old = None if before == "no core repository" else listed("closed")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == ("ended", "closed")
+    assert desk.rows("SELECT repo_id FROM hub.pr_link_state WHERE tag = %s", link) == [(old,)]
+    monkeypatch.setattr(linkstates, "_NEXT", f"SELECT * FROM ({linkstates._NEXT}) walk WHERE false")
+    assert opened() == {}
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = %s", hub.clock())
+    listed(core)
+    desk.execute("UPDATE hub.pr_link_pull SET state = %s, read_at = %s", own, hub.clock())
+    assert opened() == ({UUID(checkpoints.scene.wg): [(1, link)]} if core == "open" else {})
+    if old is not None:
+        desk.execute("UPDATE hub.pr_link_pull SET number = number + 1")
+        assert opened() == {}
+        desk.execute("UPDATE hub.pr_link_pull SET number = number - 1")
+    link_pass(checkpoints)
+    assert state_of(checkpoints, link) == (("open", None) if core == "open" else ("ended", "closed"))
+
+
 def test_a_closed_link_beside_one_that_goes_on_is_not_looked_for_as_opened_again(checkpoints: Checkpoints) -> None:
     """The pass works it out with the link that goes on; it takes no place among those looked at in every pass. Once the
     other link is closed as well it is one of them, until the hub reads the pull request again."""
