@@ -61,6 +61,9 @@ class Answers:
     def fetchone(self) -> tuple[Any, ...] | None:
         return self.row
 
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return [] if self.row is None else [self.row]
+
     def statements(self) -> list[str]:
         return [query for query, _params in self.asked]
 

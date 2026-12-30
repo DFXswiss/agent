@@ -344,6 +344,10 @@ def test_unknown_types_are_refused() -> None:
         ("subagent.request", with_("subagent.request", prompt=""), ["/params/prompt"]),
         ("subagent.request", with_("subagent.request", prompt="p" * 32769), ["/params/prompt"]),
         ("subagent.request", with_("subagent.request", model_id="-bad"), ["/params/model_id"]),
+        *(
+            ("subagent.request", with_("subagent.request", pull_request=bad), ["/params/pull_request"])
+            for bad in ({"repo": "octo-org/hello"}, {"repo": "hello", "number": 7}, {"repo": "a/b", "number": 0}, 7)
+        ),
         ("subagent.instruct", with_("subagent.instruct", prompt=""), ["/params/prompt"]),
         ("subagent.instruct", with_("subagent.instruct", prompt="p" * 32769), ["/params/prompt"]),
         ("subagent.instruct", with_("subagent.instruct", session_id="not-a-uuid"), ["/params/session_id"]),
