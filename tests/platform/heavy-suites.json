@@ -2797,6 +2797,9 @@
       "tests/platform/guest/sessions/test_codex_session_kinds.py",
       "tests/platform/guest/test_turn_rules.py"
     ],
+    "src/agent_hub/cicontrol/checkruns.py": [
+      "tests/platform/hub/cicontrol/test_checkruns.py"
+    ],
     "src/agent_hub/github_calls.py": [
       "tests/platform/hub/test_github_calls.py",
       "tests/platform/hub/automerge/test_buildhours.py",
