@@ -576,11 +576,12 @@ def test_an_installation_off_the_list_is_not_asked_for_by_a_check_that_named_it(
     assert _code(made, "third-org/site") == "repo_outside_account"
 
 
-def test_an_earlier_refusal_neither_drops_nor_decides_for_a_check_still_running(
+def test_an_earlier_refusal_leaves_a_check_still_running_to_the_next_check(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
     """The earlier check is refused while the later one still asks: until that one ends, the reach says that the
-    installation may be missing, and its good answer counts."""
+    installation may be missing. Review 1 of #4443: the later check was sent before the refusal arrived, so GitHub may
+    have read it before the refusal; its good answer is not taken (`further_overtaken`), and the next check decides."""
     made = _verified(world, key)
     answer = world.gifts.handler
     asked, released = threading.Event(), threading.Event()
@@ -607,8 +608,10 @@ def test_an_earlier_refusal_neither_drops_nor_decides_for_a_check_still_running(
             later = made.verify_further()
         finally:
             released.set()
-    assert isinstance(later[7373], Further)
+    assert later == {7373: "further_overtaken"}
     assert pending == [True]
+    assert made.further_pending()
+    assert isinstance(made.verify_further()[7373], Further)
     assert not made.further_pending()
     assert _rest(_reader(world, made), GIFT).data == {}
 
@@ -751,7 +754,7 @@ def test_a_grant_whose_listing_times_out_is_decided_at_the_next_good_check(
 
 def overlapping_orders() -> list[tuple[str, ...]]:
     """Every order of two checks of the further installation, `A` and `B`, each sent (`S`), evaluated by GitHub (`E`),
-    its withdrawal taken (`W`, `_withdraw_further`) and listed and taken (`R`) in that order, with one change at GitHub
+    its withdrawal taken and listed (`W`, `_withdraw_further`) and taken (`R`) in that order, with one change at GitHub
     (`C`) anywhere: the 70 interleavings of the two checks with the change at each of their 9 gaps, generated, so
     overlapping and consecutive checks alike."""
     orders: list[tuple[str, ...]] = []
@@ -819,17 +822,21 @@ def _listed(made: DfxAppProvider, read: Read) -> Further | str:
 
 def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], change: str) -> list[str]:
     """One order of `ORDERS` through the steps of `verify_further` - the number of the check taken under the lock when
-    it is sent, GitHub's answer (`_named`) at `E` with the state of that moment, its withdrawal at `W`, and its listing
-    (`_installed`) and result taken under the lock (`_take_further`) at `R` - with a write attempted after every step.
+    it is sent, GitHub's answer (`_named`) at `E` with the state of that moment, its withdrawal and right after it its
+    listing (`_installed`) at `W`, as `verify_further` runs them, and its result taken under the lock (`_take_further`)
+    at `R` (Review 1 of #4443: so a result listed before a change is taken after it) - with a write after every step.
     Every step after which a write carried `workflows: write` while GitHub no longer granted it for the repository, or
     a token of that scope was kept, or the kept verification grants `workflows` above the bound of the rule where a
-    check is taken (`_wider`), which a refusal of the GitHub double would hide (Review 2 of #4431); a good result that
-    no change could contradict and that is not taken (`_after`)."""
+    check is taken (`_wider`), which a refusal of the GitHub double would hide (Review 2 of #4431), or a good result
+    taken whose check was sent before a definite refusal arrived, or a token kept after one (Review 1 of #4443); a
+    good result that no change could contradict and that is not taken (`_after`)."""
     installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
     asks: dict[str, int] = {}
     reads: dict[str, Read] = {}
+    listed: dict[str, Further | str] = {}
     shown: list[tuple[int, int, str]] = []
     sent: dict[str, int] = {}
+    refused: list[int] = []
     taken = (made._further_decided.get(installation_id, 0), -1)
     granted_now = change != "grant"
     good = False
@@ -849,13 +856,18 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
             read = reads[event[0]]
             if not isinstance(read, str):
                 shown.append((asks[event[0]], index, read[1].get("workflows", "")))
+            listed[event[0]] = _listed(made, read)  # right after its withdrawal step, as `verify_further` lists
         else:
-            result = _listed(made, reads[event[0]])
+            result = listed[event[0]]
             good = good or isinstance(result, Further)
             with made._lock:
                 made._take_further(installation_id, account_id, asks[event[0]], result)
-            if (isinstance(result, Further) or result not in TRANSIENT) and asks[event[0]] >= taken[0]:
+            if made._further_decided.get(installation_id, 0) == asks[event[0]]:  # this check's result was taken
                 taken = (asks[event[0]], sent[event[0]])
+            faults = _refusal_faults(made, asks[event[0]], result, taken, refused)
+            found += [f"{' '.join(order)}: after {event} {fault}" for fault in faults]
+            if not isinstance(result, Further) and result not in TRANSIENT:
+                refused.append(index)
         handed = _workflows_handed(made)
         kept = [item for item in made.kept_keys() if ("workflows", "write") in item.permissions]
         if (handed and not granted_now) or kept or _wider(made, shown, taken):
@@ -864,6 +876,22 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
     if good and change in ("none", "unlist") and installation_id not in made._further:
         found.append(f"{' '.join(order)}: a good result no answer contradicts was not taken")
     return found + _after(made, order, change)
+
+
+def _refusal_faults(
+    made: DfxAppProvider, ask: int, result: Further | str, taken: tuple[int, int], refused: list[int]
+) -> list[str]:
+    """After the take of the check number `ask` (Review 1 of #4443): a good result taken although a definite refusal
+    arrived after its check was sent (`refused`: the steps of the refusals before), or a kept token of the installation
+    after a definite refusal arrived."""
+    installation_id = GIFTS.installation_id or 0
+    faults: list[str] = []
+    if isinstance(result, Further) and taken[0] == ask and any(taken[1] < step for step in refused):
+        faults.append("a result sent before a refusal arrived was taken")
+    refusal = not isinstance(result, Further) and result not in TRANSIENT
+    if refusal and any(item.installation_id == installation_id for item in made.kept_keys()):
+        faults.append("a token was kept after a refusal arrived")
+    return faults
 
 
 def _wider(made: DfxAppProvider, shown: list[tuple[int, int, str]], taken: tuple[int, int]) -> bool:
@@ -968,18 +996,28 @@ def _kept_level(made: DfxAppProvider, permission: str) -> str | None:
     return None if kept is None else kept.permissions.get(permission, "")
 
 
+def _fenced_result(
+    made: DfxAppProvider, step: str, reads: dict[str, Read], listed: dict[str, Further | str]
+) -> Further | str:
+    """The result a step of `_fenced` takes: `k` listed now, `t` listed before (`l`), `f` a listing that failed."""
+    if step[1] == "k":
+        return _listed(made, reads[step[0]])
+    return listed[step[0]] if step[1] == "t" else "unreachable"
+
+
 def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> tuple[list[bool], list[str | None]]:
     """The steps of two checks `A` and `B` of the further installation as `verify_further` takes them: `+` the check's
     number taken under the lock, `r` GitHub's answer for the installation (`_named`, or the code of its refusal), `w`
-    the withdrawal it shows (`_withdraw_further`), `k` the listing and the result taken (`_take_further`), `f` a listing
-    that fails (`unreachable`) taken; a change at GitHub or of the time (`_world_changed`), `X` the merge writer's
-    exchange, `S` the kept verification's list (`_reached`). The answer: for each `X` whether it got a token, for each
-    `S` whether the kept list reaches `shop`; and for each `X` the kept level of `contents` just before it
-    (`_kept_level`), as a refusal of the GitHub double (`422`) would hide a write grant the provider wrongly restored
-    (Review 2 of #4431)."""
+    the withdrawal it shows (`_withdraw_further`), `k` the listing and the result taken (`_take_further`), `l` the
+    listing alone and `t` its result taken later (Review 1 of #4443), `f` a listing that fails (`unreachable`) taken; a
+    change at GitHub or of the time (`_world_changed`), `X` the merge writer's exchange, `S` the kept verification's
+    list (`_reached`). The answer: for each `X` whether it got a token, for each `S` whether the kept list reaches
+    `shop`; and for each `X` the kept level of `contents` just before it (`_kept_level`), as a refusal of the GitHub
+    double (`422`) would hide a write grant the provider wrongly restored (Review 2 of #4431)."""
     installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
     asks: dict[str, int] = {}
     reads: dict[str, Read] = {}
+    listed: dict[str, Further | str] = {}
     handed: list[bool] = []
     kept: list[str | None] = []
     for step in steps:
@@ -997,8 +1035,10 @@ def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> tuple
             reads[step[0]] = _read(made)
         elif step[1] == "w":
             _withdrawn(made, asks[step[0]], reads[step[0]])
+        elif step[1] == "l":
+            listed[step[0]] = _listed(made, reads[step[0]])
         else:
-            result = _listed(made, reads[step[0]]) if step[1] == "k" else "unreachable"
+            result = _fenced_result(made, step, reads, listed)
             with made._lock:
                 made._take_further(installation_id, account_id, asks[step[0]], result)
     return handed, kept
@@ -1078,6 +1118,14 @@ def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> tuple
         # fail closed: the older answer from before a new grant arrives while the newer check runs and cuts its result;
         # the next check, which nothing overlaps, brings the grant back
         ("warm", ("narrow", "A+", "Ar", "wide", "B+", "Br", "Aw", "Bw", "Bk", "X"), [False], ["read"]),
+        # the newer check reads and lists before a suspension, the older one's refusal arrives and ends the
+        # installation: the newer good result, sent before that refusal arrived, is not taken; the next check decides
+        (
+            "warm",
+            ("A+", "B+", "Br", "Bw", "Bl", "suspend", "Ar", "Aw", "Ak", "X", "Bt", "X"),
+            [False, False],
+            [None, None],
+        ),
     ],
 )
 def test_one_fence_by_ask_orders_every_take_and_withdrawal_of_two_checks(
