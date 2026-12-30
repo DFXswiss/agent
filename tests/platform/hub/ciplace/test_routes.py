@@ -344,7 +344,13 @@ def test_a_cancel_names_its_check_in_exactly_one_way(scene: Moves) -> None:
     ident = place(scene, session).json()["id"]
     ticket = {"ticket": f"{1:032x}", "session_id": session, "cpus": 2}
     client = scene.fleet.client(scene.short)
-    wrong = ({}, {"id": None}, {"id": ident, **ticket}, {"ticket": ticket["ticket"]}, {**ticket, "cpus": None})
+    wrong: tuple[dict[str, Any], ...] = (
+        {},
+        {"id": None},
+        {"id": ident, **ticket},
+        {"ticket": ticket["ticket"]},
+        {**ticket, "cpus": None},
+    )
     for body in wrong:
         # deliberately invalid requests: the client's check against the contract is off for them (`hub/conftest.py`)
         named = {**body, "reason": "stopped"}

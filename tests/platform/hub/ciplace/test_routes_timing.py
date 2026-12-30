@@ -258,7 +258,7 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     for name, ticket in (("cancel, by ticket", asked), ("cancel, unknown ticket", unknown)):
         settled = at_hub(name, functools.partial(withdrawn, ticket))
         assert all(answer["state"] == "ended" for answer in settled)
-    lost =_lost(hub, desk.wg, scene.device.id, mains, list(roomy))
+    lost = _lost(hub, desk.wg, scene.device.id, mains, list(roomy))
     polled = at_hub("poll, lost targets", lambda _index: post("/poll", {"ids": lost}))
     assert all(len(answer["placements"]) == store.POLL_MAX for answer in polled)
     assert job("job lost targets" + switched(closing)) == store.DUE_MAX
