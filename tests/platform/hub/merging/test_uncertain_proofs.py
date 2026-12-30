@@ -116,9 +116,9 @@ def test_an_approval_in_another_encoding_orders_nothing_again(checkpoints: Check
 
 
 def test_the_migration_reads_the_gesture_the_hub_reads(checkpoints: Checkpoints, owner: Connection) -> None:
-    """Finding 1, the stored approvals: the migration's parse of a stored signature (`release_gesture_r`, the gestures of
-    the approvals before it) gives the `r` the hub keeps for it, in every encoding. The owner runs the migrations, so
-    the owner's connection holds the migration's temporary function."""
+    """Finding 1, the stored approvals: the migration's parse of a stored signature (`release_gesture_r`, the gestures
+    of the approvals before it) gives the `r` the hub keeps for it, in every encoding. The owner runs the migrations,
+    so the owner's connection holds the migration's temporary function."""
     release = Release(checkpoints)
     _stopped(release)
     used = _signature(release)
@@ -151,9 +151,9 @@ def test_a_rollout_after_the_proof_and_before_the_settlement_records_the_merge_o
 
 
 def test_a_merge_the_mirror_names_for_another_head_is_never_recorded(checkpoints: Checkpoints) -> None:
-    """Finding 4: GitHub refused the person's write; the reader keeps the pull request merged at the pinned head, but the
-    mirror names a merge commit of another head. The settlement records no merge from that: the refusal ends the request
-    `refused`. Red before: it ended `merged` with the other head's commit."""
+    """Finding 4: GitHub refused the person's write; the reader keeps the pull request merged at the pinned head, but
+    the mirror names a merge commit of another head. The settlement records no merge from that: the refusal ends the
+    request `refused`. Red before: it ended `merged` with the other head's commit."""
     release = Release(checkpoints)
     mine, _device = _refused_order(release, release.key.approve(release.text))
     release_pull(checkpoints, state="merged", head=HEAD)

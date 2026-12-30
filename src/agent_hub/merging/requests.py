@@ -543,9 +543,9 @@ _REFUSED_WAITING = (
     f" AND {_PERSON_WAITING} FOR UPDATE OF m"
 )
 """The person's request of a pull request that only waits for the hub's facts (`_PERSON_WAITING`,
-`agent_hub.personacts.settle`), and whether it ends `refused`: GitHub refused its write, unless a cancel marked it before
-any write - an outcome the executor reported after that cancel (`act_stale`, ...) wrote nothing either, so the request
-ends `cancelled` with `superseded` as the table says (Review 2 of #4452, finding 5). The unique key
+`agent_hub.personacts.settle`), and whether it ends `refused`: GitHub refused its write, unless a cancel marked it
+before any write - an outcome the executor reported after that cancel (`act_stale`, ...) wrote nothing either, so the
+request ends `cancelled` with `superseded` as the table says (Review 2 of #4452, finding 5). The unique key
 `merge_request_live` and the primary key of the act, at most one row."""
 _GIVES_WAY = (
     "SELECT 1 FROM hub.merge_request m LEFT JOIN hub.person_act a ON a.id = m.person_act WHERE m.id = %s"

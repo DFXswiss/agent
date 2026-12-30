@@ -209,7 +209,7 @@ What existed before this decision:
   | `W`, `S` | the hub stops while it holds the claim, the lease runs out, the hub starts | back with its waiting reason and no attempt, then the rows above |
   | `W`, `S` | another request of its base runs under a lease that holds | waits until that request ends or its lease runs out (120 seconds at most) |
   | `W`, `S` | another request of its base crashed and its lease ran out | the next pass takes the lease back, also without a writer (`_EXPIRED`, note 3) |
-  | `W` | a person's own merge of the pull request is ordered | refused - `key_used` with the key that ordered `W`, `request_ordered` with another, `duplicate` as a merge request of its own; `W` stays (note 11) |
+  | `W` | a person's own merge of the pull request is ordered | refused `key_used` (same key) or `request_ordered`; `duplicate` as a merge request of its own; `W` stays (note 11) |
   | `S` | a person's own merge is ordered, also by approving the same release text again | `S` ends `cancelled` with `superseded`; `P` takes its place (note 4) |
   | `P` | a cancel before the act is written | `P+c`: only marked; the act is never written (note 5) |
   | `P+c` | the wait passed without proof | `cancelled` with `cancelled` |
@@ -243,7 +243,16 @@ What existed before this decision:
   Note 10: new with Review 2 of #4452 (finding 1): a gesture is its key and the ECDSA value `r` of its assertion, which no encoding changes (`hub.release_gesture`); before, another encoding of a stored signature counted as a new gesture.
   Note 11: corrected with Review 2 of #4452; the table said `duplicate`, the refusal of a merge request of its own, but the release approval refuses the key or the ordered request first.
 
-  Properties that hold for every order of these events: a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again; without proof no request is ever recorded `merged`; the uncertainty of a request ends only by the proof, by its deadline or by the person's next own order, never at once by a cancel; every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze; the executor sends no second write for a request that may have merged; no approval gesture counts twice, in no encoding.
+  Properties that hold for every order of these events:
+
+  - a merge proven before the request ended is recorded `merged` on exactly one request of the pull request, at exactly its pinned head, also where the proof arrives before the settlement and the person approves again;
+  - without proof no request is ever recorded `merged`;
+  - the uncertainty of a request ends only by the proof, by its deadline or by the person's next own order, never at once by a cancel;
+  - every state ends within its wait once no lease that holds blocks it, without a writer and through a freeze;
+  - the executor sends no second write for a request that may have merged;
+  - no approval gesture counts twice, in no encoding.
+
+
   The person's own write in place of `S` is the person's own act through their own account, which the owner's rule of 2026-12-28 allows wherever GitHub does: GitHub's expected head and its refusal of a merged pull request judge it, so a pull request is never merged twice.
   A proof that arrives only after the request ended is no longer recorded on a request: the reader keeps the pull request merged, and auto-merge orders nothing for it (above).
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.

@@ -25,8 +25,8 @@ Review 2 of #4452 added the dimensions the table had left out, each with one inv
 - the approval's own state next to the request (`hub.release_request`: `ordered`, also after a refused order after the
   proof), compared after every event of Part B;
 - a worker that crashed between GitHub's merge and its record (Part C): the lease taken back without a writer, a cancel,
-  the facts and the end of the wait. Invariant: the uncertainty ends only by the proof, the deadline or the person's next
-  order, never at once by a cancel.
+  the facts and the end of the wait. Invariant: the uncertainty ends only by the proof, the deadline or the person's
+  next order, never at once by a cancel.
 
 Where the proof comes from and for which head (the reader's row, the mirror, GitHub's answer) and that no approval works
 twice in any encoding are each driven on the real entry points by a test of their own (`test_uncertain_proofs.py`).
