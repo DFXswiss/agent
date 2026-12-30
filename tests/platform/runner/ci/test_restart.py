@@ -19,7 +19,9 @@ from agent_runner.ci import placed
 from agent_runner.ci.area import Area
 from agent_runner.ci.link import LinkRefused
 from agent_runner.workvm import checkkeep, lifetime, records, runkeep
+from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.testrun import ANSWER_MARGIN
 
 from ..workvm.kit import World
 from .kit import PR_TASK
@@ -183,6 +185,68 @@ def test_the_time_limit_counts_from_the_start_of_the_job(world: World, spool: Pa
 
     answer = world.run(body)
     assert (answer["state"], answer["reason"]) == ("timed_out", None)
+
+
+@pytest.mark.parametrize("bound", [False, True])
+@pytest.mark.parametrize("vm", ["ended", "silent", "stopped"])
+def test_a_check_whose_time_ran_out_without_a_runner_is_asked_once(
+    world: World, spool: Path, vm: str, bound: bool
+) -> None:
+    """The outage took longer than the check had left. A job that ended in time keeps its result; a VM that does not
+    answer was lost with the restart, which the hub's schedule repeats, and is no `timed_out`, which nothing does. The
+    checks are taken up before the work VM reconciliation, whose row still says `running` then."""
+    if bound:
+        _bounded(world)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        world.now += timedelta(hours=3)
+        if vm == "ended":
+            _ends(world)
+        else:
+            world.helper_fail["wait"] = ShellResult(255, b"", False)
+            if vm == "stopped":
+                for name in world.instances:
+                    world.instances[name] = "Stopped"
+        new = _runner(world, vms.deps.db, spool)
+        await new.take_up()
+        return await _ended(new, check_id)
+
+    answer = world.run(body)
+    assert (answer["state"], answer["reason"]) == (("passed", None) if vm == "ended" else LOST)
+    assert len(world.started) == 1
+
+
+def test_a_taken_up_check_whose_vm_hangs_past_its_lifetime_was_lost_with_the_restart(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The host's bound cuts a poll that never comes back."""
+    _bounded(world)
+    clock = [1000.0]
+
+    async def tick(seconds: float) -> None:
+        clock[0] += seconds
+        await asyncio.sleep(0)
+
+    async def hang(*_args: Any, **_kwargs: Any) -> None:
+        await asyncio.Event().wait()
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        world.now += timedelta(hours=3)
+        monkeypatch.setattr(Area, "_follow", hang)
+        new = _runner(world, vms.deps.db, spool, clock=lambda: clock[0], tick=tick)
+        await new.take_up()
+        return await _ended(new, check_id)
+
+    answer = world.run(body)
+    assert (answer["state"], answer["reason"]) == LOST
+    assert clock[0] >= 1000.0 + ANSWER_MARGIN  # it had the time of one answer
+    assert any(line.startswith("runner.ci lifetime_reached") for line in world.logs)
 
 
 @pytest.mark.parametrize("waits_for", ["vm", "head"])

@@ -2329,7 +2329,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
-   A check whose VM or job is gone, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
+   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`

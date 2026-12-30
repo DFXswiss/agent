@@ -34,7 +34,7 @@ HANDED = ""
 """The link of a check taken up again that the area had handed to the hub (`Check.url`)."""
 SCALARS = ("placement", "order", "nonce", "cancel", "ready_ms", "started", "workvm_id")
 """The fields of a check that its record holds as they are."""
-END = ("state", "reason", "exit_code", "duration_ms", "output_bytes", "summary", "log", "tail")
+END = ("state", "reason", "exit_code", "duration_ms", "output_bytes", "summary", "log", "tail", "job_id")
 """The fields of an ended check that its record holds as they are, beside `finished`."""
 
 

@@ -1491,10 +1491,15 @@ class Area:
             if life is None:
                 await work()
             else:  # the host ends unpacking, job and image copy by `work_until`, whatever the guest does (ADR-1849)
-                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.tick)
+                until = life.work_until
+                if found.taken:  # time for one answer: the job may have ended while no runner was there
+                    until = max(until, self.clock() + self.poll_s + ANSWER_MARGIN)
+                done, _ = await lifetime.bounded(work(), until, self.clock, self.tick)
                 if not done:
                     self.log(f"runner.ci lifetime_reached check_id={found.check_id} workvm_id={vm.id}")
-                    if found.state not in FINAL or (found.image_max is not None and found.image is None):
+                    if found.taken:  # it never answered this runner: lost with the restart, not out of time
+                        found.end("error", reason=RESTARTED)
+                    elif found.state not in FINAL or (found.image_max is not None and found.image is None):
                         found.end("timed_out", reason=lifetime.REASON)
         except asyncio.CancelledError:
             left = self._leaves(found) and found.state not in FINAL
@@ -1631,8 +1636,8 @@ class Area:
         """A poll without a usable answer; True when the check ended (module docstring step 3, HOT-45). A cancel or
         used-up credit ends it `cancelled` at once, a job the VM no longer knows or a VM whose row is no longer
         `running` `vm_lost` at once; silence only after `lost_s` (the VM may be busy: ask again and raise the alarm),
-        or the time limit. A VM lost before it answered this runner for a check taken up was lost with the restart
-        (`RESTARTED`)."""
+        or the time limit. A check taken up whose VM is lost, or its time over, before the VM answered this runner was
+        lost with the restart (`RESTARTED`)."""
         lost = RESTARTED if found.taken else "vm_lost"
         stop = found.cancel or ("credit_exhausted" if self.workvms.deps.exhausted(found.owner.org_id) else None)
         if stop is not None:
@@ -1648,7 +1653,10 @@ class Area:
             found.end("error", reason=lost)
             return True
         if late:
-            found.end("timed_out")
+            if found.taken:  # nobody knows how its job ended
+                found.end("error", reason=lost)
+            else:
+                found.end("timed_out")
             return True
         return False
 

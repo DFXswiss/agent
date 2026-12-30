@@ -96,7 +96,8 @@ Decision:
 2. A check of which nothing ran yet starts in the next runner, an ended one keeps its result, and one placed on another device is followed at the hub again.
    A device that runs a check of another device's controller takes it up the same way, and reports its end.
 3. What this needs lies sealed in `<runner home>/run-files`, like the records of a test run ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)); it names no output and no credential in clear.
-4. Only a check that did not outlive the restart ends `error` (`runner_restarted`): the device rebooted, or its VM or its job is gone.
+4. Only a check that did not outlive the restart ends `error` (`runner_restarted`): the device rebooted, its VM or its job is gone, or its VM never answered the next runner.
+   A check whose time ran out meanwhile is asked once: a job that ended in time keeps its result, one that still runs is `timed_out`.
    A record that cannot be written changes nothing for the check; it then ends with its runner as before.
 5. The hub's schedule runs such a check again by itself, light or heavy, each time.
    `uncounted` of `ci_retry` names the reasons that use up no run, so a restart never takes a run from a check that has a real fault, and no number of restarts leaves a check in a final `error`.
