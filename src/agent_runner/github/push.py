@@ -437,9 +437,9 @@ async def walked(
     github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]
 ) -> tuple[list[str] | None, str | None]:
     """The boundary commits of the head `sha` and the head of the default branch the walk passed over (`base`, None
-    without boundaries). The hub counts the boundaries only while that head is one of its default branch's heads since
-    the branch was last rewritten (`hub.core_default_head`, ADR-695 addendum of 2026-12-29): a walk against a default
-    branch that was then forced back or replaced proves nothing.
+    without boundaries). The hub counts the boundaries only while GitHub's answer of its newest read names that head
+    contained in the default branch (`hub.core_repo.ancestry_bases`, ADR-695 addendum of 2026-12-30): a walk against a
+    default branch that was then forced back or replaced proves nothing.
 
     The boundary commits (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
     commits reachable from `sha` over all parents and not contained in the repository's default branch (`_ahead`),
