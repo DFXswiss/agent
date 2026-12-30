@@ -61,14 +61,6 @@ _KEYS = frozenset({"name", "status", "details_url", "output"})
 _OPTIONAL = frozenset({"head_sha", "started_at", "completed_at", "conclusion", "external_id"})
 
 
-ACTIONS = (15368, "github-actions")
-"""The App of GitHub Actions."""
-ID_END = 2**63
-"""The first number no ID reaches (a bigint)."""
-SLUG_BYTES = 100
-"""The longest slug of an App the hub reads, in UTF-8 bytes."""
-
-
 @lru_cache(maxsize=1)
 def app() -> tuple[int, str]:
     """The ID and the slug of the App (`dfx_app.json`)."""
@@ -76,59 +68,20 @@ def app() -> tuple[int, str]:
     return found.app_id, found.slug
 
 
-def same_app(one: tuple[object, object], other: tuple[object, object]) -> bool | None:
-    """Whether two pairs of an App's ID and slug, each part possibly missing, name the same App: True or False only
-    where the parts both know say so, None where they contradict each other or none is known to both. Only None is a
-    missing part; an ID 0, an empty slug or a value of another type is a part like any other and equals no App's. A
-    caller takes None for whatever holds a head back, never for what lets it pass."""
-    ids, slugs = (
-        None if a is None or b is None else type(a) is type(b) and a == b for a, b in zip(one, other, strict=True)
-    )
-    if ids is None or slugs is None:
-        return slugs if ids is None else ids
-    return ids if ids == slugs else None
-
-
 def shown(app_id: object, app_slug: object, name: object) -> bool:
-    """Whether a check run is a display of the hub and so no check of the head (module docstring); one whose ID and slug
-    contradict each other is none."""
-    if same_app(app(), (app_id, app_slug)) is not True:
+    """Whether a check run is a display of the hub and so no check of the head (module docstring)."""
+    own_id, own_slug = app()
+    if app_id != own_id and not (app_id is None and app_slug == own_slug):
         return False
     text = str(name).strip().lower()
     return text == LIGHT_STATUS or not text.startswith(OWN_PREFIX)
 
 
-def contested(run: Mapping[str, Any]) -> bool:
-    """Whether what a check run of GitHub's REST API or of a delivery says about its App, on itself and on its check
-    suite, cannot be true: a part is there and unreadable (an ID 0, an empty slug, another type), two parts differ, or
-    an ID and a slug are not both of an App the hub knows. A part that is not there (absent or null) says nothing."""
-    ids: set[int] = set()
-    slugs: set[str] = set()
-    suite = run.get("check_suite")
-    for found in (run.get("app"), suite.get("app") if isinstance(suite, Mapping) else suite):
-        if found is None:
-            continue
-        if not isinstance(found, Mapping):
-            return True
-        app_id, slug = found.get("id"), found.get("slug")
-        if app_id is not None:
-            if type(app_id) is not int or not 0 < app_id < ID_END:
-                return True
-            ids.add(app_id)
-        if slug is not None:
-            if not isinstance(slug, str) or not 0 < len(slug.encode("utf-8", "surrogatepass")) <= SLUG_BYTES:
-                return True
-            slugs.add(slug)
-    if len(ids) > 1 or len(slugs) > 1:
-        return True
-    return bool(ids and slugs) and any((one in ids) is not (name in slugs) for one, name in (app(), ACTIONS))
-
-
 def is_display(run: Mapping[str, Any]) -> bool:
-    """`shown` of a check run as GitHub's REST API and its deliveries give it; one that is `contested` is none."""
+    """`shown` of a check run as GitHub's REST API and its deliveries give it."""
     found = run.get("app")
     found = found if isinstance(found, Mapping) else {}
-    return shown(found.get("id"), found.get("slug"), run.get("name")) and not contested(run)
+    return shown(found.get("id"), found.get("slug"), run.get("name"))
 
 
 def _belongs(text: str, names: Iterable[str]) -> bool:

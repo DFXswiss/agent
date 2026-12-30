@@ -19,9 +19,11 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge.rules import checks as rules
 from agent_hub.db.migrate import load_migrations
 from agent_hub.ghmirror import checks, checkstore, ci, cli, facts, projector, rebuild, store, totals
 from agent_hub.pulls import derive
+from agent_runner.github import merge
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
 
@@ -1314,12 +1316,44 @@ def raw_green_before(raws: list[Raw], files: dict[int, tuple[str | None, ...]], 
     return before(rows, statuses)
 
 
+def counts_at_github(raw: Raw) -> bool:
+    """Whether the readers of GitHub's own lists took the run for a check before #4451 too: every one but a run with the
+    hub's ID, whatever slug stands beside it, or with the hub's slug where no ID does."""
+    app = raw.own if isinstance(raw.own, dict) else {}
+    return app.get("id") != OWN_APP[0] and not (app.get("id") is None and app.get("slug") == OWN_APP[1])
+
+
+def as_listed(raws: list[Raw]) -> None:
+    """The callers of a commit the mirror leaves unknown read GitHub's lists: the hub and the device judge each run of
+    them as before."""
+    for raw in raws:
+        item = raw.sent.payload["check_run"]
+        assert (not rules.marked(item), not merge.is_display(item)) == (counts_at_github(raw),) * 2, item
+
+
+@pytest.mark.parametrize("slug", ["other-ci", "", 5])
+def test_a_passed_run_with_the_hub_s_id_beside_another_slug_proves_nothing_anywhere(
+    writer: Connection, slug: Any
+) -> None:
+    """Review 1 of #4451 at `49305f16`: the mirror leaves its commit unknown, and on GitHub's lists it is no check of
+    the head, neither alone nor as the check a repository requires."""
+    raw = Raw(11, "lint", "completed", "success", 5, {"id": OWN_APP[0], "slug": slug}, None)
+    deliver(writer, [raw.sent])
+    found = head(writer)
+    assert (found.state, found.runs, found.statuses, found.workflow_runs) == ("unknown", (), (), ())
+    item = raw.sent.payload["check_run"]
+    listed = rules.judged([{**item, **rules.marked(item)}])
+    assert (rules.checks_state(listed, []), rules.required_state(("lint",), listed, [])) == ("none", "pending")
+    assert merge.checks_state([one for one in [item] if not merge.is_display(one)], []) == "none"
+
+
 @pytest.mark.parametrize("part", range(4))
 def test_no_head_is_green_that_was_not_from_its_raw_deliveries_on(writer: Connection, part: int) -> None:
     """Heads drawn at random as deliveries: the App of each run and of its suite whole, or in parts that are missing,
     null, unreadable or another App's, and a run also delivered twice, at one time or not. Through the projection, the
     digest, the ties, the rows and the state the answer is the same in every order of the deliveries; it is `success`
-    only where it was before, and never where the newest delivery of a run contradicts itself."""
+    only where it was before, and never where the newest delivery of a run contradicts itself. A commit it leaves
+    unknown is answered without a row, and its callers judge GitHub's own rows as before."""
     states: Counter[str] = Counter()
     torn = stricter = 0
     for seed in range(100):
@@ -1333,7 +1367,11 @@ def test_no_head_is_green_that_was_not_from_its_raw_deliveries_on(writer: Connec
         for order in (sent, sent[::-1], draw.sample(sent, len(sent))):
             with writer.transaction(force_rollback=True):
                 deliver(writer, order)
-                found.add(head(writer).state)
+                answer = head(writer)
+                found.add(answer.state)
+                rows = (*answer.runs, *answer.statuses, *answer.workflow_runs)
+                assert answer.state != "unknown" or not (rows or answer.counts)
+        as_listed(raws)
         assert len(found) == 1, (seed, raws, found)
         [state] = found
         green = raw_green_before(raws, files, statuses)

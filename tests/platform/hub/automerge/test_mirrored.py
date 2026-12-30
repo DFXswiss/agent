@@ -872,6 +872,29 @@ def test_a_merge_commit_the_mirror_is_unsure_of_is_asked_at_github(
     assert found.merge_of(MERGE) is None
 
 
+@pytest.mark.parametrize("app", [(6080269, "other-ci"), (6080269, ""), (0, "dfx-agent"), (777, "github-actions")])
+@pytest.mark.parametrize("beside", [False, True], ids=["alone", "beside a check"])
+@pytest.mark.parametrize("sha", [HEAD, MERGE], ids=["head", "merge commit"])
+def test_a_run_whose_app_contradicts_itself_is_judged_on_github_s_lists_as_before(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, sha: str, beside: bool, app: tuple[int, str]
+) -> None:
+    """The stricter rule is the mirror's alone (#4451): it leaves the commit unknown, and the build reads GitHub's own
+    lists, where a run with the hub's ID is no check, whatever slug stands beside it: neither the passed check the
+    repository requires of the head nor a failed one of the merge commit."""
+    result = "success" if sha == HEAD else "failure"
+    torn = checks.run(9, "completed", 4, conclusion=result, name="lint", sha=sha, app=app, suite=700)
+    other = checks.run(8, "completed", 4, conclusion="success", name="unit", sha=sha, suite=701)
+    listed = [torn, other] if beside else [torn]
+    scene = Scene(stored, monkeypatch, State(runs=listed) if sha == HEAD else State(merged=listed))
+    held = scene.held()
+    assert (held.head if sha == HEAD else held.merge_of(MERGE)) is None
+    (asked, _counted, _all), (told, counted, _requests) = scene.built(None), scene.built(held)
+    assert json.dumps(told.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
+    assert f"/repos/{REPO}/commits/{sha}/check-runs" in counted
+    without = "pending" if sha == HEAD else "success"
+    assert told.facts["checks"] == (without if app[0] == 6080269 else result)
+
+
 def test_a_list_is_read_in_pages_and_never_past_a_change_or_the_bound(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:

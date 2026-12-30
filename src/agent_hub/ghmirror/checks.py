@@ -24,7 +24,7 @@ rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated
 and attempt, its rank, then `as_of` (`updated_at`). A status is written once: GitHub never changes a status, a new one
 has a new ID. A reason of a workflow run names its run and attempt as its object (`reason_object`), as its row is keyed.
 
-**A contested App** (`CheckRunFact.contested`, `agent_hub.dfx_app.display.contested`): a check run whose delivery names
+**A contested App** (`CheckRunFact.contested`, `agent_hub.ghmirror.apps.contested`): a check run whose delivery names
 its App, on the run and on its suite, in parts that are unreadable or contradict each other is written in its order like
 every other and is as unsettled as a tie (`agent_hub.ghmirror.checkstore`): its commit is `unknown` until a newer
 delivery of the run names one App.
@@ -37,8 +37,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from agent_hub.dfx_app.display import SLUG_BYTES, contested
 from agent_hub.ghmirror import reviews
+from agent_hub.ghmirror.apps import SLUG_BYTES, contested
 from agent_hub.ghmirror.facts import (
     ACTION_RE,
     Facts,

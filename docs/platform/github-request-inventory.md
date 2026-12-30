@@ -871,6 +871,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   So does a run whose suite's workflow runs name no file at their newest, several files or another commit.
   A delivery that contradicts itself about the App of its check run, on the run or on its suite, is unsettled as a tie is, until a newer delivery of the run.
   A status in one of the hub's own contexts is left out only when the hub's App posted it.
+  Only the mirror judges so: a commit it leaves `unknown` is read from GitHub's own lists, by the rules of their readers as before.
 - Amended on 2026-12-23 (#2318): S4's comparison is not built, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
   The lines "Compared" and "Measurement after the release" above are therefore not built for S4.
   There is no comparison with `hub.core_check`, none of the rollup with the anchor's query, and none of the merge facts' check lists with `filter=latest` and `filter=all`.

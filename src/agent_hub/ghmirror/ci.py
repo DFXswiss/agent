@@ -19,7 +19,7 @@ once at its newest status, and every check run but one a newer run of the same A
 workflow (`counted_runs`), the workflow being the file of the run's check suite (`gh_workflow_run.check_suite_id`). It
 is stricter than the pull reader's own choice of the rows (`derive.counted_results`) and nowhere looser: where this is
 `success`, that is too (ADR-2032, amendment of 2026-12-30). Which App a run is of is asked in one place,
-`display.same_app`, of its ID and its slug: where one is missing or both contradict each other the App is not known for
+`apps.same_app`, of its ID and its slug: where one is missing or both contradict each other the App is not known for
 certain, and such a run supersedes nothing and is superseded by nothing. The suite of a GitHub Actions run always
 belongs to a workflow run, so a run that may be one (`ACTIONS`: by its ID, its slug, or neither known) whose workflow
 run the mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held. So does a run of
@@ -81,6 +81,7 @@ from typing import Any, NamedTuple
 
 from agent_hub.dfx_app import display
 from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL
+from agent_hub.ghmirror import apps
 from agent_hub.pulls import derive
 
 LAG_SECONDS = 10.0
@@ -168,7 +169,7 @@ open reason of a check run, a status or a workflow run, or the record of a deliv
 names none), which holds for every owner. Another owner's reason never holds. The predicate is written as the partial
 index `gh_sync_reason_head` writes it, so the read touches only the rows of that index for the commit, never the closed
 reasons of other kinds."""
-ACTIONS = display.ACTIONS
+ACTIONS = apps.ACTIONS
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
@@ -242,26 +243,26 @@ def enabled_in(features: Any) -> bool:
 def _workflow_missing(app: tuple[object, object], workflow_file: str | None) -> bool:
     """Whether the workflow the rule of the runs needs is not known: the run may be one of GitHub Actions and no
     workflow run of its suite is held, or, for whatever App, the ones held do not say it (`RUNS`)."""
-    return workflow_file == "" or (workflow_file is None and display.same_app(ACTIONS, app) is not False)
+    return workflow_file == "" or (workflow_file is None and apps.same_app(ACTIONS, app) is not False)
 
 
 def _app_certain(app: tuple[object, object], workflow: str) -> bool:
     """Whether a run's App is known beyond doubt: its ID and its slug, neither beside another part of an App the hub
     knows, and a workflow exactly where it is GitHub Actions."""
-    if None in app or display.same_app(display.app(), app) is None:
+    if None in app or apps.same_app(display.app(), app) is None:
         return False
-    return display.same_app(ACTIONS, app) is bool(workflow)
+    return apps.same_app(ACTIONS, app) is bool(workflow)
 
 
 def _proves(app: tuple[object, object]) -> bool:
     """Whether a run that is no display proves that the commit has a check: not one that may be a display of the hub's
     for all its App says."""
-    return display.same_app(display.app(), app) is not None
+    return apps.same_app(display.app(), app) is not None
 
 
-def counted_runs(rows: Sequence[derive.CheckRow], apps: Sequence[tuple[object, object]]) -> list[str | None]:
-    """The results of the check runs that count, in their order, in linear time; `apps` holds the ID and the slug of the
-    App of each.
+def counted_runs(rows: Sequence[derive.CheckRow], named: Sequence[tuple[object, object]]) -> list[str | None]:
+    """The results of the check runs that count, in their order, in linear time; `named` holds the ID and the slug of
+    the App of each.
 
     A run is superseded only by a run with a higher ID of the same name, the same workflow and beyond doubt the same
     App (`_app_certain`), so by its ID and its slug alike. A name says nothing across Apps, so a newer run of one never
@@ -270,7 +271,7 @@ def counted_runs(rows: Sequence[derive.CheckRow], apps: Sequence[tuple[object, o
     more (ADR-2032, amendment of 2026-12-30)."""
     keyed = [
         (row, (app, row.name, row.workflow), _app_certain(app, row.workflow))
-        for app, row in zip(apps, rows, strict=True)
+        for app, row in zip(named, rows, strict=True)
     ]
     newest: dict[tuple[object, str, str], int] = {}
     for row, key, certain in keyed:
@@ -305,9 +306,9 @@ def head_checks(
     moved = seq_after != seq  # the position changed visibly between the reads (`AGAIN`)
     listed: dict[str, int] = {}
     for row in held:  # newest first: the displays of the hub's App, each name at its newest
-        if display.shown(*row[1:4]):
+        if apps.shown(*row[1:4]):
             listed.setdefault(row[3], row[0])
-    runs = [row for row in held if not display.shown(*row[1:4])]
+    runs = [row for row in held if not apps.shown(*row[1:4])]
     newest_statuses: dict[tuple[str, bool], Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         # the hub's own word never takes the place of what another account posted in the same context
@@ -357,7 +358,7 @@ def head_checks(
         min([*times, *(row[7] for row in flows if row[7] is not None)]),
         counts,
         (),
-        tuple(Run(*row[:7]) for row in held if listed.get(row[3]) == row[0] or not display.shown(*row[1:4])),
+        tuple(Run(*row[:7]) for row in held if listed.get(row[3]) == row[0] or not apps.shown(*row[1:4])),
         tuple(Status(*row[:4]) for row in statuses),
         tuple(_workflow_run(row) for row in flows),
     )

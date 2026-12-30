@@ -2205,7 +2205,7 @@ The backup exports none of them: a restored hub projects its audit again.
     its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
     Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
     `app_id` and `app_slug` are the App the run names, else, where it names no readable ID, the one its suite names (`checks._app`).
-    A delivery whose parts of the App are unreadable or contradict each other (`dfx_app.display.contested`, #4451) is written in the same order and opens the reason `tie` whatever stands there, so only a newer fact settles it; `fact_digest` tells it from one that is not, and it is no column.
+    A delivery whose parts of the App are unreadable or contradict each other (`agent_hub.ghmirror.apps.contested`, #4451) is written in the same order and opens the reason `tie` whatever stands there, so only a newer fact settles it; `fact_digest` tells it from one that is not, and it is no column.
     Since ADR-3794 (hub migration `20261228095911_core_run_check`) the partial index `gh_check_run_app_open` (`app_id`, `as_of`) holds the rows not `completed`.
 - Table: `gh_status` **(new, ADR-2032 S4)**
   - Columns: (`id` bigint (GitHub's status ID), `owner`) PK, `repository_id`, `sha`, `context`, `state` (`pending`, `success`, `failure`, `error`), `creator_login` NULL (the account that posted it), `seq` NULL, `as_of` (its `updated_at`), `written_at`, `source`; index `gh_status_sha` (`repository_id`, `sha`, `owner`, `id`)
@@ -2230,8 +2230,9 @@ The backup exports none of them: a restored hub projects its audit again.
     The check runs of the App that only show a run are left out of that rollup (ADR-3794, `agent_hub.dfx_app.display`).
     They count to the bound: with more than `ci.MAX_ROWS` runs, displays among them, the commit is `unknown` (`too_many`).
     In that rollup a newer run supersedes an older one only when both have the same name, the same App and the same workflow, the workflow being the file of the run's check suite in `gh_workflow_run`; an App other than GitHub Actions has none.
-    Whether two rows are of one App says `agent_hub.dfx_app.display.same_app` by `app_id` and `app_slug`, of which only NULL is a missing part; a run that misses one of them, or whose ID, slug and workflow contradict each other or an App the hub knows, supersedes none and is superseded by none.
-    A run that may be the hub's but is not known for certain is no display: it counts, and proves no check by itself (`not_held`).
+    Whether two rows are of one App says `agent_hub.ghmirror.apps.same_app` by `app_id` and `app_slug`, of which only NULL is a missing part; a run that misses one of them, or whose ID, slug and workflow contradict each other or an App the hub knows, supersedes none and is superseded by none.
+    A run that may be the hub's but is not known for certain is no display (`agent_hub.ghmirror.apps.shown`): it counts, and proves no check by itself (`not_held`).
+    The readers of GitHub's own lists, to which a caller turns for an `unknown` commit, keep the rule of `agent_hub.dfx_app.display`.
     A run that may be one of GitHub Actions, by its ID, its slug or for want of both, makes the state `unknown` (`unsettled`) while its workflow file is not known.
     So does a run of any App whose suite's workflow runs do not say it: the newest names no file, they name several, or one of them is of another commit.
     A status in a context of the hub's own (`agent/hub`, `agent/light-checks`) is left out only when `creator_login` is the hub's App (`dfx-agent[bot]`); one of another or an unknown account counts, and whoever posted it, it is no proof that the commit has a check (`not_held`).

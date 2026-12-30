@@ -691,10 +691,6 @@ def test_a_check_run_of_the_hub_that_only_shows_a_run_writes_nothing_and_reads_n
     assert hand(writer, "check_suite", suite, 10) == []
     assert checks(writer) == []
     assert row(writer)["ci"] == "none"
-    for foreign in ({**app, "slug": "other-ci"}, {"slug": "dfx-agent"}):  # not surely the App's suite: it is read
-        with writer.transaction(force_rollback=True):
-            suite["check_suite"]["app"] = foreign
-            assert hand(writer, "check_suite", suite, 10) == [Read(Key.pull(repo, 12), "check")]
     verdict = gh.check_run(double(), CheckRun(20, "agent/approval", HEAD, "completed", "failure"), "completed", 1300)
     verdict["check_run"]["app"] = app
     assert hand(writer, "check_run", verdict, 11) == [Read(Key.pull(repo, 12), "check", throttled=True)]
