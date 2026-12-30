@@ -738,6 +738,7 @@ Carry the steps out in this order:
      --start
    ```
 5. **Restart** (`install --start` did it already): `sudo launchctl kickstart -k system/swiss.dfx.agent-ci`.
+   Here and in step 2 the controller has to run again within 5 minutes; after a longer silence the hub leads until the controller asks again (section 8.1).
 6. **Verify** on a pull request of DFXswiss/backend whose head was pushed after the restart, while a check runs:
 
    ```sh

@@ -105,8 +105,8 @@ The hub reads the controller's checks from check runs, from statuses or from bot
   The runbook therefore lets the checks end first.
 - The hub's release with these readers has to run before the setting changes: an older hub finds no `agent/ci`, so it orders the light checks again and merges nothing there.
 - The merge gate of the runner reads both already (`merge.app_runs_of`), the newest run of a name by its ID.
-- The hub's own writer of these results (DFXswiss/agent#4534, open on the day of this decision) posts statuses only.
-  It has to write check runs in the same way once it takes the work over.
+- The hub leads the checks itself once no device's controller has asked for its starts for 5 minutes ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P11a).
+  The phases of point 2 hold for its reports as well: a `pending` status for a check that waits or runs would bring the yellow dot back.
 - What is proven here is what the controller sends and what a double of GitHub makes of it.
   Two things GitHub alone can show are checked on a pull request after the change of the setting (runbook): the drawn symbol, and that the page keeps the newer, running check run of a name when the one before it is ended after it.
 
