@@ -474,27 +474,54 @@ VOLUME_TOOLS = frozenset({"workvm_exec", "workvm_browse", "workvm_sync"})
 """The tools that write in the VM: the task volume is opened before each of them (`open_volume`)."""
 CRYPT_TIMEOUT = 300.0
 """A first opening makes the file system of the volume and copies the image's content of its directories."""
-VOLUME_FAILED = "The encrypted volume of the work VM could not be opened. Try again; nothing was written."
-VOLUME_UNANSWERED = (
-    "The work VM did not answer when its encrypted volume was to be opened (its device could not be reached, or had no"
-    " room for the call). Try again; nothing was written."
+VOLUME_FAILED = (
+    "The encrypted volume of {where} could not be opened: the VM reported a failure. Nothing was written. Do not repeat"
+    " the request at once: the same failure is to be expected."
 )
-"""`VOLUME_FAILED` where no answer of the VM came at all, so nothing is known to be wrong with its volume."""
+VOLUME_UNANSWERED = (
+    "No answer came from {where} when its encrypted volume was to be opened (its device could not be reached, or had no"
+    " room for the call). Nothing was written. Try again in 5 minutes, not at once."
+)
+"""`VOLUME_FAILED` where no answer of the VM came at all, so nothing is known to be wrong with its volume. `where`
+names the VM and its device (`VolumeFailed.where`)."""
 
 
 class VolumeFailed(WorkVmError):
     """The task volume of a VM did not open (`WorkVms.open_volume`): `returncode` of the helper's call, whose
-    `EXIT_TIMEOUT` and `EXIT_REFUSED` mean that the VM gave no answer (`shell.VmShell`, `placed_source.PlacedShell`)."""
+    `EXIT_TIMEOUT` and `EXIT_REFUSED` mean that the VM gave no answer (`shell.VmShell`, `placed_source.PlacedShell`),
+    and `where`, the VM and the device it runs on, in printable ASCII."""
 
-    def __init__(self, returncode: int) -> None:
+    def __init__(self, returncode: int, where: str) -> None:
         super().__init__("workvm_volume_failed")
         self.returncode = returncode
+        self.where = where
+
+    @property
+    def silent(self) -> bool:
+        """Whether no answer of the VM came at all."""
+        return self.returncode in (EXIT_TIMEOUT, EXIT_REFUSED)
 
 
 def volume_message(error: WorkVmError) -> str:
-    """What a session reads about a volume that did not open: whether the VM refused or never answered."""
-    silent = isinstance(error, VolumeFailed) and error.returncode in (EXIT_TIMEOUT, EXIT_REFUSED)
-    return VOLUME_UNANSWERED if silent else VOLUME_FAILED
+    """What a session reads about a volume that did not open: which VM on which device, whether it reported a failure
+    or never answered, and whether and when to ask again."""
+    if not isinstance(error, VolumeFailed):
+        return VOLUME_FAILED.format(where="the work VM")
+    return (VOLUME_UNANSWERED if error.silent else VOLUME_FAILED).format(where=error.where)
+
+
+def volume_failure(error: WorkVmError) -> OperationFailed:
+    """The end of an operation whose VM's volume did not open: `retryable` says the same as its message. No answer is
+    retryable by the session, never within the operation (`ASK_AGAIN_S` is above the pipeline's bound), so the failure
+    shows at once; a failure the VM reported is not."""
+    silent = isinstance(error, VolumeFailed) and error.silent
+    return OperationFailed(
+        "workvm_unavailable",
+        retryable=silent,
+        retry_after=ASK_AGAIN_S if silent else None,
+        message=volume_message(error),
+        cause="volume_failed",
+    )
 
 
 START_JOIN_SECONDS = 15.0
@@ -2466,9 +2493,8 @@ class WorkVms:
             try:
                 await self.open_volume(vm, session.task_id)
             except WorkVmError as error:  # nothing of the task is in it yet: torn down like a failed start
-                message = volume_message(error)
                 await self.delete(vm, reason="failed")
-                raise OperationFailed("workvm_unavailable", message=message, cause="volume_failed") from None
+                raise volume_failure(error) from None
         return vm
 
     async def _ended_elsewhere(self, session: LocalSession, scope: str, workvm_id: str | None) -> None:
@@ -2519,8 +2545,12 @@ class WorkVms:
             self.deps.log(f"runner.workvm volume_unsupported workvm_id={vm.id}")
             return
         if result.returncode != 0:
-            self.deps.log(f"runner.workvm volume_failed workvm_id={vm.id} code={result.returncode}")
-            raise VolumeFailed(result.returncode)
+            target = vm.remote_target
+            placed = "" if target is None else f" placement={vm.remote_placement} device={target}"
+            self.deps.log(f"runner.workvm volume_failed workvm_id={vm.id}{placed} code={result.returncode}")
+            # another device by its ID: device names are not unique, and `list_workgroup_operations` lists both
+            device = await self._device(vm.org_id) if target is None else f"the device {target}"
+            raise VolumeFailed(result.returncode, f"the work VM {vm.id} on {device}")
         self.volumes.opened.add(vm.id)
 
     async def volume_ready(self, vm: WorkVm, task_id: str) -> None:

@@ -12,6 +12,7 @@ import pytest
 from agent_runner import taskkeys
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.operations.pipeline import RETRY_AFTER_MAX_S
 from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.vm.lima import EXIT_TIMEOUT
@@ -21,6 +22,11 @@ from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, VOLUME_UNANSWERED,
 from agent_runner.workvm.shell import EXIT_REFUSED
 
 from .kit import TASK, World, pack_tar, session
+
+
+def here(vm_id: str) -> str:
+    """How a message names a VM of this device, which has no name in the kit's organization."""
+    return f"the work VM {vm_id} on this device"
 
 
 @pytest.fixture
@@ -78,7 +84,8 @@ def test_a_refused_opening_writes_nothing(world: World) -> None:
         world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
         with pytest.raises(CallFailed) as refused:
             await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
-        assert (refused.value.error, refused.value.message) == ("unavailable", VOLUME_FAILED)
+        [vm] = await records.live(vms.deps.db)
+        assert (refused.value.error, refused.value.message) == ("unavailable", VOLUME_FAILED.format(where=here(vm.id)))
 
     world.run(body)
     assert world.started == []  # no job, no mirror after the refusal
@@ -94,27 +101,42 @@ def test_a_vm_that_does_not_answer_is_not_called_a_broken_volume(world: World, s
         world.helper_fail["crypt"] = ShellResult(silent, b"", False)
         with pytest.raises(CallFailed) as refused:
             await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
-        assert (refused.value.error, refused.value.message) == ("unavailable", VOLUME_UNANSWERED)
+        [vm] = await records.live(vms.deps.db)
+        expected = VOLUME_UNANSWERED.format(where=here(vm.id))
+        assert (refused.value.error, refused.value.message) == ("unavailable", expected)
 
     world.run(body)
     assert world.started == []
     assert any("volume_failed" in line and line.endswith(f" code={silent}") for line in world.logs)
 
 
-@pytest.mark.parametrize(("code", "message"), [(jobs.CRYPT_FAILED, VOLUME_FAILED), (EXIT_TIMEOUT, VOLUME_UNANSWERED)])
+@pytest.mark.parametrize(
+    ("code", "message", "again"),
+    [
+        (jobs.CRYPT_FAILED, VOLUME_FAILED, False),
+        (EXIT_TIMEOUT, VOLUME_UNANSWERED, True),
+        (EXIT_REFUSED, VOLUME_UNANSWERED, True),
+    ],
+)
 def test_a_volume_that_does_not_open_when_the_vm_is_obtained_tears_the_vm_down(
-    world: World, code: int, message: str
+    world: World, code: int, message: str, again: bool
 ) -> None:
+    """The operation's error says one thing: `retryable` and the message agree, and the pipeline repeats nothing by
+    itself, because the wait it is given is above its bound."""
     world.helper_fail["crypt"] = ShellResult(code, b"", False)
 
     async def body(vms: WorkVms) -> list[str]:
         with pytest.raises(OperationFailed) as refused:
             await vms.request(session(), {"cpus": 4})
-        assert (refused.value.code, refused.value.message) == ("workvm_unavailable", message)
-        assert refused.value.cause == "volume_failed"
+        failed = refused.value
         async with vms.deps.db.connection() as conn:
-            rows = await (await conn.execute("SELECT state, delete_reason FROM runner.workvm")).fetchall()
-        return [f"{state} {reason}" for state, reason in rows]
+            rows = await (await conn.execute("SELECT id, state, delete_reason FROM runner.workvm")).fetchall()
+        [(vm_id, *_ended)] = rows
+        assert (failed.code, failed.message) == ("workvm_unavailable", message.format(where=here(str(vm_id))))
+        assert (failed.cause, failed.retryable) == ("volume_failed", again)
+        assert ("Try again in 5 minutes" in str(failed.message)) is again
+        assert failed.retry_after is None if not again else (failed.retry_after or 0.0) > RETRY_AFTER_MAX_S
+        return [f"{state} {reason}" for _id, state, reason in rows]
 
     assert world.run(body) == ["deleted failed"]  # never left assigned to its scope
     assert world.started == []
@@ -146,7 +168,7 @@ def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: Wor
         world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
         with pytest.raises(CallFailed) as refused:
             await vms.call(None, session(), "workvm_output", {"job_id": started["job_id"]})
-        assert refused.value.message == VOLUME_FAILED
+        assert refused.value.message == VOLUME_FAILED.format(where=here(row.id))
         with pytest.raises(WorkVmError) as closed:
             await vms.pack_into(session(), "deploy/build", tmp_path / "dir.tar")
         assert closed.value.code == "workvm_volume_failed"
