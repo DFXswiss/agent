@@ -31,7 +31,18 @@ from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PU
 from tests.platform.hub.automerge.test_hubfacts_told import told_scene
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, OWN, Lane, red
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _many, _row
-from tests.platform.hub.automerge.test_mirrored import AUTHOR, HUMAN, MERGE, PERSON, STATES, Scene, State, at, listed
+from tests.platform.hub.automerge.test_mirrored import (
+    AUTHOR,
+    HUMAN,
+    MERGE,
+    PERSON,
+    STATES,
+    Scene,
+    State,
+    at,
+    gap,
+    listed,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.ghmirror import test_checks as checks
 
@@ -456,6 +467,7 @@ AFTER: dict[str, Callable[[Readied], object]] = {
     "the setting of the ignored rows": asks_repairs,
     "no note": lambda _draft: TOLD.clear(),
     "a restart": lambda _draft: hubfacts.reset(),
+    "a lost delivery of a check": lambda draft: gap(draft.scene, "check_run", closed_by="expired"),
     "aged facts": lambda draft: draft.scene.clock.advance(hubfacts.REBUILD_S + 1),
     "a check of the merge commit": lambda draft: another_merge_commit(
         draft, checks.run(9, "completed", 6, conclusion="failure", name="test", sha=OWN)

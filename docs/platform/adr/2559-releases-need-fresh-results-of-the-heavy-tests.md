@@ -198,7 +198,12 @@ Judging the two lists only reads files and takes about ten seconds, so it is a l
 2. The release pull request `develop` -> `staging` has no run of its own; its checks are those of the head of `develop` ([ADR-957](957-fewer-ci-runs-per-head.md)), so it shows this result as well.
 3. Each list has a commit status with that message, `heavy results check` and `response times check`; the job summary has the whole report.
    What decides is the check `check`, which is red when the script says that something holds; the two statuses only show, so a failed post warns.
-   The step also runs after a failed consistency test, so that both statuses show when another test is red; the static checks before it must have passed, and with them the head check, so it never runs on a head the run may not test ([ADR-902](902-no-ci-before-review-1.md)).
+   The part that runs the script of the branch holds no token that writes; it hands what was judged to the job `check` as an output, and a step there posts it as untrusted data.
+   No step can protect a token from an earlier step of its own job: `GITHUB_ENV` and `GITHUB_PATH` decide which shell functions and commands it has before its first line runs.
+   So in `platform-pr-check` only the jobs `begin` and `check` have a token that writes, and neither checks out, installs or runs anything of the branch (`tests/platform/test_ci_token_apart.py`).
+   What the branch judged stays its own word all the same: the script is the branch's, and the review of the change covers it.
+   A repeat of `check` in which the part did not run again posts a verdict only where none stands, because another run may have judged since.
+   Both steps also run after a failed consistency test, so that both statuses show when another test is red; the static checks before it must have passed, and with them the head check, so they never run on a head the run may not test ([ADR-902](902-no-ci-before-review-1.md)).
 4. On `develop` every reason holds: a failed run, a row that is too old, a row that is missing and a row without a run.
    `check` is then red, and a merge of `develop` -> `staging` through the hub waits for it; on the release pull request it shows, and GitHub holds no merge by hand on it.
    A red `develop` holds no pull request into it and no deployment, so the repair can always merge.

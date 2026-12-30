@@ -17,10 +17,11 @@
 # the same rules; GitHub deletes no status.
 #
 # The states of an item, in the summary and with the deciding run (or comment) as its link: a light check without a
-# counted run is `pending` ("not started - start the workflow by hand on staging"), its newest counted run queued,
-# waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its
-# latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not
-# succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
+# counted run is `pending` ("not started - start the workflow by hand on staging"), its newest counted run in progress
+# is `pending` ("running (attempt N)") and one GitHub has not begun as well ("queued (attempt N)"), a newest run that
+# succeeded with every job of its latest attempt succeeded is `success`, anything else (failure, cancelled, timed out,
+# skipped, a job that did not succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item
+# `heavy results` is `success` when
 # every heavy test run of tests/platform/heavy-suites.json has a fresh pass at the moment of judging, `failure` with the
 # counts and the first runs when one failed, never ran, has no row, is too old or lies in the future, or when a test
 # belongs to no run, and `pending` when
@@ -375,7 +376,8 @@ jobs:
 
           def item(name, context, state, description, url, kind=LIGHT_KIND, failed=(), running=False):
               """One item of the verdict. `failed` lists the jobs that did not pass as (name, conclusion, log link), for
-              the summary only; `running` tells a pending item that runs from one that waits for a person."""
+              the summary only; `running` tells a pending item that runs from one that waits for a person or in
+              GitHub's queue."""
               return {
                   "name": name, "context": context, "state": state, "description": description[:LIMIT], "url": url,
                   "kind": kind, "failed": list(failed), "running": running,
@@ -616,8 +618,10 @@ jobs:
               run = max(runs, key=lambda entry: entry["id"])
               url = run.get("html_url") or page
               attempt = run.get("run_attempt") or 1
-              if run.get("status") != "completed":
+              if run.get("status") == "in_progress":
                   return item(name, None, "pending", f"running (attempt {attempt})", url, running=True)
+              if run.get("status") != "completed":  # GitHub has not begun it, so it waits (ADR-3794)
+                  return item(name, None, "pending", f"queued (attempt {attempt})", url)
               if run.get("conclusion") != "success":
                   # the jobs that did not pass, for the summary's links to their logs (the verdict is already failure)
                   failed = not_passed(jobs_of(repo, run, cache))

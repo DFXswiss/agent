@@ -159,7 +159,7 @@ def test_successive_ticks_to_human_merge(tmp_path: Path, monkeypatch: pytest.Mon
     assert _phase(store) == "ci", store.rows("task")[0]["payload"]["coordinator"].get("blocker")
 
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2411,7 +2411,7 @@ def test_formal_dismissal_recovery_requires_new_reply_then_ready(
     tick(store, worker, runner=fake, lane_runner=lane)
     assert _phase(store) == "ci"
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2679,7 +2679,7 @@ def test_nonrecoverable_post_ready_ignores_authorized_replies(
     tick(store, worker, runner=fake, lane_runner=lane)
     assert _phase(store) == "ci"
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2799,7 +2799,7 @@ def test_formal_approve_transport_preserves_same_attempt_until_visible(
     tick(store, worker, runner=fake, lane_runner=lane)
     assert _phase(store) == "ci"
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2921,7 +2921,7 @@ def _drive_through_ci_to(store, worker, fake, lane, target_phase: str) -> None:
     tick(store, worker, runner=fake, lane_runner=lane)
     assert _phase(store) == "ci"
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2951,7 +2951,7 @@ def _green_ci(fake: FakeGh) -> None:
     fake.pr_view_rc = 0
     fake.workflow_inventory_rc = 0
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -3013,7 +3013,7 @@ def test_ready_side_ci_pending_or_transport_retries_without_reply_gate(
 
     if fault == "rollup_pending":
         fake.pr["statusCheckRollup"] = [
-            {"name": "tests", "conclusion": "", "status": "in_progress"}
+            {"name": "tests", "workflowName": "ci", "conclusion": "", "status": "in_progress"}
         ]
     elif fault == "inventory_pending":
         fake.workflow_runs = [
@@ -3108,7 +3108,7 @@ def test_leave_draft_ci_pending_after_evidence_comment_retries_same_attempt(
                 pending_after_comment["armed"] = False
                 view = dict(fake.pr)
                 view["statusCheckRollup"] = [
-                    {"name": "tests", "conclusion": "", "status": "in_progress"}
+                    {"name": "tests", "workflowName": "ci", "conclusion": "", "status": "in_progress"}
                 ]
                 return Completed(0, json.dumps(view), "")
         return fake(argv)
@@ -3171,7 +3171,7 @@ def _red_ci(fake: FakeGh, *, conclusion: str = "failure") -> None:
     fake.pr_view_rc = 0
     fake.workflow_inventory_rc = 0
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": conclusion, "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": conclusion, "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -3242,7 +3242,7 @@ def test_ready_side_actual_red_ci_routes_to_ci_then_implement(
                 if argv[:3] == ["gh", "pr", "view"] and "statusCheckRollup" in joined:
                     view = dict(fake.pr)
                     view["statusCheckRollup"] = [
-                        {"name": "tests", "conclusion": "failure", "status": "completed"}
+                        {"name": "tests", "workflowName": "ci", "conclusion": "failure", "status": "completed"}
                     ]
                     return Completed(0, json.dumps(view), "")
                 if "actions/runs" in joined:
@@ -3354,7 +3354,7 @@ def test_ready_side_actual_red_ci_does_not_become_green(
         coord["evidence"]["ci_head"] = fake.head
     save_task(store, task)
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "cancelled", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "cancelled", "status": "completed"}
     ]
     fake.workflow_runs = [
         {

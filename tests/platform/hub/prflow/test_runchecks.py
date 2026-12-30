@@ -24,7 +24,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import display
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.prflow import checkrun, live, runchecks
+from agent_hub.prflow import checkrun, live, runchecks, store
 from agent_hub.prflow.checkrun import CheckWriter
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.prflow.test_dispatch import Provider
@@ -55,6 +55,8 @@ class Writing:
         self.outcomes = list(outcomes)
         self.ready, self.scope_known, self.permitted = ready, known, permitted
         self.org = str(ORG).lower()
+        self.lost: set[str] = set()
+        """The repositories the App lost."""
         self.idents = itertools.count(5001)
         self.stops = False
         """The hub stops after the request went out, before its answer."""
@@ -69,7 +71,7 @@ class Writing:
         return frozenset({self.org})
 
     def permits(self, org: str, repo: str) -> bool:
-        return self.permitted and org == self.org
+        return self.permitted and org == self.org and repo not in self.lost
 
     def send(self, org: str, repo: str, ident: int | None, body: Mapping[str, Any]) -> tuple[str, int | None]:
         assert (org, repo) == (str(ORG).lower(), REPO)
@@ -149,6 +151,7 @@ def _kept(owner: Connection) -> list[tuple[Any, ...]]:
 @pytest.fixture(autouse=True)
 def _nothing_tried(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runchecks, "_TRIED", {})
+    monkeypatch.setattr(runchecks, "_LATE_AFTER", [store.FIRST])
     monkeypatch.setattr(runchecks, "_SCANNED", [runchecks._START])
 
 
@@ -377,6 +380,108 @@ def test_an_end_that_arrives_after_the_bound_still_shows(
     assert _pass(hub_pool, now, writer) == {"done": 1}
     assert writer.said()[-1] == (None, "completed", "success")
     assert _pass(hub_pool, now, writer) == {}
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        None,
+        "UPDATE hub.core_pull SET state = 'merged', closed_at = now()",
+        f"UPDATE hub.core_pull SET head_sha = '{NEXT}'",
+    ],
+)
+def test_a_late_end_shows_with_its_old_time_and_on_a_commit_left_behind(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, moved: str | None
+) -> None:
+    """ADR-3794 point 3. Red before: only an end younger than a day on an open head was seen, and a delivery GitHub
+    sends again carries the time of the event."""
+    begun, writer = clock(), Writing()
+    _run(owner, 901, "in_progress", begun)
+    _pass(hub_pool, begun, writer)
+    now = begun + runchecks.NO_END
+    _pass(hub_pool, now, writer)
+    if moved is not None:
+        owner.execute(moved)
+    _run(owner, 901, "completed", begun + timedelta(minutes=9), conclusion="failure")
+    now += timedelta(minutes=1)
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    ident, body = writer.sent[-1]
+    assert (ident, body["name"], body["head_sha"]) == (None, TESTS, HEAD)
+    assert (body["status"], body["conclusion"]) == ("completed", "failure")
+    assert _kept(owner) == [(901, 1, 5002, "completed", "failure")]
+    assert _pass(hub_pool, now + timedelta(days=1), writer) == {}
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+def test_a_late_end_whose_write_failed_is_sent_again(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, attempt: int
+) -> None:
+    """Also the end of a later attempt, and one a stopped hub had sent, whose check run is found."""
+    begun, writer = clock(), Writing("done", "done", "held:unreachable", RATE_LIMITED, "unclear:timeout")
+    _run(owner, 901, "in_progress", begun)
+    _pass(hub_pool, begun, writer)
+    now = begun + runchecks.NO_END
+    _pass(hub_pool, now, writer)
+    owner.execute("UPDATE hub.core_pull SET state = 'merged', closed_at = now()")
+    _run(owner, 901, "completed", begun, conclusion="success", attempt=attempt)
+    for outcome in ("held:unreachable", RATE_LIMITED, "unclear:timeout"):
+        assert _pass(hub_pool, now, writer) == {outcome: 1}
+        now += runchecks.RETRY_MAX
+    _delivered(owner, 42, TESTS, status="completed", sent_for=f"901:{attempt}")
+    assert _pass(hub_pool, now, writer) == {}
+    assert _kept(owner) == [(901, attempt, 42, "completed", "success")]
+
+
+def test_every_late_end_is_found_by_windows_of_the_check_runs(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass looks through `LATE_SCAN` check runs and the next one goes on behind them, whatever stands there."""
+    begun, writer = clock(), Writing()
+    for run in range(901, 906):
+        _run(owner, run, "in_progress", begun)
+    _pass(hub_pool, begun, writer)
+    now = begun + runchecks.NO_END
+    _pass(hub_pool, now, writer)
+    monkeypatch.setattr(runchecks, "LATE_SCAN", 2)
+    monkeypatch.setattr(runchecks, "_LATE_AFTER", [store.FIRST])
+    _run(owner, 905, "completed", begun, conclusion="success")
+    assert [_pass(hub_pool, now, writer) for _ in range(3)] == [{}, {}, {"done": 1}]
+    _run(owner, 901, "completed", begun, conclusion="failure")
+    assert _pass(hub_pool, now, writer) == {"done": 1}  # begun anew
+    assert [(ended, body) for _, ended, body in writer.said()[-2:]] == [
+        ("completed", "success"),
+        ("completed", "failure"),
+    ]
+
+
+def test_the_check_runs_of_a_repository_the_app_lost_hold_up_no_other(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: a full page of the oldest rows, none of which may be written, was read again by every pass."""
+    now, writer = clock(), Writing()
+    monkeypatch.setattr(runchecks, "PAGE", 3)
+    lost = f"{LOGIN}/lost"
+    other = _seed(owner, name=lost, head=NEXT)
+    owner.execute(
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) VALUES (71, %s, 70, %s, %s, false, false, false, 'develop', %s,"
+        " 1, now(), now(), 'delivery')",
+        (LOGIN, LOGIN, lost, b"\x00" * 32),
+    )
+    for run in range(801, 807):
+        owner.execute(
+            "INSERT INTO hub.core_run_check (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state,"
+            " posted_at) VALUES (%s, %s, %s, %s, 1, 'test', %s, 'in_progress', %s)",
+            (other, run, ORG, NEXT, run, now - timedelta(days=30)),
+        )
+    writer.lost.add(lost)
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "completed", now, conclusion="success")
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert writer.said() == [(None, "in_progress", None), (5001, "completed", "success")]
+    kept = "SELECT count(*) FROM hub.core_run_check WHERE repo_id = %s AND state = 'in_progress'"
+    assert owner.execute(kept, (other,)).fetchone() == (6,)
 
 
 def test_a_hub_that_stops_between_the_request_and_its_answer_leaves_no_check_run_behind(
@@ -719,15 +824,42 @@ def test_the_look_for_strays_goes_on_in_the_next_pass_and_begins_again_behind_th
         _delivered(owner, ident, TESTS)
     now += runchecks.SETTLED
     assert [_pass(hub_pool, now, writer) for _ in range(2)] == [{}, {}]
-    # a pass without room for all it found stays where it is
+    # a pass without room for all it found goes on after the one it closed
+    assert _pass(hub_pool, now, writer, _room_for_one(now)) == {"done": 1}
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert [ident for ident, _ in writer.sent[1:]] == [45, 46]
+    assert runchecks._SCANNED == [runchecks._START]  # behind the last one
+    assert _pass(hub_pool, now, writer) == {}
+
+
+def _room_for_one(now: datetime) -> live.Pace:
+    """A budget that is used up after one more write."""
     pace = live.Pace()
     assert pace.room(now)
     pace.spend(live.PACE_BURST - live.ENTRY_KEEP - 1)
-    assert _pass(hub_pool, now, writer, pace) == {"done": 1}
-    assert _pass(hub_pool, now, writer) == {"done": 1}
-    assert [ident for ident, _ in writer.sent[1:]] == [45, 46]
-    assert _pass(hub_pool, now, writer) == {}  # behind the last one
-    assert runchecks._SCANNED == [runchecks._START]
+    return pace
+
+
+def test_strays_that_stay_never_keep_a_later_one_from_its_turn(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: a pass that ran out of budget began again at the same place, and once `TRIED_FOR` was over the first
+    strays, whose writes fail, took the budget again, so the later ones were never tried."""
+    now, writer = clock(), Writing()
+    _run(owner, 901, "completed", now, conclusion="success")
+    _pass(hub_pool, now, writer)
+    for ident in (41, 42, 43, 44):
+        _delivered(owner, ident, TESTS)
+    now += runchecks.SETTLED
+    failed = "held:unreachable"
+    writer.outcomes = [failed, failed, RATE_LIMITED, *[failed] * 4]
+    outcomes = []
+    for _ in range(7):
+        outcomes.append(_pass(hub_pool, now, writer, _room_for_one(now)))
+        now += runchecks.TRIED_FOR * 0.6  # the one before the last may be tried again
+    # the one GitHub's rate limit refused is the next one's turn again, and behind the last one the first one's
+    assert [ident for ident, _ in writer.sent[1:]] == [41, 42, 43, 43, 44, 41, 42]
+    assert outcomes == [{failed: 1}, {failed: 1}, {RATE_LIMITED: 1}, *[{failed: 1}] * 4]
 
 
 def test_a_run_of_another_branch_on_the_same_commit_is_not_shown(

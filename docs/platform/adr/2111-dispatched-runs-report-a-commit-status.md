@@ -4,9 +4,9 @@ Status: Proposed (2026-12-22).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the gate posts a status before each dispatch; the last step of each light job runs after a failure, pinned whole).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (the jobs of the release suites show in no pull request's checks; each suite shows as a commit status).
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed, so a heavy suite's status shows on the commit it tested and on no release pull request; `platform-heavy-results-check.yml` posts the status `heavy results check`, which informs and which no ruleset requires.
-Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` of `platform-pr-check` runs the static checks and posts their status `platform-static / static (workflow_dispatch)`; `platform-static` posts none, so the gate posts none for its dispatch.
-Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): the part `platform` of `platform-pr-check` posts the statuses `heavy results check` and `response times check`, also for a push to `develop`.
-Changed by [ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result": a push to `develop` posts the status `light checks of develop`, `pending` by the release automation and again by the part `platform` when a run starts, and its result by the job `check`.
+Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` of `platform-pr-check` runs the static checks and the job `check` posts their status `platform-static / static (workflow_dispatch)`; `platform-static` posts none, so the gate posts none for its dispatch.
+Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): the part `platform` of `platform-pr-check` judges the two lists and the job `check` posts the statuses `heavy results check` and `response times check`, also for a push to `develop`.
+Changed by [ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result": a push to `develop` posts the status `light checks of develop`, `pending` by the release automation and again by the job `begin` when a run repeats it, and its result by the job `check`.
 A newer head of `develop` cancels the runs of older heads (the later addendum there); the status of such a head stays `pending` or ends `error`, unless its result was stored before.
 Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a step posts `pending` for a run only over an earlier result of the same head, the gate posts nothing before a dispatch, and the hub shows each dispatched run as a check run of the App while it runs.
 Points 1 to 4 and the consequences below hold without their `pending`; the result a run posts at its end stays.
@@ -169,9 +169,10 @@ The light jobs keep the commit status, and the trial steps were removed before r
 This amendment changes decision 1 and the amendment of 2026-12-24 above for that workflow only; `platform-static` keeps its one job.
 
 1. The context stays one, `platform-pr-check / check (workflow_dispatch)`, so the hub, the branch rules, the guard and the gate read it unchanged.
-2. The part `platform`, which runs on every event, posts `pending` in its second step, right after its head check and before its checkout.
+2. The job `begin`, which runs on every event beside the parts, replaces an earlier result by `pending` right after its head check ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 6).
    The job `check` posts the result in its last step, after the head check and its verdict over the parts.
-   The part `web` posts nothing and holds only `contents: read`; the two jobs that post keep `actions: read`, `checks: read`, `contents: read` and `statuses: write`.
+   The parts `platform` and `web` run code of the branch, so they post nothing and hold only `contents: read` ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early) point 3).
+   The job `check` keeps `actions: read`, `checks: read`, `contents: read` and `statuses: write`, and the job `begin` holds `contents: read` and `statuses: write`.
    Every job of the workflow starts with the head check of ADR-902.
 3. The result of the last step is `cancelled` when a part was cancelled, by a newer commit or by its time limit, and else the job's own result.
    The check run of the job `check` cannot say the same: a step ends `success` or `failure`, never `cancelled`, and the job `check` must not be green without its parts, so its verdict fails and the check run concludes `failure`.
