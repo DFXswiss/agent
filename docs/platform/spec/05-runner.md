@@ -2948,7 +2948,9 @@ A hub that went back to a version from before them gets none: what waits is writ
   (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
   before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
-  find it open, are never one pull request; the head's repository only
+  find it open, are never one pull request, and they follow each other: from the first row that proves the newer one
+  the older one is over (unless a row proves it after that), a newer one not known opened takes no push before the older one's last proof, a row without an ID that names no branch (or one both name) belongs to the one whose time it
+  lies in, and a closing before a newer one not known opened counts against both; the head's repository only
   excludes, and one of which nothing is known counts only while none fits by an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a

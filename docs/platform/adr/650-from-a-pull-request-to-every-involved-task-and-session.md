@@ -154,8 +154,14 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   judged with every row of the device that names it, of any task.
   A repository made anew numbers from 1 again: rows of one number before and from a creation that did not find it open
   (which opened a new pull request then), and rows that name two IDs of a pull request, two head branches or two IDs
-  of the head's repository, are two pull requests, joined only by these facts; a row that two of them may hold counts
-  for none, and no other time joins rows.
+  of the head's repository, are two pull requests, joined only by these facts.
+  The pull requests of one number follow each other in time: from the first row that proves the newer one, the older
+  one is over for every later push (where no row proves the older one after it; rows that interleave show no order), and a newer one not known opened counts for no push before the older one's last
+  proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in; a
+  closing after the older one's last proof and before a newer one not known opened counts against both, since no link
+  is better than a wrong one.
+  That a repository known replaced (another ID of its own head repository) also ends its older pull requests of other
+  numbers does not follow from this rule and is not part of it.
 - Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
   unless the device itself opened it again later (`github.update_issue`); such a one counts as opened then.
   A merge preparation, which GitHub refuses for a closed pull request, or a creation that found it open proves it open

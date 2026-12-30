@@ -19,7 +19,9 @@ Two kinds of worlds are drawn on purpose besides (`_reopened_world`, `_adoption_
 and branch, closed and opened again around the write (the one closed before the write and opened again after the other
 was opened and closed, or both closed before it and opened again after it, in either order); and a repository made
 anew whose new #1 the device read before it adopted it (a creation that found it open), while the old #1 is known
-from its creation.
+from its creation; in half of these the new #1 is closed (when of the branch) and #2 of the branch is opened after the
+writes (`Tally.reached`: a closing after an adoption, a creation under a number used again, a second pull request of
+the branch).
 
 What the device got to know of a world is drawn anew for each write: its creations of the pull requests (with and
 without the head's ID and the pull request's own ID, also one that found the pull request open already) and their
@@ -32,10 +34,10 @@ pull request numbers of its own in one store.
 True for a write (`truth`): the pull request of the branch whose head is the written repository and which was open at
 the write, else the first one of that head opened (or reopened) after it, else none. The rule's answer is the pull
 request whose rows it judged (`store.proof_of_branch`): right only where every one of those rows is of the truth; rows
-of two pull requests are a wrong answer, named `number_reused` only where none of them contradicts another in the
-pull request ID, the head branch or the head's repository ID, else unexplained.
+of two pull requests are a wrong answer, named `number_reused` only where two histories fit the device's rows.
 Judged (`excuses`): the answer is the truth or no pull request; a wrong one only where the device cannot tell it from
-its knowledge, each such case named:
+its knowledge, each such case named, and never one the device knows over at the write (`_over`: a newer pull request
+of its number proven by then):
 
 - `head_unknown`: nothing the device knows names the wrong pull request's head repository - no name of it, and no ID
   of it where the write names one - the write went to the repository itself, and no candidate of the device fits by an
@@ -56,9 +58,10 @@ its knowledge, each such case named:
 - `reopened_unseen`: the right pull request was reopened - before the write, unseen, or only after it -, the device
   knows it closed at the write, and stored no reopening of its own after it;
 - `number_reused`: the pull request's number belongs to another one the device knows as well (a repository made anew),
-  and a stored row of one of them names nothing that contradicts what the device stored of the other (`_reused`), and
-  no creation that did not find its pull request open lies between them (`_openings`): the device's facts leave both
-  possible for that row.
+  the two follow each other, and two histories fit every row the device stored of them and give different answers:
+  no stored opening tells when the newer one began, and between the older one's last row that contradicts the newer
+  one and the newer one's first row that contradicts the older one (`_conflict`) lies the write, or a row that states
+  a state or names a branch (`_undecided`).
 
 Liveness: a write whose truth the device created with the head's ID, to a world of that pull request alone, with the
 write's fresh ID, gets it; and most writes whose truth a row of the device names with the branch get it (`FLOOR`).
@@ -243,14 +246,26 @@ def _reopened_world(rng: random.Random) -> World:
 
 def _adoption_world(rng: random.Random) -> World:
     """The repository made anew; its new #1, mostly of another branch, which the device mostly adopts (module
-    docstring), and the old #1, closed with the old repository."""
+    docstring), and the old #1, closed by hand or with the old repository. In half of them the new #1 is closed (when
+    of the branch) and the new #2 of the branch is opened after the writes: a closing after an adoption, a second pull
+    request of the branch, a creation under a number used again."""
     gone = rng.uniform(200, 500)
     old = Repository(1001, 0.0, gone, names=[(0.0, REPO)], upstream=True)
     new = Repository(1002, gone + 1, names=[(gone + 1, REPO)], upstream=True)
-    first = Pull(1, old, old, [(rng.uniform(5, gone - 50), gone)], uid=100101)
+    opened_old = rng.uniform(5, gone - 50)
+    shut_old = rng.uniform(opened_old + 1, gone) if rng.random() < 0.4 else gone
+    first = Pull(1, old, old, [(opened_old, shut_old)], [shut_old] if shut_old < gone else [], uid=100101)
     opened = rng.uniform(gone + 2, gone + 200)
-    second = Pull(1, new, new, [(opened, math.inf)], other_branch=rng.random() < 0.7, uid=100201)
-    return World([old, new], [first, second], (opened + 1, END - 5), adopted=True)
+    other = rng.random() < 0.7
+    if rng.random() < 0.5:
+        second = Pull(1, new, new, [(opened, math.inf)], other_branch=other, uid=100201)
+        return World([old, new], [first, second], (opened + 1, END - 5), adopted=True)
+    shut = rng.uniform(opened + 1, opened + 150)
+    later = rng.uniform(shut + 20, END - 20)
+    spans = [(opened, math.inf if other and rng.random() < 0.5 else shut)]
+    second = Pull(1, new, new, spans, [shut] if spans[0][1] == shut else [], other_branch=other, uid=100201)
+    third = Pull(2, new, new, [(later, math.inf)], uid=100202)
+    return World([old, new], [first, second, third], (shut + 1, later - 1), adopted=True)
 
 
 def make_world(rng: random.Random) -> World:
@@ -514,23 +529,9 @@ def _facts(row: Row) -> tuple[Any, Any, Any]:
     return None, None, None
 
 
-def _openings(row: Row, numbered: list[Row]) -> int:
-    """How many creations that did not find their pull request open, of the stored rows `numbered` of the row's
-    number, came at or before `row`: a pull request has no row before its opening, and none after the next one."""
-    return sum(
-        1
-        for other in numbered
-        if other.kind == "github.create_pull_request" and "existing" not in other.result and other.at <= row.at
-    )
-
-
-def _contradicts(row: Row, others: list[Row], numbered: list[Row]) -> bool:
-    """Whether `row` names a fact another value of which one of `others` names, or lies between other openings of its
-    number (`_openings`) than every one of them."""
-    return all(_openings(row, numbered) != _openings(other, numbered) for other in others) or any(
-        value is not None and any(fact[place] not in (None, value) for fact in map(_facts, others))
-        for place, value in enumerate(_facts(row))
-    )
+def _conflict(row: Row, other: Row) -> bool:
+    """Whether two stored rows name two values of one fact (`_facts`): they are never of one pull request."""
+    return any(a is not None and b is not None and a != b for a, b in zip(_facts(row), _facts(other), strict=True))
 
 
 def _number_rows(write: Write, number: int) -> list[Row]:
@@ -543,19 +544,47 @@ def _operations(write: Write, pull: Pull) -> list[Row]:
     return [row for row in _of(write, pull) if row.kind != "outcome"]
 
 
-def _reused(write: Write, pull: Pull) -> bool:
-    """`number_reused` (module docstring): another pull request of the number has stored rows, and a stored row of one
-    of the two contradicts nothing the device stored of the other."""
-    mine, numbered = _operations(write, pull), _number_rows(write, write.number(pull))
-    for other in write.pulls(write.number(pull)):
-        theirs = _operations(write, other)
-        if other is pull or not theirs or not mine:
-            continue
-        if any(not _contradicts(row, theirs, numbered) for row in mine) or any(
-            not _contradicts(row, mine, numbered) for row in theirs
-        ):
-            return True
-    return False
+def _split(write: Write, pull: Pull) -> tuple[Pull, float, float] | None:
+    """The older of the two pull requests of `pull`'s number (one per repository that bore the name, which follow each
+    other in time) and the time `(low, high)` in which the device's rows leave open when the newer one began: after
+    every stored row of the older one that contradicts a stored row of the newer one (`_conflict`), before every row of
+    the newer one that contradicts the older one; at its opening exactly where the device stored a creation of it that
+    did not find it open. None where the device stored rows of one of them only."""
+    pulls = sorted((other for other in write.pulls(write.number(pull)) if _operations(write, other)), key=_born)
+    if len(pulls) < 2:
+        return None
+    older, newer = _operations(write, pulls[0]), _operations(write, pulls[1])
+    opened = [row.at for row in newer if row.kind == "github.create_pull_request" and "existing" not in row.result]
+    if opened:
+        return pulls[0], min(opened), min(opened)
+    low = max((row.at for row in older if any(_conflict(row, other) for other in newer)), default=-math.inf)
+    high = min((row.at for row in newer if any(_conflict(row, other) for other in older)), default=math.inf)
+    return pulls[0], low, high
+
+
+def _born(pull: Pull) -> float:
+    return pull.base.born
+
+
+def _undecided(write: Write, pull: Pull) -> bool:
+    """`number_reused` (module docstring): two histories fit every row the device stored of `pull`'s number and give
+    different answers - the newer pull request of the number may have begun before or after the write, or before or
+    after a stored row that states a state or names a branch (`_split`)."""
+    split = _split(write, pull)
+    if split is None or split[1] >= split[2]:
+        return False
+    _older, low, high = split
+    return low < write.at < high or any(
+        low < row.at < high and (row.state is not None or row.kind in NAMING)
+        for row in _number_rows(write, write.number(pull))
+    )
+
+
+def _over(write: Write, pull: Pull) -> bool:
+    """Whether the device knows `pull` over at the write: it is the older of its number, and a row of the newer one
+    that contradicts it, or the newer one's opening, came at or before the write (`_split`)."""
+    split = _split(write, pull)
+    return split is not None and split[0] is pull and split[2] <= write.at
 
 
 def _right_missed(write: Write, right: Pull) -> set[str]:
@@ -582,7 +611,7 @@ def _right_missed(write: Write, right: Pull) -> set[str]:
         row.kind == "github.create_pull_request" and "existing" not in row.result for row in _of(write, right)
     ):
         found.add("opened_unseen")
-    if _reused(write, right):
+    if _undecided(write, right):
         found.add("number_reused")
     return found
 
@@ -615,17 +644,19 @@ def _meant(proof: list[Row]) -> list[Pull]:
 
 def excuses(write: Write, proof: list[Row], right: Pull | None) -> set[str]:
     """The named cases (module docstring) that explain a wrong answer, judged by the rows `proof`, from the device's
-    knowledge: rows of two pull requests only as `number_reused`, and only where none contradicts another."""
+    knowledge: rows of two pull requests only as `number_reused`, and only where two histories fit the device's rows
+    (`_undecided`); none for a pull request the device knows over at the write (`_over`)."""
     meant = _meant(proof)
     if len(meant) > 1:
-        numbered = _number_rows(write, write.number(proof[0].pull))
-        return set() if any(_contradicts(row, proof, numbered) for row in proof) else {"number_reused"}
+        return {"number_reused"} if _undecided(write, meant[0]) else set()
     return _excused(write, meant[0], right)
 
 
 def _excused(write: Write, answer: Pull, right: Pull | None) -> set[str]:
     found: set[str] = set()
-    if _reused(write, answer):
+    if _over(write, answer):
+        return found
+    if _undecided(write, answer):
         found.add("number_reused")
     if answer.head is not write.written:
         return found | _other_repository(write, answer, right)
@@ -792,10 +823,27 @@ async def _develop(
 def _reaches(write: Write) -> list[str]:
     """Which of the worlds drawn on purpose (module docstring) the write reaches with what the device stored: a pull
     request the device opened again after the write while another of the head was opened between; a read of a
-    repository's new pull request before the device adopted it, while the old one of the number is known."""
+    repository's new pull request before the device adopted it, while the old one of the number is known; a closing of
+    the device after an adoption before the write, while the other one of the number is known; a creation that did not
+    find its pull request open under a number whose older one is known; the write's pull request opened after it while
+    another one of its head and branch was opened before it."""
     found = []
+    right = truth(write.world, write.written, write.at)
+    before = [pull for pull in write.world.pulls if pull.opened < write.at and not pull.other_branch]
+    if right is not None and right.opened > write.at and any(pull.head is right.head for pull in before):
+        found.append("second")
     for pull in write.world.pulls:
         rows = _of(write, pull)
+        split = _split(write, pull)
+        if split is not None and split[0] is not pull and split[1] == split[2]:
+            found.append("reused_opening")
+        took = [row.at for row in rows if row.kind == "github.create_pull_request" and "existing" in row.result]
+        if split is not None and any(
+            row.kind == "github.update_issue" and row.state == "closed" and min(took, default=math.inf) < row.at
+            for row in rows
+            if row.at <= write.at
+        ):
+            found.append("closed_after_adoption")
         again = [
             row.at for row in rows if row.kind == "github.update_issue" and row.state == "open" and row.at > write.at
         ]
@@ -973,6 +1021,8 @@ def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apar
         assert set(tally.seen) <= set(CATEGORIES), stats
         assert tally.reached["reopened"] >= 5, stats
         assert tally.reached["adopted"] >= 5, stats
+        for reached in ("second", "reused_opening", "closed_after_adoption"):
+            assert tally.reached[reached] >= 5, stats
         assert tally.unexplained == [], tally.unexplained[:3]
 
     run(rig, body)

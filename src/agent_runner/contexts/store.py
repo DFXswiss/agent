@@ -903,27 +903,65 @@ def _facts(row: _Known) -> tuple[str | None, str | None, str | None]:
     return pull_id, branch, row.head_id
 
 
-def _pulls(rows: list[_Known]) -> list[list[_Known]]:
-    """The rows of one number, split by pull request. A repository made anew numbers its pull requests from 1 again.
-    A creation that did not find its pull request open opened a new one then, under a number no pull request of the
-    repository had at that moment: rows before it and rows from it on are never one pull request. Within that, rows that
-    name two IDs of a pull request, two head branches or two IDs of the head's repository (`_facts`) are of two pull
-    requests, and only these facts join rows then (`_joined`). No other time and no order joins rows."""
-    openings = [row.at for row in rows if row.kind == "github.create_pull_request" and not row.existing]
+_NOTHING = (None, None, None)
+
+
+def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
+    """The rows of one number, split by pull request, each with the moment it was over (None: not known over) and,
+    for a newer one not known opened, the last proof of the one before it, after which it began (else None). A
+    repository made anew numbers its pull requests from 1 again, so the pull requests of one number follow each other in
+    time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
+    are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
+    the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
+    row that proves the newer one, the older one is over, where no row proves the older one after it (else they do not
+    follow each other and neither ends the other); a row that names no ID and no branch, or a branch both name, belongs
+    to the one whose time it lies in (if that one names its branch); a closing between the older one's last proof and a
+    newer one not known opened counts against both."""
+    opening = [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
     parts: dict[int, list[_Known]] = {}
     for row in rows:
-        parts.setdefault(sum(1 for opened in openings if opened <= row.at), []).append(row)
-    return [pull for part in parts.values() for pull in _joined(part)]
+        parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
+    spans: list[tuple[datetime, bool, datetime, list[_Known] | None]] = []  # begun, opened then, last proof, rows
+    bare: list[_Known] = []
+    for part in parts.values():
+        joined, loose = _joined(part)
+        bare += loose
+        for members, sound in joined:
+            proving = [row for row in members if _facts(row) != _NOTHING] or members
+            begun = min(row.at for row in proving)
+            opened = any(row.at == begun and row in opening for row in proving)
+            spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
+    spans.sort(key=lambda span: span[0])
+    for row in bare:
+        index = max((place for place, span in enumerate(spans) if span[0] <= row.at), default=0)
+        holders = [index]
+        if row.state == "closed" and index + 1 < len(spans) and not spans[index + 1][1] and row.at > spans[index][2]:
+            holders.append(index + 1)  # the newer one may have begun before it: no link is better than a wrong one
+        branch = _facts(row)[1]
+        for held in holders:
+            pull = spans[held][3]
+            if pull is not None and (branch is None or any(_facts(other)[1] == branch for other in pull)):
+                pull.append(row)
+    follows = [place > 0 and spans[place - 1][2] < spans[place][0] for place in range(len(spans))]
+    return [
+        (
+            kept,
+            spans[place + 1][0] if place + 1 < len(spans) and follows[place + 1] else None,
+            spans[place - 1][2] if follows[place] and not opened else None,
+        )
+        for place, (_begun, opened, _last, kept) in enumerate(spans)
+        if kept
+    ]
 
 
-def _joined(rows: list[_Known]) -> list[list[_Known]]:
+def _joined(rows: list[_Known]) -> tuple[list[tuple[list[_Known], bool]], list[_Known]]:
     """The rows between two openings (`_pulls`), split by their facts: rows of an equal pull request ID or an equal
     branch and head ID are one pull request, a row that names only the branch joins the one of that branch (with none
-    it is one of its own), a row that names nothing joins the only one. A row that two may hold, and a pull request
-    whose facts contradict each other, are left out."""
+    it is one of its own). Each with whether its facts agree (False: they contradict each other, left out), and the rows
+    that name no branch, or one that two of them name, which `_pulls` places by time."""
     facts = [_facts(row) for row in rows]
     if all(len({fact[place] for fact in facts} - {None}) < 2 for place in range(3)):
-        return [rows]
+        return [(rows, True)], []
     groups: list[tuple[set[tuple[str, ...]], list[_Known]]] = []
     loose: list[tuple[_Known, str | None]] = []
     for row, (pull_id, branch, head_id) in zip(rows, facts, strict=True):
@@ -937,27 +975,24 @@ def _joined(rows: list[_Known]) -> list[list[_Known]]:
         groups = [group for group in groups if not group[0] & keys]
         members = [row, *(other for group in joined for other in group[1])]
         groups.append((keys.union(*(group[0] for group in joined)), members))
-    pulls: list[list[_Known] | None] = []  # None: a pull request whose facts contradict each other, left out
+    pulls: list[tuple[list[_Known], bool]] = []
     branches: list[set[str]] = []
     for _keys, members in groups:
         named = [_facts(row) for row in members]
-        sound = all(len({fact[place] for fact in named} - {None}) < 2 for place in range(3))
-        pulls.append(members if sound else None)
+        pulls.append((members, all(len({fact[place] for fact in named} - {None}) < 2 for place in range(3))))
         branches.append({fact[1] for fact in named if fact[1] is not None})
     for row, branch in loose:
         if branch is None:
             continue
         holders = [index for index, names in enumerate(branches) if branch in names]
         if not holders:
-            pulls.append([])
+            pulls.append(([], True))
             branches.append({branch})
             holders = [len(pulls) - 1]
-        holder = pulls[holders[0]]
-        if len(holders) == 1 and holder is not None:
-            holder.append(row)
-    if len(pulls) == 1 and pulls[0] is not None:
-        pulls[0].extend(row for row, branch in loose if branch is None)
-    return [pull for pull in pulls if pull]
+        if len(holders) == 1:
+            pulls[holders[0]][0].append(row)
+    shared = [row for row, branch in loose if branch is None or sum(branch in names for names in branches) > 1]
+    return [pull for pull in pulls if pull[0]], shared
 
 
 def _observed(rows: list[_Known]) -> list[tuple[datetime, bool, bool]]:
@@ -999,15 +1034,22 @@ def _fits(rows: list[_Known], head: str | None, head_id: str | None, kept: bool,
 
 
 def _judged(
-    rows: list[_Known], branch: str, at: datetime, scope: Callable[[str], bool]
+    rows: list[_Known],
+    span: tuple[datetime | None, datetime | None],
+    branch: str,
+    at: datetime,
+    scope: Callable[[str], bool],
 ) -> tuple[bool, bool, float, float] | None:
     """The place of one pull request among the candidates (`pull_of_branch`, its table), None where it is none: never
-    a pull request no row of the scope names with the branch, merged at or before the write, or known closed then and
-    not opened again by the device itself after it. One opened (or opened again) after the write is placed by that
-    moment alone, after every one that could be open at the write."""
+    a pull request no row of the scope names with the branch, over at or before the write (a newer one of its number
+    began, `_pulls`), a newer one not known opened whose older one was still proven at or after the write (it did not
+    exist then, and when it was opened is not known), merged then, or known closed then and not opened again by the
+    device itself after it. One opened (or opened again) after the write is placed by that moment alone, after every
+    one that could be open at the write."""
+    over, begun_after = span
     named = [row for row in rows if row.kind in _NAMING and row.branch == branch]
     mine = [row for row in named if scope(row.task_id)]
-    if not mine:
+    if not mine or (over is not None and over <= at) or (begun_after is not None and begun_after >= at):
         return None
     if any(row.outcome == "merged" and row.outcome_at is not None and row.outcome_at <= at for row in rows):
         return None  # a merged pull request never opens again, whatever a later read from the cache says
@@ -1057,7 +1099,8 @@ async def pull_of_branch(
     `repo`), when it was opened (a creation that did not find it open already), its states (`_observed`) and whether
     it was merged (`runner.pr_outcome`). Rows of one number before and from a creation that did not find it open, and
     rows that name two IDs of a pull request, two head branches or two IDs of its head's repository, are of two pull
-    requests, joined only by these facts (`_pulls`). `head_repo` is
+    requests, joined only by these facts; the pull requests of one number follow each other in time (`_pulls`).
+    `head_repo` is
     the repository the write moved (a fork, or `repo` itself), `head_repo_id` GitHub's immutable ID of it,
     `head_repo_kept` that the ID came from the response cache (`github.ops.confirmed`), so the name may have been given
     to a repository made anew since.
@@ -1065,7 +1108,13 @@ async def pull_of_branch(
     | Step | Rule |
     |---|---|
     | two pull requests | rows of one number that contradict each other, or lie before and from a creation that |
-    | | did not find it open, are never one pull request; a row two of them may hold counts for none |
+    | | did not find it open, are never one pull request |
+    | one after another | from the first row that proves the newer one of a number, the older one is over (where |
+    | | no row proves the older one after it); a row |
+    | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in; a closing |
+    | | after the older one's last proof and before a newer one not known opened counts against both |
+    | over | over at or before `at`: never; nor a newer one not known opened whose older one was still proven at or |
+    | | after `at` (it did not exist then) |
     | merged | merged at or before `at`: never, also after a later read that says open |
     | closed | its newest observed state at or before `at` is closed: never, unless reopened (below) |
     | reopened | closed at `at`, and the device itself opened it again later: counts as opened then |
@@ -1142,8 +1191,8 @@ async def proof_of_branch(
             continue
         if value < 1:
             continue
-        for pull in _pulls(rows):
-            place = _judged(pull, branch, at, in_scope)
+        for pull, over, after in _pulls(rows):
+            place = _judged(pull, (over, after), branch, at, in_scope)
             if place is None:
                 continue
             fits = _fits(pull, head_repo, head_id, head_repo_kept, own)

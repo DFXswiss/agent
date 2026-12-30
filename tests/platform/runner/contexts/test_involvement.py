@@ -906,7 +906,9 @@ def test_a_read_before_an_adoption_never_lends_its_facts_to_the_old_pull_request
     somebody opened #1 there on branch `b`. The task read #1 (branch `b`, head 7, open) and then adopted it (a creation
     that found it open, pull request ID 2001); a push to `a` in repository 7 followed. The read was put to the old #1 by
     its time alone, so the old #1 fitted the push by the ID 7. Rows whose branch or head ID contradict are never one
-    pull request: no pull request of branch `a` lies in 7. The same with reads alone, without any pull request ID."""
+    pull request: no pull request of branch `a` lies in 7. The same with reads alone, without any pull request ID; and
+    since pull requests of one number follow each other (Review 1 of #4461 at d3de5f01), #2 of `c` in 5 is over once #2
+    of `d` in 7 was read, so it takes no later push either."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -922,7 +924,7 @@ def test_a_read_before_an_adoption_never_lends_its_facts_to_the_old_pull_request
         await op(ck, "github.get_pull_request", pull(2), {"head": {"ref": "d"}, "state": "open"}, head=7)
         pushed = await op(ck, "github.push", {"repo": REPO, "branch": "c"}, {"sha": "c" * 40}, head=7)
         assert await asked(ck, pushed, "c", head_id=7) is None
-        assert await asked(ck, pushed, "c", head_id=5) == 2
+        assert await asked(ck, pushed, "c", head_id=5) is None
 
     run(rig, body)
 
@@ -949,6 +951,104 @@ def test_a_pull_request_opened_later_never_takes_the_rows_before_its_opening(rig
         pushed = await op(ck, "github.push", written, {"sha": "f" * 40}, age=timedelta(minutes=18))
         await op(ck, CREATE, made, {"number": 4}, head=None, age=timedelta(minutes=15))
         assert await asked(ck, pushed, "f", head_id=7) == 4
+
+    run(rig, body)
+
+
+def test_the_older_pull_request_of_a_number_is_over_once_a_newer_one_is_proven(rig: Rig) -> None:
+    """Red at d3de5f01 (Review 1 of #4461 at d3de5f01, MERGE BLOCKER): where one number split into two pull requests (a
+    repository made anew), every row that named no branch was dropped, the device's own closings too, and nothing said
+    that the older one was over; a closed or gone pull request looked open and took the write. Pull requests of one
+    number follow each other: from the first row that proves the newer one the older one is over, a row without a branch
+    or ID belongs to the one whose time it lies in, and a closing before a newer one not known opened counts against
+    both. A: #1 of `a` (no head ID) closed, the new #1 of `b` read (no ID, no state), a push to `a`, #2 of `a`.
+    B: #1 of `a` (head 5), the new #1 of `b` (head 7) read and adopted, then closed, a push to `b`, #2 of `b`.
+    C: #1 of `a` (head 5), the new #1 of `b` opened in 7, a push to `a` with the kept ID 7, #2 of `a`.
+    D (the simulation's write world/306): a push to `a`, then a read of the old #1 of `b` (head 9), #2 of `a` opened,
+    the new #1 of `a` adopted: the new #1 did not exist at the push, and when it was opened is not known.
+    #2 takes each push."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        minutes = iter(range(60, 0, -1))
+
+        async def at(op_type: str, params: dict[str, Any], result: dict[str, Any], head: int | None) -> str:
+            return await op(ck, op_type, params, result, head=head, age=timedelta(minutes=next(minutes)))
+
+        async def case(repo: str, steps: list[tuple[str, dict[str, Any], dict[str, Any], int | None]]) -> str:
+            written = ""
+            for op_type, params, result, head in steps:
+                made = await at(op_type, {"repo": repo, **params}, result, head)
+                written = made if op_type == "github.push" else written
+            return written
+
+        async def ask(repo: str, written: str, branch: str, head_id: int, kept: bool = False) -> int | None:
+            async with ck.contexts.sessions.transaction() as conn:
+                cur = await conn.execute("SELECT created_at FROM runner.operation WHERE id = %s", (written,))
+                row = await cur.fetchone()
+                assert row is not None
+                return await store.pull_of_branch(
+                    conn,
+                    TASK,
+                    repo,
+                    branch,
+                    at=row[0],
+                    others=False,
+                    head_repo=repo,
+                    head_repo_id=head_id,
+                    head_repo_kept=kept,
+                )
+
+        a = "owner/case-a"
+        pushed_a = await case(
+            a,
+            [
+                (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, None),
+                ("github.update_issue", {"number": 1, "state": "closed"}, {}, None),
+                ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}}, None),
+                ("github.push", {"branch": "a"}, {"sha": "a" * 40}, 7),
+                (CREATE, {"head": "a"}, {"number": 2, "id": 2002}, 7),
+            ],
+        )
+        b = "owner/case-b"
+        pushed_b = await case(
+            b,
+            [
+                (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
+                ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 7),
+                (CREATE, {"head": "b"}, {"number": 1, "id": 2001, "existing": True}, 7),
+                ("github.update_issue", {"number": 1, "state": "closed"}, {}, None),
+                ("github.push", {"branch": "b"}, {"sha": "b" * 40}, 7),
+                (CREATE, {"head": "b"}, {"number": 2, "id": 2002}, 7),
+            ],
+        )
+        c = "owner/case-c"
+        pushed_c = await case(
+            c,
+            [
+                (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
+                (CREATE, {"head": "b"}, {"number": 1, "id": 2001}, 7),
+                ("github.push", {"branch": "a"}, {"sha": "c" * 40, "head_repo_id_kept": True}, 7),
+                (CREATE, {"head": "a"}, {"number": 2, "id": 2002}, 7),
+            ],
+        )
+        d = "owner/case-d"
+        pushed_d = await case(
+            d,
+            [
+                ("github.push", {"branch": "a"}, {"sha": "d" * 40}, 5),
+                ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 9),
+                (CREATE, {"head": "a"}, {"number": 2, "id": 1002}, None),
+                (CREATE, {"head": "a"}, {"number": 1, "id": 2001, "existing": True}, None),
+            ],
+        )
+        found = (
+            await ask(a, pushed_a, "a", 7),
+            await ask(b, pushed_b, "b", 7),
+            await ask(c, pushed_c, "a", 7, kept=True),
+            await ask(d, pushed_d, "a", 5),
+        )
+        assert found == (2, 2, 2, 2)
 
     run(rig, body)
 
