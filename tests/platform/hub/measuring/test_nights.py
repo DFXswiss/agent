@@ -4,6 +4,8 @@ names them page by page."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
@@ -13,7 +15,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import night, nights, plan, repositories
+from agent_hub.measuring import night, nights, observed, plan, repositories
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measuring.test_night import NIGHT, begun
 from tests.platform.hub.measuring.test_routes import CORE, listed, seed, start, stop
@@ -22,6 +24,8 @@ from tests.platform.hub.pulls.routes.support import Seed
 __all__ = ["seed"]
 EVENING = datetime(2027, 1, 13, 19, 0, tzinfo=UTC)
 """The evening before `NIGHT`: the hub opens the night."""
+LAST_PASS = datetime(2027, 1, 14, 3, 59, tzinfo=UTC)
+"""04:59 in Zurich, the last minute of the window."""
 MORNING = datetime(2027, 1, 14, 4, 0, tzinfo=UTC)
 """05:00 in Zurich, when the window has passed."""
 DAY = "2027-01-14"
@@ -30,8 +34,10 @@ NO_SETTING = "UPDATE hub.measuring_setting SET org_id = gen_random_uuid()"
 
 
 @pytest.fixture(autouse=True)
-def only_core(seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+def only_core(seed: Seed, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     measure(monkeypatch, CORE)
+    yield
+    observed._OF.clear()  # tests share a pool, and one may end with something kept
 
 
 def measure(monkeypatch: pytest.MonkeyPatch, *keys: str) -> None:
@@ -253,16 +259,114 @@ def test_the_runs_start_though_no_night_can_be_recorded(
     measure(monkeypatch, CORE, "alias:back")  # the lists of the other one are not read yet
     begun(desk, EVENING)
 
+    with unrecorded(monkeypatch):
+        assert begun(desk) == 1
+    assert caplog.text.count("the nights without a run were not recorded") == 1
+    begun(desk, MORNING)  # it writes what the other pass saw
+    assert silent(desk) == [("back", DAY, plan.LISTS_NOT_READ)]
+
+
+@contextmanager
+def unrecorded(monkeypatch: pytest.MonkeyPatch, calls: list[str] | None = None) -> Iterator[None]:
+    """No pass can record anything meanwhile; `calls` gets a word per attempt."""
+
     def broken(*_: Any) -> None:
+        if calls is not None:
+            calls.append("record")
         raise RuntimeError("invented")
 
     with monkeypatch.context() as patched:
         patched.setattr(nights, "keep", broken)
-        patched.setattr(nights, "note", broken)
+        yield
+
+
+def test_the_last_pass_of_a_new_repository_at_a_locked_table_is_not_lost(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(night, "RECORD_WAIT", "10ms")
+    seed.run(NO_SETTING, {})
+    with transaction(desk.hub.pool) as holder:
+        holder.execute("LOCK TABLE hub.measuring_night IN SHARE ROW EXCLUSIVE MODE")
+        assert begun(desk, LAST_PASS) == 0
+    assert kept(desk) == []
+    for minute in (0, 1):
+        begun(desk, MORNING.replace(minute=minute))
+        assert silent(desk) == [(CORE, DAY, plan.NO_TASK)]
+    assert kept(desk)[1:] == [(date(2027, 1, 15), None, None, True)]
+
+
+def test_a_night_closed_too_early_with_an_unrecorded_run_is_none(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun(desk, EVENING)
+    seed.run(
+        "UPDATE hub.measuring_night SET waits = %(reason)s, reason = %(reason)s, closed_at = %(now)s",
+        {"reason": plan.NO_TASK, "now": NIGHT.replace(minute=20)},
+    )
+    with unrecorded(monkeypatch):
+        assert begun(desk, LAST_PASS) == 1
+        begun(desk, MORNING)  # nor can the first pass after the window
+    assert silent(desk) == [(CORE, DAY, plan.NO_TASK)]
+    for minute in (1, 2):
+        begun(desk, MORNING.replace(minute=minute))
+        assert silent(desk) == []
+
+
+def test_the_last_reason_counts_though_it_was_not_recorded(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed.run(NO_HEAD, {})
+    begun(desk)
+    seed.run(NO_SETTING, {})
+    with unrecorded(monkeypatch):
+        begun(desk, LAST_PASS)
+    assert kept(desk) == [(date(2027, 1, 14), plan.NOT_READ, None, True)]
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, plan.NO_TASK)]
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_unrecorded_passes_that_saw_a_repository_come_and_leave(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, first: bool
+) -> None:
+    seed.run(NO_HEAD, {})
+    with unrecorded(monkeypatch):
+        for moment, here in ((EVENING, first), (NIGHT, True), (LAST_PASS, False)):
+            measure(monkeypatch, *([CORE] if here else []))
+            begun(desk, moment)
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, DAY, plan.NOT_READ)]
+    assert len(kept(desk)) == 1
+
+
+def test_the_runs_start_before_what_is_kept_is_written(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    whole, calls = night._start, list[str]()
+
+    def started(*said: Any) -> tuple[bool, str | None]:
+        calls.append("start")
+        return whole(*said)
+
+    monkeypatch.setattr(night, "_start", started)
+    with unrecorded(monkeypatch, calls):
+        begun(desk, noon(-2))
         assert begun(desk) == 1
-    assert caplog.text.count("the nights without a run were not recorded") == 2
-    begun(desk, MORNING)  # the night stayed open for this pass
-    assert silent(desk) == [("back", DAY, nights.NO_PASS)]
+    assert calls == ["record", "start", "record"]  # two nights are kept, and the first that fails ends the pass
+    begun(desk, MORNING)
+    assert silent(desk) == [(CORE, "2027-01-13", nights.NO_PASS)]
+
+
+def test_only_so_many_nights_are_kept(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(observed, "KEPT", 2)
+    with unrecorded(monkeypatch):
+        for day in range(4):
+            begun(desk, noon(day))
+    dropped = [record.getMessage() for record in caplog.records if "dropped unrecorded" in record.getMessage()]
+    assert [DAY in dropped[0], "2027-01-15" in dropped[1], len(dropped)] == [True, True, 2]
+    begun(desk, noon(3, 1))
+    assert every(desk) == missed(3, 3)  # the passes of the 16th and the 17th were kept
+    assert kept(desk)[-1] == (noon(4).date(), None, None, True)
 
 
 def test_the_runs_start_though_the_table_of_the_nights_is_locked(

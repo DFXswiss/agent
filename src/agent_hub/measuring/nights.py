@@ -9,7 +9,9 @@ reason of the fixed list `REASONS`, so that a silent night is seen.
   their row already, until every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
-- A night that has passed and is closed never changes: the marker is always a row of the same pass.
+- A night that has passed and is closed never changes: the marker is always a row of the same pass. Only what a
+  pass saw while the window was ahead and could not record is written later, with the `over` of that pass
+  (`agent_hub.measuring.observed`).
 - A closed night whose window has not passed is one the hub before `left_at` closed too early, because its repository
   had left. It opens again for a measured repository, without its reason: `waits` keeps what the last pass had found.
   What a pass does with every other state of a row stands in the table of ADR-2852.

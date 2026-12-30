@@ -12,20 +12,21 @@ repository and night, in every organization that has set the task of its runs.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
   lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
-  The runs start first: a record that fails or waits for a lock (`_record`) takes no start away.
+  The runs start first: a record that fails or waits for a lock (`_record`) takes no start away, and what it would have
+  recorded is kept and written by a later pass, also after the window (`agent_hub.measuring.observed`).
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import nights, plan, settings, store
+from agent_hub.measuring import nights, observed, plan, settings, store
 
 LOG = logging.getLogger("agent_hub.measuring")
 ENVIRONMENT = "prd"
@@ -101,15 +102,23 @@ def _starts(
     return count, waits
 
 
-def _record(context: Any, write: Callable[..., None], *said: Any) -> None:
-    """One write of `agent_hub.measuring.nights` in a transaction of its own, which waits `RECORD_WAIT` for a lock at
-    most. A write that failed leaves the night as it was for the next pass."""
-    try:
-        with transaction(context.pool) as connection:
-            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (RECORD_WAIT,))
-            write(connection, *said)
-    except Exception:  # the runs have begun; the night stays open
-        LOG.exception("measuring: the nights without a run were not recorded")
+def _record(
+    context: Any, measured: Sequence[tuple[UUID, UUID]], waits: Sequence[tuple[UUID, str]], now: datetime
+) -> None:
+    """Record what this pass saw, after what earlier ones could not (`agent_hub.measuring.observed`): one transaction
+    per night, which waits `RECORD_WAIT` for a lock at most. The first one that fails ends it: that night and the later
+    ones stay kept for the next pass."""
+    kept = observed.kept(context.pool)
+    kept.add(over(now), measured, waits, now)
+    for seen in kept.oldest_first():
+        try:
+            with transaction(context.pool) as connection:
+                connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (RECORD_WAIT,))
+                seen.write(connection)
+        except Exception:  # the runs have begun; the next pass records it
+            LOG.exception("measuring: the nights without a run were not recorded")
+            return
+        kept.written(seen)
 
 
 def start_waiting(context: Any) -> int:
@@ -125,7 +134,5 @@ def start_waiting(context: Any) -> int:
     waits: list[tuple[UUID, str]] = []
     if day is not None:
         count, waits = _starts(context, measured, day, now)
-    _record(context, nights.keep, measured, over(now), now)  # first: a reason is noted in the open row of its night
-    for repo_id, reason in waits:
-        _record(context, nights.note, repo_id, day, reason)
+    _record(context, measured, waits, now)
     return count
