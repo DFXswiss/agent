@@ -23,6 +23,11 @@ use of its session in `hub.token_usage` - the same slot and person, its access k
 (`agent_hub.subscriptions.tokens`, ADR-896 section 8) -, from which the token use per hour of a workspace is
 read.
 
+`run_usage` (after the usage area's base handler, which checked that the pushing executor issued the run's grant): what
+a placed test run used adds to `hub.subscription_usage` by the same rule, under the run's session and for its owner,
+because a run belongs to no person's prompt. Without `subscription_id` (an older runner, the platform key) it records
+nothing here.
+
 Both tables only add and no handler of a push reads them: the items leave their rows for the end of the push (`write`,
 ADR-1191).
 """
@@ -35,8 +40,9 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from agent_hub.billing.outbox import attributed, measured
+from agent_hub.central import runs
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, session_facts
-from agent_hub.outbox.bodies import UsageBody
+from agent_hub.outbox.bodies import RunUsageBody, UsageBody
 from agent_hub.subscriptions import tokens
 from agent_hub.subscriptions.shared import OWN_RECORD, SERVING_KIND, admin_orgs
 
@@ -82,10 +88,10 @@ class Served:
 
 @dataclass(frozen=True)
 class Use:
-    """What one accepted `usage` item adds (`write`): its row of `hub.token_usage` and, when it names a record, its row
-    of `hub.subscription_usage`."""
+    """What one accepted item adds (`write`): its row of `hub.token_usage` (None for a `run_usage` item) and, when it
+    names a record, its row of `hub.subscription_usage`."""
 
-    tokens: tuple[tokens.Key, list[int]]
+    tokens: tuple[tokens.Key, list[int]] | None
     served: tuple[Served, list[int]] | None
 
 
@@ -122,15 +128,30 @@ def record_usage(item: ItemContext, body: UsageBody) -> None:
     item.together(write, [Use(row, served)])
 
 
+def record_run_usage(item: ItemContext, body: RunUsageBody) -> None:
+    """Leave what a placed test run used for the subscription that served it to the end of the push (`write`; module
+    docstring)."""
+    if body.subscription_id is None:
+        return
+    facts = runs.facts(item, body.placement_id)  # the row the base handler read for this item
+    org, owner = facts.org_id, facts.owner_id
+    admin = admin_orgs(item.connection, org, owner, on=item.push.admin, devices=False)
+    orgs = tuple([str(org), *admin]) if admin else ()
+    key = Served(body.subscription_id, slot_of(measured(item, body.at)), "", str(facts.id), orgs)
+    item.together(write, [Use(None, (key, [getattr(body.delta, name) for name in COUNTS]))])
+
+
 def write(push: PushContext, rows: list[Use]) -> None:
-    """Add what the `usage` items of the push used to `hub.token_usage`, then to `hub.subscription_usage`: the counts
-    of one key summed, the rows of a table in the order of their keys (ADR-1191). Whether the record may serve the
-    session is judged by the statement itself, as before; no handler of a push changes a record or its use. No answer
-    is read, so in the pipeline at the end of a push they cost no wait of their own (`agent_hub.outbox.process`)."""
+    """Add what the `usage` and `run_usage` items of the push used to `hub.token_usage`, then to
+    `hub.subscription_usage`: the counts of one key summed, the rows of a table in the order of their keys (ADR-1191).
+    Whether the record may serve the session is judged by the statement itself, as before; no handler of a push changes
+    a record or its use. No answer is read, so in the pipeline at the end of a push they cost no wait of their own
+    (`agent_hub.outbox.process`)."""
     used: dict[tokens.Key, list[int]] = {}
     served: dict[Served, list[int]] = {}
     for row in rows:
-        _sum(used, *row.tokens)
+        if row.tokens is not None:
+            _sum(used, *row.tokens)
         if row.served is not None:
             _sum(served, *row.served)
     tokens.add(push.connection, used)
@@ -148,4 +169,4 @@ def write(push: PushContext, rows: list[Use]) -> None:
             push.connection.execute(UPSERT, values)
 
 
-HANDLERS: Mapping[str, Handler] = {"usage": record_usage}
+HANDLERS: Mapping[str, Handler] = {"usage": record_usage, "run_usage": record_run_usage}

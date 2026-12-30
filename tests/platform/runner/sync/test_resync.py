@@ -4,7 +4,8 @@ state (`session_transition` with `resync`), so the hub's state is never left wro
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -191,17 +192,33 @@ def usage_with_parts() -> dict[str, Any]:
     }
 
 
+def run_usage_with_record() -> dict[str, Any]:
+    used = usage_with_parts()
+    named = ("delta", "cost_basis", "access_origin", "subscription_id", "at")
+    return {"placement_id": uuid(), "model": "claude-haiku-4-5", **{name: used[name] for name in named}}
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["stored", "store-fails-once"])
-def test_usage_a_rolled_back_hub_refuses_for_its_parts_goes_once_more_without_them(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, fails: bool
+@pytest.mark.parametrize(
+    ("kind", "newer", "made"),
+    [("usage", "parts", usage_with_parts), ("run_usage", "subscription_id", run_usage_with_record)],
+    ids=["usage", "run_usage"],
+)
+def test_usage_a_rolled_back_hub_refuses_for_a_newer_field_goes_once_more_without_it(
+    harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
+    kind: str,
+    newer: str,
+    made: Callable[[], dict[str, Any]],
 ) -> None:
     """The refused item counted nothing, so nothing is counted twice, and the position never goes without it."""
 
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
-            env.hub.reject = lambda item: "request_invalid" if "parts" in item["body"] else None
-            used, enqueue, tries = usage_with_parts(), outbox.enqueue, list[int]()
+            env.hub.reject = lambda item: "request_invalid" if newer in item["body"] else None
+            used, enqueue, tries = made(), outbox.enqueue, list[int]()
 
             async def failing(*args: Any) -> int:
                 tries.append(1)
@@ -209,17 +226,17 @@ def test_usage_a_rolled_back_hub_refuses_for_its_parts_goes_once_more_without_th
                     raise psycopg.OperationalError("the store is away")
                 return await enqueue(*args)
 
-            await env.enqueue("usage", used)
+            await env.enqueue(kind, used)
             monkeypatch.setattr(outbox, "enqueue", failing)
             if fails:
                 with pytest.raises(psycopg.OperationalError):
                     await env.sync.pusher.drain()
                 assert await position(env) == 0
             await env.sync.pusher.drain()
-            plain = {name: value for name, value in used.items() if name != "parts"}
+            plain = {name: value for name, value in used.items() if name != newer}
             assert [item["body"] for item in env.hub.items()] == [used, plain]
             assert (await position(env), env.sync.pusher.rejected) == (2, 1)
-            assert env.log().count("runner.sync usage_again ") == 1
+            assert env.log().count(f"runner.sync {kind}_again ") == 1
 
     run(body)
 
@@ -270,14 +287,40 @@ def test_usage_goes_once_more_only_once_when_the_confirmation_of_its_commit_is_l
     run(body)
 
 
+def test_a_retry_waits_for_the_commit_whose_answer_was_lost(harness: Harness) -> None:
+    """Review 2 of #4449: the store still commits the repeated item when the next try begins. That try reads the
+    position only after the commit, or it would write the item a second time."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            used, pusher = usage_with_parts(), env.sync.pusher
+            plain = {name: value for name, value in used.items() if name != "parts"}
+            await env.enqueue("usage", used)
+            pusher._acked, pusher._again = 1, [("usage", plain)]
+            async with env.pool.connection() as earlier:
+                await outbox.order_lock(earlier)
+                await outbox.acknowledge(earlier, 1)
+                await outbox.enqueue(earlier, pusher.storage_key, "usage", plain)
+                retry = asyncio.ensure_future(pusher._store_acked())
+                await asyncio.sleep(0.2)
+                assert not retry.done()
+            assert await retry
+            async with env.pool.connection() as conn:
+                kept = await (await conn.execute("SELECT seq FROM runner.outbox")).fetchall()
+            assert (len(kept), await position(env)) == (2, 1)
+
+    run(body)
+
+
 def test_only_a_refusal_for_its_form_sends_usage_again() -> None:
     used = usage_with_parts()
     plain = {name: value for name, value in used.items() if name != "parts"}
-    assert resync.without_parts("usage", used, REFUSED) == plain
-    assert resync.without_parts("usage", plain, REFUSED) is None  # so the answers end
-    assert resync.without_parts("metrics", used, REFUSED) is None
+    assert resync.as_before("usage", used, REFUSED) == plain
+    assert resync.as_before("usage", plain, REFUSED) is None  # so the answers end
+    assert resync.as_before("metrics", used, REFUSED) is None
     for other in ({"status": "ok"}, {"status": "replayed"}, {"status": "rejected", "error": "forbidden"}):
-        assert resync.without_parts("usage", used, other) is None
+        assert resync.as_before("usage", used, other) is None
 
 
 def test_states_in_log_lines_come_from_the_closed_list() -> None:

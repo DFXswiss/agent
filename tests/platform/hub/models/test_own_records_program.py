@@ -15,7 +15,7 @@ from agent_hub.device.features import OWN_RECORDS
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED
 from agent_hub.scheduler import settings
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, verdict
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _account, _further, _settings
 from tests.platform.hub.models.test_binding import _dfx
@@ -230,6 +230,36 @@ def test_a_device_behind_a_relay_with_an_older_executor_takes_no_part(keys: Keys
     assert _decided(keys) == (PROGRAM[kind], "subscription")
 
 
+def _refused_on_platform_devices(monkeypatch: pytest.MonkeyPatch, record: str) -> None:
+    """The verdict of `record` is good without the platform state alone: it serves on no platform device."""
+    judge = verdict.of_records
+
+    def judged(connection: Any, held: Any, state: Any, **options: Any) -> dict[UUID, str]:
+        found = dict(judge(connection, held, state, **options))
+        if state is not None and UUID(record) in found:
+            found[UUID(record)] = "author_not_writer"
+        return found
+
+    monkeypatch.setattr(verdict, "of_records", judged)
+
+
+@both
+def test_a_used_up_own_record_bars_only_the_devices_it_verifies_on(
+    keys: Keys, device: None, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 2 of #4449: on a platform device the record does not verify, so there it is no own access and the
+    organization's serve, as in the walk."""
+    own = _used(keys, kind, 0)
+    _shared(keys, OTHER[kind], 0)
+    _mark(keys, own)
+    _elsewhere(keys)
+    keys.bill.platform(keys.issuer)
+    _features(keys, keys.issuer, *RUNS, OWN_RECORDS)
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+    _refused_on_platform_devices(monkeypatch, own)
+    assert _decided(keys) == (PROGRAM[OTHER[kind]], "subscription")
+
+
 # --- the reviewer ---
 
 
@@ -273,6 +303,19 @@ def test_the_reviewer_runs_on_a_further_own_record_once_a_device_takes_it(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", OWN_RECORDS, keys.issuer.id
     )
     assert _named(keys, task, repo) == ({}, {}, {})
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == ASTRA
+    assert _order(keys, child)[:3] == ("subscription", SHARED, own)
+
+
+def test_the_reviewer_takes_a_further_own_record_that_verifies_beside_the_platform_devices(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4449: the verdict with the platform state alone would pass it over."""
+    _task, session, ops = _reviewer(keys, monkeypatch)
+    keys.bill.platform(keys.device)
+    own = _used(keys, SECOND, 0)
+    _refused_on_platform_devices(monkeypatch, own)
     child = _child(keys, ops, session)
     assert _model(keys, child) == ASTRA
     assert _order(keys, child)[:3] == ("subscription", SHARED, own)

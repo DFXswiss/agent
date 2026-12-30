@@ -6687,6 +6687,10 @@
           ],
           "description": "whose model access the requests used, as in the item usage"
         },
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "contract change RUN-USAGE-RECORD: the subscription record that served the requests, so the hub counts them in the use of that subscription; absent for an access that is no subscription; sent only to a hub whose device state has subscriptions.run_usage_records"
+        },
         "at": {
           "$ref": "../common.json#/$defs/time"
         }

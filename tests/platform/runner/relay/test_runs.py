@@ -223,6 +223,34 @@ def test_a_run_on_a_further_subscription_names_whose_use_it_is(store_dsn: str, o
     asyncio.run(main())
 
 
+@pytest.mark.parametrize("takes", [True, False], ids=["hub", "older-hub"])
+@pytest.mark.parametrize("source", ["own", "shared"])
+def test_the_hub_learns_which_subscription_served_a_run(store_dsn: str, takes: bool, source: str) -> None:
+    """Review 2 of #3329: what a run used counts for the subscription whose login was sent, also for the owner's own
+    one, which the order does not name. An older hub refuses the field, and the platform key is no subscription."""
+    made = scene(store_dsn)
+    record = "01a269d0-0000-7000-8000-0000000000a1"
+    ordered = access_order(source=source, **({} if source == "own" else {"subscription_id": record}))
+    resolver: Any = made.relay.resolver
+    resolver.answers[SESSION] = families.Secret("SECRETMARKER", {"owner_id": OWNER, "record_id": record})
+
+    async def main() -> None:
+        for access in (ordered, access_order(kind="platform", source="platform")):
+            state = listing(run_entry(access=access))
+            state["subscriptions"] = {"run_usage_records": True} if takes else {}
+            await made.relay.run_pass(state)
+            [found] = made.relay.book._served.values()
+            assert found.record_id is None  # the run itself is never told
+            meter = made.placed.meters[PLACEMENT]
+            assert meter.begin(MODEL, NOW) is None
+            meter.finish(MODEL, found.run_access, usage())
+        await made.relay.flush()
+        assert [item.get("subscription_id") for item in made.used()] == [record if takes else None, None]
+        assert ["subscription_id" in item for item in made.used()] == [takes, False]
+
+    asyncio.run(main())
+
+
 # -- the grant ---------------------------------------------------------------------------------------------------------
 
 
