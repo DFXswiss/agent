@@ -13,7 +13,8 @@
 //   and the provider (`?provider=`), the last two while there is more than one or one is chosen. The chosen ones stand
 //   with their chips and "Reset" also while the page lists nothing.
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
-//   least free first without a choice. Its number is the hub's stored one of that set, or none. The overview's "Action needed" and the home page's "Needs a decision" lead here.
+//   least free first without a choice. Its number is the hub's stored one of that set, or none. The overview's "Action
+//   needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
 //   subscription's, of either provider, opens on "Model access". One that is in no list, because nobody knows its
 //   address, is logged in by its ID the same way (`UnlistedLogin.tsx`).
@@ -339,9 +340,7 @@ function ListBody({
           ) : (
             count !== null && (
               <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={count}>
-                {count === 1
-                  ? t('calm.list.count.one')
-                  : t('calm.list.count', { count: formatNumber(count, locale) })}
+                {count === 1 ? t('calm.list.count.one') : t('calm.list.count', { count: formatNumber(count, locale) })}
               </p>
             )
           )}
