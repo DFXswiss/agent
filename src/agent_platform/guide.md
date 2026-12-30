@@ -1663,7 +1663,9 @@ Its state is shown only (`display_only` in `pull`): it is no core repository, `r
 It also answers `unread`, the repositories GitHub does not let the hub read, each with its `read_error`: their pull requests may be missing or old.
 The hub names an unreadable covered repository to an admin of the organization only; for anybody else its pull requests are `not_kept`.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
-`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones), `not_kept` (the repository is neither a core nor a covered one, so the hub keeps no state row of it).
+`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` or `not_kept`.
+`no_row` means that the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones.
+`not_kept` means that the repository is neither a core nor a covered one, so the hub keeps no state row of it.
 No device reads such a repository instead.
 For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.

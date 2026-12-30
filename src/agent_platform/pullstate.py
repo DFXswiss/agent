@@ -337,19 +337,21 @@ class ShownStates:
         if name in self.hub.repos(org):
             return True
         found = self.states(org)
-        return name in found.repos or any(kept == name for kept, _number in found.pulls)
+        return name in found.repos or any(
+            kept == name and pull.get("display_only") is True for (kept, _number), pull in found.pulls.items()
+        )
 
     def rows(self, org: str, repo: str, numbers: list[int]) -> dict[int, dict[str, Any]]:
         """The states of the pull requests `numbers` of one repository (module docstring)."""
         if repo.lower() in self.hub.repos(org):
             return self.hub.rows(org, repo, numbers)
-        return {number: self._shown(org, repo, number) for number in numbers}
+        return {number: self._covered(org, repo, number) for number in numbers}
 
     def read(self, org: str, repo: str, number: int) -> dict[str, Any]:
         """The state of one pull request (module docstring)."""
         if repo.lower() in self.hub.repos(org):
             return self.hub.read(org, repo, number)
-        return self._shown(org, repo, number)
+        return self._covered(org, repo, number)
 
     def without_task(self, org: str) -> list[dict[str, Any]]:
         """The open pull requests of the core and covered repositories that no task is recorded for, each with its
@@ -368,6 +370,14 @@ class ShownStates:
             for repo, kept in self.states(org).repos.items()
             if kept["read_error"] is not None
         ]
+
+    def _covered(self, org: str, repo: str, number: int) -> dict[str, Any]:
+        """The state of a pull request outside the core repositories of the summary. A core row (`display_only` not
+        true) whose repository the summary does not name in a form the tool reads stays `not_kept`, as `Hub` says."""
+        pull = self.states(org).pulls.get((repo.lower(), number))
+        if pull is not None and pull.get("display_only") is not True:
+            return outside(repo, number)
+        return self._shown(org, repo, number)
 
     def _shown(self, org: str, repo: str, number: int) -> dict[str, Any]:
         """The state of a pull request from the states route. A row of a repository `repos` does not name (the hub

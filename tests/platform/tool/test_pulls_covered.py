@@ -31,6 +31,11 @@ def place(tool: Tool, hub: HubFake, user: User) -> tuple[str, str, str]:
     return org, wg, new_task(tool, wg)
 
 
+def answering(answer: Any) -> Any:
+    """A hook of the hub double that answers `answer`."""
+    return lambda _body, _request: (200, answer)
+
+
 def states_paths(hub: HubFake) -> list[dict[str, str]]:
     return [r.query for r in hub.requests if r.path.endswith("/pulls/states")]
 
@@ -173,7 +178,7 @@ def test_a_hub_without_the_route_and_answers_of_another_form(tool: Tool, hub: Hu
         {**whole, "repos": [{"repo": "else/where", "reader": "busy", "read_error": None, "read_at": None}]},
         {**whole, "more": True},  # more without the next page would be a list cut in silence
     ):
-        hub.hooks[path] = lambda _body, _request, answer=wrong: (200, answer)
+        hub.hooks[path] = answering(wrong)
         assert tool.run("pr", "list", "--org", org)[1]["reason"] == "response_invalid", wrong
     # the same page again, and a later page the hub no longer finds
     hub.hooks[path] = lambda _body, _request: (200, {**whole, "more": True, "next": "x"})

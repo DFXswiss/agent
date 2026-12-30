@@ -417,8 +417,8 @@ def core_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any) ->
 
 
 STATE_KEYS = frozenset(
-    "id repo number title author state draft base head head_sha mergeable mergeable_current ci review1 review2 read_at"
-    " task task_hidden display_only".split()
+    ("id", "repo", "number", "title", "author", "state", "draft", "base", "head", "head_sha", "mergeable")
+    + ("mergeable_current", "ci", "review1", "review2", "read_at", "task", "task_hidden", "display_only")
 )
 """The keys of a pull request of the states route (contracts/api/pulls-states.response.json)."""
 
@@ -462,8 +462,8 @@ def install_states(
         if not set(request.query) <= {"after"}:
             return 400, {"error": "request_invalid"}
         found.core_reads.append("states")
-        absent = {"task": None, "task_hidden": False, "review1": review, "review2": review}
-        rows = [
+        absent: Json = {"task": None, "task_hidden": False, "review1": review, "review2": review}
+        rows: list[Json] = [
             {key: value for key, value in (absent | row | {"display_only": only}).items() if key in STATE_KEYS}
             for stored, only in ((found.core_pulls, False), (found.covered_pulls, True))
             for key, row in sorted(stored.items(), key=lambda item: item[0])
