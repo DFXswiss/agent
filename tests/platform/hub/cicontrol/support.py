@@ -133,9 +133,9 @@ class Scene:
 
     def silent(self) -> None:
         """No device's controller has asked for as long as the hub waits, so it leads."""
-        self.desk.execute(
-            "UPDATE hub.ci_controller SET heard_at = %s, leading = true", self.hub.clock() - lead.SILENT
-        )
+        now = self.hub.clock()
+        heard = now - lead.SILENT
+        self.desk.execute("UPDATE hub.ci_controller SET heard_at = %s, seen_at = %s, leads = true", heard, now)
 
     def wait(self, seconds: int, *, step: int = 30) -> None:
         """Time goes on while the hub looks every `step` seconds."""

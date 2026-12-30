@@ -3,7 +3,7 @@
     ["id", "smallint"],
     ["heard_at", "timestamp with time zone"],
     ["seen_at", "timestamp with time zone"],
-    ["leading", "boolean"]
+    ["leads", "boolean"]
   ],
   "writer": ["SELECT", "UPDATE"],
   "notes": {

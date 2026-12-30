@@ -218,7 +218,7 @@ D-1 was left open by that mandate (it touches a secret); the owner decided it on
   Merge, ready marking and gate dispatch need a GitHub credential that can write, and so do check runs and commit statuses: the approval gate writes the check run `agent/approval`, and the CI controller writes statuses and check runs and dispatches the gate (`src/agent_runner/ci/github.py` lines 22, 79 and 83).
   P6, P10 and P11a need it; P10 and P11a wait for the owner's decision on their permissions, and no code, App or key is built for them until then.
   Decided for P11a and P11b by the owner's order of 2026-12-30 to take the CI roles off the pool device: the hub writes commit statuses and release pull requests and starts workflows with the one App of DFX Agent and the role `coordinator`.
-  Confirmed by the owner on 2026-12-30 (14:24 UTC) for the three write permissions of the App (checks, commit statuses, actions), in the owner's words: "erledige alles bollständig und stelle keine dummen fragen!"
+  Confirmed by the owner on 2026-12-30 (14:24 UTC) for the three write permissions of the App (checks, commit statuses, actions), with the order to finish the whole move.
   A permission the installation lacks at GitHub is refused (`permission_missing`), never worked around.
   The key of the App on the pool device is retired, never copied or moved.
   Superseded by the owner's decision of 2026-12-19 (one App of DFX Agent through the hub's shared credential provider, no second App); kept as the record of 2026-12-15.

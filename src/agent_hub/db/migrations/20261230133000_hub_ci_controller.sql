@@ -7,7 +7,7 @@
 --
 -- - `hub.ci_controller` is one row: when a device's CI controller last asked the hub for its starts (`heard_at`), when
 --   the hub last looked while it waited (`seen_at`: the time it was down itself is no silence of the controller) and
---   whether the hub leads (`leading`). The row begins with the time of this migration, so a hub that starts on it waits
+--   whether the hub leads (`leads`). The row begins with the time of this migration, so a hub that starts on it waits
 --   for a controller that still runs.
 -- - `hub.ci_head` is one row per head the hub checks under one definition (`digest`, of `.agent/ci.json` on the base):
 --   who bears it, and what stands on GitHub of its aggregate status (`posted`). `settled_at` says that its last status is
@@ -31,7 +31,7 @@ CREATE TABLE hub.ci_controller (
   id        smallint    PRIMARY KEY CHECK (id = 1),
   heard_at  timestamptz NOT NULL,
   seen_at   timestamptz NOT NULL,
-  leading   boolean     NOT NULL DEFAULT false
+  leads     boolean    NOT NULL DEFAULT false
 );
 INSERT INTO hub.ci_controller (id, heard_at, seen_at) VALUES (1, now(), now());
 

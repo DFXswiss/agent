@@ -379,24 +379,38 @@ class Due:
     """Without room it holds back the later checks of the hub's queue (`HOLDS_FOR`)."""
 
 
+def _requested(db: Connection, now: datetime, places: int) -> list[Due]:
+    """The `requested` rows of the next round in the order of the queue, at most `places`. When more wait, half of the
+    places are kept for those that waited less than `HOLDS_FOR`, so checks no device can take never fill every round."""
+
+    def read(limit: int, after: datetime | None) -> list[Due]:
+        rows = db.execute(
+            # the predicate of `ci_placement_open` named as it stands, so a generic plan uses that index as well
+            "SELECT id::text, check_id IS NOT NULL, created_at FROM hub.ci_placement"
+            " WHERE state IN ('requested', 'placed', 'running') AND state = 'requested'"
+            + ("" if after is None else " AND created_at > %(after)s")
+            + " ORDER BY priority, created_at, id LIMIT %(limit)s",
+            {"limit": limit, "after": after},
+        ).fetchall()
+        return [
+            Due(str(ident), REQUESTED, hub, hub and created_at > now - HOLDS_FOR) for ident, hub, created_at in rows
+        ]
+
+    found = read(places, None)
+    if len(found) < places:
+        return found
+    fresh = [item for item in read(places // 2, now - HOLDS_FOR) if item not in found]
+    return [*found[: places - len(fresh)], *fresh]
+
+
 def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
-    """The rows the next round of the job decides, at most `DUE_MAX`: the `requested` rows (oldest first), then the
+    """The rows the next round of the job decides, at most `DUE_MAX`: the `requested` rows (`_requested`), then the
     `placed` and `running` ones whose target is offline and whose bound has passed. These have their places first, since
     a check of the hub's own queue may stay `requested` for long. The bound is `PLACED_LOST` for a placed one and
     `RUNNING_LOST` for a running one, counted as `_lost` counts: from `offline_since`, never before the placement or
     the claim. A row still within its bound is never selected, so it never holds the place of a row past its bound
-    (Review 1 pass 3, defect 2); `_lost` checks the bound again under the row's lock (`decide`). Two indexed reads
+    (Review 1 pass 3, defect 2); `_lost` checks the bound again under the row's lock (`decide`). Indexed reads
     (`ci_placement_open`, `ci_placement_target` and the primary key of `hub.device_presence`), never the ended rows."""
-    requested = [
-        Due(str(ident), REQUESTED, hub, hub and created_at > now - HOLDS_FOR)
-        for ident, hub, created_at in db.execute(
-            # the predicate of `ci_placement_open` named as it stands, so a generic plan uses that index as well
-            "SELECT id::text, check_id IS NOT NULL, created_at FROM hub.ci_placement"
-            " WHERE state IN ('requested', 'placed', 'running')"
-            " AND state = 'requested' ORDER BY priority, created_at, id LIMIT %s",
-            (DUE_MAX,),
-        ).fetchall()
-    ]
     cut = now - timedelta(seconds=online_seconds)
     # since when the target is offline, as `offline_since` and `_lost` count it: its disconnect, else its stale last
     # heartbeat (`cut` without one), the placement's own time without a presence row; never before the placement
@@ -416,7 +430,7 @@ def due(db: Connection, now: datetime, online_seconds: int) -> list[Due]:
         {"cut": cut, "placed": now - PLACED_LOST, "running": now - RUNNING_LOST, "left": DUE_MAX},
     ).fetchall()
     lost = [Due(str(ident), str(state), hub) for ident, state, hub in offline]
-    return [*requested[: DUE_MAX - len(lost)], *lost]
+    return [*_requested(db, now, DUE_MAX - len(lost)), *lost]
 
 
 def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) -> tuple[tuple[str, ...], str] | None:

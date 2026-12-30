@@ -22,10 +22,10 @@ NOTED_EVERY = timedelta(seconds=60)
 """The time of a question is written at most this often."""
 LOOKED_EVERY = timedelta(seconds=15)
 """The time of a look is written at most this often."""
-HEARD = "UPDATE hub.ci_controller SET heard_at = %s, leading = false WHERE id = 1 AND heard_at <= %s"
-AGAIN = "UPDATE hub.ci_controller SET heard_at = %s, seen_at = %s WHERE id = 1 AND NOT leading AND seen_at <= %s"
-LEAD = "UPDATE hub.ci_controller SET leading = true WHERE id = 1 AND NOT leading AND heard_at <= %s"
-LOOKED = "UPDATE hub.ci_controller SET seen_at = %s WHERE id = 1 AND NOT leading AND seen_at <= %s"
+HEARD = "UPDATE hub.ci_controller SET heard_at = %s, leads = false WHERE id = 1 AND heard_at <= %s"
+AGAIN = "UPDATE hub.ci_controller SET heard_at = %s, seen_at = %s WHERE id = 1 AND NOT leads AND seen_at <= %s"
+LEAD = "UPDATE hub.ci_controller SET leads = true WHERE id = 1 AND NOT leads AND heard_at <= %s"
+LOOKED = "UPDATE hub.ci_controller SET seen_at = %s WHERE id = 1 AND NOT leads AND seen_at <= %s"
 
 
 def heard(pool: Any, now: datetime) -> None:
@@ -35,7 +35,7 @@ def heard(pool: Any, now: datetime) -> None:
 
 
 def leads(connection: Any) -> bool:
-    row = connection.execute("SELECT leading FROM hub.ci_controller WHERE id = 1").fetchone()
+    row = connection.execute("SELECT leads FROM hub.ci_controller WHERE id = 1").fetchone()
     return row is not None and bool(row[0])
 
 

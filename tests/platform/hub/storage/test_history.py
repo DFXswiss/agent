@@ -1108,6 +1108,11 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert bumped.columns() == {"device_id", "announced_at", "seen_at"}
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
+        # ADR-1316 P11: the time a device's controller asked or the hub looked, the claim of a pass over a head, and the
+        # link of a check (20261230133000_hub_ci_controller)
+        "ci_controller",
+        "ci_head",
+        "ci_check",
         # ADR-1660 section 4: a look at a request in the merge queue (20261219035921_merge_request_enqueued)
         "merge_request",
         "personal_rules_use",

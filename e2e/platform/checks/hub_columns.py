@@ -639,7 +639,7 @@ ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number com
   cpus:number timeout_seconds:number n:number attempt:number held:flag state:code reason:code not_before:time
   counts:json exit_code:number duration_ms:number url:clear url_at:time posted:clear created_at:time started_at:time
   ended_at:time
-ci_controller: cichecks | id:number heard_at:time seen_at:time leading:flag
+ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
   settled_at:time created_at:time ended_at:time

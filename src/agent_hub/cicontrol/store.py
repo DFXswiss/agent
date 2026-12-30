@@ -270,7 +270,12 @@ def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> 
     if over.rowcount == 0:
         return None
     told = "stopped" if reason == "definition" else reason  # what a device knows (`hub.ci_placement.cancel`)
-    # the waiting ones first: one a device claims meanwhile is running for the second statement
+    # locked first: no claim or refusal of a device comes in between the two updates
+    connection.execute(
+        "SELECT p.id FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
+        " WHERE c.head_id = %s ORDER BY p.id FOR UPDATE OF p",
+        (head,),
+    )
     waiting = connection.execute(
         "UPDATE hub.ci_placement p SET state = 'ended', cancel = %s, reason = 'cancelled', ended_at = %s"
         " FROM hub.ci_check c WHERE c.head_id = %s AND p.check_id = c.id AND p.state IN ('requested', 'placed')"

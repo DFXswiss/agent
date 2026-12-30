@@ -8,6 +8,7 @@ from datetime import timedelta
 import pytest
 
 from agent_hub.cicontrol import jobs, lead, statuses, store
+from agent_hub.ciplace import store as places
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events.store import ci_run_binding
@@ -138,6 +139,49 @@ def test_every_device_that_carries_a_check_of_a_run_writes_its_page(scene: Scene
     scene.report(first, "refused")
     assert bind(own) is None  # it gave the check back after its first event
     assert bind(own, task=uuid7()) == "author_not_writer"
+
+
+def too_large(scene: Scene, count: int) -> None:
+    """So many waiting checks no device can take, first in the queue and new."""
+    scene.desk.execute(
+        "WITH made AS (INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds,"
+        " n, attempt, held, state, not_before, created_at) SELECT gen_random_uuid(), c.head_id, c.org_id,"
+        " 'large-' || i, 19, c.command, c.cwd, 64, c.timeout_seconds, 1, 1, false, 'queued', c.not_before, c.created_at"
+        " FROM hub.ci_check c, generate_series(1, %s) i WHERE c.name = 'checks' RETURNING id, head_id)"
+        " INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at)"
+        " SELECT gen_random_uuid(), m.id, h.session_id, h.wg_id, 64, 0, 'requested', %s"
+        " FROM made m JOIN hub.ci_head h ON h.id = m.head_id",
+        count,
+        scene.hub.clock(),
+    )
+
+
+def test_checks_no_device_can_take_hold_the_queue_only_for_a_while(scene: Scene) -> None:
+    scene.review()
+    jobs.plan(scene.context)
+    too_large(scene, places.DUE_MAX + 5)
+    scene.turn()
+    assert scene.orders() == []
+    scene.hub.clock.advance(int(places.HOLDS_FOR.total_seconds()))
+    scene.desk.online(scene.checkpoints.outbox.device)
+    scene.desk.execute(
+        "UPDATE hub.ci_placement SET created_at = %s WHERE cpus < 64", scene.hub.clock() - timedelta(seconds=1)
+    )
+    scene.turn()
+    assert {order["check"]["name"] for order in scene.orders()} == {"checks", "format"}
+
+
+def test_a_full_queue_never_hides_a_check_on_a_lost_device(scene: Scene) -> None:
+    scene.review()
+    scene.turn()
+    order = scene.orders()[0]
+    scene.report(order, "running")
+    too_large(scene, places.DUE_MAX + 5)
+    later = scene.hub.clock() + places.RUNNING_LOST + timedelta(minutes=5)
+    with scene.hub.pool.connection() as connection:
+        found = places.due(connection, later, scene.context.config.device_online_seconds)
+    assert len(found) == places.DUE_MAX
+    assert order["id"] in {item.id for item in found}
 
 
 def test_a_push_ends_the_head_before_and_stops_its_running_check(scene: Scene) -> None:
