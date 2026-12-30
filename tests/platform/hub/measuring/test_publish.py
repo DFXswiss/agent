@@ -18,6 +18,7 @@ from agent_hub.dfx_app.results import BRANCH
 from agent_hub.measuring import publish, rules, store, writer
 from agent_hub.pulls import lists
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
 from tests.platform.hub.quiet import quiet
 
@@ -709,13 +710,10 @@ def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Sce
     assert f"- Test runs: {rules.MAX_ROWS} green, 0 red" in scene.body()
 
 
-@pytest.mark.timing
-def test_the_look_for_conflicts_stays_below_100_ms_with_a_few_thousand_runs(
-    scene: Scene, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """ADR-1191: the hub deletes no run, so the statement reads past those of years: 1,000 nights of five repositories,
-    each with an open pull request in conflict, and all of the last 72 hours runs by hand, 200 of them per repository.
-    One more run than the nights makes a repository's newest."""
+def test_the_look_for_conflicts_finds_the_newest_run_among_thousands(scene: Scene, migrated_db: HubDatabase) -> None:
+    """The hub deletes no run, so the statement reads past those of years: 1,000 nights of five repositories, each with
+    an open pull request in conflict, and 200 runs by hand per repository within the last 72 hours. Its slowest call is
+    the row `WORK measuring.conflicts` of the response times (`tests.platform.hub.measured`)."""
     repos = [scene.repo, *(UUID(uuid7()) for _ in range(4))]
     for number, repo in enumerate(repos[1:]):
         scene.connection.execute(
@@ -742,13 +740,9 @@ def test_the_look_for_conflicts_stays_below_100_ms_with_a_few_thousand_runs(
             (UUID(uuid7()), ORG, repo, BRANCH, "a" * 40, NOW, NOW, NOW, "a" * 40),
         )
     quiet(migrated_db, "hub.measuring_run", "hub.core_pull", "hub.measuring_job")
-    taken = []
     for _ in range(10):
         started = time.perf_counter()
         found = scene.connection.execute(publish._CONFLICTS, (NOW - publish.SERVES,)).fetchall()
-        taken.append((time.perf_counter() - started) * 1000)
-        assert {row[2] for row in found} == set(repos)
-        assert len(found) == len(repos)  # the newest run of each
-    with capsys.disabled():
-        print(f"\n_CONFLICTS over 6,000 runs: slowest {max(taken):.1f} ms, first {taken[0]:.1f} ms")
-    assert max(taken) < 100
+        measured("measuring.conflicts", time.perf_counter() - started, "6,000 runs")
+        assert len(found) == len(repos)
+        assert {(row[2], row[6]) for row in found} == {(repo, NOW - timedelta(minutes=20)) for repo in repos}

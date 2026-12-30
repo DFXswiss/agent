@@ -145,6 +145,7 @@ def judge(
     routes: Iterable[str],
     now: datetime,
     counts: Mapping[str, Any] = MappingProxyType({}),
+    *,
     production: Mapping[str, Any] = MappingProxyType({}),
     volume: Mapping[str, Any] = MappingProxyType({}),
 ) -> Verdict:
@@ -321,8 +322,9 @@ def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
         root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
         file = root / times.FILE.relative_to(times.ROOT)
         rows, counts = rows_of(times.list_text(file)), times.counts_beside(file)
-        slow = times.production_values(file), times.volume_values(file)
-        verdict = judge(rows, times.listed(root), now or datetime.now(UTC), counts, *slow)
+        production, volume = times.production_values(file), times.volume_values(file)
+        moment = now or datetime.now(UTC)
+        verdict = judge(rows, times.listed(root), moment, counts, production=production, volume=volume)
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:

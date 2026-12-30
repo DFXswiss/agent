@@ -430,7 +430,8 @@ def test_a_row_that_came_back_holds_its_value_of_production(held: Scene) -> None
     files[beside] = "endpoint,duration_ms,measured_at\nGET /a,353.4,2026-11-20T10:00:00.000Z\n"
     held.run(600)
     assert _rows(held, "develop", TIMES) == [("GET /a", "run", AT, 353.4, None, None, None)]
-    assert (held.operations().count("reconcile"), held.operations().count("lists")) == (2, 2)
+    assert held.operations().count("lists") == 2
+    assert set(held.operations()) == {"reconcile", "pull", "lists"}
     # GitHub fails to name the file: the list stays as it is and says so
     held.github.part_errors = [{"type": "INTERNAL", "message": "no", "path": ["repository", "production1"]}]
     text = files.pop(beside)

@@ -744,7 +744,7 @@ def test_a_row_that_came_back_without_a_run_holds_its_value_of_production(tmp_pa
     base = made.held()
     old = base["a"]
     beside = made.file.with_name(TIMES.production)
-    assert times.PRODUCTION == TIMES.production
+    assert TIMES.production == times.PRODUCTION
 
     def value(ms: str, moment: str, until: str = "") -> None:
         beside.write_text(f"endpoint,duration_ms,measured_at\na,{ms},{moment}{until}\n", encoding="utf-8")
