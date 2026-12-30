@@ -399,7 +399,8 @@ def pull(
     asked = {"org": org, "wg": wg, "repo": repo, "number": number}
     row = connection.execute(PULL[records], asked).fetchone()
     if row is not None:
-        return Pull(str(row[0]), str(row[1]), row[2], row[3], *(bool(fact) for fact in row[4:8]), wg=row[8])
+        linked, held, release, led = (bool(fact) for fact in row[4:8])
+        return Pull(str(row[0]), str(row[1]), row[2], row[3], linked, held, release, led, row[8])
     kept = connection.execute(PULL_OUTSIDE[records], asked).fetchone() if beyond else None
     if kept is None:
         return None
@@ -548,6 +549,24 @@ def _writable(connection: Connection, user: UUID, wg: UUID, *, admin: bool) -> t
     return org, not granted
 
 
+def _not_here(
+    connection: Connection, user: UUID, org: UUID, found: Pull | None, asked: Mapping[str, Any]
+) -> tuple[str, UUID | None]:
+    """Why a person's start of a pull request the named workgroup does not bear is refused (`HUB_REASONS`), and the
+    workgroup it belongs in where `user` may know it: an admin of the organization, or a reader of that workgroup.
+    `404 not_found` for a pull request the hub does not keep at all."""
+    if found is None:
+        if connection.execute(OVERVIEW, asked).fetchone() is None:
+            raise HubError("not_found")
+        return "not_coordinated", None
+    if found.wg is None:
+        return "no_task", None
+    readable = rights.can(connection, user, rights.ORG_ADMIN, org_id=org) or rights.can(
+        connection, user, rights.WG_READ, wg_id=found.wg
+    )
+    return "other_workgroup", found.wg if readable else None
+
+
 def create(
     connection: Connection,
     user: UUID,
@@ -588,16 +607,7 @@ def create(
     if found is None or not (found.linked or (rerun and found.release and not found.led)):
         if by is not None:
             raise HubError("not_found")
-        if found is None:
-            if connection.execute(OVERVIEW, {"org": org, "repo": name, "number": number}).fetchone() is None:
-                raise HubError("not_found")
-            raise refuse("not_coordinated")
-        if found.wg is None:
-            raise refuse("no_task")
-        readable = rights.can(connection, user, rights.ORG_ADMIN, org_id=org) or rights.can(
-            connection, user, rights.WG_READ, wg_id=found.wg
-        )
-        raise refuse("other_workgroup", found.wg if readable else None)
+        raise refuse(*_not_here(connection, user, org, found, {"org": org, "repo": name, "number": number}))
     if found.state != "open":
         raise refuse("not_open")
     if found.head_sha != head_sha:
@@ -708,7 +718,8 @@ def list_starts(
     """`GET /v1/workgroups/{wg}/ci-starts?repo=&number=[&before=][&limit=]` (`wg:read`, or an admin of the organization
     in every workgroup they may start in, `_writable`): one page of the starts of the pull request in the workgroup,
     newest first, at most `limit`, older than the start `before` when it is named; `cut` when older ones follow (the
-    next page is `before` the last start of this one); `total` the starts of every page, the same on each, at most `STARTS_TOTAL_MAX` + 1, which says "more than `STARTS_TOTAL_MAX`" (`TOTAL`). A `before`
+    next page is `before` the last start of this one); `total` the starts of every page, the same on each, at most
+    `STARTS_TOTAL_MAX` + 1, which says "more than `STARTS_TOTAL_MAX`" (`TOTAL`). A `before`
     that names no start of this pull request in the workgroup is `400 request_invalid` at `/before`."""
     if not rights.can(connection, user, rights.WG_READ, wg_id=wg):
         org = rights.wg_org(connection, wg)

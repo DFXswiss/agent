@@ -2299,7 +2299,7 @@ def test_a_start_of_one_check_never_releases_another_workgroups_order_of_a_secon
 
 
 def test_the_newest_order_of_a_check_names_its_workgroup(tmp_path: Path) -> None:
-    control, link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    control, _link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
     _ticks(control, clock, 2)
     head = control.heads[KEY]
     lint = next(check for check in head.checks if check.name == "lint")
@@ -2349,8 +2349,8 @@ def test_the_ledger_reaches_the_disk_with_its_name(tmp_path: Path, monkeypatch: 
         done.append("directory" if stat.S_ISDIR(os.fstat(descriptor).st_mode) else "file")
         sync(descriptor)
 
-    monkeypatch.setattr(controller_module.os, "replace", renamed)
-    monkeypatch.setattr(controller_module.os, "fsync", synced)
+    monkeypatch.setattr(os, "replace", renamed)
+    monkeypatch.setattr(os, "fsync", synced)
     control._bear(KEY, SHA, ("lint",), WG)
     assert control._save_ledger() is True
     assert done == ["file", "replace", "directory"]
@@ -2359,7 +2359,7 @@ def test_the_ledger_reaches_the_disk_with_its_name(tmp_path: Path, monkeypatch: 
         if stat.S_ISDIR(os.fstat(descriptor).st_mode):
             raise OSError
 
-    monkeypatch.setattr(controller_module.os, "fsync", broken)
+    monkeypatch.setattr(os, "fsync", broken)
     control._bear(KEY, SHA, ("unit",), WG)
     assert control._save_ledger() is False
     assert "ci.ledger_unwritable error=OSError" in logs

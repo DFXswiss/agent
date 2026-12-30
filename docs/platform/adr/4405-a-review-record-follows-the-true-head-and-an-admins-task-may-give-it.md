@@ -22,7 +22,7 @@ Three refusals held it, while GitHub would have let an administrator act:
 | --- | --- | --- |
 | `not_core` for a review from a second task | `src/agent_hub/operations/review_records.py`, `_outside_refused` | an intended rule with a false text and no way past it: repaired here |
 | `stale_head` for the head GitHub showed | the same function; `src/agent_hub/records/outside.py`, `note` | a defect, only a registration moved the kept head: repaired here |
-| `ci_start_not_kept`, `404`, `403` for a start | `src/agent_platform/cistart.py`; `src/agent_hub/cistart/store.py` | a gap, only core pull requests are known: repaired by [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) |
+| `ci_start_not_kept`, `404`, `403` for a start | `src/agent_platform/cistart.py`; `src/agent_hub/cistart/store.py` | a gap, only core pull requests are known: repaired by ADR-4463 |
 
 The hub's reader read the pull request again and again, but it never took the head it read into the row the records are checked against.
 The text of the first refusal said that the hub keeps no row, although it kept one of another task.

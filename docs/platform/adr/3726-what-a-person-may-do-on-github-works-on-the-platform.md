@@ -73,7 +73,7 @@ Read in the source at `d4304cc5`, before any change.
 | `src/agent_hub/workflowruns/target.py:215` | a run on `develop`, `staging` or `main` for everyone but an administrator |
 | `src/agent_hub/workflowruns/target.py:269`, `:271`, `:308` | a run on a fork's branch, on one with several pull requests, without write rights in a linked workgroup |
 | `src/agent_hub/workflowruns/target.py:311`, `:331` | a run before Review 1, a workflow the catalogue does not list |
-| `src/agent_hub/cistart/store.py:345`, `:348` | a start of the light checks before Review 1; open to an admin since [ADR-4463](4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md) |
+| `src/agent_hub/cistart/store.py:345`, `:348` | a start of the light checks before Review 1; open to an admin since ADR-4463 |
 | `src/agent_hub/operations/dispatch.py:67`, `src/agent_hub/operations/labels.py:48` | a session's start of light checks, the label `ci` |
 | `src/agent_runner/github/actions.py:331` | a session's re-run of a run that is not its own |
 | no place in the code | approving, closing and reopening a pull request: the platform has no such action for a person |

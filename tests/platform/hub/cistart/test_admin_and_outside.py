@@ -425,7 +425,8 @@ BEFORE = {
     ),
     "insert": (
         "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
-        " rerun) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s) RETURNING id"
+        " rerun) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s) RETURNING id, org_id, wg_id,"
+        " repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id"
     ),
 }
 """The statements of the hub before this change on `hub.ci_start` (`agent_hub.cistart.store` at `f072d3aaf5`:
@@ -446,6 +447,6 @@ def test_the_hub_before_this_change_runs_beside_the_new_starts(checkpoints: Chec
     assert [str(row[0]) for row in desk.rows(BEFORE["open"], [str(scene.wg)], since, 100)] == [past]
     assert [str(row[0]) for row in desk.rows(BEFORE["outdated"], since, 100)] == [beyond]
     wrote = (new_id(), str(scene.org), str(scene.wg), "dfxswiss/agent", 70, HEAD, ["e2e"], scene.writer.id, now, True)
-    [(made,)] = desk.rows(BEFORE["insert"], *wrote)
+    [(made, *_)] = desk.rows(BEFORE["insert"], *wrote)
     kept = desk.rows("SELECT past_review, unserved_by FROM hub.ci_start WHERE id = %s", made)
     assert kept == [(False, None)]
