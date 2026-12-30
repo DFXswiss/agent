@@ -1,0 +1,524 @@
+"""The life of the controller's check runs from their creation to their end (ADR-4550): the real controller and the real
+client of the App (`AppGitHub`) against the GitHub double, so what stands on a head at GitHub is asserted, not what the
+controller meant to write. The one rule of every test: no check run of the App stays `queued` or `in_progress` once
+nobody works on it - whoever ended it, also across a restart of the controller, a lost answer or a refusal."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_doubles.ci.github import CiGitHub, Installation
+from agent_runner.ci import aggregate
+from agent_runner.ci.check_runs import FILE, Book, Place, Word
+from agent_runner.ci.controller import RUN_ENDED, Controller
+from agent_runner.ci.definition import STAMP, stamped
+from agent_runner.ci.github import REPLACED, AppGitHub, GitHubUnavailable, Pull
+from agent_runner.ci.repos import Repository
+
+from .kit import REPO, SHA, config, config_data
+from .test_again import SCHEDULE, ScheduleLink
+from .test_controller import NEW, FakeGitHub, _controller, _tick
+
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+NOW = 1_800_000_000.0
+RIGHTS = {"pull_requests": "write", "contents": "read", "statuses": "write", "checks": "write"}
+UNIT, LINT, ALL = "agent/unit", "agent/lint", aggregate.CONTEXT
+
+
+class RealReports(FakeGitHub):
+    """`FakeGitHub` whose reports are the App's real calls."""
+
+    def __init__(self, spool: Path, app: AppGitHub) -> None:
+        super().__init__(spool)
+        self.app = app
+
+    async def status(self, repository: Repository, sha: str, **report: Any) -> None:
+        await self.app.status(repository, sha, **report)
+
+
+class Scene:
+    """One controller after the other over one spool, one runner and one GitHub."""
+
+    def __init__(self, tmp_path: Path, reports: str = "check_runs", **rights: str) -> None:
+        self.tmp_path = tmp_path
+        self.double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
+        self.double.installations[11] = Installation({REPO}, rights or dict(RIGHTS))
+        self.link = ScheduleLink(SCHEDULE)
+        self.open = [Pull(7, SHA, "develop")]
+        self.lost: list[str] = []
+        """Methods whose next answer never arrives although GitHub did what was asked."""
+        self.time = 100.0
+        self.start(reports)
+
+    @property
+    def book(self) -> Path:
+        return self.tmp_path / "spool" / FILE
+
+    def _answer(self, request: httpx.Request) -> httpx.Response:
+        status, headers, body = self.double.handle(
+            request.method, request.url.path, dict(request.headers), request.url.query.decode(), request.content
+        )
+        if "/check-runs" in request.url.path and request.method in self.lost:
+            self.lost.remove(request.method)
+            raise httpx.ReadError("the connection broke")
+        return httpx.Response(status, headers=headers, content=body)
+
+    def start(self, reports: str = "check_runs") -> None:
+        """A new process of the controller."""
+        entry = {**config_data()["repositories"][0], "reports": reports}
+        control, _link, _github, clock, logs = _controller(self.tmp_path, repositories=[entry])
+
+        async def sleep(_seconds: float) -> None:
+            return None
+
+        self.app = AppGitHub(
+            config(),
+            lambda: PEM,
+            transport=httpx.MockTransport(self._answer),
+            wall=lambda: NOW + self.time,
+            sleep=sleep,
+            runs=Book.at(self.book, logs.append),
+            log=logs.append,
+            failed=lambda call: control.metrics.github.update([call]),
+        )
+        self.github = RealReports(self.tmp_path / "spool", self.app)
+        self.github.open = self.open
+        control.link, control.github, control.runs = self.link, self.github, self.app
+        self.control: Controller = control
+        self.clock, self.logs = clock, logs
+
+    def tick(self, *, poll: bool = True, after: float = 10.0) -> None:
+        self.time += after
+        self.clock[0] = self.time
+        self.github.open = self.open
+        _tick(self.control, poll=poll)
+
+    def poll(self) -> None:
+        self.clock[0] = self.time
+        asyncio.run(self.control.poll())
+
+    def runs(self, name: str, sha: str = SHA) -> list[tuple[str, str]]:
+        """Every check run of a name on a commit, oldest first: its phase or conclusion, and its text."""
+        return [
+            (run.get("conclusion") or run["status"], STAMP.sub("", run["output"]["summary"]))
+            for _number, run in sorted(self.double.check_runs.items())
+            if (run["name"], run["head_sha"]) == (name, sha)
+        ]
+
+    def unfinished(self) -> list[tuple[str, str, str]]:
+        return [
+            (run["head_sha"], run["name"], run["status"])
+            for _number, run in sorted(self.double.check_runs.items())
+            if run["status"] != "completed"
+        ]
+
+    def statuses(self, name: str, sha: str = SHA) -> list[str]:
+        return [body["state"] for _repo, at, body in self.double.statuses if (at, body["context"]) == (sha, name)]
+
+    def finish(self) -> None:
+        """Both checks that run pass."""
+        for check_id, result in list(self.link.results.items()):
+            if result["state"] == "running":
+                self.link.finish(check_id)
+
+
+def test_a_head_shows_waiting_running_and_ended_with_the_texts_of_its_statuses(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.poll()
+    assert scene.runs(UNIT) == [("queued", "queued")]
+    assert scene.runs(ALL) == [("queued", aggregate.HELD)]
+    scene.tick(poll=False)
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    assert scene.runs(ALL) == [("cancelled", REPLACED), ("in_progress", "2 of 2 running")]
+    scene.link.finish("ck-000000000001")
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-1] == ("success", "passed in 2m05s: 3 passed, 0 failed")
+    assert scene.runs(ALL)[-1] == ("in_progress", "1 of 2 running, 1 passed")
+    scene.link.finish("ck-000000000002", "failed")
+    scene.tick(poll=False)
+    assert scene.runs(LINT)[-1] == ("failure", "failed in 2m05s: 3 passed, 0 failed")
+    assert scene.runs(ALL)[-1] == ("failure", "1 of 2 not passed: lint (failed)")
+    assert scene.unfinished() == []
+    assert scene.double.statuses == []
+    # the writes of a head with N checks, each ending on its own tick: 5 N + 3 (ADR-4550; as statuses 4 N + 2)
+    assert len(scene.double.run_writes) == 5 * 2 + 3
+    scene.tick()
+    scene.tick()
+    assert len(scene.double.run_writes) == 13  # nothing is written twice
+    reads = [path for method, path in scene.double.journal if method == "GET" and f"/commits/{SHA}/" in path]
+    assert len(reads) == 2  # once per head: its statuses, and its check runs as no earlier start left a book
+
+
+def test_a_check_run_again_after_runner_restarted_waits_and_runs_in_runs_of_its_own(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.link.finish("ck-000000000001", "error", reason="runner_restarted", duration_ms=0, summary=None)
+    scene.link.finish("ck-000000000002")
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-2:] == [("cancelled", REPLACED), ("queued", "retry 1/3 after runner_restarted")]
+    # the aggregate has begun: between two checks it does not go back to waiting, which the hub reads as "not begun"
+    assert scene.runs(ALL)[-1] == ("in_progress", "0 of 2 running, 1 queued, 1 passed")
+    scene.tick(poll=False, after=400.0)
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    scene.finish()
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-1][0] == "success"
+    assert scene.runs(ALL)[-1] == ("success", "2 of 2 passed")
+    assert scene.unfinished() == []
+
+
+@pytest.mark.parametrize("phase", ["queued", "running"])
+def test_a_pull_request_that_closes_or_merges_leaves_no_unfinished_run(tmp_path: Path, phase: str) -> None:
+    scene = Scene(tmp_path)
+    if phase == "queued":
+        scene.poll()
+    else:
+        scene.tick()
+    assert len(scene.unfinished()) == 3
+    scene.open = []
+    scene.tick()
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1] for name in (UNIT, LINT, ALL)} == {("cancelled", RUN_ENDED)}
+    assert scene.app.runs.places == {}  # nothing left to do there: forgotten
+
+
+def test_a_run_whose_end_github_did_not_take_is_ended_on_a_later_poll(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.open = []
+    scene.double.faults["check_run"] = [(500, {})] * 3
+    scene.tick()
+    assert scene.unfinished()
+    assert scene.control.metrics.github["check_run"]
+    scene.tick()
+    assert scene.unfinished() == []
+
+
+def test_the_runs_of_a_commit_github_no_longer_has_are_given_up(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.open = []
+    scene.double.faults["check_run"] = [(404, {})] * 3
+    scene.double.faults["check_runs"] = [(422, {})] * 3
+    scene.tick()
+    assert scene.app.open_runs(scene.control.config.repositories[0]) == []
+
+
+def test_a_new_head_ends_the_runs_of_the_old_one(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.open = [Pull(7, NEW, "develop")]
+    scene.tick()
+    assert {scene.runs(name)[-1] for name in (UNIT, LINT, ALL)} == {("cancelled", aggregate.SUPERSEDED)}
+    assert {sha for sha, _name, _phase in scene.unfinished()} == {NEW}
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+
+
+@pytest.mark.parametrize("phase", ["queued", "running", "ended"])
+def test_a_restarted_controller_goes_on_with_its_own_runs(tmp_path: Path, phase: str) -> None:
+    scene = Scene(tmp_path)
+    if phase == "queued":
+        scene.poll()
+    else:
+        scene.tick()
+    if phase == "ended":
+        scene.finish()
+        scene.tick()
+    known = len(scene.double.check_runs)
+    scene.start()
+    scene.poll()
+    if phase != "ended":
+        assert len(scene.double.check_runs) == known  # the same runs, no second one beside them
+        assert len(scene.unfinished()) == 3
+    for _ in range(3):
+        scene.tick()
+        scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+def test_a_pull_request_that_closed_while_the_controller_was_down_is_tidied(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.open = []
+    scene.start()
+    scene.tick()
+    assert scene.unfinished() == []
+
+
+def test_a_last_word_a_restart_loses_still_ends_its_run(tmp_path: Path) -> None:
+    """The last words of a superseded head are in memory only (`Controller.leftovers`); the book is not."""
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.open = [Pull(7, NEW, "develop")]
+    scene.double.faults["check_run"] = [(500, {})] * 6
+    scene.poll()
+    assert SHA in {sha for sha, _name, _phase in scene.unfinished()}
+    scene.double.faults.clear()
+    scene.start()
+    scene.tick()
+    assert {sha for sha, _name, _phase in scene.unfinished()} == {NEW}
+
+
+def test_a_lost_book_ends_the_runs_it_knew(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.book.unlink()
+    scene.start()
+    scene.tick()
+    assert len(scene.unfinished()) == 3  # the runs of this start alone
+    assert scene.runs(UNIT)[-2:] == [("cancelled", REPLACED), ("in_progress", "running")]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_creation_without_an_answer_is_looked_for_and_not_repeated(tmp_path: Path, restart: bool) -> None:
+    scene = Scene(tmp_path)
+    scene.lost = ["POST"] * 3  # GitHub made all three runs, and no answer arrived
+    scene.poll()
+    assert len(scene.double.check_runs) == 3
+    if restart:
+        scene.start()
+    scene.poll()
+    asyncio.run(scene.control._post(scene.control.heads[(REPO, 7)]))
+    assert len(scene.double.check_runs) == 3
+    scene.tick()
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+
+
+def test_a_creation_that_never_arrived_is_sent_again(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.poll()
+    assert scene.double.check_runs == {}
+    scene.tick(poll=False)
+    assert [name for _sha, name, _phase in scene.unfinished()] == [UNIT, LINT, ALL]
+
+
+def test_a_start_without_an_answer_ends_the_run_that_waited(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.poll()
+    scene.lost = ["POST"] * 3
+    scene.tick(poll=False)  # the three runs that say "running" were made
+    scene.tick(poll=False)
+    assert scene.runs(UNIT) == [("cancelled", REPLACED), ("in_progress", "running")]
+    assert scene.runs(ALL) == [("cancelled", REPLACED), ("in_progress", "2 of 2 running")]
+
+
+def test_another_pull_request_on_the_commit_keeps_the_run_it_reports(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.open = [Pull(7, SHA, "develop"), Pull(8, SHA, "develop")]
+    scene.tick()
+    assert len(scene.link.results) == 4
+    first = next(
+        body["key"] for body in scene.link.ops("check") if "#7@" in body["key"] and body["key"].endswith("/unit")
+    )
+    number = [body["key"] for body in scene.link.ops("check")].index(first) + 1
+    scene.link.finish(f"ck-{number:012x}", "error", reason="vm_lost", duration_ms=0, summary=None)
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-1] == ("queued", "retry 2/3 after vm_lost")  # of pull request 7
+    scene.open = [Pull(8, SHA, "develop")]
+    scene.tick()
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")  # what pull request 8 reports there
+    assert len(scene.unfinished()) == 3
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert scene.runs(UNIT)[-1][0] == "success"
+
+
+def test_an_invalid_definition_is_an_ended_run(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.github.files["develop"] = b'{"checks": 1}'
+    scene.tick()
+    ((conclusion, text),) = scene.runs(ALL)
+    assert conclusion == "cancelled"
+    assert ".agent/ci.json" in text
+    assert scene.unfinished() == []
+
+
+def test_a_changed_definition_ends_the_runs_of_the_earlier_one(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.github.files["develop"] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "true", "cpus": 4}]}
+    ).encode()
+    scene.tick()
+    assert scene.runs(LINT)[-1][0] == "cancelled"  # the new definition has no such check
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert scene.runs(ALL)[-1] == ("success", "1 of 1 passed")
+
+
+def test_where_the_app_may_not_write_check_runs_the_result_goes_out_as_a_status(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, pull_requests="write", contents="read", statuses="write")
+    scene.tick()
+    assert scene.double.check_runs == {}
+    assert scene.statuses(UNIT) == ["pending"]  # one: "queued" and "running" are told apart by the text alone
+    assert f"ci.check_run_forbidden context={UNIT} state=pending" in scene.logs
+    assert scene.control.metrics.github["check_run"]
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.finish()
+    scene.tick()
+    # the right came back: the result is a check run, and the `pending` status does not stay behind it
+    assert scene.runs(UNIT)[-1][0] == "success"
+    assert scene.statuses(UNIT)[-1] == "success"
+    assert scene.unfinished() == []
+
+
+def test_a_right_taken_away_while_a_check_runs_loses_no_result_and_leaves_no_run(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    del scene.double.installations[11].permissions["checks"]
+    scene.finish()
+    scene.tick()
+    assert [scene.statuses(name) for name in (UNIT, LINT, ALL)] == [["success"]] * 3
+    assert len(scene.unfinished()) == 3
+    scene.double.installations[11].permissions["checks"] = "write"
+    scene.tick()
+    assert scene.unfinished() == []
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+def test_the_change_to_check_runs_leaves_no_pending_status_on_a_living_head(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, reports="statuses")
+    scene.tick()
+    assert scene.statuses(UNIT)[-1] == "pending"
+    assert scene.double.check_runs == {}
+    scene.start("check_runs")
+    scene.tick()
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    assert scene.statuses(UNIT)[-1] == "pending"  # it can not be deleted, and any end now would be a wrong one
+    scene.finish()
+    scene.tick()
+    for name in (UNIT, LINT, ALL):
+        assert scene.runs(name)[-1][0] == "success"
+        assert scene.statuses(name)[-1] == "success"  # the same result, so neither contradicts the other
+    scene.open = [Pull(7, NEW, "develop")]
+    scene.tick()
+    assert scene.statuses(UNIT, NEW) == []  # a new head has no status: check runs only
+    assert scene.runs(UNIT, NEW)[-1] == ("in_progress", "running")
+
+
+def test_the_change_to_check_runs_ends_the_pending_status_of_a_closed_head(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, reports="statuses")
+    scene.tick()
+    scene.start("check_runs")
+    scene.tick()
+    scene.open = []
+    scene.tick()
+    assert scene.unfinished() == []
+    assert {scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)} == {"error"}
+
+
+def test_the_change_back_to_statuses_ends_the_runs_before_the_status_is_posted(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.tick()
+    scene.start("statuses")
+    scene.double.journal.clear()
+    scene.tick()
+    assert scene.unfinished() == []
+    writes = [method for method, path in scene.double.journal if "check-runs/" in path or "/statuses/" in path]
+    assert writes[:2] == ["PATCH", "POST"]
+    assert scene.statuses(UNIT)[-1] == "pending"
+    scene.finish()
+    scene.tick()
+    assert scene.statuses(UNIT)[-1] == "success"
+
+
+def test_both_reports_every_phase_twice_and_reads_no_status(tmp_path: Path) -> None:
+    scene = Scene(tmp_path, reports="both")
+    scene.tick()
+    scene.finish()
+    scene.tick()
+    assert scene.statuses(ALL) == ["pending", "success"]
+    assert scene.runs(ALL)[-1] == ("success", "2 of 2 passed")
+    assert scene.unfinished() == []
+    assert not any(path.endswith(f"/commits/{SHA}/statuses") for _method, path in scene.double.journal)
+
+
+# -- the book ------------------------------------------------------------------------------------------------------
+
+
+def _book(tmp_path: Path, log: Callable[[str], None]) -> Book:
+    book = Book.at(tmp_path / FILE, log)
+    word = Word("pending", stamped("0123456789ab", "running"), "https://agent.test/t/1")
+    book.places[(REPO, SHA, UNIT)] = Place(word, 4, "in_progress", word, [3], True)
+    book.standing[(REPO, SHA)] = {UNIT: word}
+    book.save()
+    return book
+
+
+def test_the_book_reads_back_what_it_wrote(tmp_path: Path) -> None:
+    logs: list[str] = []
+    written = _book(tmp_path, logs.append)
+    read = Book.at(tmp_path / FILE, logs.append)
+    assert (read.places, read.standing, read.found) == (written.places, written.standing, True)
+    assert (tmp_path / FILE).stat().st_mode & 0o777 == 0o600
+    assert not Book.at(tmp_path / "none.json", logs.append).found
+    assert logs == []
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"places": '])
+def test_a_book_that_does_not_read_is_empty_and_said_so(tmp_path: Path, text: str) -> None:
+    (tmp_path / FILE).write_text(text, encoding="utf-8")
+    logs: list[str] = []
+    book = Book.at(tmp_path / FILE, logs.append)
+    assert (book.places, book.found) == ({}, False)
+    assert logs[0].startswith("ci.check_runs_unreadable error=")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"at": [REPO, SHA]},
+        {"at": [REPO, SHA, 1]},
+        {"run": True},
+        {"run": None},
+        {"phase": "waiting"},
+        {"older": ["3"]},
+        {"older": 3},
+    ],
+)
+def test_an_entry_that_does_not_fit_is_left_out(tmp_path: Path, change: dict[str, Any]) -> None:
+    _book(tmp_path, print)
+    data = json.loads((tmp_path / FILE).read_text(encoding="utf-8"))
+    data["places"] += [{**data["places"][0], "at": [REPO, NEW, UNIT], **change}, 5]
+    data["standing"] += [5, [REPO, 1, {}], [REPO, NEW, {UNIT: ["pending"]}]]
+    (tmp_path / FILE).write_text(json.dumps(data), encoding="utf-8")
+    book = Book.at(tmp_path / FILE, print)
+    assert list(book.places) == [(REPO, SHA, UNIT)]
+    assert book.standing[(REPO, NEW)] == {}
+
+
+def test_a_book_that_cannot_be_written_stops_no_report(tmp_path: Path) -> None:
+    logs: list[str] = []
+    book = Book(tmp_path / "gone" / FILE, logs.append)
+    book.place((REPO, SHA, UNIT))
+    book.save()
+    assert logs == ["ci.check_runs_unwritable error=FileNotFoundError"]
+    assert Book().path is None
+
+
+def test_a_refused_report_is_raised_so_the_controller_sends_it_again(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(422, {"message": "Validation Failed"})]
+    repository = scene.control.config.repositories[0]
+    with pytest.raises(GitHubUnavailable):
+        asyncio.run(scene.app.status(repository, SHA, state="pending", context=UNIT, description="queued"))
+    assert scene.app.open_runs(repository) == []  # GitHub said no: there is no run to look for

@@ -31,6 +31,10 @@
   - `PATCH /repos/{owner}/{repo}/check-runs/{id}` (`checks: write`): the fields of the body replace those of the run,
     `200`; `404` for an ID it does not keep; `422` for a completed run asked back to `queued` or `in_progress`, as
     GitHub refuses it;
+  - `GET /repos/{owner}/{repo}/commits/{sha}/check-runs` (`checks: read`): the check runs of the commit, newest first,
+    all of them or those of `check_name` (one page; every run, as with `filter=all`), each with its `id` and the app;
+  - `GET /repos/{owner}/{repo}/commits/{sha}/statuses` (`statuses: read`): the statuses of the commit, newest first,
+    created by the app's bot (one page);
   - `GET /repos/{owner}/{repo}/compare/{base}...{head}` (`contents: read`) of two branches of `branches`: `status`,
     `ahead_by` (the commits of the head the base lacks) and `behind_by`; `404` when a branch does not exist;
   - `POST /repos/{owner}/{repo}/pulls` (`pull_requests: write`) with `title`, `head`, `base` and `body`: the pull
@@ -40,7 +44,7 @@
     <owner>:<head>.") or when the head has no commit the base lacks ("No commits between <base> and <head>").
 
 `faults` lists one-shot answers by route key (`token`, `pulls`, `comments`, `pull`, `commits`, `contents`, `blobs`,
-`tarball`, `statuses`, `check_runs`, `check_run`, `compare`, `open`, or a path):
+`tarball`, `statuses`, `check_runs`, `check_run`, `commit_runs`, `commit_statuses`, `compare`, `open`, or a path):
 `(status, body)` returned once instead of the normal answer (e.g. `(500, {...})`, `(200, "not json")`). Every request
 is journaled as `(method, path)`.
 """
@@ -68,6 +72,8 @@ BLOBS = re.compile(REPO + r"/git/blobs/([0-9a-f]{40}|[0-9a-f]{64})")
 STATUSES = re.compile(REPO + r"/statuses/([0-9a-f]{40}|[0-9a-f]{64})")
 CHECK_RUNS = re.compile(REPO + r"/check-runs")
 CHECK_RUN = re.compile(REPO + r"/check-runs/(\d+)")
+COMMIT_RUNS = re.compile(REPO + r"/commits/([0-9a-f]{40}|[0-9a-f]{64})/check-runs")
+COMMIT_STATUSES = re.compile(REPO + r"/commits/([0-9a-f]{40}|[0-9a-f]{64})/statuses")
 COMPARE = re.compile(REPO + r"/compare/(.+?)\.\.\.(.+)")
 BOT = {"login": "agent-ci[bot]", "id": 9000, "type": "Bot"}
 CODELOAD = re.compile(r"/codeload/([^/]+/[^/]+)/legacy\.tar\.gz/([0-9a-f]{40}|[0-9a-f]{64})")
@@ -295,6 +301,8 @@ class CiGitHub:
             ("POST", STATUSES, "statuses", "statuses", "write"),
             ("POST", CHECK_RUNS, "check_runs", "checks", "write"),
             ("PATCH", CHECK_RUN, "check_run", "checks", "write"),
+            ("GET", COMMIT_RUNS, "commit_runs", "checks", "read"),
+            ("GET", COMMIT_STATUSES, "commit_statuses", "statuses", "read"),
             ("GET", COMPARE, "compare", "contents", "read"),
             ("POST", PULLS, "open", "pull_requests", "write"),
         ]
@@ -344,6 +352,12 @@ class CiGitHub:
                     return self._json(404, NOT_FOUND)
                 location = f"{self.origin}/codeload/{repo}/legacy.tar.gz/{match.group(2)}"
                 return 302, {"location": location}, b""
+            if key == "commit_runs":
+                return self._json(200, self._commit_runs(repo, match.group(2), parse_qs(query)))
+            if key == "commit_statuses":
+                bot = {**BOT, "login": f"{self.slug}[bot]"}
+                posted = [item for where, sha, item in self.statuses if (where, sha) == (repo, match.group(2))]
+                return self._json(200, [{**item, "creator": bot} for item in reversed(posted)])
             if key == "compare":
                 return self._compare(repo, match.group(2), match.group(3))
             if key == "open":
@@ -354,12 +368,22 @@ class CiGitHub:
             return self._json(201, {"state": json.loads(body).get("state")})
         return None
 
+    def _commit_runs(self, repo: str, sha: str, query: dict[str, list[str]]) -> dict[str, Any]:
+        """`GET .../commits/{sha}/check-runs` (module docstring)."""
+        name = query.get("check_name", [None])[0]
+        found = [
+            {"app": {"slug": self.slug}, **run, "id": number}
+            for number, run in sorted(self.check_runs.items(), reverse=True)
+            if (run["repo"], run["head_sha"]) == (repo, sha) and name in (None, run["name"])
+        ]
+        return {"total_count": len(found), "check_runs": found}
+
     def _check_run(self, repo: str, key: str, match: re.Match[str], data: dict[str, Any]) -> Answer:
         """`POST .../check-runs` and `PATCH .../check-runs/{id}` (module docstring)."""
         if key == "check_runs":
             if not isinstance(data.get("name"), str) or not isinstance(data.get("head_sha"), str):
                 return self._json(422, {"message": "Invalid request."})
-            number = len(self.check_runs) + 1
+            number = max(self.check_runs, default=0) + 1
             self.check_runs[number] = {**data, "repo": repo}
             self.run_writes.append(("POST", number, data))
             return self._json(201, {"id": number})

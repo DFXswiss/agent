@@ -326,7 +326,11 @@ belong to (`[<digest>] queued`, `definition.stamped`): the merge gate counts a `
 base's current file, and leaves out the statuses of an earlier definition.
 
 A status that GitHub did not take is posted again on the next tick (the migration status on the next poll). The app
-writes only statuses on the commit of a head and the release pull requests of step 6.
+writes only statuses or check runs on the commit of a head and the release pull requests of step 6.
+
+Where the repository's `reports` names check runs (`repos.py`), each "status" above is a check run of the same name and
+text (`ci.github.AppGitHub.check_run`, ADR-4550). Which runs are the controller's own is kept in the spool beside the
+ledger (`ci.check_runs`), and each poll ends every unfinished one that nothing above will end (`_tidy_runs`).
 
 **The page of a head** (ADR-691): every head the controller accepts gets a run ID (`Head.run`, a new UUIDv7). Each
 change of a check's state as its page shows it (`shown`: `held` while waiting for Review 1, `queued`, `running`, the
@@ -422,6 +426,7 @@ from agent_runner.ci.definition import (
     deprecated,
     parse,
     stamped,
+    version_in,
     version_of,
 )
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
@@ -667,6 +672,20 @@ class GitHub(Protocol):
     async def ahead(self, repository: Repository, base: str, head: str) -> int | None: ...
 
     async def open_release(self, repository: Repository, head: str, base: str, *, title: str, body: str) -> int: ...
+
+
+class CheckRuns(Protocol):
+    """The check runs the controller created (`ci.github.AppGitHub`, ADR-4550)."""
+
+    def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]: ...
+
+    def forget_run(self, repository: Repository, sha: str, context: str) -> None: ...
+
+    async def tidy_runs(self, repository: Repository, shas: set[str]) -> None: ...
+
+
+RUN_ENDED = "no result: this head is no longer checked"
+"""The text of a check run that no followed pull request reports any more (`Controller._tidy_runs`)."""
 
 
 def release_title(head: str, base: str) -> str:
@@ -1730,6 +1749,8 @@ class Controller:
     """Heads that ended with reports the runner has not taken yet, and since when (`advance` asks again)."""
     commands: Callable[[Repository], Awaitable[Commands]] | None = None
     """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
+    runs: CheckRuns | None = None
+    """The check runs of the repositories that report them (`_tidy_runs`; None: statuses only)."""
     budgets: Any = None
     """Reports the App's GitHub budgets to the hub's shared view in a background task of its own (`ci.budgets.Budgets.
     run`, started by `serve`, ADR-1051), so no tick waits for the runner or the hub; None: not reported."""
@@ -1988,6 +2009,7 @@ class Controller:
             self._prune_gate_reads(repository, pulls)
             if self.migrations is not None:
                 await self.migrations.poll(repository, pulls)
+            await self._tidy_runs(repository, pulls)
             await self._releases(repository, pulls)
         if complete:
             self.metrics.polled_at = self.clock()
@@ -5109,6 +5131,52 @@ class Controller:
             if item.stays is not None:
                 self._stayed(item, item.stays)
 
+    async def _tidy_runs(self, repository: Repository, pulls: Sequence[Pull]) -> None:
+        """End every check run nobody will end any more (ADR-4550), after the poll decided on every head and orphan of
+        the repository: GitHub keeps an unfinished one for up to 14 days, unlike a `pending` status, which only stands
+        on an old commit. That is each unfinished run of a head that is not followed any more (its pull request closed
+        or merged, its last word was dropped) or of a check its head no longer reports: `error`, so `cancelled`, with
+        `RUN_ENDED`. One another followed pull request on the commit reports is brought to what that one says
+        (`_ask_again`). A run waits while a last word goes to it (`leftovers`) or the ledger still holds its head
+        (`orphans`, an end whose retry decision waits). The rest is `AppGitHub.tidy_runs`."""
+        if self.runs is None:
+            return
+        waiting = {orphan.sha for orphan in self.orphans if orphan.repo.lower() == repository.key}
+        waiting |= {
+            key[2] for key, found in self.ended_runs.items() if key[0] == repository.key and found[6] is not None
+        }
+        owed = {item.place for item in self.leftovers}
+        for sha, context, text in self.runs.open_runs(repository) if repository.as_check_runs else []:
+            if sha in waiting or (repository.key, sha, context) in owed:
+                continue
+            item = Leftover(repository, sha, context, "error", text, None, self.clock())
+            reporters = self._reporters(item, None)
+            if any(self._stands(head, run, text) for head, run in reporters) or (
+                reporters and self._ask_again(item, 0)
+            ):
+                continue
+            version = version_in(text)
+            word = RUN_ENDED if version is None else stamped(version, RUN_ENDED)
+            try:
+                await self.github.status(repository, sha, state="error", context=context, description=word)
+            except GitHubUnavailable as error:
+                self.metrics.github["check_run"] += 1
+                self.log(f"ci.github_failed call=check_run error={error.kind}")
+                if error.kind in PERMANENT:
+                    self.runs.forget_run(repository, sha, context)
+        shas = {pull.head_sha for pull in pulls} | waiting | {item[1] for item in owed if item[0] == repository.key}
+        await self.runs.tidy_runs(repository, shas)
+
+    @staticmethod
+    def _stands(head: Head, run: Run | None, text: str) -> bool:
+        """Whether the text of a check run is what the head reports there (`run`, None: the aggregate), or the head
+        still owes a report, which the next tick posts. GitHub's 140 characters may have cut the text."""
+        want, posted = (head.summary(), head.summary_posted) if run is None else (run.want, run.posted)
+        if want is None or want != posted:
+            return True
+        length = aggregate.DESCRIPTION_MAX - len("...")
+        return stamped(head.version, want[1])[:length] == text[:length]
+
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 
     def link_of(self, head: Head) -> str | None:
@@ -5436,6 +5504,7 @@ def main(  # noqa: PLR0911 - one return per command
     starts with the warning `ci.build_rules_ignored` and builds nothing (`repos.CiConfig.builds_ignored`).
     `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
     from agent_runner.ci.budgets import Budgets  # noqa: PLC0415 - the service only
+    from agent_runner.ci.check_runs import FILE, Book  # noqa: PLC0415 - the service only
     from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
     from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
@@ -5471,7 +5540,7 @@ def main(  # noqa: PLR0911 - one return per command
         return 2
 
     rlimits.bound_ci(line)  # ADR-2020 L2 and L3: the service bounds its account's processes and its own files
-    github = AppGitHub(config, config.key_file.read_bytes)
+    github = AppGitHub(config, config.key_file.read_bytes, runs=Book.at(config.spool / FILE, line), log=line)
     controller = Controller(
         config,
         RunnerLink(config.socket),
@@ -5480,7 +5549,9 @@ def main(  # noqa: PLR0911 - one return per command
         metrics=Metrics(commit=running_commit(), requests=github.meter),
         app=github.app_slug,
         commands=github.orders,
+        runs=github,
     )
+    github.failed = lambda call: controller.metrics.github.update([call])
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
     controller.budgets = Budgets(github, controller.link, line)
 

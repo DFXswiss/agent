@@ -175,8 +175,9 @@ What remains there is the yellow dot their own workflows post, one pull request 
 - DFXswiss/app: `.github/workflows/pr.yml` posts `PR CI / ...` as `pending` at the start of a dispatched run; that post stays only over an earlier result (point 6), and the result stays.
 - DFXswiss/wallet-api: the same for `Wallet API CI / ...`.
 - DFXswiss/front-api: the same for `test (workflow_dispatch)`.
-- The private API repository, whose runs a runner's CI controller reports with its setting `reports`: with `statuses` a running run is a `pending` status.
-  The controller can report check runs instead, but the hub reads the start of its checks from the status `agent/ci` (`agent_hub.coordinator.light_begun`), so the hub has to read the check run as well before the setting changes.
+- The repositories whose checks a runner's CI controller reports, DFXswiss/backend among them: with its setting `reports` at `statuses` a running check is a `pending` status.
+  [ADR-4550](4550-the-ci-controllers-checks-show-as-running.md) decides on `check_runs` for all of them: the controller creates the check run of a running check `in_progress` and ends each of its runs itself, and the hub reads the App's check runs beside the statuses.
+  The setting is changed by hand after the hub's release, repository by repository ([runbook](../runbooks/ci-controller.md#check-runs-instead-of-statuses)); until then they show the yellow dot.
 
 Each repository's own readers of the `pending` state are checked in its pull request before the post goes.
 

@@ -2393,6 +2393,14 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
    `aggregate` (`agent/ci`, and `agent/<name>` only for a heavy check that has a run on the head, ADR-889); the
    runbook ci-controller.md §9 names the switch.
+   **As check runs** ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)): the setting `reports` chooses `statuses` (default), `check_runs` (the target) or `both`, and everything above holds for check runs with the same texts.
+   A check that waits is `queued`, one that runs `in_progress`, one that ended `completed` with `success`, `failure` or, for every `error`, `cancelled`.
+   Each phase that begins is a new check run, created in that phase, and the run before it is ended as `cancelled`; a new text or the end updates the run.
+   `agent/ci` stays `in_progress` between two checks of a head.
+   `<spool>/check-runs.json` (mode 0600) keeps over a restart which runs are the controller's; a creation without an answer is looked for before another one is sent.
+   After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
+   Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).
+   Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty).
    The app's account is no setting: the controller reads the app's slug at GitHub
@@ -2507,7 +2515,7 @@ Labels are
 closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
-requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
+requests, contents, tarball with the codeload redirect, commit statuses, check runs, missing permissions, faults), the runner area
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
@@ -2766,7 +2774,7 @@ Repository permissions: Pull requests: write (reading the open pull requests, th
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
 directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`).
-Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10).
+Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10, ADR-4550).
 An app created
 before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
 approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
@@ -2966,7 +2974,8 @@ for Review 1; without a rule it is still not checked.
   repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,reports=<mode>][,release=<head>><base>]...`, the
   fixed task of each, D-12; no size for the checks, which name their own `cpus` in `.agent/ci.json` (the former
   `size=` is refused `vm_size_invalid`; a `size` of an older configuration is ignored with a logged warning);
-  `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
+  `statuses=` the commit statuses of its heads and `reports=` (`statuses`, `check_runs` or `both`) whether they are
+  commit statuses or check runs, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
   `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit; the former `build=` and
   `build_cpus=` are refused `build_rule_central`, §18.8), `task_url`, `poll_seconds`, `socket`, `spool`, `images` and
   `app.key_file` (`<base>/app.pem`).
