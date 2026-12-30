@@ -2,7 +2,7 @@
 call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes, a multiple of the real one.
 
 Seeded beside it: a head of the hub's queue for each of the `PULLS` open and `CLOSED` closed pull requests, with
-`CHECKS` checks and `REPORTS` check runs of each name; `HEADS` of the open ones are unsettled, the most a pass reads.
+`CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, and a pass reads `HEADS` of them.
 The mirror holds every one of those check runs, `WAITING` entries of the light checks that wait for good, and `LEFT`
 check runs a device's controller left unfinished on heads that are over.
 
@@ -45,7 +45,7 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
         " CASE WHEN n > %s THEN 'ended' ELSE 'open' END, CASE WHEN n > %s THEN 'closed' END, %s,"
         " CASE WHEN n > %s THEN %s::timestamptz END, %s, CASE WHEN n > %s THEN %s::timestamptz END"
         " FROM generate_series(1, %s::integer) AS n",
-        (ORG, repo, PULLS, PULLS, now, HEADS, now, now, PULLS, now, total),
+        (ORG, repo, PULLS, PULLS, now, PULLS, now, now, PULLS, now, total),
     )
     owner.execute(
         "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n, attempt,"

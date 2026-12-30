@@ -108,9 +108,14 @@ The hub's own controller (job `cicontrol.statuses`, every pass):
 | A new head, a closed or merged pull request | The next pass, with the last word of each check |
 | A new definition | The next pass after the new runs stand, `cancelled` with "no result of its own" |
 | The hub restarts between the request and the answer | The next pass finds the run in the mirror and goes on with it |
-| The answer came so late that a second run was made, or a device's controller stopped and left its runs | The hub while it leads: at once where its own newer `agent/ci` stands, after 5 minutes on a head that is over, after an hour on an open head it does not check |
+| The answer came so late that a second run was made, or a device's controller stopped and left its runs | The hub while it leads, after the times below |
 | A device's controller asks again | The hub finishes the heads it took and takes no new one |
 | GitHub does not take the end | The hub tries every minute for an hour, then every hour for 15 days |
+
+The hub ends a run nobody ends any more once it said nothing for:
+
+- 5 minutes, where the hub's own newer `agent/ci` stands on the head or the head is over,
+- an hour, on an open head the hub does not check.
 
 ## What the hub reads
 
