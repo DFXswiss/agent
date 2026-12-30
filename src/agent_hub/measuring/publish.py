@@ -240,10 +240,10 @@ def _ms(value: float | None) -> str:
 
 def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
-    it; one the script left alone, or gave its value of production back (`returned`), holds a slow value of production,
-    and any other one it did not enter was not finished. Before the run a row was what
-    develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that line decides
-    where the list holds this run already, or a newer one."""
+    it; one the script left alone holds a slow value of production or of the volume scenes, one it gave its value of
+    production back (`returned`) holds that one, and any other one it did not enter was not finished. Before the run a
+    row was what develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that
+    line decides where the list holds this run already, or a newer one."""
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
@@ -257,7 +257,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
             holds = develop if change is None else parsed(name, becomes)
             value = holds.duration if holds is not None and name == lists.TIMES else None
             if entered and value is not None and value > BOUND_MS and _faster(verdict, milliseconds, value):
-                kept.append(text.Row(entry, f"production {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
+                kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
                 unfinished.append(text.Row(entry, reasons.get(why, "")))

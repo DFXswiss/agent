@@ -50,7 +50,8 @@ class Facts:
     """In order before this run, and not any more."""
     unfinished: Sequence[Row]
     kept: Sequence[Row]
-    """Measured in production over 100 ms and faster in the test VM: the value of production stays."""
+    """Over 100 ms in production or in the volume scenes and not slower in the test VM: the slow value stays. The hub
+    does not know which of the two it is, so the text names neither."""
     earlier: int
     """The rows of earlier runs of the same pull request that this run did not renew."""
 
@@ -124,9 +125,9 @@ def body(facts: Facts, newer: Sequence[str]) -> str:
         *_table("Red test runs", "Entered as red; the run repairs and repeats nothing.", facts.red),
         *_table("Over 100 ms", "Entered as measured.", facts.slow),
         *_table(
-            "Production value kept",
-            "The list holds a value of production over 100 ms, or a row nobody measured takes it back, and the test VM"
-            " was faster: the value and its ignore stay.",
+            "Slow value kept",
+            "The list holds a value over 100 ms of production or of the volume scenes, or a row nobody measured takes"
+            " one of production back, and the test VM was not slower: the value and its ignore stay.",
             facts.kept,
         ),
         *_table(

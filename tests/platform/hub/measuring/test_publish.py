@@ -199,8 +199,8 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
         "- Endpoints and pages: 1 within 100 ms, 1 over 100 ms",
         "**From good to bad: 2**",
         "| `GET /b` | 130.0 ms |",
-        "**Production value kept: 1**",
-        "| `GET /p` | production 164.0 ms, test VM 12.0 ms |",
+        "**Slow value kept: 1**",
+        "| `GET /p` | kept 164.0 ms, test VM 12.0 ms |",
         "**Not finished: 1**",
         "| `open` |",
     ):
@@ -211,7 +211,7 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
 def test_a_value_over_the_bound_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
     scene.run(result("red", "fail", "pass"), SLOW)
     assert scene.publish() == 1
-    assert "| `GET /p` | production 164.0 ms, test VM 150.0 ms |" in scene.body()
+    assert "| `GET /p` | kept 164.0 ms, test VM 150.0 ms |" in scene.body()
 
 
 def test_a_value_slower_than_production_that_was_not_entered_is_not_finished(scene: Scene) -> None:
@@ -236,8 +236,8 @@ def test_a_row_that_takes_its_value_of_production_back_is_carried(scene: Scene) 
     assert back in scene.github.branch().files[TIMES].split("\n")
     body = scene.body()
     for line in (
-        "**Production value kept: 1**",
-        "| `GET /n` | production 353.4 ms, test VM 20.0 ms |",
+        "**Slow value kept: 1**",
+        "| `GET /n` | kept 353.4 ms, test VM 20.0 ms |",
         "- Endpoints and pages: 0 within 100 ms, 0 over 100 ms",
         "- Not finished: 0",
     ):
@@ -288,7 +288,7 @@ def test_a_row_that_came_back_takes_its_value_whatever_run_its_line_still_holds(
     assert scene.publish() == 1
     assert back in scene.github.branch().files[TIMES].split("\n")
     body = scene.body()
-    assert {"| `GET /n` | production 353.4 ms, test VM 20.0 ms |", "- Not finished: 0"} <= set(body)
+    assert {"| `GET /n` | kept 353.4 ms, test VM 20.0 ms |", "- Not finished: 0"} <= set(body)
 
 
 @pytest.mark.parametrize(
