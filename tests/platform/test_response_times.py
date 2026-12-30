@@ -852,4 +852,4 @@ def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> Non
     if not times.FILE.exists():
         pytest.skip("the response-time file is not on this branch yet")
     text = times.FILE.read_text(encoding="utf-8")
-    assert times.text_of(times.merged(times.read(text), {}), every=times.full(text)) == text
+    assert times.text_of(times.merged(times.read(text), {}), header=times.header_of(text)) == text

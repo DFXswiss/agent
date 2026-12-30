@@ -1,5 +1,6 @@
 """`scripts/response_times_check.py` passes only when every route of the hub has a measurement at most 72 hours old,
-names every measurement over 100 ms without judging it, and measures nothing."""
+refuses a row without a maximum and one above the default without its reason, names every measurement over the maximum
+of its own row without judging it, and measures nothing."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "response_times_check.py"
 NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
-HEADER = "endpoint,duration_ms,measured_at,ignored_until"
+HEADER = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
 A, B, WS = "GET /a", "PUT /b/{id}", "GET /ws"
 FRESH = "2026-12-27T11:00:00.000Z"
 LIMIT = "2026-12-24T12:00:00.000Z"
@@ -50,10 +51,18 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def whole(line: str) -> str:
+    """A line of three or four fields with the default as its maximum; every other line as it is."""
+    return line + {2: ",,500,", 3: ",500,"}.get(line.count(","), "")
+
+
 def judged(root: Path, *rows: str, header: str = HEADER) -> int:
+    """The exit code over these rows; under `HEADER` a row that names no maximum gets the default."""
     path = root / "docs/platform/measurements/response-times.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join((header, *rows)) + "\n", encoding="utf-8")
+    lines = "\n".join(rows).split("\n")
+    given = [whole(line) for line in lines] if header == HEADER else lines
+    path.write_text("\n".join((header, *given)) + "\n", encoding="utf-8")
     return int(check.main(["--root", str(root), "--json", str(root / "out.json")], NOW))
 
 
@@ -67,7 +76,7 @@ def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureF
     assert judged(root, *ROWS) == 0
     printed = capsys.readouterr().out
     first = printed.splitlines()[0]
-    assert first == "All 3 routes measured within 72 h, 0 ignored; 0 over 100 ms"
+    assert first == "All 3 routes measured within 72 h, 0 ignored; 0 over maximum"
     assert "valid until" not in printed
     assert out(root) == {
         "schema": "response-times-check/v1",
@@ -115,21 +124,48 @@ def test_each_reason_does_not_pass_and_names_the_route(
 
 def test_a_file_without_a_measurement_has_no_oldest_one(root: Path) -> None:
     assert judged(root, f"{A},0,0", f"{B},0,0", f"{WS},0,0") == 1
-    assert out(root)["message"] == "Response times: 0 ignored, 3 not measured; no measurement; 0 over 100 ms"
+    assert out(root)["message"] == "Response times: 0 ignored, 3 not measured; no measurement; 0 over maximum"
 
 
-def test_a_duration_over_the_bound_is_named_and_does_not_decide(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert judged(root, f"{A},100.1,{FRESH}", *ROWS[1:]) == 0
-    assert out(root)["over_budget"] == {A: "100.1"}
+def test_a_duration_over_the_maximum_of_its_row_is_named_and_does_not_decide(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each row is judged by its own maximum: the same 600 ms are over the default and within a higher one."""
+    slow = f"600.0,{FRESH}"
+    assert judged(root, f"{A},{slow},,500,", f"{B},{slow},,900,why", f"{WS},50.1,{FRESH},,50,") == 0
+    said = {A: "600.0 ms, maximum 500 ms", WS: "50.1 ms, maximum 50 ms"}
+    assert out(root)["over_budget"] == said
     printed = capsys.readouterr().out
-    assert printed.splitlines()[0].endswith("; 1 over 100 ms")
-    assert f"## 1 over 100 ms\n\nThey do not decide this check.\n\n- `{A}`: 100.1 ms\n" in printed
+    assert printed.splitlines()[0].endswith("; 2 over maximum")
+    named = "".join(f"- `{name}`: {words}\n" for name, words in said.items())
+    assert f"## 2 over their maximum\n\nThey do not decide this check.\n\n{named}" in printed
+
+
+@pytest.mark.parametrize(
+    ("maximum", "reason"),
+    [
+        *((",", "no_maximum"), ("0,", "no_maximum"), ("fast,why", "no_maximum"), ("-5,why", "no_maximum")),
+        *(("500.1,", "no_reason"), ("900, ", "no_reason")),
+    ],
+)
+@pytest.mark.parametrize("until", ["", "2027-01-10T00:00:00Z"])
+def test_a_row_without_a_maximum_or_without_the_reason_it_needs_does_not_pass(
+    root: Path, maximum: str, reason: str, until: str
+) -> None:
+    """Ignored or not: `ignored_until` is about the measurement."""
+    assert judged(root, ROWS[0], f"{B},3.0,{FRESH},{until},{maximum}", ROWS[2]) == 1
+    assert out(root)["reasons"] == {reason: [B]}
+
+
+@pytest.mark.parametrize("maximum", ["500,", "50,", "500.1,why", "20500,why"])
+def test_a_maximum_up_to_the_default_or_with_its_reason_passes(root: Path, maximum: str) -> None:
+    assert judged(root, ROWS[0], f"{B},3.0,{FRESH},,{maximum}", ROWS[2]) == 0
 
 
 def test_a_duration_over_the_bound_is_named_beside_a_reason_as_well(root: Path) -> None:
     assert judged(root, f"{A},900.0,2026-12-01T00:00:00.000Z", *ROWS[1:]) == 1
     assert out(root)["reasons"] == {"too_old": [A]}
-    assert out(root)["over_budget"] == {A: "900.0"}
+    assert out(root)["over_budget"] == {A: "900.0 ms, maximum 500 ms"}
 
 
 def test_the_requests_over_the_bound_of_a_fed_log_are_named_and_do_not_decide(
@@ -145,7 +181,7 @@ def test_the_requests_over_the_bound_of_a_fed_log_are_named_and_do_not_decide(
     assert out(root)["logs_over_budget"] == {A: {"requests": 2223, "over": 859, "measured_at": LIMIT}}
     named = f"- `{A}`: 859 of 2223 requests, the newest of {LIMIT}\n"
     assert (
-        "## 1 with requests over 100 ms in their last fed log of more than one request\n\n"
+        "## 1 with requests over their maximum in their last fed log of more than one request\n\n"
         f"They do not decide this check.\n\n{named}" in capsys.readouterr().out
     )
     counts.write_text(head + "broken\n", encoding="utf-8")
@@ -208,9 +244,11 @@ def test_a_time_too_far_ahead_or_unreadable_is_red_also_for_a_fresh_row(
     assert out(root)["reasons"] == {"not_measured": [B], reason: [B]}
 
 
-def test_a_file_from_before_the_last_column_is_judged_as_it_is(root: Path) -> None:
-    assert judged(root, *ROWS, header=HEADER.removesuffix(",ignored_until")) == 0
-    assert judged(root, *(f"{row}," for row in ROWS)) == 0
+def test_a_file_from_before_the_maxima_is_read_and_does_not_pass(root: Path) -> None:
+    """No row of it has a maximum, and nothing else is wrong with it."""
+    for header, end in ((check.times.OLDER[0], ","), (check.times.OLDER[1], "")):
+        assert judged(root, *(f"{row}{end}" for row in ROWS), header=",".join(header)) == 1
+        assert out(root)["reasons"] == {"no_maximum": [A, B, WS]}
 
 
 def test_a_row_without_a_route_is_named_and_does_not_decide(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -229,8 +267,8 @@ def test_a_row_of_measured_work_is_judged_like_a_route(root: Path, capsys: pytes
     work.write_text("work,test\nhubfacts.due,tests/platform/hub/test_x.py::test_y\n", encoding="utf-8")
     assert judged(root, *ROWS) == 1
     assert out(root)["reasons"] == {"no_row": ["WORK hubfacts.due"]}
-    assert judged(root, *ROWS, f"WORK hubfacts.due,120.0,{FRESH}") == 0
-    assert (out(root)["routes"], out(root)["over_budget"]) == (4, {"WORK hubfacts.due": "120.0"})
+    assert judged(root, *ROWS, f"WORK hubfacts.due,520.0,{FRESH}") == 0
+    assert (out(root)["routes"], out(root)["over_budget"]) == (4, {"WORK hubfacts.due": "520.0 ms, maximum 500 ms"})
     capsys.readouterr()
     work.write_text("work,test\nhubfacts.due\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2
