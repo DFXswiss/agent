@@ -48,7 +48,9 @@ The record of Review 1 names the models of its lanes, and the page of the pull r
 The hub refuses a Review 1 that names a model neither the giving session nor one of its direct children that worked runs or began with (`review_model`).
 A child that never worked, as a failed start, ran no model and is left out.
 The hub judges by the models the devices reported, and judges nothing while one of them is unknown.
-The read takes at most 101 children, because it runs while the row of the pull request is held.
+The read takes at most 101 children and stays in the index `session_parent`, because it runs while the row of the pull request is held.
+Measured at the hub in a test VM of 4 cores beside 100,000 other sessions (run tr-40babb25bbc0): with 100 and with 5,000 children the slowest of 40 reads took 0.8 ms, and the slowest of 480 registrations 67.7 ms.
+In the run before it on a slow VM (tr-0420ca844438) one registration took 100.4 ms; which statement took the time is not known, and it did not come again.
 
 The lookup of the implementer reads one row from the end of each of two partial indexes, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither read grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
 For a push without a report it also reads the links of the task (`pr_link_task`), at most 66: one more than the tags one pull request can have.
