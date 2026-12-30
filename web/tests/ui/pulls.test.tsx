@@ -2111,7 +2111,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
     expect(router.state.location.search).toBe('?state=conflict');
     await waitFor(() => expect(shown()).toEqual(['o/r#2']));
-    expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('1 of 12');
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   });
 
   it('shows the full list with its search, its filters and its three orders, and leads back', async () => {
@@ -2362,7 +2362,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls/all?age=stale`));
     await waitFor(() => expect(shown()).toEqual(['o/r#7']));
     expect(asked).toHaveLength(2);
-    expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('1 of 12');
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   });
 
   it('names a person of the address who is no member, never by the ID (C9, Review 2)', async () => {

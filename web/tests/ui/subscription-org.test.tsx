@@ -434,27 +434,25 @@ describe('while the list of the organization is read again', () => {
   it.each(OPEN)('does the same in the full list, where the $provider card passes the filter', async ({ id }) => {
     const w = await page({}, (org) => `/subscriptions/manage/all?org=${org}&state=logged_in`, eight);
     await screen.findByTestId('orgmanage.all.rows');
-    const count = () => screen.queryByTestId('orgmanage.all.count');
-    expect(count()).toHaveTextContent(/^7 of 8 entries$/);
+    expect(rows('orgmanage.all.rows')).toHaveLength(7);
+    expect(screen.queryByTestId('orgmanage.all.count')).toBeNull();
     const open = await act(id, 'edit');
     fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
     const answers = held(w);
     fireEvent.click((await act(P1, 'edit')).getByTestId('subcard.save'));
     expect(await screen.findByTestId('orgmanage.loading')).toBeVisible();
-    expect(count()).toBeNull();
     answers.fail();
     expect(await screen.findByTestId('orgmanage.failed')).toHaveAttribute('data-code', 'unavailable');
-    expect(count()).toBeNull();
     expect(rows('orgmanage.all.rows')).toHaveLength(7);
     // the next read says that its login has to be renewed: the filter leaves it out only once the form is closed
     w.needs.set(id, { cause: 'token_refused', blocker: 'manual', since: '2026-01-01T00:00:00.000Z' });
     answers.restore();
     fireEvent.click(screen.getByTestId('orgmanage.retry'));
-    await waitFor(() => expect(count()).toHaveTextContent(/^7 of 8 entries$/));
-    expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
+    await waitFor(() => expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/));
+    expect(rows('orgmanage.all.rows')).toHaveLength(7);
     expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
     fireEvent.click(open.getByTestId('subcard.cancel'));
-    await waitFor(() => expect(count()).toHaveTextContent(/^6 of 8 entries$/));
+    await waitFor(() => expect(rows('orgmanage.all.rows')).toHaveLength(6));
     expect(rows('orgmanage.all.rows')).not.toContain(id);
   });
 

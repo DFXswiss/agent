@@ -217,6 +217,7 @@ export function EntryPreview(props: {
   return (
     <Overview
       total={list.total}
+      bound={Infinity} // the hub counts the access of one account to its end
       more={list.more}
       allTo={memberAccessPath(org, user, kind)}
       testId={`members.accounts.${kind}s`}

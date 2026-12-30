@@ -122,7 +122,8 @@ describe('FullListPage', () => {
     const search = screen.getByRole('searchbox', { name: 'Search' });
     expect(search).toHaveValue('z');
     expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
-    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+    // no number under a search or a filter: neither of the hits nor "x of y" (E-101)
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
     fireEvent.change(search, { target: { value: 'ZEN' } });
     expect(address()).toBe('/all#q=ZEN');
     expect(names()).toEqual(['Zentrale']);
@@ -131,7 +132,7 @@ describe('FullListPage', () => {
     expect(names()).toEqual([]);
     expect(screen.getByTestId('calm.list.none')).toHaveTextContent('No entry matches this selection.');
     expect(screen.queryByTestId('page.empty')).toBeNull();
-    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^0 of 3 entries$/);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(address()).toBe('/all');
     expect(names()).toHaveLength(3);
@@ -224,7 +225,8 @@ describe('FullListPage', () => {
     // a window of the list, not every row
     expect(screen.getByTestId('subs.all.rows')).toHaveAttribute('data-shown', '50');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'abo 12' } });
-    expect(screen.getByTestId('subs.all.count')).toHaveTextContent(/^45 von 1\.234 Einträgen$/);
+    expect(screen.queryByTestId('subs.all.count')).toBeNull();
+    expect(names()[0]).toBe('Abo 12');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nichts' } });
     expect(screen.getByTestId('subs.all.none')).toHaveTextContent('Kein Eintrag passt zu dieser Auswahl.');
     view.update(page({ items: [SUBS[0]!], testId: 'subs.all' }));
@@ -363,42 +365,36 @@ describe('FullListPage', () => {
 
     it('resets without a part of the page in the address or in its state', () => {
       mount(page({ text, custom: { controls, chips: [], active: true } }), 'en', '/all?labels=a#q=z');
-      // a filter of the page is set: the count says so, also without a chip
-      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+      expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
       fireEvent.click(screen.getByTestId('calm.filter.reset'));
       expect(address()).toBe('/all?labels=a');
-      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 of 3 entries$/);
+      expect(names()).toHaveLength(3);
+      // a filter of the page is still set, also without a chip: the page states no number
+      expect(screen.queryByTestId('calm.list.count')).toBeNull();
     });
 
-    it('counts a chip of the page as a filter of the list', () => {
+    it('takes a chip of the page as a filter of the list: no number while it stands', () => {
       const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
       const view = mount(page({ items: SUBS.slice(0, 2), custom: { controls, chips } }));
-      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 2 entries$/);
+      expect(names()).toHaveLength(2);
+      expect(screen.queryByTestId('calm.list.count')).toBeNull();
       view.update(page({ items: SUBS.slice(0, 2), custom: { controls, chips: [], active: false } }));
-      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
-      // of items the hub filtered only their own number is known
-      view.update(page({ items: SUBS.slice(0, 2), filteredByHub: true, custom: { controls, chips } }));
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
     });
 
-    it('says "x of y" of items the hub filtered only while the search narrows them', () => {
-      const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
-      const count = () => screen.getByTestId('calm.list.count');
-      mount(
-        page({ text, filters: FILTERS, filteredByHub: true, custom: { controls, chips } }),
-        'en',
-        '/all?state=active',
-      );
-      // both filters are the hub's: the number of the items alone
-      expect(count()).toHaveTextContent(/^3 entries$/);
+    it('states a number only without a search and a filter, also to a screen reader (E-101)', () => {
+      const said = () => screen.queryByTestId('calm.list.count')?.textContent ?? null;
+      const size = () =>
+        screen.getByTestId('calm.list.rows').querySelector('[aria-setsize]')!.getAttribute('aria-setsize');
+      mount(page({ text, filters: FILTERS, matches }), 'en', '/all?state=active');
+      expect([names().length, said(), size()]).toEqual([2, null, '-1']);
+      fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
+      expect([names().length, said(), size()]).toEqual([3, '3 entries', '3']);
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zen' } });
-      expect(names()).toEqual(['Zentrale']);
-      expect(count()).toHaveTextContent(/^1 of 3 entries$/);
-      expect(count()).toHaveAttribute('data-count', '1');
+      expect([names().length, said(), size()]).toEqual([1, null, '-1']);
       // blanks search nothing
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' ' } });
-      expect(names()).toHaveLength(3);
-      expect(count()).toHaveTextContent(/^3 entries$/);
+      expect([names().length, said(), size()]).toEqual([3, '3 entries', '3']);
     });
 
     it('keeps the open state of "More filters" in the address under the key of the page', () => {
@@ -489,16 +485,18 @@ describe('FullListPage', () => {
     expect(screen.queryByTestId('calm.list.count')).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
     expect(names()).toHaveLength(3);
-    // … nor "x of y" of a search or a filter over them; the order stays, at the end of its line
+    // … nor that of a search or a filter over them; the order stays, at the end of its line
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'z' } });
     expect(names()).toEqual(['Büro Zürich', 'Zentrale']);
     expect(screen.queryByTestId('calm.list.count')).toBeNull();
     const sort = screen.getByTestId('calm.list.sort');
     expect(sort.closest('div')!.className).toContain('justify-end');
     expect(sort.closest('div')!.className).not.toContain('justify-between');
-    // the last page is read: the number of the whole list is stated
+    // the last page is read: without the search the number of the whole list is stated
     view.update(page({ ...props, hasMore: false }));
-    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 3 entries$/);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
     expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
   });
 
@@ -531,6 +529,13 @@ describe('FullListPage', () => {
       // above its bound the hub's number is none of the list
       view.update(page(byHub(10_001)));
       expect([said(), size()]).toEqual(['more than 10,000 entries', '-1']);
+      view.update(page(byHub(10_000)));
+      expect([said(), size()]).toEqual(['10,000 entries', '10000']);
+    });
+
+    it('states an exact number of the hub as it is, also above the bound of the other lists', () => {
+      mount(page({ byHub: { searched: false, narrowed: false, total: 10_001, exact: true } }));
+      expect([said(), size()]).toEqual(['10,001 entries', '10001']);
     });
 
     it('states none where the hub names none, also when every row is read', () => {
@@ -600,13 +605,13 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.none-loaded')).toBeInTheDocument();
     readOn('calm.list.rows');
     expect(onLoadMore).toHaveBeenCalledTimes(2);
-    // the last page holds a match: its row is shown, and the page states the numbers of the whole list
+    // the last page holds a match: its row is shown, and the page states no number of the search
     view.update(page({ ...props, hasMore: false, items: [...SUBS.slice(0, 2), other, SUBS[2]!] }));
     expect(names()).toEqual(['Zentrale']);
     expect(document.activeElement).toBe(document.body);
     expect(screen.queryByTestId('calm.list.none-loaded')).toBeNull();
     expect(screen.queryByTestId('calm.list.rows.older')).toBeNull();
-    expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^1 of 4 entries$/);
+    expect(screen.queryByTestId('calm.list.count')).toBeNull();
     expect(address()).toBe('/all#q=zen');
   });
 

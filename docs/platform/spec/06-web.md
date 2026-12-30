@@ -1269,7 +1269,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
   The list `/subscriptions/all` ("All subscriptions", `SubscriptionsAllScreen`) is the one place of the single subscriptions.
-  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (with a search or a filter "x of y entries").
+  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (none under a search or a filter, C4 of §12.3c).
   It holds nothing beside its one list: the totals of level 1 stand on the overview alone, and the organizations' waiting subscriptions with their notices on `/subscriptions/orgs`.
   An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
@@ -7900,7 +7900,11 @@ A **list page** is a sub-page whose single purpose is one list.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
     A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`): the log queries of a workgroup, the confirmations and the platform invitations.
     By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
-    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
+    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
+    A `total` the hub counts up to its bound reads "more than 10,000" above it; the passkeys and the access of a member are counted to their end, so their number is shown as it is.
+    Under a search or a filter no full list states a number, neither of the hits nor "x of y", whoever searches it.
+    Exception: "Waiting for your login or check" of the subscriptions (`?waiting=1`) is a set the hub names, so without a further search or filter it keeps its number.
+    The hub stores none, and the browser counts none of its own, also not of a list only the browser can search because its text is sealed: E-58 lets it search and order such a list, not make up a figure of it (KONZEPT E-101).
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".

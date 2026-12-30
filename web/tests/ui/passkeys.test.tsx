@@ -244,6 +244,23 @@ describe('passkeys section', () => {
     expect(names()).toEqual(named.slice(0, 10));
   });
 
+  it('names the total of the hub, also above the bound of the searched lists', async () => {
+    const { hub, router } = await settingsPage();
+    const passkeys = Array.from({ length: 10 }, (_, at) => ({
+      credential_id: `credential-${at}`,
+      created_at: new Date(Date.parse('2026-12-01T09:30:00.000Z') - at * 60_000).toISOString(),
+      last_used_at: null,
+      prf_seen: true,
+    }));
+    hub.override.set('GET /v1/me/passkeys', () => ({ passkeys, next_before: 'next', total: 10_001 }));
+    await act(async () => router.navigate('/settings/passkeys'));
+    expect(await screen.findByTestId('passkeys.all.count')).toHaveTextContent(/^10,001 entries$/);
+    fireEvent.click(screen.getByTestId('passkeys.all.back'));
+    const link = await screen.findByTestId('passkeys.first.show-all');
+    expect(link).toHaveTextContent(/^Show all 10,001$/);
+    expect(link).toHaveAttribute('data-total', '10001');
+  });
+
   it.each<['en' | 'de', string, string]>([
     ['en', 'Passkey, created 10/25/2026 02:30:00', 'ID: '],
     ['de', 'Passkey, erstellt 25.10.2026 02:30:00', 'Kennung: '],

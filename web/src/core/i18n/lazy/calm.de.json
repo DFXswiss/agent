@@ -12,7 +12,6 @@
   "list.over": "mehr als {count}",
   "list.count": "{count} Einträge",
   "list.count.one": "1 Eintrag",
-  "list.count.filtered": "{shown} von {total} Einträgen",
   "list.none": "Kein Eintrag passt zu dieser Auswahl.",
   "list.none.loaded": "Kein bisher geladener Eintrag passt zu dieser Auswahl.",
   "filter.label": "Filter",

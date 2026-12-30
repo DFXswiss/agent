@@ -308,8 +308,7 @@ function ListBody({
           entry.account === null ? { row: entry.row, now, onLogin } : { entry, now, fable, onLogin },
         );
   const held = (page?.entries.size ?? 0) + bare.length;
-  const narrowed = query !== '' || category !== '' || provider !== '';
-  const count = (value: number) => formatNumber(value, locale);
+  const narrowed = query.trim() !== '' || category !== '' || provider !== '';
   return (
     <>
       {page === null && bare.length > 0 && (
@@ -328,13 +327,14 @@ function ListBody({
               {t('subscriptions.empty')}
             </p>
           ) : (
-            <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={items.length}>
-              {narrowed
-                ? t('calm.list.count.filtered', { shown: count(items.length), total: count(all.length) })
-                : all.length === 1
+            // under a search or a filter no number, as on every full list (`FullListPage`, KONZEPT E-101)
+            !narrowed && (
+              <p className="text-sm text-gray-600" data-testid="subscriptions.all.count" data-count={all.length}>
+                {all.length === 1
                   ? t('calm.list.count.one')
-                  : t('calm.list.count', { count: count(all.length) })}
-            </p>
+                  : t('calm.list.count', { count: formatNumber(all.length, locale) })}
+              </p>
+            )
           )}
         </div>
       )}
@@ -342,6 +342,7 @@ function ListBody({
         <WindowedList
           listId="subscriptions.all"
           items={items}
+          uncounted={narrowed}
           getKey={lineKey}
           Row={SubscriptionLine}
           same={sameLine}

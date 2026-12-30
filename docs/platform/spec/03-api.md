@@ -652,7 +652,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Passkeys (`{number,created_at,last_used_at,sessions}`) and agents (`{number,kind,created_at,activated_at,last_used_at}`) come in the order of their number, sessions (`{passkey,started_at,expires_at}`, `passkey` the number of its passkey) newest first.
   - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the beginning of the entry, `newest` or `oldest` first; without it passkeys and agents stand oldest first and sessions newest first.
     It is the order of the places every admin sees; there is none by a last use or an end, because the order alone would tell of the times that are withheld.
-  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place and at most its order.
+  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place and at most its kind and order.
 - Endpoint: `GET /v1/orgs/{org}/members/count`
   - Right: org:member
   - Request → Response: → `{total,admins,members}`: the current user members, disabled accounts included; `total` is counted up to 10001, which means that many or more, and then `admins` and `members` are null, else exact; read log `read.org.members_count`

@@ -227,7 +227,6 @@ export function AllDevicesScreen() {
           ),
         })}
         filters={filters}
-        filteredByHub
         items={items}
         getKey={entryKey}
         Row={EntryRow}

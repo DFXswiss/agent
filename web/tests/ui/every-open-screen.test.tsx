@@ -135,14 +135,15 @@ describe('the list page', () => {
     expect(screen.getByTestId('pulls.open.capped')).toHaveTextContent(String(MAX_PAGES));
   }, 30_000);
 
-  it('names the number of a filter of the hub alone, and "x of y" once the search narrows its rows', async () => {
+  it('names no number under a filter of the hub, nor under the search over its rows', async () => {
     const t = await taskWorld();
     serve(t, () => ({ total: 2, uncounted: 0, pulls: [row(1), row(2)], more: false, next: null }));
     mount(t, ROUTES, `/o/${t.org}/pulls/open?ostate=red`);
-    expect(await screen.findByTestId('pulls.open.count')).toHaveTextContent(/^2 entries$/);
+    expect(await screen.findAllByTestId('pulls.every.row')).toHaveLength(2);
+    expect(screen.queryByTestId('pulls.open.count')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Pull 2' } });
     expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1);
-    expect(screen.getByTestId('pulls.open.count')).toHaveTextContent(/^1 of 2 entries$/);
+    expect(screen.queryByTestId('pulls.open.count')).toBeNull();
   });
 
   it('shows its rows without a number where the hub keeps no figure for the filters', async () => {

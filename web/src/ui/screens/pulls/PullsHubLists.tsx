@@ -167,7 +167,6 @@ function LinkListPage({
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
-      filteredByHub
       sorts={sorts}
       listId="pulls"
       items={entries}

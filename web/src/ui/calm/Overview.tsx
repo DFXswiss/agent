@@ -50,8 +50,8 @@ export interface OverviewProps {
    *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
    *  stands without a number (C3). */
   readonly total?: number | null;
-  /** The most entries the hub counts exactly (default `COUNTED_MAX`, 10,000). A total above it is no number of the list:
-   *  the link says "more than" this bound (C3). */
+  /** The most entries the hub counts exactly (default `COUNTED_MAX`, 10,000; `Infinity` for a list it counts to its
+   *  end). A total above it is no number of the list: the link says "more than" this bound (C3). */
   readonly bound?: number;
   readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */

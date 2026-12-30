@@ -422,15 +422,16 @@ describe('the lists of the one page with more than ten entries', () => {
     expect(peopleAsked(t)).toEqual(['10']);
   }, 30_000);
 
-  it('asks for one person on the list page, which shows no numbers per person, and counts what the search leaves', async () => {
+  it('asks for one person on the list page, which shows no numbers per person and none under a filter', async () => {
     const t = await taskWorld();
     await many(t, 12);
     switches(t, true);
     mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls/all?state=untold&sort=oldest`);
-    expect(await screen.findByTestId('pulls.all.count')).toHaveTextContent(/^12 entries$/);
+    expect(await screen.findAllByTestId('pulls.item')).toHaveLength(12);
     expect(peopleAsked(t)).toEqual(['1']);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'App#12' } });
-    await waitFor(() => expect(screen.getByTestId('pulls.all.count')).toHaveTextContent(/^1 of 12 entries$/));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(1));
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   }, 30_000);
 
   it('asks the hub for the merged ones in the order of the address and reads no page for it', async () => {
@@ -876,8 +877,10 @@ describe('the list pages of a workgroup (switch on)', () => {
     mount(t, ROUTES, page(t, 'all'));
     expect(await screen.findByTestId('pulls.all.count')).toHaveTextContent(/^2 entries$/);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Org/' } });
-    await waitFor(() => expect(screen.getByTestId('pulls.all.count')).toHaveTextContent(/^1 of 2 entries$/));
-    expect(screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull)).toEqual(['Org/App#7']);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull)).toEqual(['Org/App#7']),
+    );
+    expect(screen.queryByTestId('pulls.all.count')).toBeNull();
   });
 
   it('reads nothing of a workgroup that is being unlocked, and says so on every list', async () => {
