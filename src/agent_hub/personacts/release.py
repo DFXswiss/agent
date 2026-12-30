@@ -60,11 +60,13 @@ _MERGED = (
     "SELECT p.state, p.base, p.head, p.head_sha, g.merge_sha, f.head_sha, f.parent_base, f.tree"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = p.number AND g.merged"
-    " AND g.owner = split_part(r.full_name, '/', 1)"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = p.head_sha"
     " LEFT JOIN hub.release_fact f ON f.org_id = r.org_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""The pull request, GitHub's merge commit of it and the last facts read while it was open, each by its key."""
+"""The pull request, GitHub's merge commit of it and the last facts read while it was open, each by its key: the merge
+commit only where the mirror names it for the head the reader keeps, so the rollout never records the merge of another
+head (Review 2 of #4452, finding 4, `settle.DUE` alike)."""
 _ORDERED = (
     "SELECT 1 FROM hub.release_request q JOIN hub.merge_request m ON m.id = q.merge_request_id"
     " WHERE q.wg_id = %s AND q.number = %s AND q.head = %s AND m.state = 'merged' LIMIT 1"

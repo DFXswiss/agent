@@ -237,7 +237,7 @@ What existed before this decision:
   Note 4: also the text and with the key whose order `S` is; before Review 2 of #4445 that approval was refused `key_used` or `request_ordered`.
   Note 5: new with Review 2 of #4445; before, a cancel ended `P` at once and the uncertainty was lost.
   Note 6: new with Review 2 of #4452 (finding 3); before, a cancel ended `L` at once although its worker may have merged it (`requests._tried`).
-  Note 7: new with Review 2 of #4452 (finding 4); before, the settlement of `P` took the mirror's merge commit of any head.
+  Note 7: new with Review 2 of #4452 (finding 4); before, the settlement of `P` and the rollout took the mirror's merge commit of any head; the rollout is now refused `facts_missing`.
   Note 8: new with Review 2 of #4452 (finding 2); before, the rollout inserted a `merged` request of its own and the waiting one ended `merged` as well, two records of one merge (`requests._end_proven`).
   Note 9: new with Review 2 of #4452 (finding 5); before, the next order ended it `refused` with the executor's outcome.
   Note 10: new with Review 2 of #4452 (finding 1): a gesture is its key and the ECDSA value `r` of its assertion, which no encoding changes (`hub.release_gesture`); before, another encoding of a stored signature counted as a new gesture.

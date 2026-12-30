@@ -8,7 +8,7 @@ review judged; findings 2 and 3 are also driven through every order of their eve
    record: the waiting request ended `merged` as well.
 3. (Part C of the table test) a cancel ended a request whose lease was taken back after a crash at once.
 4. The reader kept the pull request merged at the pinned head while the mirror named another head: the settlement
-   recorded that head's merge commit for the request.
+   recorded that head's merge commit for the request, and so did the rollout of the merge.
 5. A cancel before the write and the executor's report `act_stale` after it: the person's next own order ended the
    cancelled request `refused` instead of `cancelled` with `superseded`.
 6. The model of the table test took deadlines and reasons from the code under test."""
@@ -163,6 +163,21 @@ def test_a_merge_the_mirror_names_for_another_head_is_never_recorded(checkpoints
     assert release.desk.rows("SELECT head_sha FROM hub.gh_pull WHERE number = %s AND merged", NUMBER) == [(OTHER,)]
     release.settle()
     assert _rows(release)[mine] == ("refused", "act_refused", True, None)
+
+
+def test_a_rollout_never_records_the_merge_the_mirror_names_for_another_head(checkpoints: Checkpoints) -> None:
+    """Finding 4 on the rollout's path: the reader keeps the pull request merged at the head of the text, the mirror
+    names a merge commit of another head. The rollout is refused `facts_missing` and records nothing. Red before: it
+    recorded that head's merge commit for the release."""
+    release = Release(checkpoints)
+    _stopped(release)
+    _refused_order(release, release.key.approve(release.text))
+    release.merged_on_github()
+    release.desk.execute("UPDATE hub.gh_pull SET head_sha = %s WHERE number = %s AND merged", OTHER, NUMBER)
+    before = _rows(release)
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert reason(answer) == (409, "conflict", "facts_missing")
+    assert _rows(release) == before
 
 
 def test_a_cancel_before_the_write_ends_superseded_whatever_the_executor_reports(checkpoints: Checkpoints) -> None:
