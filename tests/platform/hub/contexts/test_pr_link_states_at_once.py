@@ -713,6 +713,7 @@ def test_a_reported_close_of_a_link_the_watch_kept_as_merged_stores_the_merge(
     session, desk = two_reported_links(checkpoints), checkpoints.outbox.desk
     if grouped:
         desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", TAG, OTHER)
+        desk.execute("UPDATE hub.pr_link_pull SET number = 1")
     watched(checkpoints, TAG, "merged")
     ended, left = ((TAG, OTHER), []) if grouped else ((TAG,), [OTHER])
     assert report(checkpoints, item(session, "closed"))[0] == 200

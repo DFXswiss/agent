@@ -1141,7 +1141,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Stored states (contracts/changes/PULLS-LINK-STATES.md, KONZEPT E-101): every row, also of the read of one link, carries `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`, `watch`, `untold`, `auto_merge` and `obligation` as the job `contexts.link_states` stored them (`hub.pr_link_state`, 02-data-model.md); the request computes none of them.
     A link no pass has looked at yet carries no `auto_merge` and no `person_id`, and no figure and no list of a workgroup with `state` holds it.
     `open`: the hub holds the pull request as open; `ended` (`state_reason` `merged` or `closed`): it holds it as ended, or a device reported the end; `unknown` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`): it knows neither, and the link is in no open list and no open figure.
-    What the hub holds is the newest successful evidence of its reader's row and of its own read of the named pull request, of the same moment the end; a failed read is none.
+    What the hub holds is its reader's row while the reader holds the pull request current, else the newest evidence of that row and of its own read of the named pull request, of the same moment the end; a failed read takes nothing from an end read before it, and a merge either of them holds is final.
+    Of several links marked as one pull request the hub's own tie of any of them says which one it is, and what it holds of another one a link is named as says nothing of them.
     A link reported closed beside another link of its pull request that goes on is `ended`: the pull request is open by the other link, and the closed one is in no open list of its task.
     A pull request whose links are all closed is open again once the hub read it as open after the newest close.
     `opened_known` says whether `opened_at` is GitHub's opening of the pull request, else it is the time of a link.
