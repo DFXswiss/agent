@@ -296,11 +296,12 @@ while the pull request's row is held, so it never grows with the children a sess
 RAN = (
     "(SELECT true, model_id, bound_model_id FROM hub.session WHERE id = %(session)s)"
     " UNION ALL (SELECT first_working_at IS NOT NULL, model_id, bound_model_id FROM hub.session"
-    " WHERE parent_session_id = %(session)s LIMIT %(children)s)"
+    " WHERE parent_session_id BETWEEN %(session)s AND %(session)s ORDER BY parent_session_id LIMIT %(children)s)"
 )
 """The lanes of a review: the session that gives its record (primary key) and its direct children (`session_parent`), at
-most one more than `MAX_CHILDREN`. Of each: whether it ever worked (the giving session does), the model its device
-reported last and the one it was bound to, with which a session that worked began."""
+most one more than `MAX_CHILDREN`. The range with its order keeps the read in that index: with `=` and a limit
+PostgreSQL scans the table once a session has thousands of children. Of each: whether it ever worked (the giving session
+does), the model its device reported last and the one it was bound to, with which a session that worked began."""
 PULL_HELD = guard.PULL + " FOR NO KEY UPDATE OF p"
 """The pull request's row as the one rule reads it (`agent_hub.records.guard.PULL`), held to the end of the registration
 (module docstring)."""
