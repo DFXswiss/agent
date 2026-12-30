@@ -29,6 +29,10 @@ of tasks, `HEADS` heads of two review records (both runs, three findings each) a
 measured pull request with `BUSY_HEADS` earlier heads of the same, `BUSY_LINKS` links of other tasks and the link of the
 session's task.
 
+The sessions (`LANES`, ADR-4487): `PARENTS` sessions of `CHILDREN` direct children each, and the measured session with
+as many children as a Review 1 is judged by (`review_records.MAX_CHILDREN`) or with `MANY_CHILDREN`, of which the read
+of the lanes takes one more than that; every second child failed before it worked and reported no model.
+
 Measured, `ROUNDS` times, each on a new head of the measured pull request whose Review 1 comment the reader already
 keeps: an accepted record, whose `task_todo` finding opens a to-do of the session's task (the responsible one), its
 repetition, the same verdict under a new operation ID (`duplicate`), a second record of the same run and head
@@ -54,6 +58,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import timing
+from agent_hub.operations import review_records
 from agent_hub.prflow import jobs as flow
 from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import store as pull_store
@@ -79,6 +84,7 @@ from tests.platform.hub.records.test_decide import kept_facts
 REPOS, PULLS, LINKS, HEADS = 5, 1000, 3, 3
 BUSY_HEADS, BUSY_LINKS = 300, 200
 ROUNDS = 20
+PARENTS, CHILDREN, MANY_CHILDREN = 5000, 20, 5000
 BOUND_MS = 100.0
 ROUTE = "POST /v1/device/operations"
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -125,7 +131,17 @@ WHERE p.org_id = %(org)s AND (p.repo_id <> %(repo)s) = %(others)s
 """
 """Two review records of three findings and two review comments per head: `HEADS` heads of every pull request of the
 other repositories (`others` true), `BUSY_HEADS` of the measured one (`others` false)."""
+LANES = """
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at, ended_at,
+  first_working_at, model_id)
+SELECT {v7}, s.task_id, s.org_id, s.wg_id, s.owner_id, p.id, 1, CASE WHEN c %% 2 = 0 THEN 'failed' ELSE 'stopped' END,
+  %(now)s, %(now)s, CASE WHEN c %% 2 = 1 THEN %(now)s::timestamptz END, CASE WHEN c %% 2 = 1 THEN 'model-b' END
+FROM hub.session s CROSS JOIN ({parents}) p CROSS JOIN generate_series(1, %(children)s) c
+WHERE s.id = %(session)s
+"""
+"""Direct children of `parents`, copies of the measured session's owner and task."""
 SEEDED = (
+    "hub.session",
     "hub.core_repo",
     "hub.core_pull",
     "hub.core_pull_task",
@@ -207,6 +223,19 @@ def _seed(owner: psycopg.Connection[Any], ops: Ops, task: str) -> Any:
     return repo
 
 
+def _lanes(owner: psycopg.Connection[Any], ops: Ops, session: str, children: int) -> None:
+    """The sessions (module docstring); the measured session itself reported `model-a`."""
+    params = {"now": ops.hub.clock(), "session": session}
+    strangers = LANES.format(v7=V7, parents=f"SELECT {V7} AS id FROM generate_series(1, {PARENTS})")
+    owner.execute(strangers, {**params, "children": CHILDREN})
+    own = LANES.format(v7=V7, parents="SELECT %(session)s::uuid AS id")
+    owner.execute(own, {**params, "children": children})
+    owner.execute(
+        "UPDATE hub.session SET model_id = 'model-a', first_working_at = %(now)s WHERE id = %(session)s", params
+    )
+    owner.execute("ANALYZE hub.session")
+
+
 def _round(owner: psycopg.Connection[Any], ops: Ops, repo: Any, round_: int) -> None:
     """The measured pull request moves to the round's head, whose Review 1 comment the reader keeps (not measured)."""
     head = _head(round_)
@@ -219,14 +248,16 @@ def _round(owner: psycopg.Connection[Any], ops: Ops, repo: Any, round_: int) -> 
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("children", [review_records.MAX_CHILDREN, MANY_CHILDREN])
 def test_every_registration_of_a_review_record_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    children: int, ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)  # the policy names no model here
     # the seeded repository's release chain, so a clean Review 1 plans the dispatch (`flow.plan_record`)
     monkeypatch.setattr(flow, "chains", lambda entries=None: {REPO: Chain.of(["develop", "staging", "main"])})
     task, session = ops.session()
     repo = _seed(owner, ops, task)
+    _lanes(owner, ops, session, children)
     linked(ops, task, session, repo, ENDED)  # the record decides the review of #7 (`reviews.recorded`)
     quiet(migrated_db, *SEEDED)
     # the warm-up, not measured: one accepted record on a head of its own, and one clean Review 1 on a clean head of
@@ -379,6 +410,13 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
         f"{ROUTE} ({REPO} #7, {BUSY_HEADS} earlier heads): slowest {hub * 1000:.1f} ms at the hub;"
         f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
         f" ({longest.shape.text[:150]!r})"
+    )
+    lanes = [
+        kept for kept in statements if "parent_session_id" in kept.shape.text and "first_working_at" in kept.shape.text
+    ]
+    print(
+        f"the lanes of a Review 1: {sum(kept.count for kept in lanes)} reads,"
+        f" slowest {max(kept.largest for kept in lanes) * 1000:.2f} ms"
     )
     for case, found in took.items():
         median = sorted(found)[len(found) // 2]

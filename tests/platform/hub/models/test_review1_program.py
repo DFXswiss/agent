@@ -275,7 +275,7 @@ def test_an_implementer_on_a_program_without_subagents_is_reviewed_by_no_other(
 @both
 def test_the_record_of_review_1_shows_the_model_its_program_ran(keys: Keys, kind: str) -> None:
     """KONZEPT E-104: the platform shows `models` of the record as the models of Review 1. A record that names a model
-    of the other program is refused; the one read back names the model the reviewer ran."""
+    of the other program is refused; the one read back names the models the reviewer and its lane ran."""
     task, session, _better = _started(keys, kind)
     _pushes(keys, session)
     review = _working(keys, str(_subagent(keys, session, **REVIEW)["child_session_id"]))
@@ -285,10 +285,17 @@ def test_the_record_of_review_1_shows_the_model_its_program_ran(keys: Keys, kind
     seed(ops, task)
     other = verdict(ops, review, models=[MODEL[OTHER[kind]]])
     assert told(ops.register(other).json()) == refused("review_model")
-    assert told(ops.register(verdict(ops, review, models=[MODEL[kind]])).json()) == ACCEPTED
+    # a lane that failed before it worked reported no model and keeps nothing open; its next attempt counts
+    failed = str(_subagent(keys, review, **REVIEW)["child_session_id"])
+    keys.execute("UPDATE hub.session SET state = 'failed', ended_at = now() WHERE id = %s", failed)
+    both_lanes = [MODEL[kind], "model-b"]
+    assert told(ops.register(verdict(ops, review, models=both_lanes)).json()) == refused("review_model")
+    lane = _working(keys, str(_subagent(keys, review, **REVIEW)["child_session_id"]))
+    keys.execute("UPDATE hub.session SET model_id = 'model-b' WHERE id = %s", lane)
+    assert told(ops.register(verdict(ops, review, models=both_lanes)).json()) == ACCEPTED
     with keys.hub.pool.connection() as connection:
         shown = store.pull_extension(connection, UUID(keys.org), REPO, 7, head=HEAD)["head_records"]
-    assert [(item["review"]["run"], item["review"]["models"]) for item in shown] == [(1, [MODEL[kind]])]
+    assert [(item["review"]["run"], item["review"]["models"]) for item in shown] == [(1, both_lanes)]
 
 
 @both

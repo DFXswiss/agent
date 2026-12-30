@@ -2881,6 +2881,7 @@
    "MAX_ATTEMPTS": "retry"
   },
   "src/agent_hub/operations/review_records.py": {
+   "MAX_CHILDREN": "answer",
    "MAX_GIVEN_FINDINGS": "answer",
    "MAX_GIVEN_COUNT": "answer"
   },

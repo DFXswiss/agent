@@ -54,6 +54,10 @@ LOWER = UUID("0193002d-0000-7000-8000-000000000000")
 """A task whose ID sorts before the session's task (`TASK`); `RESPONSIBLE` sorts after it."""
 
 
+class Many(list[Any]):
+    """Several rows as the answer of one statement of `Connection`."""
+
+
 @dataclass
 class Rows:
     row: Any
@@ -62,6 +66,8 @@ class Rows:
         return self.row
 
     def fetchall(self) -> list[Any]:
+        if isinstance(self.row, Many):
+            return self.row
         return [] if self.row is None else [self.row]
 
 
@@ -293,21 +299,33 @@ def test_the_decision_reads_the_held_task_before_the_pull_request_and_names_it()
     ]
 
 
+A, B = "model-a", "model-b"
+FAILED_START = (False, None, None)
+"""A child that ended before it worked: no model was ever reported of it."""
+
+
 @pytest.mark.parametrize(
-    ("run", "lane", "reason"),
+    ("run", "lanes", "reason"),
     [
-        (1, ("model-a", "model-b"), None),  # the model it runs on now and the one it started with
-        (1, ("model-a", "model-a"), "review_model"),
-        (1, (None, None), None),  # not reported yet: nothing to judge by
-        (2, ("model-a", "model-a"), None),
+        (1, [(True, A, B)], None),  # the model it runs on now and the one it began with
+        (1, [(True, A, A), (True, B, B)], None),
+        (1, [(True, A, A)], "review_model"),
+        (1, [(True, None, None)], None),  # not reported yet: nothing to judge by
+        (1, [(True, A, A), (True, None, B)], None),
+        (1, [(True, A, A), FAILED_START], "review_model"),  # a failed start keeps nothing open
+        (1, [(True, A, A), FAILED_START, (True, B, B)], None),  # its next attempt worked
+        (1, [(True, A, A), (False, B, B)], "review_model"),  # bound to the model, never worked with it
+        (1, [(True, A, A)] * (review_records.MAX_CHILDREN + 1), "review_model"),
+        (1, [(True, A, A)] * (review_records.MAX_CHILDREN + 2), None),  # more children than the read judges
+        (2, [(True, A, A)], None),
     ],
 )
 @pytest.mark.parametrize("outside_core", [False, True])
 def test_a_review_1_names_only_models_its_lanes_ran(
-    run: int, lane: tuple[str | None, str | None], reason: str | None, outside_core: bool
+    run: int, lanes: list[tuple[bool, str | None, str | None]], reason: str | None, outside_core: bool
 ) -> None:
     """KONZEPT E-104: the record names `model-a` and `model-b`; in a core repository and outside one alike."""
-    rows = {review_records.PULL_HELD: (HEAD, True, False), outside.HELD: outside_row(), review_records.RAN: lane}
+    rows = {review_records.PULL_HELD: (HEAD, True, False), outside.HELD: outside_row(), review_records.RAN: Many(lanes)}
     connection = Connection(rows)
     decided = (decide_outside if outside_core else decide)(connection, facts(HINT, run=run), todos=False)
     assert (decided.reason, decided.record is None) == (reason, reason is not None)

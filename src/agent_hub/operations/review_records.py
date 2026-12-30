@@ -27,9 +27,9 @@ written (ADR-1191: one statement by key or one bounded index range each, no call
 - a review record of the same run exists for the head (`store.review_recorded`, `pull_record_review`):
   `review_recorded`;
 - last, after the to-dos of the findings (below), a Review 1 names a model none of its lanes ran (`RAN`, KONZEPT
-  E-104): `review_model`. A lane is the session that gives the record or one of its direct children, its model the one
-  its device reported; while one is not known nothing is refused. Review 1 runs the implementer's agent program, and so
-  the model its record shows is one of that program.
+  E-104): `review_model`. A lane is the session that gives the record or a direct child of it that worked, its model the
+  one its device reported or the one it began with; while one is not known, or with more than `MAX_CHILDREN` children,
+  nothing is refused. Review 1 runs the implementer's agent program, and so the model its record shows is one of it.
 
 `not_core`, `not_kept` and `other_task` (`ACCEPTING`) refuse nothing. For the first two the hub keeps no row of the
 pull request, so it has nowhere to store a record; for the third the row belongs to another task ("Outside the core
@@ -290,12 +290,17 @@ REPO_LISTED = (
 and whether it is coordinated, no row when the organization does not list it. `decide` reads it in the place of `REPO`
 only while `pull_records_all_repositories` is on, so one statement tells a coordinated core repository, one read only
 for the overview and one the organization does not list at all apart; while the switch is off `REPO` is read."""
+MAX_CHILDREN = 100
+"""The most direct children of a reviewing session `RAN` judges by; a session with more is not judged. The read happens
+while the pull request's row is held, so it never grows with the children a session ever had (KONZEPT E-87)."""
 RAN = (
-    "SELECT model_id, bound_model_id FROM hub.session WHERE id = %(session)s"
-    " UNION SELECT model_id, bound_model_id FROM hub.session WHERE parent_session_id = %(session)s"
+    "(SELECT true, model_id, bound_model_id FROM hub.session WHERE id = %(session)s)"
+    " UNION ALL (SELECT first_working_at IS NOT NULL, model_id, bound_model_id FROM hub.session"
+    " WHERE parent_session_id = %(session)s LIMIT %(children)s)"
 )
-"""The models the lanes of a review ran: of the session that gives its record (primary key) and of its direct children
-(`session_parent`), each the one it runs on now and the one it started with; null until its device reported one."""
+"""The lanes of a review: the session that gives its record (primary key) and its direct children (`session_parent`), at
+most one more than `MAX_CHILDREN`. Of each: whether it ever worked (the giving session does), the model its device
+reported last and the one it was bound to, with which a session that worked began."""
 PULL_HELD = guard.PULL + " FOR NO KEY UPDATE OF p"
 """The pull request's row as the one rule reads it (`agent_hub.records.guard.PULL`), held to the end of the registration
 (module docstring)."""
@@ -776,13 +781,16 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
 
 def _model_refused(connection: Connection, facts: RecordFacts, session: UUID) -> str | None:
     """`review_model` of a Review 1 that names a model no lane of it ran (`RAN`, module docstring); None for a Review 2,
-    which names its model when it is requested, and while a lane's model is not known."""
+    which names its model when it is requested, while the model of a lane that worked is not known, and for a session
+    with more than `MAX_CHILDREN` children. A child that never worked, as a failed start, ran no model: its binding says
+    nothing, and its missing model keeps nothing open."""
     if facts.run != 1:
         return None
-    lanes = connection.execute(RAN, {"session": session}).fetchall()
-    if not lanes or any(running is None for running, _started in lanes):
+    found = connection.execute(RAN, {"session": session, "children": MAX_CHILDREN + 1}).fetchall()
+    lanes = [models for worked, *models in found if worked]
+    if not lanes or len(found) > MAX_CHILDREN + 1 or any(reported is None for reported, _bound in lanes):
         return None
-    ran = {model for lane in lanes for model in lane}
+    ran = {model for models in lanes for model in models}
     return None if ran.issuperset(facts.models) else "review_model"
 
 

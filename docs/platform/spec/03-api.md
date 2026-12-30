@@ -8461,7 +8461,7 @@ repository of the task's organization (else `not_core`), the closed lists and li
 to the end), its head (`stale_head` and `head_not_seen`, below), a link of the session's task to it in `hub.core_pull_task`
 (else `not_reviewer`), a head that is not known to change no file against its base (else `no_change_yet`) and no review
 record of the same run at the head (else `review_recorded`).
-Last, a Review 1 names in `models` only models that the giving session or one of its direct children runs or started with (else `review_model`, ADR-4487); while the hub does not know the model of one of them it judges none.
+Last, a Review 1 names in `models` only models that the giving session or one of its direct children that worked runs or began with (else `review_model`, ADR-4487); while the hub does not know the model of one of them, or with more than 100 direct children, it judges none.
 `not_core` and `not_kept` refuse nothing: the hub keeps no row of the pull request; after `not_core` the review stays a
 comment, after `not_kept` the session rules say what follows; the verdict is decided as without the field and,
 accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothing.

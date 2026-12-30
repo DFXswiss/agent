@@ -45,8 +45,10 @@ The model the platform shows for Review 1 is the one of the reviewer's own sessi
 The coordinator's job `review_1` names no `model_id` for the same reason, and it names the pull request.
 
 The record of Review 1 names the models of its lanes, and the page of the pull request shows them.
-The hub refuses a Review 1 that names a model neither the giving session nor one of its direct children runs or started with (`review_model`).
-It judges by the models the devices reported, and judges nothing while one of them is unknown.
+The hub refuses a Review 1 that names a model neither the giving session nor one of its direct children that worked runs or began with (`review_model`).
+A child that never worked, as a failed start, ran no model and is left out.
+The hub judges by the models the devices reported, and judges nothing while one of them is unknown.
+The read takes at most 101 children, because it runs while the row of the pull request is held.
 
 The lookup of the implementer reads one row from the end of each of two partial indexes, `pr_involvement_pushed` per key epoch and `operation_task_pushed`, so neither read grows with the task or the pull request ([E-87](../KONZEPT.md#e-87)).
 For a push without a report it also reads the links of the task (`pr_link_task`), at most 66: one more than the tags one pull request can have.
@@ -85,6 +87,7 @@ A task without a combination takes every model the catalog offers for some acces
   Only the newest push of the task is looked at: a slightly older one the hub does not know the pull request of yet can be missed until its report arrives.
 - In a task with several pull requests, or for a pull request not linked to the task, a push from a device that does not know the pull request counts for two minutes only; the last reported push decides afterwards.
   In a task with one pull request, a later push to a branch without a pull request counts for that one.
+- A Review 1 whose session has more than 100 direct children is not judged by its models.
 - The record check knows the first and the present model of the giving session and its direct subagents: it also refuses a model that only a deeper subagent ran, or one a session changed to and left again.
 - A task whose program a person named, or one without a combination, runs every subagent on its own program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5), also the reviewer of a pull request another task pushed to.
 - A device without the workgroup key of an old epoch cannot name the tag of a pull request last pushed under it; the task's newest push decides then.
