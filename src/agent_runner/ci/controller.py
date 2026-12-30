@@ -3931,9 +3931,9 @@ class Controller:
         head's archive is fetched when a check is added, or a check queued again after a restart
         (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when that failed
         (asked again on the next poll). The head's first run audits it `accepted`. A command that names a check with an
-        open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label `ci` - queued,
-        or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
-        except one whose status is `error` (a fault of the platform, or `cancelled`): a new command that orders it runs
+        open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label `ci` -
+        queued, or stopped by `_pause` - is queued to start again. A check that ended is not started twice, except one
+        whose status is `error` (a fault of the platform, or `cancelled`): a new command that orders it runs
         it again (`_order_again`), also one whose retry decision still
         waits for the hub's schedule (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a
         handled command is never applied again (`_orders`), so a replay does not. A member's rerun runs a check it names

@@ -513,10 +513,8 @@ def schedule_of(value: object) -> dict[str, Any] | None:
     return found
 
 
-def _runs_of(value: object) -> dict[str, Any] | None:
+def _runs_of(value: Mapping[str, Any]) -> dict[str, Any] | None:
     """`{attempts, reasons}` of a schedule (`schedule_of`) within the contract's bounds, else None."""
-    if not isinstance(value, Mapping):
-        return None
     runs, reasons = value.get("attempts"), value.get("reasons")
     if not _count(runs, 1, ATTEMPTS_MAX) or not isinstance(reasons, list) or not _reasons(reasons):
         return None
