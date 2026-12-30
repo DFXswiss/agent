@@ -4,9 +4,10 @@ reason of the fixed list `REASONS`, so that a silent night is seen.
 
 - The row of the coming night is open. One found open without `left_at` after its window shows that the repository was
   measured, so a night in which the hub never ran is named afterwards, as is every night between.
-- One pass adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row. While more are
-  missing, the newest one it added stays open as the marker: the next pass goes on after it, over the nights that have
-  their row already, until every night of the gap has one.
+- One call of `keep` adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row; a pass
+  calls it once, and up to three times for what earlier passes could not record. While more are missing, the newest one
+  it added stays open as the marker: the next call goes on after it, over the nights that have their row already, until
+  every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
 - A night that has passed and is closed never changes: the marker is always a row of the same pass. Only what a
@@ -23,7 +24,7 @@ reason of the fixed list `REASONS`, so that a silent night is seen.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
@@ -46,7 +47,8 @@ REASONS = (
     NO_PASS,
 )
 PER_PASS = 30
-"""The most missed nights of a repository one pass adds after the hub was down; the next pass adds the ones after."""
+"""The most missed nights of a repository one call of `keep` adds after the hub was down; the next one adds the ones
+after."""
 _DAY = timedelta(days=1)
 
 _MISSING = (
@@ -75,6 +77,11 @@ _SEEN = (
     " AND (repo_id = ANY(%(measured)s::uuid[])) = (left_at IS NOT NULL)"
 )
 """The coming nights of the repositories that left since the last pass, and of those that are back."""
+_LEFT = (
+    "UPDATE hub.measuring_night n SET left_at = l.at"
+    " FROM unnest(%(repos)s::uuid[], %(times)s::timestamptz[]) AS l(repo_id, at)"
+    " WHERE n.repo_id = l.repo_id AND n.closed_at IS NULL AND n.night > %(over)s"
+)
 _CLOSE = (
     "UPDATE hub.measuring_night n SET closed_at = %(now)s, reason = CASE"
     " WHEN EXISTS (SELECT FROM hub.measuring_run m WHERE m.repo_id = n.repo_id AND m.night = n.night) THEN NULL"
@@ -139,6 +146,11 @@ def keep(connection: store.Connection, measured: Sequence[tuple[UUID, UUID]], ov
             "reached": [night for _repo, night in behind],
         },
     )
+
+
+def leave(connection: store.Connection, left: Mapping[UUID, datetime], over: date) -> None:
+    """Keep since when these repositories are away with their coming nights: a pass saw it that could not record it."""
+    connection.execute(_LEFT, {"repos": list(left), "times": list(left.values()), "over": over})
 
 
 def _missing(connection: store.Connection, oldest: dict[UUID, date], over: date) -> dict[UUID, list[date]]:

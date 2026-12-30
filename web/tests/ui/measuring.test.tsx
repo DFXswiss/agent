@@ -488,8 +488,10 @@ describe('the reads of the runs', () => {
     const { result } = renderHook(() => useRuns(t.org, true), {
       wrapper: ({ children }) => <AppEnvProvider value={value}>{children}</AppEnvProvider>,
     });
-    // before the first answer there is no further page to read
+    // before the first answer there is no further page to read, and no page that could show a setting
     act(() => result.current.loadMore());
+    act(() => result.current.showSetting({ ...SETTING, free_percent: 50 }));
+    expect(result.current.page).toBeNull();
     await waitFor(() => expect(reads).toHaveLength(1));
     act(() => result.current.reload());
     await waitFor(() => expect(reads).toHaveLength(2));
