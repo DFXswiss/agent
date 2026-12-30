@@ -5,10 +5,11 @@
 // passkey (the hub refuses it with `last_passkey`, e.g. when another device removed one meanwhile). Removing the passkey
 // of this session ends the session (the hub ends it with the passkey): the browser signs out. The list is read again
 // when the profile is (a passkey was added) and after a removal.
+import '../../../../core/i18n/lazy/names';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadPasskeys, type PasskeyRow, removePasskey } from '../../../../core/account/passkeys';
-import { exactTime, logTime, relativeTime } from '../../../../core/calm/time';
+import { exactTime, relativeTime, zonedLogTime } from '../../../../core/calm/time';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -16,6 +17,7 @@ import { pushSignOut } from '../../../push/start';
 import { Dialog } from '../../../screens/members/Dialog';
 import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { DIALOG_BUTTON, DialogActions } from '../../../responsive/Sheet';
+import { NameWithId } from '../../../calm/NameWithId';
 import { ListFailed } from '../../../calm/ReadState';
 import type { Column } from '../../../calm/ResponsiveTable';
 import { RowMenu } from '../../../calm/RowMenu';
@@ -103,10 +105,18 @@ export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
   };
 
   const total = list.total ?? passkeys.length;
-  // a passkey is named by the stored time of its creation, to the second: the hub names no number, and one counted from
-  // the rows held here would move with every row left out (KONZEPT E-101)
+  // a passkey is named by the stored time of its creation, to the second and with the UTC offset: the hub names no
+  // number, and one counted from the rows held here would move with every row left out (KONZEPT E-101)
   const name = (row: PasskeyRow) =>
-    t('passkeys.item.name', { time: logTime(row.createdAt, { locale, timeZone, now }) });
+    t('passkeys.item.name', { time: zonedLogTime(row.createdAt, { locale, timeZone, now }) });
+  // two of one second share that name: the controls name the credential ID as well, which is on the page only behind the
+  // copy control (calm pages C9)
+  const named = (row: PasskeyRow) => `${name(row)} · ${t('names.id.value', { id: row.credentialId })}`;
+  const withId = (row: PasskeyRow, testId: string) => (
+    <NameWithId name={named(row)} id={row.credentialId} testId={testId}>
+      {name(row)}
+    </NameWithId>
+  );
   const columns: readonly Column<PasskeyRow>[] = [
     {
       id: 'name',
@@ -114,7 +124,7 @@ export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
       kind: 'title',
       cell: (row) => (
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span data-testid="passkeys.item.name">{name(row)}</span>
+          {withId(row, 'passkeys.item.name')}
           {row.credentialId === app.credentialId && (
             <span className="text-xs font-normal text-gray-500" data-testid="passkeys.item.current">
               {t('passkeys.item.current')}
@@ -159,7 +169,7 @@ export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
       cell: (row) =>
         total > 1 ? (
           <RowMenu
-            name={name(row)}
+            name={named(row)}
             testId="passkeys.row"
             items={[
               {
@@ -200,9 +210,7 @@ export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
           busy={busy}
           onClose={() => setRemoving(null)}
         >
-          <p className="font-semibold" data-testid="passkeys.remove.name">
-            {name(removing)}
-          </p>
+          <p className="font-semibold">{withId(removing, 'passkeys.remove.name')}</p>
           <p>
             {removing.credentialId === app.credentialId ? t('passkeys.remove.body-current') : t('passkeys.remove.body')}
           </p>
