@@ -77,7 +77,8 @@ every hub process) ends a session that stays longer:
   its turn; the hub ended such sessions `failed`/`stalled` out of `vm_ready` and `requested` while it had already
   carried out their operations, and each false end started one more session on the loaded devices). A transition
   travels through the device's outbox, in order behind every other item of the device; an operation of the session
-  reaches the hub directly, and only an agent that runs requests one. So an operation the session requested since
+  reaches the hub directly, and an agent that runs requests them (`PROVED_BY_WORK` names the one other source). So
+  an operation the session requested since
   its state began proves that the start, the resume or the delivery has ended, whatever the transition rows say yet:
   the age of the state counts from the newest such operation (`worked_since`). A session whose transitions never
   arrive and that requests nothing any more is still ended, `MAX_SECONDS` after its last operation; `stopping` and
@@ -86,9 +87,12 @@ every hub process) ends a session that stays longer:
   which the delay of the reports passed `PLACE_SECONDS['requested']`, and every false end placed one more session).
   What ends a transitional state is a transition of the device, and it reaches the hub as late as the device's outbox
   runs behind. The hub knows that delay from the newest transition the device reported for one of its open sessions:
-  its hub time less its device time (`report_lag`; up to `ON_TIME_SECONDS` a report is on time). The age of every
-  transitional state counts later by that delay (`judged_since`), so a limit runs out only once the hub holds the
-  device's reports up to its end. A device that reports nothing has no delay and is judged by the hub's clock alone.
+  its hub time less its device time (`report_lag`; up to `ON_TIME_SECONDS` a report is on time). The age of a
+  transitional state the hub counts from a moment the device acts on at once (`LAGGING`), and of one an operation
+  moved, counts later by that delay (`judged_since`), so a limit runs out only once the hub holds the
+  device's reports up to its end. The delay is bounded (`LAG_CAP_SECONDS`) and read only from a report the hub
+  received lately (`LAG_FRESH_SECONDS`): a start that really hangs is placed again or ended later by that bound at
+  most. A device that reports nothing has no delay and is judged by the hub's clock alone.
 
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
@@ -219,7 +223,9 @@ def lost_prompt(waited: datetime | None, since: datetime, now: datetime) -> bool
 
 PROVED_BY_WORK = frozenset(MAX_SECONDS) - {STOPPING}
 """The states an operation of the session ends in fact (module docstring, "a session that demonstrably works"): the
-start chain and `resuming`. Only an agent that runs requests an operation, so none of these states still lasts."""
+start chain and `resuming`. An agent that runs requests operations; the runner's mode driver records one for the main
+session of a task at a change of a working mode as well (`agent_runner.modes.drivers.request`), which moves the limit
+of a start that hangs once by its length and no further."""
 WORKED_SQL = (
     "SELECT o.created_at FROM hub.operation o WHERE o.session_id = %s AND o.created_at > %s"
     " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
@@ -227,52 +233,68 @@ WORKED_SQL = (
 """The newest operation the session requested after a moment, by the index `operation_session`: one row at most."""
 
 
-def worked_since(connection: Connection, session_id: UUID, state: str, since: datetime) -> datetime:
+def worked_since(connection: Connection, session_id: UUID, state: str, since: datetime, now: datetime) -> datetime:
     """Since when the age of the session's state counts (module docstring, "a session that demonstrably works"):
     `since`, or the later moment the session requested its newest operation, which reached the hub directly while the
-    transitions that end the state may still wait in the device's outbox. Any other state keeps `since`."""
+    transitions that end the state may still wait in the device's outbox. That moment is the requesting side's clock,
+    so it counts at `now` at the latest. Any other state keeps `since`."""
     if state not in PROVED_BY_WORK:
         return since
     found = connection.execute(WORKED_SQL, (session_id, since)).fetchone()
-    return since if found is None else cast(datetime, found[0])
+    return since if found is None else min(cast(datetime, found[0]), max(now, since))
 
 
 LAG_SQL = (
     "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
     " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
     " ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-    " ORDER BY t.received_at DESC LIMIT 1"
+    " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
 )
-"""How late the newest transition the device reported for one of its open sessions reached the hub: its hub time less
-its device time. The open sessions of the device by the index `session_device_open`, the newest report of each by the
-primary key of its transitions."""
+"""How late the newest transition the device reported for one of its open sessions reached the hub, when it came after
+a moment: its hub time less its device time. The open sessions of the device by the index `session_device_open`, the
+newest report of each by the primary key of its transitions."""
 
 
 ON_TIME_SECONDS = 10
 """A report that reached the hub at most this long after its device time is on time: a push leaves within 100 ms
 (`agent_runner.sync.push`), and the clocks of a device and the hub differ by less. Only a longer delay is a lag."""
+LAG_FRESH_SECONDS = 1200
+"""Only a report the hub received within this time tells how far the device's reports run behind now (the longest
+limit of `MAX_SECONDS`, so the report that began a state still counts when its limit runs out). A device whose reports
+run behind keeps reporting, each report late; one that reported nothing for this long tells nothing of a delay, so an
+old report - of a device that was cut off for hours, or whose clock ran behind - holds a start back no longer."""
+LAG_CAP_SECONDS = 1800
+"""The longest delay a limit is moved by, above the 20 minutes measured on 2026-12-30: the device's time of a report
+is the device's own word and not bounded when the hub takes it, so the delay it yields is. A start that hangs on a
+device whose reports run behind is therefore placed again or ended at most this much later than its limit."""
+LAGGING = frozenset({"requested", "vm_ready"})
+"""The transitional states whose age the hub counts from a moment the device acts on at once, so the report that ends
+them is late by the whole delay: `requested` (since the hub placed the session) and `vm_ready` (the device creates
+the session in its VM only once the hub took that report, `agent_runner.sync.confirm`). Every other one begins with a
+report of the device and ends with the next, both late alike, so its age needs no correction."""
 
 
-def report_lag(connection: Connection, device_id: UUID) -> timedelta:
+def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timedelta:
     """How far the reports of the device run behind (module docstring, "the reports of its device"): the delay of the
-    newest transition it reported; none without a report of an open session, and none for a device whose clock runs
-    ahead."""
-    found = connection.execute(LAG_SQL, (device_id,)).fetchone()
+    newest transition it reported, `LAG_CAP_SECONDS` at most; none without a report of an open session within
+    `LAG_FRESH_SECONDS`, and none for a device whose clock runs ahead."""
+    found = connection.execute(LAG_SQL, (device_id, now - timedelta(seconds=LAG_FRESH_SECONDS))).fetchone()
     lag = timedelta(0) if found is None else cast(timedelta, found[0])
-    return lag if lag > timedelta(seconds=ON_TIME_SECONDS) else timedelta(0)
+    return min(lag, timedelta(seconds=LAG_CAP_SECONDS)) if lag > timedelta(seconds=ON_TIME_SECONDS) else timedelta(0)
 
 
-def judged_since(connection: Connection, session_id: UUID, device_id: UUID, state: str, since: datetime) -> datetime:
-    """Since when the age of a transitional state counts for the hub's judgment (module docstring): from the newest
-    operation of a session that works (`worked_since`), and later by what the reports of its device run behind
-    (`report_lag`) - the hub judges a state only once it holds the device's reports up to the end of the state's limit.
-    A state that is not transitional keeps `since`."""
-    if state not in MAX_SECONDS:
+def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) -> datetime:
+    """Since when the age of a transitional state counts for the hub's judgment (module docstring): from `worked`, the
+    newest operation of a session that works (`worked_since`), and, for a state of `LAGGING` or one such an operation
+    moved, later by `lag`, what the reports of its device run behind (`report_lag`) - the hub judges a state only once
+    it holds the device's reports up to the end of the state's limit. A state that is not transitional keeps
+    `since`."""
+    if state not in MAX_SECONDS or (state not in LAGGING and worked == since):
         return since
-    return worked_since(connection, session_id, state, since) + report_lag(connection, device_id)
+    return worked + lag
 
 
-def _evidence(connection: Connection, session_id: UUID) -> tuple[UUID, str, datetime, datetime] | None:
+def _evidence(connection: Connection, session_id: UUID, now: datetime) -> tuple[UUID, str, datetime, datetime] | None:
     """The device, state and `since` of a session on a device as read without a lock (`PLACED_SQL`), with the moment
     its state is judged from (`judged_since`); None for a session without a device. `handle` reads it before the audit
     lock, so no statement of it runs under that lock, and uses it only when the locked row still shows the same."""
@@ -280,7 +302,10 @@ def _evidence(connection: Connection, session_id: UUID) -> tuple[UUID, str, date
     if row is None or row[0] is None:
         return None
     device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
-    return device, state, since, judged_since(connection, session_id, device, state, since)
+    if state not in MAX_SECONDS:
+        return device, state, since, since
+    worked = worked_since(connection, session_id, state, since, now)
+    return device, state, since, judged_since(state, since, worked, report_lag(connection, device, now))
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -447,7 +472,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     """End one stalled session (module docstring); whether it ended."""
     # what may be read before the locks: the room of a session without a VM on another device, and of the next session
     # of one a move released (ADR-631, `prompts.move_plan`)
-    judged = _evidence(connection, session_id)
+    judged = _evidence(connection, session_id, now)
     beside = _elsewhere(connection, task_id, session_id, now)
     planned = prompts.move_plan(connection, session_id, now)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
@@ -506,6 +531,7 @@ def run(context: Any) -> int:
             if state in WAITING or (state == PROMPT_DELIVERING and depth == 0)
         }
     ended = 0
+    lags: dict[UUID, timedelta] = {}  # read once per device and pass
     for session_id, task_id, state, since, depth, device_id in found:
         if state in WAITING:
             due = lost_prompt(waits[session_id], since, now)
@@ -520,7 +546,10 @@ def run(context: Any) -> int:
             # before any lock: a session that requested an operation works, and a device whose reports run behind is
             # judged only as far as they reach
             with transaction(context.pool) as connection:
-                proved = judged_since(connection, session_id, device_id, state, since)
+                if device_id not in lags:
+                    lags[device_id] = report_lag(connection, device_id, now)
+                worked = worked_since(connection, session_id, state, since, now)
+            proved = judged_since(state, since, worked, lags[device_id])
             if proved != since:
                 waited = waits.get(session_id)
                 late = overdue(state, delivering_since(proved, waited), now) and not at_terminal(state, depth, waited)
