@@ -107,8 +107,6 @@ LOGIN_MAX = 100
 BRANCH_MAX = 255
 GITHUB_ID_MAX = 2**63 - 1
 NUMBER_MAX = 2**31 - 1
-PUSHED_MAX = 2**62
-"""The largest time of a push (`repository.pushed_at`, epoch seconds) kept: a bigint holds it."""
 FINAL_STATUSES = frozenset({"success", "failure", "error"})
 _HEX = frozenset("0123456789abcdef")
 
@@ -779,13 +777,11 @@ def _push(hand: Hand) -> list[Read]:
 
     branch, after = ref[11:], _sha(hand.payload.get("after"))
     before = _sha(hand.payload.get("before"))
-    # the line of the default branch's heads a merge owner's head proof rests on (ADR-695 addendum of 2026-12-29), with
-    # GitHub's time of the push, epoch seconds in a push delivery
-    forced = hand.payload.get("forced")
-    pushed = _int(_obj(hand.payload.get("repository")).get("pushed_at"), PUSHED_MAX)
-    heads.default_pushed(
-        connection, repo.id, branch, before=before, after=after, forced=forced, pushed=pushed, now=hand.now
-    )
+    # a step back of the default branch, or another repository under the name, suspends GitHub's answers of the default
+    # branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of 2026-12-30); a plain forward push does not
+    forward = hand.payload.get("forced") is False and before is not None and after is not None
+    github_id = _int(_obj(hand.payload.get("repository")).get("id"), GITHUB_ID_MAX)
+    heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=hand.now)
     reads: list[Read] = []
     if branch in repo.branches:
         plain = hand.payload.get("forced") is False and after is not None

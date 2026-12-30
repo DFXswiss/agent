@@ -893,7 +893,26 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
         # `core_pull_change` and `core_pull_task` are append-only
         # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
-        "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
+        "core_repo": (
+            Kept(
+                ORG,
+                ("id",),
+                # the answer of the default branch's ancestry of each read and the newest doubt of it (ADR-695 addendum
+                # of 2026-12-30, 20261230100000_core_default_ancestry) keep no row alone, as the read's time
+                bumped=(
+                    "read_at",
+                    "reconciled_at",
+                    "ancestry_read_at",
+                    "ancestry_github_id",
+                    "ancestry_branch",
+                    "ancestry_tip",
+                    "ancestry_doubt_at",
+                    "ancestry_void_at",
+                    "ancestry_cursor",
+                    "ancestry_cycle",
+                ),
+            ),
+        ),
         # the repositories an organization's installation reaches as GitHub last answered (ADR-1316 D-2, migration
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
@@ -1416,6 +1435,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what a person may do with a release as its page shows it, replaced as core_pull_acts"
             " (20261228164000_person_offers); derived from tables that keep their own history",
         ),
+        "core_default_answer": (
+            "3c",
+            "GitHub's answer per core repository and head of its default branch, replaced by the next read that asks it"
+            " and removed beyond heads.ANSWERS_MAX by every read and push (ADR-695 addendum of 2026-12-30,"
+            " 20261230100000_core_default_ancestry); derived from GitHub, which the reads ask again",
+        ),
         "fleet_answer": (
             "3c",
             "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
@@ -1712,8 +1737,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
             " repository's default branch or read that added a head or a doubt, with the head and its line (ADR-695"
-            " addendum of 2026-12-29, 20261229160000_core_default_head, 20261229214500_core_default_head_confirmed,"
-            " automerge/heads.py)",
+            " addendum of 2026-12-29, 20261229160000_core_default_head, 20261229214500_core_default_head_confirmed;"
+            " written only by the hub of before since 20261230100000_core_default_ancestry)",
         ),
         "audit_read_wait": (
             "kept",

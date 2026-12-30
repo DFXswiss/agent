@@ -2333,7 +2333,7 @@ class _Handler(DoubleHandler):
             },
         }
         if variables.get("first") is True:
-            data["defaultBranchRef"] = {"name": repo.default_branch} if repo.branch(repo.default_branch) else None
+            data["defaultBranchRef"] = self._hub_default(repo, variables)
             data["issues"] = {"totalCount": sum(1 for issue in repo.issues.values() if issue.state == "open")}
             index = 0
             while isinstance(variables.get(f"branch{index}"), str):
@@ -2362,6 +2362,35 @@ class _Handler(DoubleHandler):
             text = None if guard is None else repo.objects.blob(guard.sha).decode("utf-8", errors="replace")
             data["guardFile"] = None if text is None else {"text": text}
         return data
+
+    @staticmethod
+    def _hub_default(repo: Repo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        """`defaultBranchRef` of the hub's reconciliation: the name, the tip and, for every `base<i>` the query names,
+        GitHub's `compare` with that commit as the head (ADR-695 addendum of 2026-12-30); an unknown commit answers
+        null, as GitHub does for a ref it cannot resolve."""
+        tip = repo.branch(repo.default_branch)
+        if tip is None:
+            return None
+        found: dict[str, Any] = {"name": repo.default_branch, "target": {"oid": tip}}
+        contained = repo.ancestors(tip)
+        index = 0
+        while isinstance(variables.get(f"base{index}"), str):
+            base = str(variables[f"base{index}"])
+            if repo.objects.kind(base) != "commit":
+                found[f"base{index}"] = None
+            else:
+                ahead = len(repo.ancestors(base) - contained)
+                behind = len(contained - repo.ancestors(base))
+                status = "BEHIND" if ahead == 0 else "AHEAD" if behind == 0 else "DIVERGED"
+                status = "IDENTICAL" if base == tip else status
+                found[f"base{index}"] = {
+                    "status": status,
+                    "aheadBy": ahead,
+                    "baseTarget": {"oid": tip},
+                    "headTarget": {"oid": base},
+                }
+            index += 1
+        return found
 
     @staticmethod
     def _object_at(repo: Repo, tree: str, path: str) -> str | None:
