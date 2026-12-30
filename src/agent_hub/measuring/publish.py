@@ -187,15 +187,25 @@ def _faster(verdict: str | None, milliseconds: float | None, value: float) -> bo
     return verdict == "pass" or (milliseconds is not None and milliseconds <= value)
 
 
-def returned(change: store.Change, verdict: str | None, milliseconds: float | None, begun: datetime) -> bool:
+def returned(
+    change: store.Change,
+    verdict: str | None,
+    milliseconds: float | None,
+    begun: datetime,
+    develop: lists.Row | None = None,
+) -> bool:
     """Whether the line gives a row nobody measured its value of production back (ADR-2852 point 18), which a script
-    does before it enters a result the VM measured faster. The hub reads no values of production here and knows the line
-    by what no result of the run can be: a duration over the bound from before the run began (`begun`), with a VM that
-    was not slower. Such a line only makes a row worse than its VM found it, so it hides nothing."""
+    does before it enters a result the VM measured faster. Nobody measured a row whose line in the file holds no run, or
+    whose row in develop's list with its entries (`develop`) holds none: the line of a row that left the list and came
+    back may still have its run from before (ADR-3245 point 3). The hub reads no values of production here and knows the
+    line by what no result of the run can be: a duration over the bound from before the run began (`begun`), with a VM
+    that was not slower. Such a line only makes a row worse than its VM found it, so it hides nothing."""
     if change.list != lists.TIMES:
         return False
     before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
-    if before is None or before.state != lists.NEVER or after is None or after.at is None or after.duration is None:
+    if before is None or after is None or after.at is None or after.duration is None:
+        return False
+    if lists.NEVER not in (before.state, None if develop is None else develop.state):
         return False
     return after.duration > BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
 
@@ -220,7 +230,7 @@ def sound(
         same = _good(after) == (verdict == "pass")
     else:
         same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
-    back = begun is not None and returned(change, verdict, milliseconds, begun)
+    back = begun is not None and returned(change, verdict, milliseconds, begun, develop)
     return (same or back) and _ignore(before, after, develop)
 
 
@@ -243,7 +253,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
         if change is not None and not sound(change, verdict, milliseconds, develop, run.created_at):
             unfinished.append(text.Row(entry))
             continue
-        if change is None or returned(change, verdict, milliseconds, run.created_at):
+        if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else parsed(name, becomes)
             value = holds.duration if holds is not None and name == lists.TIMES else None
             if entered and value is not None and value > BOUND_MS and _faster(verdict, milliseconds, value):

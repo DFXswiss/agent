@@ -272,6 +272,48 @@ def test_only_an_older_slow_value_in_a_row_nobody_measured_is_one_of_production(
     assert not publish.sound(other, verdict, milliseconds, None, begun)
 
 
+def test_a_row_that_came_back_takes_its_value_whatever_run_its_line_still_holds(scene: Scene) -> None:
+    """The row left the list and came back by two entries (ADR-3245 point 3): the list says that nobody measured it,
+    and its line in the file still holds the run from before. Without the line the row stays due every night."""
+    was, back = took("GET /n", OLD, "20.0"), took("GET /n", REAL, "353.4")
+    lists_now = files()
+    lists_now[TIMES] += was + "\n"
+    scene.github.develop(lists_now)
+    scene.connection.execute(
+        "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state)"
+        " VALUES (%s, %s, 'develop', %s, 'GET /n', 'never')",
+        (ORG, scene.repo, TIME),
+    )
+    scene.run((store.Report(TIME, "GET /n", "a line", "pass", 20.0), was, back))
+    assert scene.publish() == 1
+    assert back in scene.github.branch().files[TIMES].split("\n")
+    body = scene.body()
+    assert {"| `GET /n` | production 353.4 ms, test VM 20.0 ms |", "- Not finished: 0"} <= set(body)
+
+
+@pytest.mark.parametrize(
+    ("state", "becomes", "milliseconds", "sound"),
+    [
+        ("never", (REAL, "353.4"), 20.0, True),
+        ("run", (REAL, "353.4"), 20.0, False),  # a row somebody measured takes none back
+        ("unreadable", (REAL, "353.4"), 20.0, False),
+        ("never", (REAL, "353.4"), 360.0, False),
+        ("never", (REAL, "90.0"), 20.0, False),
+        ("never", (NEWER, "353.4"), 20.0, False),
+        ("never", (AT, "20.0"), 20.0, True),  # the result of the run itself
+    ],
+)
+def test_a_row_of_develop_nobody_measured_excuses_no_other_line(
+    state: str, becomes: tuple[str, str], milliseconds: float, sound: bool
+) -> None:
+    develop = lists.Row("x", state, datetime.fromisoformat(OLD) if state == "run" else None)
+    change = store.Change(TIME, "x", took("x", OLD, "20.0"), took("x", *becomes))
+    verdict = "pass" if milliseconds <= publish.BOUND_MS else "fail"
+    assert publish.sound(change, verdict, milliseconds, develop, NOW + timedelta(hours=1)) == sound
+    ignored = store.Change(TIME, "x", change.was, change.becomes + SOON)  # it brings no ignore of its own
+    assert not publish.sound(ignored, verdict, milliseconds, develop, NOW + timedelta(hours=1))
+
+
 def test_the_next_run_updates_the_same_pull_request_and_keeps_what_it_did_not_finish(scene: Scene) -> None:
     scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
     assert scene.publish() == 1
