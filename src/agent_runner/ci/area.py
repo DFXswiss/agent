@@ -949,8 +949,8 @@ class Area:
         """The checks the runner before this one kept, under their IDs and keys (module docstring, **A restart of the
         runner**): those of this device's controller, with `placed` those of other controllers the hub placed here, or
         with `queued` those of the hub's own queue. Called once, before the area answers anything. A record that cannot
-        be read, that names another check or task than its file, or that shares its VM or its placement with one taken up
-        already is forgotten: its check is `not_found`."""
+        be read, that names another check or task than its file, or that shares its VM or its placement with one taken
+        up already is forgotten: its check is `not_found`."""
         wanted = (placed, queued)
         taken: list[Check] = []
         held: set[str] = set()
