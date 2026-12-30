@@ -645,6 +645,7 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
+core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time asked_at:time contained_at:time
 core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time read:flag
   stamp:number checked:number clean:flag
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
@@ -701,7 +702,7 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
   coordinated:flag reconciled_at:time decision_revision:number ancestry_read_at:time ancestry_github_id:number
-  ancestry_branch:clear ancestry_tip:code ancestry_bases:codes ancestry_doubt_at:time
+  ancestry_branch:clear ancestry_tip:code ancestry_doubt_at:time ancestry_cursor:number
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid

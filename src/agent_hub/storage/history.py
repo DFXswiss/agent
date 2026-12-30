@@ -904,8 +904,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "ancestry_github_id",
                     "ancestry_branch",
                     "ancestry_tip",
-                    "ancestry_bases",
                     "ancestry_doubt_at",
+                    "ancestry_cursor",
                 ),
             ),
         ),
@@ -1392,6 +1392,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "what a person may do with a release as its page shows it, replaced as core_pull_acts"
             " (20261228164000_person_offers); derived from tables that keep their own history",
+        ),
+        "core_default_answer": (
+            "3c",
+            "GitHub's answer per core repository and head of its default branch, replaced by the next read that asks it"
+            " and removed beyond heads.ANSWERS_MAX (ADR-695 addendum of 2026-12-30, 20261230100000_core_default_ancestry);"
+            " derived from GitHub, which every read asks again",
         ),
         "fleet_answer": (
             "3c",

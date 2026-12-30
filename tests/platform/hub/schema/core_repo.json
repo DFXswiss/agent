@@ -29,8 +29,8 @@
     ["ancestry_github_id", "bigint"],
     ["ancestry_branch", "text"],
     ["ancestry_tip", "text"],
-    ["ancestry_bases", "ARRAY"],
-    ["ancestry_doubt_at", "timestamp with time zone"]
+    ["ancestry_doubt_at", "timestamp with time zone"],
+    ["ancestry_cursor", "integer"]
   ],
   "defaults": [
     ["decision_revision", "0"]
@@ -55,9 +55,9 @@
       "migration 20261217195912_pull_overview)",
       "the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)",
       "the revision of the columns the stored decision reads (#2383, migration 20261223230115_core_repo_decision_revision)",
-      "GitHub's answer of the newest read which heads of the default branch the merge owner's proofs rest on it contains,",
-      "with the read's start, the repository's GitHub ID, the branch and its tip, and the hub's time of the newest",
-      "delivery that may mean the branch went back (ADR-695 addendum of 2026-12-30, migration",
+      "the newest read that kept GitHub's answers of the default branch's ancestry (hub.core_default_answer): its start,",
+      "the repository's GitHub ID, the branch and its tip; the hub's time of the newest sign that the branch may have",
+      "gone back, and the last open pull request the walk of the bases took (ADR-695 addendum of 2026-12-30, migration",
       "20261230100000_core_default_ancestry)"
     ],
     "defaults": [

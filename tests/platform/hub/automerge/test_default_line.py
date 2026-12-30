@@ -12,9 +12,13 @@ hub of before writing its rows during the rollout. After every step:
   REAL repository, except in the one window the addendum names: from GitHub's step back until the hub commits its first
   sign of it (the hand-off of a delivery it can recognise, the ledger's gap, the old hub's row in doubt, or a read that
   began `heads.STALE_S` seconds after the step back);
-- (b) liveness: a read that begins `heads.STALE_S` seconds after the hub's last sign, answers the current state and
-  names the base contained gives the proof back by itself; a read that names another default branch than the hub knew
-  is a sign itself.
+- (b) liveness: once the deliveries are quiet, at most three reads that each begin `heads.STALE_S` seconds after the
+  hub's last sign and answer the current state give the proof back by themselves (a read that sees a step back is a
+  sign itself, so the next one gives it back); a proof of more bases than one read asks is answered over several reads.
+
+The answers stay per base (`hub.core_default_answer`); a read in which the tip it asked is no longer in the current
+one, that names another GitHub ID or default branch, or that finds a base outside that was contained voids them all,
+so the window stays the one above (points 1 and 2 of the analysis of #4457 at e237e300, tests `test_point_*`).
 
 Each finding of Review 2 of #4440 has a test of its own here or through the hub's entry points
 (`tests/platform/hub/pulls/test_default_line_entry_points.py`, findings 3 to 5), each red on the code of #4440."""
@@ -120,9 +124,25 @@ class Hub:
         )
         return bool(found)
 
-    def wanted(self) -> list[str]:
+    def wanted(self) -> heads.Ask:
         with storing(self.desk.hub.pool) as connection:
             return heads.wanted(connection, self.repo)
+
+    def doubt(self) -> Any:
+        return self.kept()[2]
+
+    def read(self, began: Any, state: State, known: frozenset[str] | None = None, ask: heads.Ask | None = None) -> bool:
+        """A read that began at `began` and was answered from `state` (a replica's view): for each asked commit
+        contained, outside when GitHub knows it (`known`, every commit of the scene by default), else no answer. True
+        when the read was a sign of a step back itself (it moved the doubt)."""
+        asked = self.wanted() if ask is None else ask
+        before = self.doubt()
+        answers = {
+            commit: True if commit in state.contained else False if known is None or commit in known else None
+            for commit in asked.asked
+        }
+        self.answered(began, state.github_id, state.branch, state.tip, answers, asked)
+        return self.doubt() != before
 
     def doubted(self, branch: str, before: str | None, after: str | None, forced: bool, github_id: int) -> None:
         """The new hub's hand-off of a push delivery (`handoff._push`: plain is `forced` false with both heads)."""
@@ -158,17 +178,30 @@ class Hub:
             github_id,
         )
 
-    def answered(self, began: Any, github_id: int, branch: str, tip: str, contained: list[str]) -> bool:
+    def answered(
+        self,
+        began: Any,
+        github_id: int,
+        branch: str,
+        tip: str,
+        answers: dict[str, bool | None] | list[str],
+        ask: heads.Ask | None = None,
+    ) -> bool:
         """The reader kept a read that began at `began` (`reader._write_first`: `heads.answered` at the hub's time now,
-        then the repository's row)."""
+        then the repository's row); `answers` per asked commit, or the asked commits GitHub named contained (each other
+        one asked outside)."""
+        asked = self.wanted() if ask is None else ask
+        if isinstance(answers, list):
+            answers = {commit: commit in answers or commit == tip for commit in asked.asked}
         with storing(self.desk.hub.pool) as connection:
             found = heads.answered(
                 connection,
                 self.repo,
+                ask=asked,
                 github_id=github_id,
                 branch=branch,
                 tip=tip,
-                bases=contained,
+                answers=answers,
                 began=began,
                 now=self.now(),
             )
@@ -354,24 +387,25 @@ class Run:
             return
         self.reading = True
         lag = self.rng.randint(0, heads.STALE_S - 1)
-        wanted = self.hub.wanted()
-        self.put(event.at + self.rng.randint(0, 3), "answer", began=event.at, wanted=wanted, seen=event.at - lag)
+        ask = self.hub.wanted()
+        self.put(event.at + self.rng.randint(0, 3), "answer", began=event.at, ask=ask, seen=event.at - lag)
 
     def answered(self, event: Event) -> None:
         data, hub, world = event.data, self.hub, self.world
         state = world.seen(data["seen"])
-        default = hub.kept()[0]
-        contained = [base for base in data["wanted"] if base in state.contained]
+        ask: heads.Ask = data["ask"]
         current = state == world.state()
         quiet = all(at < data["began"] - heads.STALE_S for at in self.signs)
-        hub.answered(hub.start + timedelta(seconds=data["began"]), state.github_id, state.branch, state.tip, contained)
+        signed = hub.read(hub.start + timedelta(seconds=data["began"]), state, ask=ask)
         self.reading = False
         for step, at in list(self.open.items()):  # a read that began a minute after a step back answers it
             if at <= data["began"] - heads.STALE_S:
                 del self.open[step]
-        if state.branch != default:
-            self.sign(event.at, None)  # a read of another default branch is a doubt itself
-        elif current and quiet and self.base in contained:
+        if signed:
+            # a read of another default branch or GitHub ID, one whose asked tip left the branch or one in which a base
+            # contained before is outside is a doubt itself
+            self.sign(event.at, None)
+        elif current and quiet and self.base in ask.asked and self.base in state.contained:
             assert hub.proves(), f"(b) the good read that began at {data['began']} did not give the proof back"
             self.recovered += 1
 
@@ -432,23 +466,20 @@ class Run:
 
     def recover(self) -> None:
         """(b) at the end: with GitHub quiet, the owner's push on the default branch as it is and one read that begins a
-        minute after the hub's last sign give the proof back; a read of a branch the hub did not know is a sign itself,
-        so one more read then."""
+        minute after the hub's last sign and is no sign itself give the proof back; a read that is a sign (another
+        branch or ID, the asked tip gone, a base gone) is followed by one more read a minute later."""
         hub, world = self.hub, self.world
         elapsed = (hub.now() - hub.start).total_seconds()
         hub.at(max([*self.signs, elapsed]) + heads.STALE_S + 1)
         self.base = world.tip
         hub.pushed(world.commit(world.tip, "e"), world.tip)
-        for _ in range(2):
-            wanted = hub.wanted()
-            assert self.base in wanted
-            known = hub.kept()[0] == world.branch
-            contained = [base for base in wanted if base in world.state().contained]
-            hub.answered(hub.now(), world.github_id, world.branch, world.tip, contained)
-            if known:
+        for _ in range(3):
+            ask = hub.wanted()
+            assert self.base in ask.asked, "the base of the owner's push is not asked at the next read"
+            if not hub.read(hub.now(), world.state(), ask=ask):
                 break
             hub.at((hub.now() - hub.start).total_seconds() + heads.STALE_S + 1)
-        assert hub.proves(), "(b) one good read did not give the proof back"
+        assert hub.proves(), "(b) one good read that is no sign itself did not give the proof back"
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -468,11 +499,16 @@ def test_generated_orders_never_prove_a_base_outside_the_real_default_branch(
 # ------------------------------------------------------------------ the findings of Review 2 of #4440
 
 
+def state(tip: str, *contained: str, branch: str = "main", github_id: int = GITHUB_ID) -> State:
+    """GitHub's repository with the default branch `branch` at `tip`, which contains `contained` besides it."""
+    return State(github_id, branch, tip, frozenset({tip, *contained}))
+
+
 def test_finding_1_rows_of_the_hub_of_before_never_make_a_proof(checkpoints: Checkpoints) -> None:
     """Review 2 of #4440, finding 1 (HIGH): rows the hub of before wrote into `hub.core_default_head` (a late A->B and
     an A->C after the rewind B->A) made a false line through B, and the proof measured against B counted. Now no row of
-    that table counts, whenever it was written: only GitHub's answer does, and a row in doubt the old hub still writes
-    voids the answer as a doubt of the new hub would."""
+    that table counts, whenever it was written: only GitHub's answers do, and a row in doubt the old hub still writes
+    voids them as a doubt of the new hub would."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, B)
     for sha, read in ((A, True), (B, False), (C, False), (B, True)):  # the old hub's line A -> B -> C -> B, read
@@ -491,16 +527,18 @@ def test_finding_1_rows_of_the_hub_of_before_never_make_a_proof(checkpoints: Che
     assert hub.kept()[2] is None  # rows with a line set no doubt
     assert not hub.proves(), "a line of the hub of before proved a head without GitHub's answer"
     hub.at(10)
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A])  # GitHub: main is at A, B is not in it
+    hub.read(hub.now(), state(A))  # GitHub: main is at A, B is not in it
     assert not hub.proves(), "a proof measured against B counted although GitHub's answer does not contain B"
     hub.pushed("e6" * 20, A)
-    assert hub.proves()
     hub.at(20)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(30)
     hub.old_hub("main", False, B)  # the hub of before takes a forced push during the rollout: a row in doubt
     assert hub.kept()[2] == hub.now()
     assert not hub.proves(), "the old hub's row in doubt did not void the answer"
-    hub.at(20 + heads.STALE_S + 1)
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A])
+    hub.at(30 + heads.STALE_S + 1)
+    hub.read(hub.now(), state(A))
     assert hub.proves(), "one read did not give the proof back"
 
 
@@ -508,18 +546,23 @@ def test_finding_2_a_gap_counts_by_the_hubs_clock_never_by_github_s(checkpoints:
     """Review 2 of #4440, finding 2 (HIGH): the gap check compared GitHub's `delivered_at` with the hub's clock, so a
     lost forced push whose GitHub time lay before the read (GitHub's clock behind) was taken as answered. Now only the
     hub's time the ledger found the gap (`listed_at`) counts: a gap listed after the read began voids it whatever
-    GitHub's time, one listed long before it voids nothing, even with GitHub's time after the read."""
+    GitHub's time, one listed long before it voids nothing, even with GitHub's time after the read; the next kept read
+    folds it into the doubt."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, A)
     hub.gap(GITHUB_ID, skew=3600)  # GitHub's time an hour ahead, listed ten minutes before the read
     hub.at(600)
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A])
+    hub.read(hub.now(), state(A))
     assert hub.proves(), "a gap listed ten minutes before the read voided it because of GitHub's time"
     hub.at(630)
     hub.gap(GITHUB_ID, skew=-3600)  # GitHub's time an hour before the read, listed after it began
     assert not hub.proves(), "a gap listed after the read began did not void it (GitHub's clock behind)"
+    hub.at(630 + heads.STALE_S - 10)
+    hub.read(hub.now(), state(A))
+    assert not hub.proves(), "a read that began within the minute after the gap counted"
+    assert hub.kept()[2] is not None, "the kept read did not fold the gap into the doubt"
     hub.at(630 + heads.STALE_S + 1)
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A])
+    hub.read(hub.now(), state(A))
     assert hub.proves(), "one read did not give the proof back"
     hub.at(700 + heads.STALE_S)
     hub.gap(987_654_321, skew=0)  # a push of an ID no repository of the hub has: maybe this one created again
@@ -528,22 +571,25 @@ def test_finding_2_a_gap_counts_by_the_hubs_clock_never_by_github_s(checkpoints:
 
 def test_finding_3_a_repository_created_again_voids_the_answer(checkpoints: Checkpoints) -> None:
     """Review 2 of #4440, finding 3 (HIGH): a repository created again under its name with another GitHub ID inherited
-    the line. Now a push of another ID than the hub keeps voids the answer at once, a plain one too, and an answer
-    counts only for the repository's current GitHub ID."""
+    the line. Now a push of another ID than the hub keeps voids the answers at once, a plain one too, and they count
+    only for the repository's current GitHub ID."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, A)
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A])
+    hub.read(hub.now(), state(A))
     assert hub.proves()
     hub.at(10)
     hub.doubted("main", A, B, False, GITHUB_ID + 1)  # a plain push, but of the repository created again
     assert not hub.proves(), "a push of another GitHub ID did not void the answer"
     hub.at(10 + heads.STALE_S + 1)
-    hub.answered(hub.now(), GITHUB_ID + 1, "main", B, [])  # the new repository has no A
+    assert hub.read(hub.now(), state(B, github_id=GITHUB_ID + 1))  # the new repository has no A: a sign itself
     assert not hub.proves()
     hub.desk.execute(
-        "UPDATE hub.core_repo SET ancestry_github_id = %s, ancestry_bases = %s WHERE id = %s",
-        GITHUB_ID,
-        [A],
+        "UPDATE hub.core_repo SET ancestry_github_id = %s, ancestry_doubt_at = NULL WHERE id = %s", GITHUB_ID, hub.repo
+    )
+    hub.desk.execute(
+        "UPDATE hub.core_default_answer SET asked_at = %s, contained_at = %s WHERE repo_id = %s",
+        hub.now(),
+        hub.now(),
         hub.repo,
     )
     assert not hub.proves(), "an answer for another GitHub ID than the repository's counted"
@@ -552,33 +598,34 @@ def test_finding_3_a_repository_created_again_voids_the_answer(checkpoints: Chec
 def test_a_read_of_another_default_branch_is_a_doubt_itself(checkpoints: Checkpoints) -> None:
     """Finding 4 of Review 2 of #4440 and the race it opens: a forced push of the new default branch delivered before
     the read that names the new branch was compared with the old name and taken as no doubt. So that read is a doubt
-    itself, at the hub's time it keeps the answer; the next read alone gives the proof back."""
+    itself, at the hub's time it keeps the answer; a later read gives the proof back."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, A)
     hub.doubted("trunk", B, C, True, GITHUB_ID)  # GitHub's default branch is trunk already; the hub still keeps main
     assert hub.kept()[2] is None
     hub.at(heads.STALE_S + 1)
-    assert hub.answered(hub.now() - timedelta(seconds=30), GITHUB_ID, "trunk", B, [A])  # a replica from before
+    assert hub.read(hub.now() - timedelta(seconds=30), state(B, A, branch="trunk"))  # a replica from before
     assert hub.kept()[0] == "trunk"
     assert hub.kept()[2] == hub.now()
     assert not hub.proves(), "the read that found another default branch counted"
     hub.at(2 * heads.STALE_S + 2)
-    hub.answered(hub.now(), GITHUB_ID, "trunk", C, [])  # A left with the forced push
+    assert hub.read(hub.now(), state(C, branch="trunk"))  # A left with the forced push: the tip B and A are gone
     assert not hub.proves()
     hub.pushed("e6" * 20, C)
     hub.at(3 * heads.STALE_S + 3)
-    assert hub.answered(hub.now(), GITHUB_ID, "trunk", C, [C])
+    assert not hub.read(hub.now(), state(C, branch="trunk"))
     assert hub.proves()
 
 
 def test_finding_6_the_decision_records_name_the_rule_that_holds() -> None:
     """Review 2 of #4440, finding 6 (LOW): ADR-695 and 02-data-model.md named the line of `hub.core_default_head` as the
-    rule while the code made an exception for chains. Both now name GitHub's answer kept in `hub.core_repo`."""
+    rule while the code made an exception for chains. Both now name GitHub's answers kept per base."""
     adr = (ROOT / "docs/platform/adr/695-auto-merge-per-task-and-pull-request.md").read_text(encoding="utf-8")
     model = (ROOT / "docs/platform/spec/02-data-model.md").read_text(encoding="utf-8")
     for text in (adr, model):
         assert "20261230100000_core_default_ancestry" in text
-        assert "ancestry_bases" in text
+        assert "core_default_answer" in text
+        assert "core_default_since" in text
 
 
 def test_the_reader_asks_the_heads_the_ways_back_rest_on(checkpoints: Checkpoints) -> None:
@@ -589,7 +636,7 @@ def test_the_reader_asks_the_heads_the_ways_back_rest_on(checkpoints: Checkpoint
     hub.pushed("e5" * 20, A, ["e6" * 20])
     hub.at(1)
     hub.written("e6" * 20, B, [])
-    assert hub.wanted() == [B, A]
+    assert hub.wanted().bases == (B, A)
     hub.at(2)
     hub.desk.execute(
         "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
@@ -602,9 +649,139 @@ def test_the_reader_asks_the_heads_the_ways_back_rest_on(checkpoints: Checkpoint
         C,
         hub.now(),
     )
-    assert hub.wanted() == [B, A]
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A])
+    assert hub.wanted().bases == (B, A)
+    hub.read(hub.now(), state(A))
     assert not hub.proves(), "a way back counted with a base GitHub did not name contained"
     hub.at(3)
-    assert hub.answered(hub.now(), GITHUB_ID, "main", A, [A, B])
+    hub.read(hub.now(), state(A, B))
     assert hub.proves()
+
+
+# ------------------------------------------------------------------ the second analysis before the merge of #4457
+
+
+def chain(hub: Hub, count: int, world: World) -> list[str]:
+    """The owner's present head with a way back of `count` rows, each measured against another head of the default
+    branch, all contained in GitHub's branch; the bases, the oldest push first."""
+    bases = []
+    for _ in range(count):
+        world.tip = world.commit(world.tip)
+        bases.append(world.tip)
+    heads_of = [world.commit(None, "e") for _ in range(count)]
+    for index in reversed(range(1, count)):
+        hub.at(count - index)
+        hub.written(heads_of[index], bases[index], [heads_of[index + 1]] if index + 1 < count else [])
+    hub.at(count)
+    hub.pushed(heads_of[0], bases[0], [heads_of[1]] if count > 1 else [])
+    return bases
+
+
+def test_point_1_a_proof_of_more_bases_than_a_read_asks_counts_and_the_oldest_is_asked(
+    checkpoints: Checkpoints,
+) -> None:
+    """Second analysis of #4457, point 1 (HIGH, liveness): with more than 50 bases the newest 50 were always asked and
+    the oldest never, and a proof of more than 50 bases never counted, because every read replaced the whole answer.
+    Now the answers stay per base: a way back of 120 rows with 120 bases counts after at most ceil(120 / 16) + 1 reads,
+    every base is asked, the oldest included, and no read gives the proof before every base has an answer."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    bases = chain(hub, 120, world)
+    asked: set[str] = set()
+    reads = 0
+    while not hub.proves():
+        assert reads <= -(-120 // heads.BASES_PER_READ) + 1, "the proof did not come back within the bound of reads"
+        ask = hub.wanted()
+        assert len(ask.bases) <= heads.BASES_PER_READ
+        asked |= set(ask.asked)
+        hub.at(200 + reads)
+        assert not hub.read(hub.now(), world.state(), ask=ask)
+        reads += 1
+        assert hub.proves() == (set(bases) <= asked)
+    assert bases[-1] in asked and bases[0] in asked
+    assert reads > 120 // heads.BASES_PER_READ
+
+
+def test_point_1_a_lost_forced_push_is_a_sign_of_the_next_read(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 1, the guard that makes keeping the answers safe: GitHub forces the default branch
+    back, and neither the delivery nor a gap ever reaches the hub. The proof may count only in the window, until the
+    first read that began a minute after the step back: the tip it asks (the one the read before found) is not in the
+    current tip, so that read voids every answer kept before, its own too; the read after it gives the proof back."""
+    hub, world = scene(checkpoints), World()
+    world.tip = world.commit(None)
+    world.tip = world.commit(world.tip)
+    hub.pushed("e5" * 20, world.tip)
+    gone = world.tip
+    assert not hub.read(hub.now(), world.state())
+    assert hub.proves()
+    hub.at(100)
+    old_world = world.state()
+    world.tip = world.commit(world.parents[gone])  # forced beside it: `gone` left the branch; nothing delivered
+    hub.at(130)
+    assert hub.proves()  # the window: no sign yet
+    assert not hub.read(hub.now() - timedelta(seconds=20), old_world)  # a read before the step back, stale: window
+    hub.at(100 + heads.STALE_S + 1)
+    assert hub.read(hub.now(), world.state()), "the read after the lost forced push did not see the step back"
+    assert not hub.proves(), "a proof measured against a head the lost forced push took away counted after the read"
+    hub.pushed("e6" * 20, world.tip)
+    hub.at(100 + 2 * heads.STALE_S + 2)
+    assert not hub.read(hub.now(), world.state())
+    assert hub.proves()
+    hub.pushed("e7" * 20, gone)
+    hub.at(100 + 3 * heads.STALE_S + 3)
+    hub.read(hub.now(), world.state())
+    assert not hub.proves(), "a head the step back took away counted again"
+
+
+def test_point_2_a_read_of_another_github_id_is_a_doubt(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 2: a read that names another GitHub ID than the hub kept is a sign itself, so a
+    stale answer of the old repository cannot count; a read a minute later gives the proof back."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(A))
+    assert hub.proves()
+    hub.at(10)
+    assert hub.read(hub.now(), state(A, github_id=GITHUB_ID + 7))
+    assert not hub.proves(), "a read of another GitHub ID counted"
+    hub.at(10 + heads.STALE_S - 5)
+    hub.read(hub.now(), state(A, github_id=GITHUB_ID + 7))
+    assert not hub.proves(), "a read that began within the minute counted"
+    hub.at(10 + heads.STALE_S + 1)
+    assert not hub.read(hub.now(), state(A, github_id=GITHUB_ID + 7))
+    assert hub.proves()
+
+
+def test_point_2_a_base_contained_before_and_outside_now_is_a_doubt(checkpoints: Checkpoints) -> None:
+    """Second analysis of #4457, point 2: a read in which a base an earlier read found contained is outside is a sign
+    itself, also when its tip still contains the tip asked (the comparisons of one answer from replicas of different
+    age), so a stale answer of a read begun less than a minute later cannot bring the old state back."""
+    hub = scene(checkpoints)
+    hub.pushed("e5" * 20, A)
+    hub.read(hub.now(), state(C, A))
+    assert hub.proves()
+    hub.at(10)
+    ask = hub.wanted()
+    assert ask.tip == C
+    assert hub.read(hub.now(), state(C), ask=ask), "a base found contained before and outside now was no sign"
+    assert not hub.proves()
+    hub.at(40)
+    assert not hub.read(hub.now(), state(C, A))  # stale, begun 30 seconds after the sign
+    assert not hub.proves(), "a stale answer within the minute brought the old state back"
+    hub.at(10 + heads.STALE_S + 1)
+    assert not hub.read(hub.now(), state(C, A))
+    assert hub.proves()
+
+
+def test_point_1_the_kept_answers_are_bounded(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Second analysis of #4457, point 1: a read removes the answers beyond `heads.ANSWERS_MAX`, the ones a walk or a
+    push named longest ago first, so a repository never keeps more."""
+    monkeypatch.setattr(heads, "ANSWERS_MAX", 5)
+    hub = scene(checkpoints)
+    for number in range(20):
+        hub.at(number)
+        with storing(hub.desk.hub.pool) as connection:
+            connection.execute(heads._WANTED, {"repo": hub.repo, "bases": [f"{number:040x}"], "now": hub.now()})
+    hub.at(30)
+    hub.read(hub.now(), state(A))
+    rows = hub.desk.rows("SELECT base FROM hub.core_default_answer WHERE repo_id = %s ORDER BY base", hub.repo)
+    assert len(rows) == 5
+    assert [row[0] for row in rows][-1] == f"{19:040x}"

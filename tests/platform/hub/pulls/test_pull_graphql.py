@@ -460,6 +460,8 @@ def test_the_first_page_names_what_github_says_the_default_branch_contains() -> 
     }
     page = graphql.parse_page(page_answer(defaultBranchRef=default), first=True, guard=False, branches=(), bases=bases)
     assert (page.default_branch, page.default_tip, page.contained) == ("main", SHA, bases[:2])
+    # outside only for a comparison of exactly the asked head and the tip with something ahead; anything else no answer
+    assert page.compared == {**dict.fromkeys(bases), bases[0]: True, bases[1]: True, other: False}
     unnamed = graphql.parse_page(
         page_answer(defaultBranchRef={"name": "main", "base0": compared("BEHIND", bases[0])}),
         first=True,
@@ -468,12 +470,34 @@ def test_the_first_page_names_what_github_says_the_default_branch_contains() -> 
         bases=bases[:1],
     )
     assert (unnamed.default_tip, unnamed.contained) == (None, ())
-    assert graphql.ancestry({"target": {"oid": "x"}, "base0": compared("BEHIND", bases[0])}, bases[:1]) == (None, ())
-    assert graphql.ancestry(None, bases) == (None, ())
+    found = graphql.ancestry({"target": {"oid": "x"}, "base0": compared("BEHIND", bases[0])}, bases[:1])
+    assert found == (None, {bases[0]: None})
+    assert graphql.ancestry(None, bases) == (None, dict.fromkeys(bases))
+    assert graphql.ancestry(default, (bases[2],))[1] == {bases[2]: None}, "base0 compared another head than asked"
     later = graphql.parse_page(
         page_answer(defaultBranchRef=default), first=False, guard=False, branches=(), bases=bases
     )
     assert (later.default_tip, later.contained) == (None, ())
+
+
+def test_github_s_rest_compare_reads_as_the_comparison_of_the_first_page() -> None:
+    """Second analysis of #4457, point 3: where GitHub takes no commit as `headRef`, the reader asks the REST compare
+    `/repos/{repo}/compare/{tip}...{commit}`, read as `ancestry` reads a comparison: contained for `behind` or
+    `identical` with nothing ahead, outside for `ahead` or `diverged` with something ahead, each only when GitHub
+    compared exactly the tip; anything else no answer."""
+
+    def rest(status: Any, ahead: Any = 0, base: Any = SHA) -> dict[str, Any]:
+        return {"status": status, "ahead_by": ahead, "base_commit": {"sha": base}, "commits": []}
+
+    assert graphql.compared_rest(rest("behind"), SHA) is True
+    assert graphql.compared_rest(rest("identical"), SHA) is True
+    assert graphql.compared_rest(rest("diverged", 3), SHA) is False
+    assert graphql.compared_rest(rest("ahead", 1), SHA) is False
+    assert graphql.compared_rest(rest("behind", base="c" * 40), SHA) is None, "another tip than asked"
+    assert graphql.compared_rest(rest("behind", ahead=True), SHA) is None
+    assert graphql.compared_rest(rest("diverged", 0), SHA) is None
+    assert graphql.compared_rest({"status": "behind", "ahead_by": 0}, SHA) is None
+    assert graphql.compared_rest(None, SHA) is None
 
 
 @pytest.mark.parametrize(

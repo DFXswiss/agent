@@ -1026,20 +1026,44 @@ Pushes every five seconds with answers six seconds behind never let a read match
 Rebuilding the branch's history from deliveries, clocks and rows cannot be made sound, so the hub no longer rebuilds it (hub migration `20261230100000_core_default_ancestry`, `agent_hub.automerge.heads`).
 
 **The rule.**
-A row of `hub.core_head_write` counts only when GitHub's answer of the hub's newest read names its `base_sha` contained in the default branch, and nothing since may mean that the branch went back:
+A row of `hub.core_head_write` counts only when a kept answer of GitHub names its `base_sha` contained in the default branch, in a read that began more than a minute after the newest sign that the branch may have gone back:
 
-1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }`
-   for the bases the proofs of the open pull requests rest on (`heads.wanted`, the owners' newest rows over their ways back, the newest first, at most `heads.BASES_MAX` = 50);
-   a base is contained when the status is `BEHIND` or `IDENTICAL`, `aheadBy` is 0, `headTarget` is exactly the base and `baseTarget` exactly the tip the same answer names;
-2. `hub.core_repo` keeps that answer of the newest read: the hub's time before it asked (`ancestry_read_at`), GitHub's ID (`ancestry_github_id`), the default branch (`ancestry_branch`), its tip (`ancestry_tip`) and the contained bases (`ancestry_bases`); an older read never replaces a newer one;
-3. `hub.core_head_chain` counts the answer only for the repository's current GitHub ID and default branch, while the newest doubt (`ancestry_doubt_at`) and every gap of a push the hub never stored (`hub.gh_delivery_gap` of the repository's ID, of none, or of an ID no repository of the hub has, by `listed_at`) are older than a minute before the read began (`heads.STALE_S`);
-4. a doubt is the hub's time of a push to the default branch that is not a plain forward push (forced, deleted, created), of any push whose repository has another GitHub ID than the hub keeps,
+1. the first page of every reconciliation asks `defaultBranchRef { name target { oid } base<i>: compare(headRef: $base<i>) { status aheadBy baseTarget { oid } headTarget { oid } } }` (`heads.wanted`, `heads.Ask`) for
+   (a) the tip the newest kept read found (`hub.core_repo.ancestry_tip`),
+   (b) the bases without a valid answer, the ones never asked first, then the ones asked longest ago, and
+   (c) the bases with a valid answer asked longest ago, renewed; at most `heads.BASES_PER_READ` = 16 bases besides the tip;
+   a base is wanted when a push of a merge owner's task names it (`heads.published`) or the walk of the open pull requests finds it (`heads.PULLS_PER_READ` = 5 open pull requests a read after `ancestry_cursor`, wrapping round, at most `heads.DEPTH` + 1 = 201 rows of each one's way back, before the bases are gathered);
+   a base is contained when the status is `BEHIND` or `IDENTICAL`, `aheadBy` is 0, `headTarget` is exactly the base and `baseTarget` exactly the tip the same answer names, outside when it is `AHEAD` or `DIVERGED` with something ahead, and anything else is no answer;
+2. `hub.core_default_answer` keeps one answer per repository and base: when it was last wanted (`wanted_at`), the start of the newest kept read that asked it (`asked_at`) and of the newest that found it contained (`contained_at`, null after an answer outside, unchanged after no answer);
+   at most `heads.ANSWERS_MAX` = 4000 rows per repository stay, every read removes the ones wanted longest ago;
+3. `hub.core_repo` keeps the newest kept read: the hub's time before it asked (`ancestry_read_at`), GitHub's ID (`ancestry_github_id`), the default branch (`ancestry_branch`) and its tip (`ancestry_tip`);
+   a read keeps its answers only when it began after that read and asked exactly that tip, so an older read never replaces a newer one, and its tip being contained in the tip it found chains every answer kept before to the current tip;
+4. `hub.core_default_since(repo)` answers from when an answer counts: never while there is no kept read or it is of another GitHub ID or default branch than the repository has now, otherwise a minute (`heads.STALE_S`) after the newest sign;
+   `hub.core_head_chain` counts a row only while its base's `contained_at` is later;
+5. a sign is the hub's time of a push to the default branch that is not a plain forward push (forced, deleted, created), of any push whose repository has another GitHub ID than the hub keeps,
    of a row in doubt the hub of before still writes during the rollout (trigger `core_default_head_doubt`),
-   and of a read that names another default branch than the hub kept (a forced push of the new branch delivered before it was compared with the old name).
+   of a read that names another default branch or another GitHub ID than the hub kept,
+   of a read in which the tip it asked is no longer contained in the tip it found (a step back GitHub applied, whatever the hub received of it: also a forced push whose delivery was lost),
+   of a read in which a base an earlier read found contained is outside (so a stale answer of a read begun less than a minute later cannot bring the old state back),
+   and of every gap of a push the hub never stored (`hub.gh_delivery_gap` of the repository's ID, of none, or of an ID no repository of the hub has, by `listed_at`, live from a minute before the newest kept read and folded into `ancestry_doubt_at` by the next).
 
 A plain forward push voids nothing: it only adds ancestors.
-Every doubt means no exemption until the next read, and that read alone gives it back; nothing is derived from earlier rows, and only the hub's clock is compared with the hub's clock.
-After a read that named another default branch, the next read gives it back.
+Every sign voids all answers kept before at once, so the window stays what it was with one answer per repository; nothing is derived from earlier rows, and only the hub's clock is compared with the hub's clock.
+The read that sees a step back keeps its sign at the hub's time it keeps the answers, so its own answers are void too, and the next read gives the proof back.
+A proof of more bases than one read asks is answered over several reads: an answer stays valid until a sign, and the bases without one are asked first, the longest waiting first, so every base is asked and no proof of up to 200 heads stays unanswered.
+
+**Where GitHub takes no commit as `headRef`.**
+GitHub documents `Ref.compare(headRef: String!)` as "the head ref to compare against"; a public report of 2023 says a commit is not taken, newer ones say it is, and this repository has recorded no answer of it (only REST compares of two SHAs, which GitHub documents).
+The tip is always asked, so it is the probe: when GitHub names the kept tip as the tip and the tip's comparison with itself is not `IDENTICAL` (null or an error), the reader (`agent_hub.pulls.reader`, never the executor) asks GitHub's REST compare `/repos/{repo}/compare/{tip}...{base}` from then on, logged once per process, at most `heads.REST_MAX` = 4 requests a read:
+the kept tip against the current one when the tip moved, then the bases without a valid answer, the longest waiting first; the first page then asks no comparisons.
+
+**A first page that fails with the comparisons.**
+The cost of the comparisons at GitHub is not measured; a first page that fails or times out as a whole while it asked comparisons is asked once more without them, and the read keeps no answers (its bases stay unanswered), so the reconciliation of the repository goes on.
+16 bases besides the tip (a third of the 50 of before) keep the page close to the one without comparisons; since the answers stay per base, a proof of 200 bases has all its answers after 13 reads.
+
+**The hint of the gaps.**
+A gap of an unknown GitHub ID or of none voids every repository of the hub.
+The ledger's `hook` is the App's one webhook (`app:<App ID>`) and it records no name and no installation, so it cannot tell which repository such a gap concerns; the rule stays as it is.
 
 **Why a field of GitHub, not a derivation.**
 The hub keeps no commit graph and the rows of `hub.core_head_write` name only heads and boundaries, never the commits between them, so the commits of a comparison of the tip with a head cannot be matched with the owners' tasks.
@@ -1057,8 +1081,11 @@ The hub of before writes no answer, so a repository has no exemption until the n
 A forced push only the hub of before took sets the doubt through the trigger.
 
 **Cost.**
-No GitHub request is added, neither in the merge path nor by the executor (E-93): the comparisons ride in the first page of the existing reconciliation.
-A proof costs one primary key probe of `hub.core_repo`, one range of the gaps by `listed_at` (index `gh_delivery_gap_listed_push`) and one probe per proven head; a read one recursive selection of the bases over the open pull requests and one update by primary key; a delivery one update by primary key (`test_merge_owners_timing.py`).
+No GitHub request is added in the merge path or by the executor (E-93): the comparisons ride in the first page of the existing reconciliation (at most 17 instead of 50).
+Only where GitHub takes no commit as `headRef` does a read add REST compares, at most 4; a first page that fails with the comparisons is asked once more without them.
+A proof costs one primary key probe of `hub.core_repo`, one range of the gaps by `listed_at` (index `gh_delivery_gap_listed_push`) and per proven head one probe of its row and one of its answer;
+a read the walk of 5 open pull requests (at most 1005 probes of `core_head_write_head`, whatever number of pull requests are open and however long their ways are), three ranges of `core_default_answer_asked`, and the updates by primary key, the insert of the found bases and one trim by `core_default_answer_wanted`;
+a delivery one update by primary key (`test_merge_owners_timing.py`, also with 500 open pull requests of 200 heads each).
 The tests run generated orders against a model of the real repository (`test_default_line.py`) and each finding through the hub's entry points (`test_default_line_entry_points.py`).
 There is no new feature switch; the owner asked for none.
 

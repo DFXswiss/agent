@@ -442,8 +442,8 @@ class WrittenHead(Strict):
     device could not name them, so the head has no proof."""
     base_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
     """The head of the default branch the walk of the boundaries passed over (`agent_runner.github.push.walked`): the
-    boundaries count only while GitHub's answer of the hub's newest read names it contained in the default branch
-    (`hub.core_repo.ancestry_bases`, `agent_hub.automerge.heads`); absent: they prove nothing."""
+    boundaries count only while a kept answer of GitHub names it contained in the default branch since the last doubt
+    (`hub.core_default_answer`, `agent_hub.automerge.heads`); absent: they prove nothing."""
 
 
 class NoHead(Strict):

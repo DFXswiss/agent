@@ -368,18 +368,22 @@ def read_found(
     the answer named a base."""
     desk = checkpoints.outbox.desk
     repo, kept = scene_repo(checkpoints)
-    [(stored,)] = desk.rows("SELECT github_id FROM hub.core_repo WHERE id = %s", repo)
+    [(stored, kept_tip)] = desk.rows("SELECT github_id, ancestry_tip FROM hub.core_repo WHERE id = %s", repo)
     named = kept if branch is None else branch
     identity = stored if github_id is None else github_id
     began = desk.hub.clock.advance(heads.STALE_S + 1)
+    inside = tuple(dict.fromkeys((tip, *contained)))
+    # the read asks the kept tip and the bases (`heads.wanted`), each named as wanted; GitHub's answer per commit
+    ask = heads.Ask(kept_tip, tuple(base for base in inside if base != kept_tip), 0, inside)
     with storing(desk.hub.pool) as connection:
         found = heads.answered(
             connection,
             repo,
+            ask=ask,
             github_id=identity,
             branch=named,
             tip=tip,
-            bases=(tip, *contained),
+            answers={commit: commit in inside for commit in ask.asked},
             began=began,
             now=began,
         )

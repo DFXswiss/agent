@@ -581,8 +581,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
-    # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answer in `hub.core_repo` does, and a
-    # restored hub's first read answers again); carried as the record while the table exists
+    # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`
+    # do, which are not carried: a restored hub's reads answer again); carried as the record while the table exists
     TableRule("core_default_head", "org_id = %(org)s", append_only=True),
     # the org's release branches (ADR-3800, amendment of 2026-12-29)
     TableRule("org_release_branches", "org_id = %(org)s"),
@@ -935,6 +935,10 @@ EXCLUDED: Mapping[str, str] = {
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
         " the restored hub builds it again for its first reader"
+    ),
+    "core_default_answer": (
+        "GitHub's answers of the default branches' ancestry per base (migration 20261230100000_core_default_ancestry),"
+        " derived: the restored hub's reads ask GitHub again, and until then no merge owner's proof counts (fail closed)"
     ),
     "fleet_platform_step": (
         "the load and the work of the whole platform per step of the fleet's charts (migration"

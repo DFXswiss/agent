@@ -2922,7 +2922,9 @@
    "WAITING_MAX": "size"
   },
   "src/agent_hub/automerge/heads.py": {
-   "BASES_MAX": "size"
+   "ANSWERS_MAX": "size",
+   "FOUND_MAX": "size",
+   "REST_MAX": "size"
   },
   "src/agent_hub/automerge/owners.py": {
    "CHAIN_MAX": "size",

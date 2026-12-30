@@ -130,8 +130,9 @@ def reconcile_query(branches: int, lists: int = 0, bases: int = 0) -> str:
     """The query of one page of a repository's open pull requests, with `branches` listed branches and the blob IDs of
     `lists` files (`agent_hub.pulls.lists`) and the tree IDs of their folders (variables `entries0`, ...) on page
     one, and there the default branch's tip and GitHub's comparison of the default branch with each of `bases` commits
-    (variables `base0`, ...; `agent_hub.automerge.heads.wanted`, ADR-695 addendum of 2026-12-30): a field of the
-    request the reader makes anyway, never a request of its own."""
+    (variables `base0`, ...: the kept tip first, then at most `agent_hub.automerge.heads.BASES_PER_READ` bases;
+    `agent_hub.automerge.heads.wanted`, ADR-695 addendum of 2026-12-30): a field of the request the reader makes anyway,
+    never a request of its own."""
     names = "".join(f", $branch{index}: String!" for index in range(branches))
     objects = [f"{kind}{index}" for kind in ("list", "entries") for index in range(lists)]
     names += "".join(f", ${name}: String!" for name in objects)
@@ -493,9 +494,14 @@ class Page:
     default_tip: str | None = None
     """The head of the default branch on page one (`defaultBranchRef.target`), listed or not; None when GitHub names
     none."""
-    contained: tuple[str, ...] = ()
-    """The asked heads (`reconcile_query`'s `bases`) GitHub named contained in the default branch at exactly
-    `default_tip` (`ancestry`, `agent_hub.automerge.heads.answered`)."""
+    compared: Mapping[str, bool | None] = field(default_factory=dict)
+    """GitHub's answer per asked commit (`reconcile_query`'s `bases`) of the default branch at exactly `default_tip`
+    (`ancestry`, `agent_hub.automerge.heads.answered`): True contained, False outside, None no answer."""
+
+    @property
+    def contained(self) -> tuple[str, ...]:
+        """The asked commits GitHub named contained in the default branch."""
+        return tuple(base for base, state in self.compared.items() if state is True)
 
 
 def _oid(value: Any, key: str) -> str | None:
@@ -505,30 +511,50 @@ def _oid(value: Any, key: str) -> str | None:
     return found.lower() if isinstance(found, str) and _SHA.fullmatch(found.lower()) else None
 
 
-def ancestry(default: Any, bases: Sequence[str]) -> tuple[str | None, tuple[str, ...]]:
-    """The default branch's tip and the heads of `bases` GitHub's answer names contained in it (ADR-695 addendum of
-    2026-12-30): its comparison of the default branch with the head (`base<index>`) is `BEHIND` or `IDENTICAL`, nothing
-    of the head is ahead, it compared exactly the head asked and exactly the tip the same answer names. A comparison
-    GitHub could not make (null, an error on its path, a head it does not know) or of another form is no answer, so it
-    names nothing contained; it never makes the read invalid."""
+OUTSIDE = frozenset({"AHEAD", "DIVERGED"})
+"""The states of the same comparison in which the commit is not contained in the default branch (`ancestry`)."""
+
+
+def _state(status: Any, ahead: Any, base_tip: str | None, tip: str) -> bool | None:
+    """True contained, False outside, None no answer: of a comparison of exactly `tip` with the asked commit."""
+    if base_tip != tip or type(ahead) is not int:
+        return None
+    if status in COMPARED and ahead == 0:
+        return True
+    if status in OUTSIDE and ahead > 0:
+        return False
+    return None
+
+
+def ancestry(default: Any, bases: Sequence[str]) -> tuple[str | None, dict[str, bool | None]]:
+    """The default branch's tip and GitHub's answer per commit of `bases` (ADR-695 addendum of 2026-12-30): contained
+    when its comparison of the default branch with the commit (`base<index>`) is `BEHIND` or `IDENTICAL` and nothing of
+    the commit is ahead, outside when it is `AHEAD` or `DIVERGED` with something ahead, each only when it compared
+    exactly the commit asked and exactly the tip the same answer names. A comparison GitHub could not make (null, an
+    error on its path, a commit it does not know) or of another form is no answer (None); it never makes the read
+    invalid. Without a tip every commit has no answer."""
     tip = _oid(default, "target")
     if tip is None or not isinstance(default, dict):
-        return tip, ()
-    found: list[str] = []
+        return tip, dict.fromkeys(bases)
+    found: dict[str, bool | None] = {}
     for index, base in enumerate(bases):
         compared = default.get(f"base{index}")
-        if not isinstance(compared, dict):
+        if not isinstance(compared, dict) or _oid(compared, "headTarget") != base:
+            found[base] = None
             continue
-        ahead = compared.get("aheadBy")
-        if (
-            compared.get("status") in COMPARED
-            and type(ahead) is int
-            and ahead == 0
-            and _oid(compared, "baseTarget") == tip
-            and _oid(compared, "headTarget") == base
-        ):
-            found.append(base)
-    return tip, tuple(found)
+        found[base] = _state(compared.get("status"), compared.get("aheadBy"), _oid(compared, "baseTarget"), tip)
+    return tip, found
+
+
+def compared_rest(data: Any, tip: str) -> bool | None:
+    """GitHub's REST answer of `/repos/{repo}/compare/{tip}...{base}` (`agent_hub.pulls.reader`, where GitHub does not
+    take a commit as `headRef`) as `ancestry` reads a comparison: `behind` or `identical` with nothing ahead, `ahead` or
+    `diverged` with something ahead, each only for exactly `tip` as its base commit."""
+    if not isinstance(data, dict):
+        return None
+    status, commit = data.get("status"), data.get("base_commit")
+    named = _oid({"base": {"oid": commit.get("sha")}}, "base") if isinstance(commit, dict) else None
+    return _state(status.upper() if isinstance(status, str) else None, data.get("ahead_by"), named, tip)
 
 
 @dataclass(frozen=True)
@@ -669,7 +695,7 @@ def parse_page(
     if not first:
         return page
     default = _get(repository, "defaultBranchRef")
-    tip, contained = ancestry(default, bases)
+    tip, compared = ancestry(default, bases)
     return Page(
         page.github_id,
         page.private,
@@ -682,7 +708,7 @@ def parse_page(
         _object_ids(answer, repository, "list", lists),
         _object_ids(answer, repository, "entries", lists),
         tip,
-        contained,
+        compared,
     )
 
 
