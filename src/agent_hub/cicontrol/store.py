@@ -547,9 +547,9 @@ def keep_link(connection: Connection, check: UUID, url: str, now: datetime) -> b
 
 
 def give_up_link(connection: Connection, check: UUID, now: datetime) -> str | None:
-    """Release the placement of a check that got no link within `LINK_LOST`; its device, or None while it may still wait.
-    `follow` takes it as a fault of the platform, so the check runs again within the bounds of `ci_retry`. A check that
-    has a link is never touched: its device may be about to claim it."""
+    """Release the placement of a check that got no link within `LINK_LOST`; its device, or None while it may still
+    wait. `follow` takes it as a fault of the platform, so the check runs again within the bounds of `ci_retry`. A check
+    that has a link is never touched: its device may be about to claim it."""
     row = connection.execute(
         "UPDATE hub.ci_placement p SET state = 'gone', reason = %s, ended_at = %s FROM hub.ci_check c"
         " WHERE c.id = %s AND p.check_id = c.id AND p.state = 'placed' AND p.placed_at <= %s AND c.url IS NULL"

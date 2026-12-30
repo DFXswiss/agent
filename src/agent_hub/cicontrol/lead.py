@@ -8,8 +8,8 @@ controller asks again. Then it takes no further head and brings those it took to
 open.
 
 Every device may ask that question for its own workgroups. It counts only from a device that can run the controller of
-these checks: a platform device with a workgroup in an organization whose repository the platform checks (`light.PLATFORM`).
-An organization's own device never silences the hub."""
+these checks: a platform device with a workgroup in an organization whose repository the platform checks
+(`light.PLATFORM`). An organization's own device never silences the hub."""
 
 from __future__ import annotations
 

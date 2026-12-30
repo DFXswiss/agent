@@ -244,7 +244,8 @@ def test_a_round_never_passes_over_the_first_of_the_newer_checks(scene: Scene) -
     scene.desk.execute(
         "UPDATE hub.ci_placement p SET created_at = %s::timestamptz + make_interval(secs => q.n - 100)"
         " - CASE WHEN q.n <= %s THEN %s::interval ELSE interval '0' END"
-        " FROM (SELECT id, row_number() OVER (ORDER BY id) n FROM hub.ci_placement WHERE cpus = 64) q WHERE p.id = q.id",
+        " FROM (SELECT id, row_number() OVER (ORDER BY id) n FROM hub.ci_placement WHERE cpus = 64) q"
+        " WHERE p.id = q.id",
         now,
         old,
         places.HOLDS_FOR,
