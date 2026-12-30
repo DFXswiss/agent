@@ -2,7 +2,7 @@
 
 - `GET /v1/me/step-confirmations` (`user`): the user's open confirmations, for the web client and the user's agents;
   with `before` or `limit` one page of them with `next_before` and `total`; `sort` and `q` choose the order and search
-  (`agent_hub.events.views`) and ask for a page as well.
+  (`agent_hub.events.views`) and ask for a page as well, with `q` one without a `total`.
 - `POST /v1/me/step-confirmations/{confirmation_id}/confirm` (`user`, a browser session only: an entry of
   `agents.scope.EXCEPTIONS`): the person's confirmation with a fresh passkey assertion.
 - `POST /v1/me/step-confirmations/{confirmation_id}/decline` (`user`): the person's or an agent's decline.

@@ -40,7 +40,7 @@ export function PlatformInvitesAllScreen() {
       {...asked.controls}
       searchLabel={t('platform-invites.list.search')}
       searchPlaceholder={t('platform-invites.list.search')}
-      uncounted={asked.controls.byHub.narrowed && list.total === null}
+      byHub={{ ...asked.controls.byHub, total: list.total }}
       listId="platform-invites"
       title={t('platform-invites.list.title')}
       back={{ to: PLATFORM_INVITES_PATH, label: t('platform-invites.title') }}

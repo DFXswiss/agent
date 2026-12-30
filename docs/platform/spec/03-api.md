@@ -80,8 +80,9 @@ places and their reasons are listed there.
     A hub older than these parameters refuses them with `400 request_invalid`; a client then repeats the request once without them.
 - Topic: Order, search and filters of a list
   - Rule: `GET /v1/workgroups/{wg}/logs`, `GET /v1/me/step-confirmations` and `GET /v1/platform/invites` take `sort` (`newest`, `oldest`) and `q`, the first one also `outcome`; `GET /v1/me/audit` takes `sort` (`agent_hub.events.views`, contracts/changes/LISTS-VIEWS.md).
-    Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`.
-    With `q` or `outcome` a page reads at most 250 rows below its cursor, so it may hold fewer rows than `limit`, even none, and `next_before` null alone is the end; `total` stands only on a first page whose 250 rows held the whole list.
+    Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`; with `sort`, one of the account audit belongs to its `from` and `to` as well.
+    With `q` or `outcome` a page reads at most 250 rows below its cursor, so it may hold fewer rows than `limit`, even none, and `next_before` null alone is the end; no such answer names a `total`, and the hub counts nothing for it (KONZEPT E-101).
+    `q` has 1 to 128 characters, not of spaces alone and no control character.
     They look only through fields the answer shows this reader, of rows this reader may read.
     No line of the hub's process log names the query of a request.
 - Topic: Rights
@@ -4620,7 +4621,7 @@ Follow-up requests
     `credential` (the ID of a credential record) keeps the caller's rows `credential.put` of that record, one per version somebody wrote: who, when and `detail.version`, never the content;
     another person's record finds nothing, a rotation of the credential key is a row of the key (`credential.rotate`) and not listed, and together with `from` or `to` it is `400 request_invalid` at `/credential` (index of migration `20261226100841_audit_account_credential`);
     with `before` or `limit` and without `credential` also `total`, the rows of the time window, bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests
-  - Order (contracts/changes/LISTS-VIEWS.md): `sort` by `seq`, `newest` or `oldest`, asks for a page with its `total`; together with `credential` it is `400 request_invalid` at `/sort`.
+  - Order (contracts/changes/LISTS-VIEWS.md): `sort` by `seq`, `newest` or `oldest`, asks for a page with its `total`; its cursor belongs to the order and to `from` and `to`; together with `credential` it is `400 request_invalid` at `/sort`.
     The org audit has no other order than newest first.
 
 **Rows no list answers.**

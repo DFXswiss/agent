@@ -1,6 +1,7 @@
 // The view of a list page the hub orders, searches and filters (`core/lists/view.ts`), from the address of the page: the
 // order (`?sort=oldest`), the filters and the search text (`#q=`, which a browser never sends as an address; D-796-4).
-// Only values the page offers reach the hub. A typed text is asked for once the reader pauses.
+// Only values the page offers reach the hub. A typed text is asked for once the reader pauses, and the text of a saved
+// search only once an answer showed that the hub knows it (`core/lists/view.ts`).
 //
 // The page shows the controls only after the hub took a view (`took`): an older hub takes none, and then the page reads
 // the list as it is and offers neither an order nor a search nor a filter (contracts/changes/LISTS-VIEWS.md).

@@ -70,7 +70,9 @@ its rows and its window.
 
 `sort` (`newest`, the order without it, or `oldest`, the same rows the other way round) asks for a page as well. It is
 offered here and not for an org: the walk that keeps an org's list bounded for every filter and reader goes downwards
-only (`agent_hub.audit.walk`). `sort` does not combine with `credential` (`400 request_invalid`, pointer `/sort`).
+only (`agent_hub.audit.walk`). A cursor of a request with `sort` belongs to its order and its time window
+(`account_view`); with any other it is `400 request_invalid` at `/before`. `sort` does not combine with `credential`
+(`400 request_invalid`, pointer `/sort`).
 
 With `credential` (a record ID) it answers the versions of that one own credential record alone: the rows
 `credential.put` the user or an agent of the user wrote for it, newest first (`_credential_versions`). They are read
@@ -97,6 +99,7 @@ audit (only possible before the first org exists) has the head `{seq: 0, hash: "
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -174,9 +177,9 @@ _SHOWN = timedelta(milliseconds=1)
 _LAST_SHOWN = datetime.max.replace(tzinfo=UTC) - _SHOWN
 
 
-def encode_before(seq: int, *, oldest: bool = False) -> str:
-    """The opaque cursor of a row; one of the account audit's order `oldest` names that order."""
-    return b64u_encode(canonical({"seq": seq, "sort": views.OLDEST} if oldest else {"seq": seq}))
+def encode_before(seq: int, *, view: str = "") -> str:
+    """The opaque cursor of a row; one of the account audit in an order names its `view` (`account_view`)."""
+    return b64u_encode(canonical({"seq": seq, "view": view} if view else {"seq": seq}))
 
 
 SEQ_MAX = MAX_SAFE_INTEGER
@@ -185,17 +188,17 @@ bigint (`hub.audit.seq`). A cursor above it is `400 request_invalid`, so every c
 (the statements cast it, `::bigint`) and stays a bound of the window's index (Review 2 of #1709)."""
 
 
-def decode_before(text: str, *, oldest: bool = False) -> int:
+def decode_before(text: str, *, view: str = "") -> int:
     """The `seq` of a cursor, 1 to `SEQ_MAX`; anything else is `400 request_invalid`: longer than `paging.CURSOR_MAX`
-    before anything is decoded, also JSON nested too deep to read, and a cursor of the other order (`oldest`)."""
+    before anything is decoded, also JSON nested too deep to read, and a cursor of another `view` (`account_view`)."""
     try:
         if len(text) > paging.CURSOR_MAX:
             raise ValueError("cursor too long")
         seq = json.loads(b64u_decode(text))["seq"]
         if isinstance(seq, bool) or not isinstance(seq, int) or not 1 <= seq <= SEQ_MAX:
             raise ValueError("not a cursor")
-        if encode_before(seq, oldest=oldest) != text:
-            raise ValueError("not a cursor of this order")
+        if encode_before(seq, view=view) != text:
+            raise ValueError("not a cursor of this view")
     except (CryptoError, ValueError, TypeError, KeyError, RecursionError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
     return seq
@@ -289,6 +292,16 @@ def parse_window(start: str | None, end: str | None) -> Window:
     times = {"from": start, "to": end}
     to = period.query_time(times, "to")
     return Window(period.query_time(times, "from"), None if to is None or to > _LAST_SHOWN else to + _SHOWN)
+
+
+def account_view(sort: str | None, window: Window) -> str:
+    """What a cursor of the account audit says of its request: the order and the time window when the request names
+    `sort`. Empty without `sort`, whose cursors stay as clients before the order hold them, and for the list's own order
+    over every time, which is the same list."""
+    if sort is None or (sort == views.NEWEST and window == Window()):
+        return ""
+    since, before = (None if at is None else format_time(at) for at in (window.since, window.before))
+    return hashlib.sha256(canonical({"before": before, "since": since, "sort": sort})).hexdigest()[:16]
 
 
 def row(record: tuple[Any, ...]) -> dict[str, Any]:
@@ -872,14 +885,15 @@ def list_account_audit(
     window: Window,
     credential: UUID | None = None,
     counted: bool = False,
-    oldest: bool = False,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     """A page of the user's account audit (`GET /v1/me/audit`, KOR-24): the rows the user wrote outside any org
     (`actor_id` = the user, no org) and every row written by a request of one of the user's agents, newest first,
     inside the time window (`parse_window`); with `credential` the versions of that own record alone; `counted`: with
-    the `total` of the window (module docstring), which is counted only then and never with `credential`; `oldest`: the
-    oldest first, whose cursors belong to that order alone."""
-    cursor = None if before is None else decode_before(before, oldest=oldest)
+    the `total` of the window (module docstring), which is counted only then and never with `credential`; `sort`: the
+    order the request names (`agent_hub.events.views.order`), never with `credential`."""
+    oldest, view = sort == views.OLDEST, account_view(sort, window)
+    cursor = None if before is None else decode_before(before, view=view)
     if credential is not None:
         if window != Window():
             raise HubError("request_invalid", detail={"pointers": ["/credential"]})
@@ -898,7 +912,7 @@ def list_account_audit(
                 connection.execute(READ_AHEAD)
                 found = connection.execute(*account_rows_statement(user, keys[:limit], oldest=oldest)).fetchall()
     rows = [row(record) for record in found]
-    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"], oldest=oldest) if len(keys) > limit else None}
+    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"], view=view) if len(keys) > limit else None}
     return {**page, "total": total} if counted else page
 
 

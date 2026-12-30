@@ -20,6 +20,7 @@ export function SecurityActivityScreen() {
   return (
     <FullListPage<ActivityItem>
       {...asked.controls}
+      byHub={{ ...asked.controls.byHub, total: list.total }}
       listId="settings.agents.activity"
       title={t('agents.activity.title')}
       back={{ to: '/settings', label: t('shell.page.account-title') }}

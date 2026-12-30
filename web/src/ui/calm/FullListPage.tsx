@@ -18,6 +18,7 @@ import { Link } from 'react-router-dom';
 import { activeKeys, type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
+import { COUNTED_MAX } from '../../core/org/pages';
 import { useI18n } from '../i18n';
 import { PickerSelect } from '../lists/PickerSelect';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
@@ -45,8 +46,14 @@ export interface SortDef<T> extends SortChoice {
 export interface ByHub {
   /** It searches the list: the page has the search field. */
   readonly searched: boolean;
-  /** A search or a filter leaves rows out: without a row the page says that none matches, never `empty`. */
+  /** A search or a filter leaves rows out: the page states no number, for the hub names none (KONZEPT E-101), and
+   *  without a row it says that none matches, never `empty`. */
   readonly narrowed: boolean;
+}
+
+/** The hub's number of the whole list, null when it names none. */
+interface HubTotal {
+  readonly total: number | null;
 }
 
 /** The filters of a sub-page with controls of its own, as the shell's filter bar holds them (`CustomFilters`), and
@@ -141,8 +148,10 @@ export interface FullListPageProps<T> extends ShellProps {
    *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
   /** The hub orders, searches and filters the whole list (`useHubView.ts`): the page has a search field without `text`,
-   *  the rows stand as they came, and the control of the order stays while the chosen view is read. */
-  readonly byHub?: ByHub;
+   *  the rows stand as they came, and the control of the order stays while the chosen view is read. The only number the
+   *  page states is the hub's `total` of the list without a search and a filter, also while further pages follow; it
+   *  never counts the loaded rows. */
+  readonly byHub?: ByHub & HubTotal;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
   /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
@@ -350,21 +359,34 @@ function Listed<T>(
   const partial = props.hasMore === true || props.incomplete === true;
   // the hub's view is read again: the control of the order stays, nothing is said of the rows
   const reading = props.ready === false;
-  const counted = !partial && props.uncounted !== true && !reading;
+  // the number of a list the hub orders and searches is the hub's or none; of any other one that of the items
+  const byHub = props.byHub;
+  const total = byHub === undefined ? items.length : byHub.narrowed ? null : byHub.total;
+  const counted = !reading && total !== null && (byHub !== undefined || (!partial && props.uncounted !== true));
+  const over = total !== null && total > COUNTED_MAX;
   // "x of y" where the search or a filter narrows the items here, not where the hub did
-  const narrowed = props.byHub === undefined && (props.filteredByHub === true ? query.trim() !== '' : props.filtered);
+  const narrowed = byHub === undefined && (props.filteredByHub === true ? query.trim() !== '' : props.filtered);
   // one element for both cases below: the control is the same one before, while and after the view is read
   const head = (
     <div
       className={`flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 ${counted ? 'justify-between' : 'justify-end'}`}
     >
       {counted && (
-        <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
+        <p
+          className="text-sm text-gray-600"
+          role="status"
+          data-testid={`${testId}.count`}
+          data-count={byHub === undefined ? shown.length : total}
+        >
           {narrowed
             ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
-            : items.length === 1
+            : total === 1
               ? t('calm.list.count.one')
-              : t('calm.list.count', { count: count(items.length) })}
+              : t('calm.list.count', {
+                  // above its bound the hub's number says "more than" that
+                  count:
+                    byHub !== undefined && over ? t('calm.list.over', { count: count(COUNTED_MAX) }) : count(total),
+                })}
         </p>
       )}
       <SortSelect sorts={sorts} testId={testId} />
@@ -406,7 +428,10 @@ function Listed<T>(
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
           loaded={items.length}
-          uncounted={props.uncounted === true || props.incomplete === true}
+          {...(byHub !== undefined && total !== null && !over && { total })}
+          uncounted={
+            props.uncounted === true || props.incomplete === true || (byHub !== undefined && (total === null || over))
+          }
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page or entries are left out: the page says nothing
@@ -417,7 +442,7 @@ function Listed<T>(
                   {t('calm.list.none.loaded')}
                 </p>
               )
-            ) : items.length === 0 && props.byHub?.narrowed !== true ? (
+            ) : items.length === 0 && byHub?.narrowed !== true ? (
               props.empty
             ) : (
               <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>

@@ -648,6 +648,8 @@ describe('AgentsSection', () => {
     mount(w, <AccountCards />, '/settings/activity');
     const rows = () => screen.getAllByTestId('agents.activity.row');
     await waitFor(() => expect(rows()).toHaveLength(50));
+    // the number of the hub, while a further page follows
+    expect(screen.getByTestId('agents.activity.all.count')).toHaveTextContent('130 entries');
     expect(screen.getByTestId('agents.activity.all.rows').closest('[data-list]')).toHaveAttribute(
       'data-list',
       'settings.agents.activity',

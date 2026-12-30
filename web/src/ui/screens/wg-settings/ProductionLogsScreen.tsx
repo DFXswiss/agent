@@ -35,7 +35,7 @@ export function ProductionLogsScreen() {
       {...asked.controls}
       searchLabel={t('wg-settings.logs.search')}
       searchPlaceholder={t('wg-settings.logs.search')}
-      uncounted={asked.controls.byHub.narrowed && list.total === null}
+      byHub={{ ...asked.controls.byHub, total: list.total }}
       listId="wg-settings.logs"
       title={t('wg-settings.logs.queries')}
       back={{ to: wgSettingsPath(org, wg), label: t('wg-settings.title') }}

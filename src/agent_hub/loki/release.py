@@ -8,11 +8,11 @@
   (`unchanged`).
 - **View** (`view`, `wg:read`): whether the workgroup is released (by whom, since when), whether the hub holds a login
   at the log store at all (`configured`), and the record of its log queries, newest first and paged (ADR-086 section
-  2, key `(started_at, operation_id/attempt)`; every page with the bounded `total`, `agent_hub.events.tally`): task,
+  2, key `(started_at, operation_id/attempt)`; a page with the bounded `total`, `agent_hub.events.tally`): task,
   session, task owner, the person of the turn, the LogQL text, the time range, limit and direction, the outcome and the
-  number of entries - never a log line. A page takes the order, a search in the LogQL text and the filter `outcome`
-  (`agent_hub.events.views`). The readers of the workgroup see the same queries in the history of its tasks
-  already; this is their one list.
+  number of entries - never a log line. A page takes the order, a search in the LogQL text and the filter `outcome`;
+  under a search or the filter it names no total (`agent_hub.events.views`). The readers of the workgroup see the same
+  queries in the history of its tasks already; this is their one list.
 """
 
 from __future__ import annotations

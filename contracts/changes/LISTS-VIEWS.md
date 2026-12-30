@@ -12,19 +12,21 @@ A request without the new parameters gets exactly the answer of before.
 - `api/me-step-confirmations.request.json` (`GET /v1/me/step-confirmations`): optional `sort` and `q` (in the method, the route and the target).
 - `api/platform-invites-list.request.json` (`GET /v1/platform/invites`): optional `sort` and `q` (in the ID).
 - `api/me-audit.request.json` (`GET /v1/me/audit`): optional `sort`, not together with `credential`.
-- No response changes.
+- No response gets a new field; the descriptions of `total` name the answers that hold it.
 
 ## Meaning
 
 - `sort` is `newest`, the order of the list without it, or `oldest`, the same order the other way round.
-- `q` is a text of 1 to 128 characters that is not blank and holds no control character; a row fits when one of the named columns holds it, whatever its case.
+- `q` is a text of 1 to 128 characters that is not of spaces alone and holds no control character (U+0000 to U+001F, U+007F to U+009F); the pattern of the contracts and the hub take the same texts.
+  A row fits when one of the named columns holds it, whatever its case.
 - Each of them asks for a page: `next_before` is there, and `limit` is 50 without one.
 - A cursor belongs to its order, search and filter; with any other it is `400 request_invalid` at `/before`.
+  With `sort`, a cursor of the account audit belongs to its time window (`from`, `to`) as well; a request without `sort` keeps the cursor of before.
 - A malformed value is `400 request_invalid` at the name of the parameter.
 - With `q` or `outcome` a page reads at most 250 rows behind its cursor, for no index knows a part of a text.
   So a page may hold fewer rows than `limit`, even none, and `next_before` null alone is the end, as for the audit of a target.
-- With `q` or `outcome` the `total` is counted in the statement of the page, as for every search of the hub, and named only when it is right: on the first page, when the whole list has fewer than 250 rows.
-  Every other page of a search names none, and a client concludes nothing from that.
+- With `q` or `outcome` no answer names a `total` and the hub counts nothing: no stored number holds the hits of a search (KONZEPT E-101).
+  A page with `sort` alone names the `total` of the list as before.
 
 ## Who sees which field
 
@@ -32,7 +34,7 @@ No parameter reaches a value the answer does not show this reader: the condition
 
 - Log queries: every reader of the workgroup sees `started_at`, `outcome` and the LogQL text of every row.
 - Confirmations: the person, and the agents of the person, see the own open ones with method, route, target and times.
-- Platform invitations: with the role `inviter` all of them; without it, while `open_platform_invites` is on, only the ones this user created, also in the search and its total.
+- Platform invitations: with the role `inviter` all of them; without it, while `open_platform_invites` is on, only the ones this user created, also in the search.
 - Account audit: the rows of the person's own account; the order is their `seq`.
 
 ## Not offered
@@ -52,16 +54,20 @@ No parameter reaches a value the answer does not show this reader: the condition
 
 - An older client works with a newer hub: it sends none of them.
 - An older hub refuses them with `400 request_invalid`; the web client then reads the list as before and shows neither an order nor a search.
+- The log of an older hub holds the whole query, so the web client sends a search text only after an answer of this list has shown that the hub knows the parameters.
+  A page opened with a saved search first asks with `sort` alone and searches after that answer.
 
 ## Hub
 
 - `agent_hub.events.views` is the one mechanism of the three lists of one table; `agent_hub.audit.query.account_statement` reads its four indexes backwards for `oldest`.
-- No new index: `log_query_wg`, `step_confirmation_open`, `invite_platform` and `invite_platform_by` are read forwards or backwards.
+- `log_query_wg` and `step_confirmation_open` are read forwards or backwards.
+- `invite_platform_order` and `invite_platform_by_order` hold the whole order of the invitations, the ID included, so a page reads at most its 250 rows also when many were made at one moment.
+  They replace `invite_platform` and `invite_platform_by`, which hold the time alone (`20261230061048_invite_platform_order`, `20261230061049_invite_platform_replaced`).
 - Tests: `tests/platform/hub/events/test_views.py`, `tests/platform/hub/audit_api/test_list.py`, the timing in `tests/platform/hub/events/test_totals_timing.py`.
 
 ## Fixtures
 
-- `workgroup-logs.request`: `valid/view.json`, `invalid/outcome-unknown.json`, `invalid/search-blank.json`.
-- `me-step-confirmations.request`: `valid/view.json`, `invalid/sort-unknown.json`.
-- `platform-invites-list.request`: `valid/view.json`, `invalid/sort-state.json`.
-- `me-audit.request`: `valid/oldest.json`, `invalid/sort-action.json`.
+- `workgroup-logs.request`: `valid/view.json`, `invalid/outcome-unknown.json`, `invalid/search-blank.json`, `invalid/search-control-character.json`.
+- `me-step-confirmations.request`: `valid/view.json`, `invalid/sort-unknown.json`, `invalid/search-control-character.json`.
+- `platform-invites-list.request`: `valid/view.json`, `invalid/sort-state.json`, `invalid/search-control-character.json`.
+- `me-audit.request`: `valid/oldest.json`, `invalid/sort-action.json`, `invalid/sort-with-credential.json`.

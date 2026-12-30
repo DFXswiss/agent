@@ -7,6 +7,10 @@
 // knows them names the malformed parameter. After such a refusal the list is read once more without a view, as before,
 // `viewed` says so - the page then offers neither an order nor a search nor a filter -, and the client asks this list
 // for none again. Only a first page is read again: a cursor belongs to its view.
+//
+// An older hub writes the whole query of a request into its log, and a search text may name a person. So a text goes
+// out only after an answer of this hub showed that it knows views of this list: until then - the page of a saved search
+// was opened - the list is asked for its order alone first (`knowsViews`), and that answer shows no row.
 import { HubError, type SignedClient } from '../net/signedFetch';
 
 export const NEWEST = 'newest';
@@ -25,8 +29,13 @@ export interface HubView {
 /** The parameters of a view in a request. */
 export type ViewParams = Readonly<Record<string, string>>;
 
-/** The lists (by their path) a hub (its signed client) refused a view of. */
-const refused = new WeakMap<object, Set<string>>();
+/** Whether a hub (its signed client) knows views of a list (by its path); absent: no answer showed it yet. */
+const known = new WeakMap<object, Map<string, boolean>>();
+
+const learn = (client: object, path: string, knows: boolean) => {
+  const lists = known.get(client) ?? new Map<string, boolean>();
+  known.set(client, lists.set(path, knows));
+};
 
 /** A typed search text as the hub takes it: '' for a blank one, no control character, never longer than `TEXT_MAX`. */
 export const searchText = (typed: string): string =>
@@ -43,6 +52,20 @@ const paramsOf = (view: HubView): ViewParams => ({
   ...(view.text !== '' && { q: view.text }),
 });
 
+/** An older hub's refusal of a parameter it does not know (module comment). */
+const refusesViews = (error: unknown): boolean =>
+  error instanceof HubError && error.code === 'request_invalid' && error.detail === null;
+
+/** Asks for the order alone, without the search text. A hub that refuses a value by its name, such as the cursor of the
+ *  search, knows views; the refusal of an older one is thrown. */
+async function knowsViews(view: HubView, read: (params: ViewParams) => Promise<unknown>): Promise<void> {
+  try {
+    await read({ sort: view.sort });
+  } catch (error) {
+    if (!(error instanceof HubError && error.code === 'request_invalid') || refusesViews(error)) throw error;
+  }
+}
+
 /**
  * One page of the list `path` below `before` with the view (module comment). `read` asks for it with the parameters
  * given, null for a read without a view; it must pass the hub's refusal on. Without a `view` (the ten newest of
@@ -56,13 +79,19 @@ export async function readViewed<T extends object>(
   read: (params: ViewParams | null) => Promise<T>,
 ): Promise<T & { readonly viewed?: boolean }> {
   if (view === undefined) return read(null);
-  if (refused.get(client)?.has(path) !== true) {
+  const knows = known.get(client)?.get(path);
+  if (knows !== false) {
     try {
-      return { ...(await read(paramsOf(view))), viewed: true };
+      if (view.text !== '' && knows === undefined) {
+        await knowsViews(view, read);
+        learn(client, path, true);
+      }
+      const page = await read(paramsOf(view));
+      learn(client, path, true);
+      return { ...page, viewed: true };
     } catch (error) {
-      const unknown = error instanceof HubError && error.code === 'request_invalid' && error.detail === null;
-      if (!unknown || before !== null) throw error;
-      refused.set(client, (refused.get(client) ?? new Set<string>()).add(path));
+      if (!refusesViews(error) || before !== null) throw error;
+      learn(client, path, false);
     }
   }
   return { ...(await read(null)), viewed: false };

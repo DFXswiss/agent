@@ -1,14 +1,16 @@
 """The order, the search and the filters of a paged list (`agent_hub.events.views`, LISTS-VIEWS.md): both orders walk
-the same rows, a search reads a bounded window, a total is named only when it is right, and a cursor belongs to its
-view."""
+the same rows, a search reads a bounded window and names no total, and a cursor belongs to its view."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from agent_hub.errors import HubError
 from agent_hub.events import paging, tally, views
@@ -27,6 +29,9 @@ SOURCE = views.Source(
 )
 HIDDEN = 7
 """A row this reader may not read: no order, search or total tells of it."""
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts/api"
+TAKEN = ("x", " a b ", "x" * views.TEXT_MAX, "Zürich 😀", "\u00a0")
+REFUSED = ("", "  ", "a\x00b", "a\tb", "\x1f", "\x7f", "a\x85", "x" * (views.TEXT_MAX + 1))
 
 
 def read(
@@ -76,22 +81,20 @@ def test_a_search_finds_every_hit_whatever_its_case_in_both_orders(hub: HubHarne
     for sort, order in ((None, hits[::-1]), ("oldest", hits)):
         found, said = every(hub, views.view(sort, "ROW 1"), size=15)
         assert found == order
-        assert said == [{"total": 7}, {}, {}]  # only the first page knows it
+        assert said == [{}, {}, {}]  # no page names a number of the hits (E-101)
     # the search text is a text, never a pattern, and a row this reader may not read is no hit
-    assert read(hub, views.view(None, "%"), size=15) == ([], None, {"total": 0})
-    assert read(hub, views.view(None, "row 7"), size=15) == ([], None, {"total": 0})
+    assert read(hub, views.view(None, "%"), size=15) == ([], None, {})
+    assert read(hub, views.view(None, "row 7"), size=15) == ([], None, {})
 
 
 def test_a_filter_combines_with_the_search_and_the_order(hub: HubHarness) -> None:
     asked = views.view("oldest", "row 1", {"parity": ("even", PARITY), "other": (None, {})})
     assert asked.filters == (("parity", "even"),)
-    assert read(hub, asked, size=15) == ([10, 12, 14], None, {"total": 3})
-    assert read(hub, views.view(None, None, {"parity": ("odd", PARITY)}), size=6) == ([5, 3, 1], None, {"total": 3})
+    assert read(hub, asked, size=15) == ([10, 12, 14], None, {})
+    assert read(hub, views.view(None, None, {"parity": ("odd", PARITY)}), size=6) == ([5, 3, 1], None, {})
 
 
-def test_a_search_reads_a_bounded_window_and_says_no_total_it_does_not_know(
-    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_search_reads_a_bounded_window_and_counts_nothing(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(views, "SCAN", 5)
     asked = views.view(None, "row 1")
     rows, before, fields = read(hub, asked, size=30)
@@ -100,10 +103,12 @@ def test_a_search_reads_a_bounded_window_and_says_no_total_it_does_not_know(
     assert every(hub, asked, size=30)[0] == [19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 1]
     assert every(hub, views.view("oldest", "row 1"), size=30)[0] == [1, *range(10, 20)]
     assert all(said == {} for said in every(hub, asked, size=30)[1])
-    # a list as long as the window may go on: no total, and an empty last page
+    # a list as long as the window may go on: an empty last page
     assert every(hub, asked, size=5) == ([1], [{}, {}])
-    assert every(hub, asked, size=4) == ([1], [{"total": 1}])
-    assert every(hub, asked, size=0) == ([], [{"total": 0}])
+    assert every(hub, asked, size=4) == ([1], [{}])
+    assert every(hub, asked, size=0) == ([], [{}])
+    for after in (False, True):
+        assert "count(" not in views.narrowed_statement(SOURCE, asked, after=after)
 
 
 def test_a_page_without_a_search_counts_as_before(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -146,7 +151,16 @@ def test_a_parameter_of_the_view_asks_for_a_page() -> None:
 def test_a_malformed_view_is_refused_at_its_name() -> None:
     assert pointers(sort="state") == ["/sort"]
     assert pointers(sort="") == ["/sort"]
-    for text in ("", "  ", "a\x00b", "x" * (views.TEXT_MAX + 1)):
-        assert pointers(text=text) == ["/q"]
+    for text in REFUSED:
+        assert pointers(text=text) == ["/q"], ascii(text)
     assert pointers(filters={"parity": ("neither", PARITY)}) == ["/parity"]
-    assert views.view(None, "x" * views.TEXT_MAX).text == "x" * views.TEXT_MAX
+    for text in TAKEN:
+        assert views.view(None, text).text == text
+
+
+@pytest.mark.parametrize("name", ["me-step-confirmations", "platform-invites-list", "workgroup-logs"])
+def test_the_contracts_take_the_search_texts_the_hub_takes(name: str) -> None:
+    schema = json.loads((CONTRACTS / f"{name}.request.json").read_text(encoding="utf-8"))["properties"]["q"]
+    asked = Draft202012Validator(schema)
+    assert [text for text in TAKEN if not asked.is_valid(text)] == []
+    assert [text for text in REFUSED if asked.is_valid(text)] == []

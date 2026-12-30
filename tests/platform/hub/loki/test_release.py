@@ -193,10 +193,11 @@ def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> N
 
     assert found(sort="oldest") == (texts[:3], 3)
     assert found(sort="newest") == (texts[2::-1], 3)
-    assert found(q="TIMEOUT") == ([texts[2], texts[0]], 2)
-    assert found(q="TIMEOUT", sort="oldest", outcome="ok") == ([texts[0]], 1)
-    assert found(outcome="running") == ([texts[1]], 1)
-    assert found(outcome="params_invalid") == ([], 0)
+    # neither a search nor a filter names a total (E-101)
+    assert found(q="TIMEOUT") == ([texts[2], texts[0]], None)
+    assert found(q="TIMEOUT", sort="oldest", outcome="ok") == ([texts[0]], None)
+    assert found(outcome="running") == ([texts[1]], None)
+    assert found(outcome="params_invalid") == ([], None)
     first = view(logs, sort="oldest", limit="2")[1]
     rest = view(logs, sort="oldest", limit="2", before=first["next_before"])[1]
     assert ([row["query"] for row in rest["queries"]], rest["next_before"]) == ([texts[2]], None)

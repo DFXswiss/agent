@@ -14,9 +14,9 @@ Every list with such a view takes this one module, so its parameters, its cursor
   (`agent_hub.audit.query.TARGET_SCAN`, ADR-1191). When the window was full and the page is not, `next_before`
   names the last row of the window: such a page may hold fewer rows than `limit`, even none, and `next_before` null
   alone means the end.
-- **Total**: without a search and a filter every page names it (`agent_hub.events.tally`). With one of them it is
-  counted in the statement of the page, as for every search of the hub, and named only when it is right: on the first
-  page whose window held the whole list. No other page names one, never a wrong one.
+- **Total**: without a search and a filter every page names that of the list, as before (`agent_hub.events.tally`). With
+  one of them no page names any and the hub counts nothing: no stored number holds the hits of a search, and E-101
+  lets no request make one up. The answer says only which rows fit and whether more may follow.
 - **Cursor**: that of `agent_hub.events.paging`, with a mark of the view in front of the row's key for every view but
   the list's own order alone. A cursor of one view is `400 request_invalid` at `/before` with any other.
 
@@ -48,7 +48,8 @@ fits in it. On a cold cache every row is a random read of the table: the reason 
 `agent_hub.audit.query.TARGET_SCAN`."""
 TEXT_MAX = 128
 """The longest search text, as in the contracts (`q`)."""
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_SEARCHED = re.compile(r"[^\x00-\x1f\x7f-\x9f]*[^\x00-\x20\x7f-\x9f][^\x00-\x1f\x7f-\x9f]*")
+"""A search text, as the pattern of `q` in the contracts: no control character, and not of spaces alone."""
 _MARK = "|"
 
 
@@ -104,7 +105,7 @@ def view(
 ) -> View:
     """The view of a request. `filters` names each filter of the route with the value sent and the SQL condition of
     every value it knows. Anything malformed is `400 request_invalid` at the parameter's name."""
-    if text is not None and not (0 < len(text) <= TEXT_MAX and text.strip() and _CONTROL.search(text) is None):
+    if text is not None and (len(text) > TEXT_MAX or _SEARCHED.fullmatch(text) is None):
         raise HubError("request_invalid", detail={"pointers": ["/q"]})
     chosen, conditions = list[tuple[str, str]](), list[str]()
     for name, (value, known) in (filters or {}).items():
@@ -163,7 +164,7 @@ class Source:
 @dataclass(frozen=True)
 class Page:
     """The rows of one answer as `Source.columns`, the sort key of the place the next one goes on behind (None at the
-    end), and `{"total": n}` where the answer names it, else empty."""
+    end), and `{"total": n}` for a page without a search and a filter, else empty."""
 
     rows: list[tuple[Any, ...]]
     last: tuple[datetime, str] | None
@@ -177,10 +178,10 @@ def _condition(source: Source, asked: View) -> str:
 
 
 def narrowed_statement(source: Source, asked: View, *, after: bool) -> str:
-    """The statement of a page with a search or a filter (module docstring): each row behind the number of rows the
-    window holds, how many of them fit and the sort key of its last one; without a row that fits one record with these
-    alone, the key null for an empty window."""
-    way, back = ("DESC", "ASC") if asked.sort == NEWEST else ("ASC", "DESC")
+    """The statement of a page with a search or a filter (module docstring): each row behind the sort key of the last
+    row of a full window, null for one that reached the end of the list; without a row that fits one record with the key
+    alone. It counts nothing: a window is full when it has a row at its last place (`%(last)s`, `SCAN` - 1)."""
+    way = "DESC" if asked.sort == NEWEST else "ASC"
     names, place = source.names(), (source.at, *source.keys)
     ends = ", ".join(f"e.{name}" for name in place)
     rows = ", ".join(f"r.{name}" for name in names)
@@ -188,9 +189,9 @@ def narrowed_statement(source: Source, asked: View, *, after: bool) -> str:
         f"WITH scanned AS MATERIALIZED (SELECT {source.columns}, coalesce({_condition(source, asked)}, false) AS fits"
         f" FROM {source.table} WHERE {source.where}{source.keyset(way) if after else ''}"
         f" ORDER BY {source.order(way)} LIMIT %(scan)s)"
-        f" SELECT c.scanned, c.fitting, {ends}, r.listed, {rows}"
-        " FROM (SELECT count(*) AS scanned, count(*) FILTER (WHERE s.fits) AS fitting FROM scanned AS s) AS c"
-        f" LEFT JOIN (SELECT {', '.join(place)} FROM scanned ORDER BY {source.order(back)} LIMIT 1) AS e ON true"
+        f" SELECT {ends}, r.listed, {rows} FROM (SELECT true AS page) AS p"
+        f" LEFT JOIN (SELECT {', '.join(place)} FROM scanned ORDER BY {source.order(way)}"
+        " LIMIT 1 OFFSET %(last)s) AS e ON true"
         f" LEFT JOIN (SELECT true AS listed, {source.columns} FROM scanned WHERE fits"
         f" ORDER BY {source.order(way)} LIMIT %(limit)s) AS r ON true"
         f" ORDER BY {source.order(way, 'r.')}"
@@ -230,16 +231,15 @@ def read(
         )
         last = found.rows[-1] if found.more else None
         return Page(found.rows, None if last is None else key(last[at], [last[one] for one in keys]), found.fields)
-    values |= {"searched_text": asked.text, "scan": SCAN, "limit": page.limit + 1}
+    values |= {"searched_text": asked.text, "scan": SCAN, "last": SCAN - 1, "limit": page.limit + 1}
     records = connection.execute(narrowed_statement(source, asked, after=page.before is not None), values).fetchall()
-    scanned, fitting, *rest = records[0]
-    width = 3 + len(keys)  # the two numbers, the time and the keys of the window's last row; then `listed`
+    width = 1 + len(keys)  # the time and the keys of the last row of a full window; then `listed`
     fits = [tuple(record[width + 1 :]) for record in records if record[width]]
     rows, more = paging.cut(fits, page.limit)
     behind: tuple[datetime, str] | None
     if more:
         behind = key(rows[-1][at], [rows[-1][one] for one in keys])
     else:
-        behind = key(rest[0], rest[1 : 1 + len(keys)]) if scanned >= SCAN else None
-    whole = page.before is None and scanned < SCAN
-    return Page(rows, behind, {"total": int(fitting)} if whole else {})
+        end = records[0][:width]
+        behind = None if end[0] is None else key(end[0], list(end[1:]))
+    return Page(rows, behind, {})

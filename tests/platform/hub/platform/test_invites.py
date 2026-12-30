@@ -3,12 +3,15 @@ platform log, create (idempotent, expiry bounds, ID conflicts), list (states, ne
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.events import views
 from agent_hub.platform import invites as platform_invites
 from agent_hub.platform.invites import state_of
 from tests.platform.hub.auth.authenticator import INVITES, new_invite
@@ -176,8 +179,9 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
         (holder, {"sort": "oldest"}, [mine, theirs]),
     ):
         body = client.get("/v1/platform/invites", params=query).json()
-        assert ([item["invite_id"] for item in body["invites"]], body["total"]) == (listed, len(listed))
-        assert body["next_before"] is None
+        assert ([item["invite_id"] for item in body["invites"]], body["next_before"]) == (listed, None)
+        # the list has its total, a search none (E-101)
+        assert body.get("total") == (None if "q" in query else len(listed))
     refused = alice.post(f"/v1/platform/invites/{theirs}/revoke", json={})
     assert (refused.status_code, refused.json()["error"]) == (404, "not_found")  # another user's invitation
     assert alice.post(f"/v1/platform/invites/{mine}/revoke", json={}).status_code == 200
@@ -185,6 +189,39 @@ def test_the_open_switch_lets_every_user_invite_with_their_own_list(plat: Platfo
     plat.append("platform_policy", name="open_platform_invites", on=False)
     closed = create(alice, hub, new_invite_id())
     assert (closed.status_code, closed.json()["error"]) == (403, "forbidden")
+
+
+@pytest.mark.parametrize(("every", "index"), [(True, "invite_platform_order"), (False, "invite_platform_by_order")])
+def test_a_search_reads_no_more_than_its_window_of_invitations_of_one_moment(
+    plat: Platform, hub: HubHarness, owner: psycopg.Connection[Any], every: bool, index: str
+) -> None:
+    """The bound of a search is one of the rows read, not only of those answered: the index holds the whole order, so
+    also of 3,000 invitations made at the same moment a page reads `SCAN` and sorts none of the others. All are of one
+    user, for whom the index of every invitation would look as cheap as the user's own."""
+    user, now = hub.keys.session().principal.principal_id, hub.clock()
+    owner.execute(
+        "INSERT INTO hub.invite (id, scope, kind, created_by, created_at, expires_at)"
+        " SELECT translate(rtrim(encode(decode(md5(i::text), 'hex'), 'base64'), '='), '+/', '-_'), 'platform', 'user',"
+        " %s, %s, %s FROM generate_series(1, 3000) AS i",
+        (user, now, now + timedelta(days=1)),
+    )
+    owner.execute("ANALYZE hub.invite")
+    source = platform_invites.source(every)
+    for sort in views.SORTS:
+        asked = views.view(sort, "no such ID")
+        values: dict[str, Any] = {"user": user, "searched_text": asked.text, "limit": 201}
+        values |= {"scan": views.SCAN, "last": views.SCAN - 1}
+        for after in (False, True):
+            if after:
+                values |= {"cursor_at": now, "cursor_0": "V"}
+            statement = views.narrowed_statement(source, asked, after=after)
+            with hub.pool.connection() as connection, connection.transaction():
+                # on this small table reading and sorting all of it is as cheap
+                connection.execute("SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off")
+                found = connection.execute(f"EXPLAIN (ANALYZE, TIMING OFF) {statement}", values).fetchall()
+            plan = "\n".join(line for (line,) in found)
+            reads = re.findall(r"Scan (?:Backward )?using (\w+) on invite .*actual rows=(\d+)", plan)
+            assert reads == [(index, str(views.SCAN))], plan
 
 
 def by_hours(client: SignedClient, invite_id: str, body: dict[str, Any], **kwargs: Any) -> Any:

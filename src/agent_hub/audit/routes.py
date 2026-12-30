@@ -149,7 +149,7 @@ def _account(
     before: str | None,
     limit: int,
     counted: bool,
-    oldest: bool,
+    sort: str | None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return query.list_account_audit(
@@ -160,7 +160,7 @@ def _account(
             window=window,
             credential=credential,
             counted=counted,
-            oldest=oldest,
+            sort=sort,
         )
 
 
@@ -182,7 +182,7 @@ async def get_account_audit(
     # a request for a page names the total, one without none
     counted = before is not None or limit is not None or sort is not None
     record = query.parse_credential(credential)
-    oldest = views.order(sort) == views.OLDEST
+    views.order(sort)  # a known order or none
     if sort is not None and record is not None:
         raise HubError("request_invalid", detail={"pointers": ["/sort"]})
     user = cast(UUID, principal.principal_id)
@@ -196,6 +196,6 @@ async def get_account_audit(
             before=before,
             limit=count,
             counted=counted,
-            oldest=oldest,
+            sort=sort,
         )
     )

@@ -156,6 +156,24 @@ def _time(value: datetime | None) -> str | None:
     return None if value is None else format_time(value)
 
 
+def source(every: bool) -> views.Source:
+    """The invitations `listing` reads: `every` one, a range of the index `invite_platform_order`, or those of `user`
+    alone, one of `invite_platform_by_order`. Both hold the whole order, the ID with it, so a page reads its rows and no
+    other, however many were made at the same moment. Only the first one states `created_at > '-infinity'`, true of
+    every row and the predicate of its index: so no plan looks for one user's invitations among those of everybody."""
+    whose = "created_at > '-infinity'" if every else "created_by = %(user)s"
+    return views.Source(
+        table="hub.invite",
+        columns=_LISTED,
+        where=f"scope = 'platform' AND kind = 'user' AND {whose}",
+        at="created_at",
+        keys=("id",),
+        searched=("id",),
+        # the ID ties in byte order, whatever the database's collation (as `contexts.store` orders its tags)
+        collate=' COLLATE "C"',
+    )
+
+
 def listing(
     connection: psycopg.Connection[Any],
     user: UUID,
@@ -164,22 +182,10 @@ def listing(
     asked: views.View = views.PLAIN,
 ) -> dict[str, Any]:
     """The platform user invitations, newest first (`created_at DESC, id DESC`): at most `MAX_LISTED` (`truncated:
-    true` when cut), or one page of `window` with `next_before` (`agent_hub.events.paging`, ADR-086 section 2) and the
-    bounded `total` (`agent_hub.events.tally`); a user without the role sees, searches and counts only its own. The
-    whole list is one range of the index `invite_platform`, a user's own one of `invite_platform_by`. A page takes the
-    order and a search in the ID (`agent_hub.events.views`; `asked` made `window`)."""
-    own = "" if require_inviter(connection, user) else " AND created_by = %(user)s"
-    source = views.Source(
-        table="hub.invite",
-        columns=_LISTED,
-        where=f"scope = 'platform' AND kind = 'user'{own}",
-        at="created_at",
-        keys=("id",),
-        searched=("id",),
-        # the ID ties in byte order, whatever the database's collation (as `contexts.store` orders its tags)
-        collate=' COLLATE "C"',
-    )
-    page = views.read(connection, source, {"user": user}, window, asked)
+    true` when cut), or one page of `window` with `next_before` (`agent_hub.events.paging`, ADR-086 section 2) and,
+    without a search, the bounded `total` (`agent_hub.events.tally`); a user without the role sees, searches and counts
+    only its own. A page takes the order and a search in the ID (`agent_hub.events.views`; `asked` made `window`)."""
+    page = views.read(connection, source(require_inviter(connection, user)), {"user": user}, window, asked)
     invites = [
         {
             "invite_id": invite_id,

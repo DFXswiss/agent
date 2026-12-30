@@ -117,7 +117,7 @@ describe('production logs of a workgroup', () => {
     const t = await taskWorld();
     serveSettings(t);
     const targets = () => t.client.of(`GET /v1/workgroups/${t.wg}/logs`).map((call) => call.target.split('?')[1]);
-    // the window of a search was full: no total, and a further page without a hit
+    // under a search or a filter the hub names no total; here a further page without a hit follows
     t.client.on(`GET /v1/workgroups/${t.wg}/logs`, (_body, target) => {
       const searched = target.includes('q=');
       const further = target.includes('before=');
@@ -128,13 +128,14 @@ describe('production logs of a workgroup', () => {
         configured: true,
         queries: further ? [] : [searched ? { ...QUERY, outcome: 'timeout' } : QUERY],
         next_before: searched && !further ? 'c' : null,
-        ...(!searched && { total: 1 }),
+        ...(!searched && !target.includes('outcome=') && { total: 34 }),
       };
     });
     // what no filter offers never reaches the hub
     mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings/logs?outcome=other&sort=size`);
     expect(await screen.findByTestId('wg-settings.logs.query')).toHaveTextContent('successful · 3 entries');
-    expect(screen.getByTestId('wg-settings.logs.all.count')).toHaveTextContent('1 entry');
+    // the number of the hub, not that of the one row read
+    expect(screen.getByTestId('wg-settings.logs.all.count')).toHaveTextContent('34 entries');
     const outcome = screen.getByRole('combobox', { name: 'Outcome' }) as HTMLSelectElement;
     expect([...outcome.options].map((option) => option.textContent)).toEqual([
       'All',
@@ -146,6 +147,8 @@ describe('production logs of a workgroup', () => {
     ]);
     fireEvent.change(outcome, { target: { value: 'timeout' } });
     await waitFor(() => expect(targets().at(-1)).toBe('limit=50&outcome=timeout&sort=newest'));
+    expect(await screen.findByTestId('wg-settings.logs.query')).toBeVisible();
+    expect(screen.queryByTestId('wg-settings.logs.all.count')).toBeNull();
     fireEvent.change(screen.getByTestId('wg-settings.logs.all.sort'), { target: { value: 'oldest' } });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search the text of the queries' }), {
       target: { value: 'error' },

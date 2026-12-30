@@ -28,6 +28,7 @@ from agent_hub.audit.query import (
     Window,
     account_rows_statement,
     account_statement,
+    account_view,
     decode_before,
     decode_place,
     encode_before,
@@ -648,21 +649,24 @@ def test_the_account_audit_answers_what_its_definition_names(watch: Watch) -> No
             for oldest in (False, True):  # the same rows the other way round (LISTS-VIEWS)
                 listed = every[::-1] if oldest else every
                 behind = [seq for seq in listed if cursor is None or (seq > cursor if oldest else seq < cursor)]
-                before = None if cursor is None else encode_before(cursor, oldest=oldest)
+                sort = "oldest" if oldest else None
+                view = account_view(sort, window)
+                before = None if cursor is None else encode_before(cursor, view=view)
                 page = list_account_audit(
-                    connection, user, before=before, limit=limit, window=window, counted=True, oldest=oldest
+                    connection, user, before=before, limit=limit, window=window, counted=True, sort=sort
                 )
                 drawn = (window, cursor, limit, oldest)
                 assert seqs(page["rows"]) == behind[:limit], drawn
                 assert page["total"] == len(every), drawn
-                following = encode_before(behind[limit - 1], oldest=oldest) if len(behind) > limit else None
+                following = encode_before(behind[limit - 1], view=view) if len(behind) > limit else None
                 assert page["next_before"] == following, drawn
                 filled += len(behind) > limit
     assert filled > 100  # the draw holds pages that go on, not only short ones
 
 
 def test_the_account_audit_is_read_oldest_first_page_by_page(watch: Watch) -> None:
-    """LISTS-VIEWS: `sort` asks for a page with its total; a cursor belongs to its order, and `credential` has none."""
+    """LISTS-VIEWS: `sort` asks for a page with its total; a cursor belongs to its order and its time window, and
+    `credential` has no order."""
     base = watch.now().replace(microsecond=0) - timedelta(hours=1)
     mine = [add(watch, "auth.login", watch.member, account=True, at=base + timedelta(minutes=n)) for n in range(5)]
     span = {"from": format_time(base), "to": format_time(base + timedelta(minutes=5))}
@@ -674,14 +678,28 @@ def test_the_account_audit_is_read_oldest_first_page_by_page(watch: Watch) -> No
     rest = browser.get("/v1/me/audit", params=asked).json()
     assert (seqs(first["rows"]), seqs(rest["rows"]), rest["next_before"]) == (mine[:3], mine[3:], None)
     named = browser.get("/v1/me/audit", params={**span, "sort": "newest", "limit": "3"}).json()
-    assert named == browser.get("/v1/me/audit", params={**span, "limit": "3"}).json()
+    unnamed = browser.get("/v1/me/audit", params={**span, "limit": "3"}).json()
+    assert {**named, "next_before": None} == {**unnamed, "next_before": None}
+    # without `sort` the cursor is the one clients before the order hold; both go on behind the same row
+    assert unnamed["next_before"] == encode_before(mine[2])
+    for more, page in (({"sort": "newest"}, named), ({}, unnamed)):
+        behind = browser.get("/v1/me/audit", params={**span, **more, "before": page["next_before"]}).json()
+        assert (seqs(behind["rows"]), behind["next_before"]) == (mine[1::-1], None)
     record = "01a2c534-be37-7903-9b2b-5244528124aa"
+    shorter = {**span, "to": format_time(base + timedelta(minutes=4))}
     for query, pointer in (
         ({"sort": "action"}, "/sort"),
         ({"sort": "oldest", "credential": record}, "/sort"),
-        ({"sort": "newest", "before": first["next_before"]}, "/before"),
-        ({"before": first["next_before"]}, "/before"),
-        ({"sort": "oldest", "before": named["next_before"]}, "/before"),
+        ({**span, "sort": "newest", "before": first["next_before"]}, "/before"),
+        ({**span, "before": first["next_before"]}, "/before"),
+        ({**span, "sort": "oldest", "before": named["next_before"]}, "/before"),
+        # another time window, and none
+        ({**shorter, "sort": "oldest", "before": first["next_before"]}, "/before"),
+        ({"from": span["from"], "sort": "oldest", "before": first["next_before"]}, "/before"),
+        ({"sort": "oldest", "before": first["next_before"]}, "/before"),
+        ({**shorter, "sort": "newest", "before": named["next_before"]}, "/before"),
+        ({"sort": "newest", "before": named["next_before"]}, "/before"),
+        ({**span, "sort": "newest", "before": unnamed["next_before"]}, "/before"),
     ):
         response = browser.get("/v1/me/audit", params=query, extensions={"contract": False})
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [pointer]}), query

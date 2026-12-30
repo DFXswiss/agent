@@ -548,7 +548,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: every passkey of the account, newest first (§3.6)
   - Right: user
 - Route: `/settings/confirmations`
-  - Screen: every open confirmation of a step of the person, newest or oldest first, with search by the target (§8.3, ADR-1750; feature `step_confirmation`)
+  - Screen: every open confirmation of a step of the person, newest or oldest first, with search in the method, the route and the target (§8.3, ADR-1750; feature `step_confirmation`)
   - Right: user
 - Route: `/settings/agents`
   - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
@@ -5781,7 +5781,7 @@ read names no source and says so).
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
 - "Confirmations" (ADR-1750, feature `step_confirmation`, `11-agent-access.md`) shows the ten newest open requests of the user's agents on a step of the person (`GET /v1/me/step-confirmations?limit=10`), each with "Confirm" and "Decline".
   "Show all {n}" with the hub's total leads to its list page `/settings/confirmations` (§12.3c C3); both read again every 5 seconds while they are visible.
-  The list page has the orders newest and oldest first and a search by the target, both the hub's (§12.3c C4).
+  The list page has the orders newest and oldest first and a search in the method, the route and the target of the step, both the hub's (§12.3c C4).
 - "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
   The list page has the orders newest and oldest first, both the hub's (§12.3c C4); it has no search, because no index holds the actions of an account.
 
@@ -7886,8 +7886,9 @@ A **list page** is a sub-page whose single purpose is one list.
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
     A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`): the log queries of a workgroup, the confirmations, the platform invitations and, by its order alone, the security activity.
-    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the page states a number of a search only when the hub names one.
+    There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list; under a search or a filter it states none.
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
+    A search text leaves the browser only after an answer of the list has shown that the hub knows the view; a saved search waits for it, because the log of an older hub holds the text.
     A failed read of the first page says so with "Try again".
     Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5

@@ -1,7 +1,7 @@
 // Every open confirmation of a step of the person, the list page `/settings/confirmations` below the page "Account"
-// (06-web.md section 8.3, ADR-1750 gap G1): newest first or, by the hub, oldest first and searched by the target
-// (`useHubView`), read page by page as the list is scrolled, each confirmed or declined as in the section
-// (`rows.tsx`). While the feature `step_confirmation` is off there is no such page, as there is no such section.
+// (06-web.md section 8.3, ADR-1750 gap G1): newest first or, by the hub, oldest first and searched by the
+// method, the route and the target of the step (`useHubView`), read page by page as the list is scrolled, each confirmed
+// or declined as in the section (`rows.tsx`). While the feature `step_confirmation` is off there is no such page, as there is no such section.
 import '../../../../core/i18n/lazy/confirmations';
 import '../../../../core/i18n/lazy/lists';
 import { STEP_CONFIRMATION } from '../../../../core/account/stepConfirmations';
@@ -36,7 +36,7 @@ export function ConfirmationsScreen() {
       {...asked.controls}
       searchLabel={t('confirmations.search')}
       searchPlaceholder={t('confirmations.search')}
-      uncounted={asked.controls.byHub.narrowed && list.total === null}
+      byHub={{ ...asked.controls.byHub, total: list.total }}
       listId="settings.confirmations"
       title={t('confirmations.title')}
       info={

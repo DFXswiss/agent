@@ -719,7 +719,8 @@ def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(checkpoints:
 
     def found(**query: str) -> list[str]:
         body = owner.browser.get(path, params=query).json()
-        assert body["total"] == len(body["confirmations"])
+        # the list has its total, a search none (E-101)
+        assert body.get("total") == (None if "q" in query else len(body["confirmations"]))
         return [row["target"] for row in body["confirmations"]]
 
     whole = found(limit="50")

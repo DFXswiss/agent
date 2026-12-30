@@ -294,7 +294,7 @@ describe('platform invitations', () => {
       return {
         invites: asked.get('sort') === 'oldest' ? found.reverse() : found,
         next_before: null,
-        total: found.length,
+        ...(!asked.has('q') && { total: found.length }),
       };
     });
     const shown = () => screen.queryAllByTestId('platform-invites.item').map((node) => node.dataset.invite);
@@ -308,12 +308,14 @@ describe('platform invitations', () => {
     expect(shown()).toEqual([]);
     await waitFor(() => expect(shown()).toEqual(['a', 'b', 'c']));
     expect(screen.getByTestId('platform-invites.all.sort')).toBe(sort);
+    expect(screen.getByTestId('platform-invites.all.count')).toHaveTextContent('3 entries');
     const search = screen.getByRole('searchbox', { name: 'Search by ID' });
     // one read for what was typed, not one per letter
     fireEvent.change(search, { target: { value: 'x' } });
     fireEvent.change(search, { target: { value: ' b ' } });
     await waitFor(() => expect(shown()).toEqual(['b']));
-    expect(screen.getByTestId('platform-invites.all.count')).toHaveTextContent('1 entry');
+    // the hub names no number of the hits, and the page counts none, though it read them all
+    expect(screen.queryByTestId('platform-invites.all.count')).toBeNull();
     expect(targets()).toEqual([
       '/v1/platform/invites?sort=newest&limit=100',
       '/v1/platform/invites?sort=oldest&limit=100',
@@ -323,6 +325,24 @@ describe('platform invitations', () => {
     fireEvent.change(search, { target: { value: 'none' } });
     expect(await screen.findByTestId('platform-invites.all.none')).toBeVisible();
     expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
+  });
+
+  it('opens a saved search only after the hub answered for the order', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    w.client.on('GET /v1/platform/invites', (_body, target) =>
+      String(target).includes('q=b')
+        ? { invites: [row('b')], next_before: null }
+        : { invites: [row('b'), row('a')], next_before: null, total: 2 },
+    );
+    mount(w, all, '/platform/invites/all#q=b');
+    // the rows of the first answer are none of the search and never shown
+    expect((await screen.findByTestId('platform-invites.item')).dataset.invite).toBe('b');
+    expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
+      '/v1/platform/invites?sort=newest&limit=100',
+      '/v1/platform/invites?sort=newest&q=b&limit=100',
+    ]);
+    expect(screen.getByRole('searchbox')).toHaveValue('b');
   });
 
   it('offers neither an order nor a search on a hub that knows none', async () => {
@@ -337,5 +357,10 @@ describe('platform invitations', () => {
     expect(screen.queryByTestId('platform-invites.all.sort')).toBeNull();
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
+    // the search text of the address never left the browser
+    expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
+      '/v1/platform/invites?sort=oldest&limit=100',
+      '/v1/platform/invites?limit=100',
+    ]);
   });
 });

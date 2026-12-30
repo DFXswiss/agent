@@ -3,10 +3,10 @@
 - `open_confirmations` (`GET /v1/me/step-confirmations`): the user's open confirmations - undecided and unexpired -
   newest first, at most `LIST_LIMIT` (`cut` says whether more exist), or with `before` or `limit` one page of them
   (`agent_hub.events.paging`) with `next_before` and `total`, counted in the statement of the page (`tally`); a page
-  takes the order and a search in the method, the route and the target (`agent_hub.events.views`). For the web client
-  and for the user's agents alike, each with the agent whose request it is, the step (method and route template), its
-  concrete target, the decisive fields of its body (`gate.decisive`: what the person decides, for example `allow` or
-  `confirm`) and its times.
+  takes the order and a search in the method, the route and the target, which names no total (`agent_hub.events.views`).
+  For the web client and for the user's agents alike, each with the agent whose request it is, the step (method and
+  route template), its concrete target, the decisive fields of its body (`gate.decisive`: what the person decides, for
+  example `allow` or `confirm`) and its times.
 - `confirm` (`POST /v1/me/step-confirmations/{id}/confirm {assertion}`, a browser session only: the route is an entry of
   `agents.scope.EXCEPTIONS`): the fresh passkey assertion of a `recovery_rotate` ceremony, checked exactly as before a
   further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`: `recovery_code.take` consumes the caller's open
