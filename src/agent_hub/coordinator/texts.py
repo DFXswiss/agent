@@ -419,8 +419,8 @@ FIX_REVIEW_STEPS = (
     " and professionally and record the decision in the pull request; ask nothing and hand"
     " nothing to a person.",
     "4. A finding fixed without changing a file (only the pull request's text, a comment or a label) brings no new"
-    " head: run the review of this head once more as its review job says (subagent.request with the same model and"
-    " prompt), so the hub reads its new result.",
+    " head: run the review of this head once more as its review job says (subagent.request with the same parameters"
+    " and prompt), so the hub reads its new result.",
 )
 NO_SUITE = (
     "Run no whole suite for a local CI report without a person's order; when no waiver of the repository applies, name"
@@ -929,7 +929,9 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     if model is not None:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
-    elif run == 1 or order.records:  # a record needs no write at GitHub, and the profile tells the hub the review
+    elif run == 1:  # KONZEPT E-104: without a model the hub starts it on the implementer's agent program
+        chosen = f'no model_id (Review 1 runs on the implementer\'s agent program), the profile "{REVIEW2_PROFILE}"'
+    elif order.records:  # a record needs no write at GitHub, and the profile tells the hub the review
         chosen = f'an explicit model_id, the profile "{REVIEW2_PROFILE}"'
     else:
         chosen = "an explicit model_id"

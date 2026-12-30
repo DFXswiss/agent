@@ -53,7 +53,9 @@ like the attempt of a main session:
   wins among them, so never one whose runner refused that access or that does not open it. While only devices without
   room, offline or closed ones open one, it waits. Only when no device of the workgroup could ever start it
   (`startable`) the attempt is an ordinary child of the task, on the task's program; one that waits already is then
-  placed as before, and its access decision names what is missing;
+  placed as before, and its access decision names what is missing. A Review 1 with the implementer's program as its own
+  combination (`agent_hub.agents.implementer`) is judged the same way, but it never runs the task's program: once no
+  device could ever start it, it ends (`_ends`);
 - it is placed through the scheduler's candidates of the task (`agent_hub.scheduler.load.inputs`, judged for the task's
   model and program, and for the subagent setting as `agent_hub.operations.placement.device_for` judges a child): the
   first eligible device, the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284), with room for a
@@ -174,6 +176,9 @@ class Reviewer:
     keeps: bool = False
     """It runs its task's own combination (`review_child.Kept`): nothing is stored for it, so only the access kind of
     the task counts for it."""
+    review: bool = False
+    """It has the rights profile `review`: without a model it is a Review 1 on the implementer's program, whose attempt
+    never runs another one (`agent_hub.agents.implementer`, `_ends`)."""
 
 
 REVIEWED = (
@@ -200,7 +205,8 @@ def _reviewer(row: Sequence[Any]) -> Reviewer | None:
         program, kind, model = pinned, pinned_kind, requested
     named = None if model is None else str(model)
     org, owner, wg, task = (UUID(str(item)) for item in whose)
-    return Reviewer(str(program), str(kind), named, org=org, owner=owner, wg=wg, task=task, keeps=keeps)
+    review = profile == review_child.PROFILE
+    return Reviewer(str(program), str(kind), named, org=org, owner=owner, wg=wg, task=task, keeps=keeps, review=review)
 
 
 def _keeps(pinned: Any, requested: Any, profile: Any) -> bool:
@@ -418,7 +424,11 @@ def planned(
 def _ends(connection: Connection, task: TaskRow, plan: Plan, now: datetime) -> bool:
     """Whether the attempt of a reviewer on its task's combination could only fall back to the first program
     (`_kept_fallback`) in a test workgroup, where no session of another program than the task's starts
-    (`placement.one_vm`): it ends instead, and the parent's next request is judged anew."""
+    (`placement.one_vm`): it ends instead, and the parent's next request is judged anew. So does the attempt of a
+    Review 1 on the implementer's program that no device could ever start: it would be an ordinary child on the task's
+    program, which the implementer does not run (KONZEPT E-104)."""
+    if plan.reviewer is not None and plan.reviewer.review and plan.reviewer.model is None:
+        return not startable(connection, task, plan, now)
     if not plan.keeps or not placement.one_vm(connection, task):
         return False
     return plan.unusable is not None or not startable(connection, task, plan, now)

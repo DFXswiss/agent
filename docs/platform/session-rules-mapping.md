@@ -347,7 +347,7 @@ The lines are those of commit `e83726b99`.
 | 417-418 | The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: … | deleted | enforced: `src/agent_runner/github/vendor_names.py` `first_refusal`; the refusal names field, line and column |
 | 419-420 | The one exception is an A38 review comment (KONZEPT E-80): it names … | topic `reviews-by-comment` | |
 | 421-424 | The titles read `First review with <model>` / `Erster Review mit <model>` … | topic `reviews-by-comment` | |
-| 425-427 | Start every review subagent with an explicit `model_id`: the platform checks the … | topic `reviews` | that the model is compared: topic `reviews-by-comment` |
+| 425-427 | Start every review subagent with an explicit `model_id`: the platform checks the … | topic `reviews` | Review 1 now names none or one of the implementer's program (E-104); the comparison: topic `reviews-by-comment` |
 | 428 | Where the platform governs the model of Review 2, the answer of … | topic `reviews` | |
 | 429-431 | When it names a model, start the Review 2 subagent with exactly … | topics `reviews`, `reviews-by-comment` | the exception is a Review 2 without a `review2_model` |
 | 432 | When `review2_model` is null, the platform does not know the model yet: … | topic `reviews` | |

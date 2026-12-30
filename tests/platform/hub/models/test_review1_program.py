@@ -1,0 +1,295 @@
+"""U-HUB-models (KONZEPT E-104, ADR-4487): Review 1 runs the implementer's agent program, and the refusal of a
+`subagent.request` names the reason and what is allowed.
+
+A `subagent.request` with the profile `review` and no model is a Review 1. Every rule is proven for both programs with
+the same test (`both` of `test_program_choice`): the task runs the program under test, the other one has the better
+free subscription. The runner's sentence is tested in `tests/platform/runner/operations/test_child_refusal.py`."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.agents import choice, combinations, implementer
+from agent_hub.agents.programs import FAMILY_DEFAULTS
+from agent_hub.device.features import CHILD_REFUSAL, SUBAGENT_BESIDE
+from agent_hub.operations import child_refusal
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _settings
+from tests.platform.hub.models.test_pinned import _desk, _order
+from tests.platform.hub.models.test_program_choice import (
+    FAMILY,
+    FIRST,
+    KEYS,
+    MODEL,
+    OTHER,
+    PROGRAM,
+    RUNS,
+    SECOND,
+    _entry,
+    _limit_key,
+    _mark,
+    _new,
+    _no_relay,
+    _own,
+    _pin,
+    _record,
+    _refused,
+    _runs,
+    _shared,
+    _subagent,
+    _working,
+    both,
+    ready,
+)
+from tests.platform.hub.models.test_review_child import ROOM, _accepted, _features
+
+__all__ = ("_no_relay", "ready")  # the fixtures of the program choice
+
+REVIEW = {"child_profile": "review"}
+
+
+def _started(keys: Keys, kind: str) -> tuple[str, str, str]:
+    """A task whose program `kind` the hub chose and whose access is used up since, beside a free subscription of the
+    other program: `(task, working main session, that subscription)`."""
+    mine = _shared(keys, kind, 10)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    _working(keys, session)
+    _mark(keys, mine)
+    return task, session, _shared(keys, OTHER[kind], 0)
+
+
+def _pushes(keys: Keys, session: str) -> str:
+    """The session pushes: the operation the hub accepted."""
+    keys.hub.clock.advance(1)
+    operation, answer = keys.bill.meter.ops.decide(session, "github.push")
+    assert answer["state"] == "accepted", answer
+    return operation
+
+
+def _implementer(keys: Keys, session: str, kind: str) -> str:
+    """A subagent the hub put on the other program, which pushed the change."""
+    child = str(_subagent(keys, session)["child_session_id"])
+    assert _runs(keys, child)[0] == PROGRAM[OTHER[kind]]
+    _pushes(keys, _working(keys, child))
+    return child
+
+
+def _program(keys: Keys, session: str) -> str:
+    """The agent program the session's device starts it on."""
+    return str(_entry(keys, session).get("agent_program") or PROGRAM[FIRST])
+
+
+def _refusal(keys: Keys, session: str, **request: Any) -> dict[str, Any]:
+    """The answer of a refused `subagent.request`, to a runner that reads its reason; no child exists."""
+    ops = keys.bill.meter.ops
+    body = {**ops.request(session, "subagent.request"), **request}
+    answer = dict(ops.register(body).json())
+    assert keys.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", body["operation_id"]) == [(0,)]
+    again = dict(ops.register(body).json())  # a repetition answers the code alone
+    assert (again["error_code"], "child_refused" in again) == (answer["error_code"], False)
+    return answer
+
+
+# --- the program of Review 1 ---
+
+
+@both
+def test_review_1_runs_the_program_of_its_implementer_and_takes_no_part_in_the_choice(keys: Keys, kind: str) -> None:
+    """Red before: the review subagent went to the other program, whose subscription is the better free one, as a
+    subagent of any other profile still does. The platform shows the model of the program it runs."""
+    _task, session, _better = _started(keys, kind)
+    _pushes(keys, session)
+    assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] == PROGRAM[OTHER[kind]]
+    review = _subagent(keys, session, **REVIEW)["child_session_id"]
+    assert _runs(keys, review)[:2] == (None, None)
+    assert _program(keys, review) == PROGRAM[kind]
+    entry = _entry(keys, review)
+    if kind == SECOND:
+        assert entry["program"]["model_id"] == FAMILY_DEFAULTS[FAMILY[SECOND]]
+    else:
+        assert "program" not in entry
+
+
+@both
+def test_review_1_follows_an_implementer_the_hub_put_on_the_other_program(keys: Keys, kind: str) -> None:
+    """Red before: with the task's subscription free again, the reviewer ran the task's program and not the one of the
+    subagent that pushed. A push the hub refused implements nothing; the next accepted one decides."""
+    _task, session, better = _started(keys, kind)
+    _implementer(keys, session, kind)
+    freed = _shared(keys, kind, 0)
+    assert freed != better
+    answer = _subagent(keys, session, **REVIEW)
+    review = answer["child_session_id"]
+    assert _runs(keys, review) == (PROGRAM[OTHER[kind]], None, keys.device.id)
+    assert _program(keys, review) == PROGRAM[OTHER[kind]]
+    assert _order(keys, review)[:2] == ("subscription", "shared")
+    keys.hub.clock.advance(1)
+    ops = keys.bill.meter.ops
+    ops.decide(session, "github.push", local_check="rejected", error_code="path_invalid")
+    assert _runs(keys, _subagent(keys, session, **REVIEW)["child_session_id"])[0] == PROGRAM[OTHER[kind]]
+    _pushes(keys, session)
+    assert _runs(keys, _subagent(keys, session, **REVIEW)["child_session_id"])[0] is None
+
+
+@both
+def test_without_a_push_review_1_runs_the_program_of_the_session_that_asks(keys: Keys, kind: str) -> None:
+    _task, session, _better = _started(keys, kind)
+    child = str(_subagent(keys, session)["child_session_id"])
+    assert _runs(keys, child)[0] == PROGRAM[OTHER[kind]]
+    _working(keys, child)
+    _shared(keys, kind, 0)
+    assert _runs(keys, _subagent(keys, child, **REVIEW)["child_session_id"])[0] == PROGRAM[OTHER[kind]]
+    assert _runs(keys, _subagent(keys, session, **REVIEW)["child_session_id"])[0] is None
+
+
+def test_only_the_newest_operations_of_a_task_are_read_for_its_implementer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session, _better = _started(keys, FIRST)
+    _implementer(keys, session, FIRST)
+
+    def program() -> str:
+        with keys.hub.pool.connection() as connection:
+            return implementer.program_of(connection, UUID(task), UUID(session))
+
+    assert program() == PROGRAM[SECOND]
+    keys.hub.clock.advance(1)
+    keys.bill.meter.ops.decide(session, "github.comment")
+    monkeypatch.setattr(implementer, "NEWEST", 1)
+    assert program() == PROGRAM[FIRST]
+
+
+@both
+def test_a_task_whose_program_a_person_named_reviews_on_it(keys: Keys, kind: str) -> None:
+    """Proof of what the platform did before: such a task never leaves its program, for no subagent."""
+    named = {"agent_program": PROGRAM[kind], "provider_family": FAMILY[kind], "access_kind": "subscription"}
+    _shared(keys, kind, 60)
+    _shared(keys, OTHER[kind], 0)
+    _task, session = _new(keys, **named)
+    review = _subagent(keys, _working(keys, session), **REVIEW)["child_session_id"]
+    assert _runs(keys, review)[0] is None
+    assert _program(keys, review) == PROGRAM[kind]
+
+
+@both
+def test_review_1_waits_for_its_program_and_never_changes_it(keys: Keys, kind: str) -> None:
+    """A device without room refuses the reviewer: its next attempt keeps the implementer's program, also while the
+    task's own is free, and once no device could ever start it, it ends instead of running the task's program."""
+    _task, session, better = _started(keys, kind)
+    _implementer(keys, session, kind)
+    _shared(keys, kind, 0)
+    first, second = (_subagent(keys, session, **REVIEW)["child_session_id"] for _ in range(2))
+    for device in (keys.device, keys.issuer):
+        _features(keys, device, *RUNS, SUBAGENT_BESIDE)
+    _desk(keys).online(keys.issuer, ROOM)
+    attempts = "SELECT id::text FROM hub.session WHERE retry_of = %s"
+    for child, attempted in ((first, True), (second, False)):
+        if not attempted:
+            _refused(keys, better, keys.device, keys.issuer)
+        _desk(keys).walk(child, "vm_assigning")
+        _desk(keys).transition(child, "failed", "capacity_exhausted")
+        found = keys.rows(attempts, child)
+        assert len(found) == attempted
+        assert all(_runs(keys, attempt)[0] == PROGRAM[OTHER[kind]] for (attempt,) in found)
+
+
+@both
+def test_review_1_is_refused_with_its_reason_while_no_device_opens_its_program(keys: Keys, kind: str) -> None:
+    """Never the other program in its place: the refusal names the program and the access that is missing."""
+    _task, session, better = _started(keys, kind)
+    _implementer(keys, session, kind)
+    _shared(keys, kind, 0)
+    _refused(keys, better, keys.device, keys.issuer)
+    _features(keys, keys.device, *RUNS, CHILD_REFUSAL)
+    assert _refusal(keys, session, **REVIEW) == {
+        "state": "rejected",
+        "error_code": "combination_unavailable",
+        "child_refused": {
+            "reason": "implementer_program",
+            "agent_program": PROGRAM[OTHER[kind]],
+            "access_kind": "subscription",
+            "models": [],
+        },
+    }
+
+
+@both
+def test_the_access_of_a_reviewer_is_one_of_the_named_program_and_kind(keys: Keys, kind: str) -> None:
+    """`choice.on_program`: an own API key only while the owner holds one, and a used-up subscription still names the
+    devices the reviewer waits for."""
+    scene, config = keys.bill.scene, keys.hub.config
+    asked = choice.Asked(
+        UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock()
+    )
+
+    def found(access: str) -> combinations.Combination | None:
+        with keys.hub.pool.connection() as connection:
+            return choice.on_program(connection, asked, PROGRAM[kind], access)
+
+    _settings(keys, "auto")
+    _record(keys, scene.writer.id, KEYS[OTHER[kind]])
+    assert found("api_key") is None
+    assert found("subscription") is None
+    record = _own(keys, kind, 10)
+    _mark(keys, _limit_key(keys, kind, record, "own"))
+    held = found("subscription")
+    assert held is not None
+    assert (held.program, held.kind, held.devices) == (PROGRAM[kind], "subscription", frozenset({keys.device.id}))
+    _record(keys, scene.writer.id, KEYS[kind])
+    key = found("api_key")
+    assert key is not None
+    assert (key.program, key.kind) == (PROGRAM[kind], "api_key")
+
+
+# --- what the refusal of a model names ---
+
+
+@both
+@pytest.mark.parametrize("profile", ["review", "development"])
+def test_a_model_of_the_other_program_is_refused_with_the_models_that_are_allowed(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, profile: str
+) -> None:
+    """The three requests measured on 2026-12-30: what is allowed is unchanged, the answer names it."""
+    _accepted(monkeypatch, accepted=False)
+    _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    asked = {"child_model": "gpt-6.2-sol" if kind == FIRST else "claude-opus-5-6", "child_profile": profile}
+    older = _refusal(keys, session, **asked)
+    assert older == {"state": "rejected", "error_code": "params_invalid"}
+    _features(keys, keys.device, *RUNS, CHILD_REFUSAL)
+    refused = _refusal(keys, session, **asked)["child_refused"]
+    assert (refused["reason"], refused["agent_program"], refused["access_kind"]) == (
+        "outside_combination",
+        PROGRAM[kind],
+        "subscription",
+    )
+    assert asked["child_model"] not in refused["models"]
+    assert MODEL[kind] in refused["models"]
+    # every model it names is one the hub accepts
+    for model in refused["models"][:2]:
+        _subagent(keys, session, child_model=model)
+
+
+def test_a_task_without_a_pin_names_the_models_of_the_catalog(keys: Keys) -> None:
+    catalog = keys.hub.config.model_catalog
+    refused = child_refusal.not_offered(catalog)
+    assert refused.decision == ("rejected", "model_not_allowed")
+    assert refused.as_json()["agent_program"] is None
+    assert len(set(refused.models)) == len(refused.models)
+    assert all(catalog.offered(model) for model in refused.models)
+    assert {model for models in catalog.allowed.values() for model in models} == set(refused.models)
+
+
+def test_the_field_only_for_the_decision_written_and_to_a_runner_that_reads_it() -> None:
+    refused = child_refusal.Refused(child_refusal.OUTSIDE, "claude-code", "api_key", tuple("m" * 70))
+    decided = ("rejected", "params_invalid")
+    found = child_refusal.field(refused, decided, announced=True)["child_refused"]
+    assert len(found["models"]) == child_refusal.MAX_MODELS
+    assert child_refusal.field(refused, decided, announced=False) == {}
+    assert child_refusal.field(refused, ("rejected", "params_lost"), announced=True) == {}
+    assert child_refusal.field(None, decided, announced=True) == {}

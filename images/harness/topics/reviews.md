@@ -32,8 +32,11 @@ branch brought over; answer a platform job that asks for one earlier with the st
 
 ## Run a review
 
-- Each run is a subagent of its own, never the author, with `profile` `review` and, unless a job differs, a `model_id`.
-- Review 2 uses the `review2_model` of `github.get_pull_request`; null: ask again later, absent: choose as for Review 1.
+- Each run is a subagent of its own, never the author, with `profile` `review`.
+- Review 1 always runs on the agent program that implemented the pull request: Codex reviews Codex, Claude Code reviews
+  Claude Code.
+  Name no `model_id`, then the platform takes that program, or name a model of that program; never one of the other.
+- Review 2 uses the `review2_model` of `github.get_pull_request`; null: ask again later, absent: name a `model_id`.
 - Order no review of a head without a changed file; the hub refuses its record, Ready and merge with `no_change_yet`.
 - Review 1 repeats until a pass finds no defect that holds the merge, at most five complete passes.
 

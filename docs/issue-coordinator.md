@@ -414,7 +414,7 @@ for worker in workers.values():
   Without a separate implementer, the
   implementer, inner reviewer, and first quality and logic review roles name one
   model; with a separate implementer, the first review roles name one model
-  among themselves and the implementer may use another.
+  among themselves and the implementer may use another one of the same agent program ([KONZEPT E-104](platform/KONZEPT.md#e-104)); the coordinator does not check the program.
   The worker account has git
   identity for signed commits.
   Missing or mismatched profiles start **no**
@@ -614,7 +614,7 @@ One head follows this order:
 - #: 2
   - Step: inner review of the worktree
   - Phase: `inner_review`
-  - Lanes: one reviewer lane, slot `first`; for an order with a separate implementer the first-review roles share one model and the implementer may use another
+  - Lanes: one reviewer lane, slot `first`; for an order with a separate implementer the first-review roles share one model and the implementer may use another one of the same agent program ([KONZEPT E-104](platform/KONZEPT.md#e-104))
 - #: 3
   - Step: local checks; A38 report comment
   - Phase: `tests`

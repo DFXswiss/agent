@@ -286,6 +286,7 @@ The review does not change files.
   The commit that enters the rows changes only CSV files, which are no change: its head keeps its reviews and needs only the light checks again.
 - **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
   Review 1 runs at once; it does not depend on the tests.
+  It always runs on the agent program that implemented the pull request ([ADR-4487](docs/platform/adr/4487-review-1-runs-the-implementers-agent-program.md)).
   Review 2 waits until the light checks of the head are green and, where the change touches a heavy run, its rows are there ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   **CI start rule: no CI before Review 1** ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), superseding the start parts of [ADR-889](docs/platform/adr/889-one-ci-start-rule.md);
   also for the platform checks `agent/<name>` of agent.dfx.swiss): Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository has no guard workflow and no `a38 pr event`:

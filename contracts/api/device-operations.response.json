@@ -835,6 +835,54 @@
           ],
           "description": "mac.request rejected workvm_unavailable by step 5c while the hub decides bookings (ADR-1106): pending - the workgroup's booking waits for the mac.request that created it, ask again shortly; elsewhere - the booked Mac is in the stock of another device than the session's. Only to a device whose runner announced mac.refusal, not on a repetition; absent for every other refusal with that code, which keeps its neutral reason (contracts/changes/MAC-BOOKING-REFUSED.md)"
         },
+        "child_refused": {
+          "type": "object",
+          "description": "subagent.request rejected by check H4b (ADR-4487): the reason with its code - outside_combination (params_invalid: the task's agent program and access kind do not run the model of model_id), not_offered (model_not_allowed: a task without a pin, and no access kind of the catalog offers the model) or implementer_program (combination_unavailable: a Review 1 runs the implementer's agent program, and no device of the workgroup opens an access of it) -, the agent program and the access kind the child would run on (null for a task without a pin) and the models that are allowed. Only to a device whose runner announced child.refusal, not on a repetition; without it the refusal keeps the neutral reason of its code (contracts/changes/CHILD-REFUSED.md)",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "outside_combination",
+                "not_offered",
+                "implementer_program"
+              ]
+            },
+            "agent_program": {
+              "anyOf": [
+                {
+                  "$ref": "objects.json#/$defs/agent_program"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "access_kind": {
+              "anyOf": [
+                {
+                  "$ref": "objects.json#/$defs/access_kind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "models": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "$ref": "../common.json#/$defs/model_id"
+              }
+            }
+          },
+          "required": [
+            "reason",
+            "agent_program",
+            "access_kind",
+            "models"
+          ],
+          "additionalProperties": false
+        },
         "runner_outdated": {
           "type": "object",
           "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",

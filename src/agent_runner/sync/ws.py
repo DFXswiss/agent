@@ -212,6 +212,7 @@ FEATURES = (
     "work.placed",
     "login.program_options",
     "subscriptions.own_words",
+    "child.refusal",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -335,7 +336,10 @@ devices that announced it;
 with a name or a note and a sealed use that names the owner, and a login without an ID keeps the name, note, use and
 mailbox of the stored one (`model.operator`, `login.requests`, ADR-1882 as amended on 2026-12-29), so the clients give
 that record its first name or note only while every device of the owner announced it, and send that login only to such
-a device."""
+a device;
+`child.refusal` - it reads `child_refused` of a registration answer (`operations.child_refusal`,
+contracts/changes/CHILD-REFUSED.md), so the hub names why it refused a `subagent.request` and which models are allowed
+only to such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
