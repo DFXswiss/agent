@@ -23,7 +23,8 @@ scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a m
 `hub.task_todo_item`), the measured task with `OWN` to-dos of which `OWN_OPEN` are open, and `RECORDS` review records
 on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left). The
 measured task's last `RECORDS` to-dos are done review to-dos, one of each record, so the measured later page of its list
-reads the run of 40 records with its rows (#2413, `review_runs`).
+reads the run of 40 records with its rows (#2413, `review_runs`) and finds the verdict of each among `OPERATIONS`
+further operations of the session (#4476, `review_texts`), as the measured registration of that page with `texts` does.
 The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
 the hub app, without the client's contract checks, which run right after the timer (`Clock.time`), every single one held
 to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
@@ -73,9 +74,11 @@ OWN_OPEN = 150
 RECORDS = 40
 FINDINGS = 50
 """To-dos per review record (a record holds at most 50 findings)."""
+OPERATIONS = 2_000
+"""Further operations of the session that gave the records (#4476)."""
 LATER = 400
 """The position after which the measured later page of the task's list starts."""
-SEEDED = ("hub.task", "hub.task_todo_item", "hub.pull_record")
+SEEDED = ("hub.task", "hub.task_todo_item", "hub.pull_record", "hub.operation")
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
@@ -139,6 +142,19 @@ _RECORDS = (
     " md5('head-' || r) || substr(md5('more-' || r), 1, 8), %(session)s, %(task)s, %(t0)s - make_interval(secs => r),"
     " 1, 1, ARRAY['model-1'], 0, %(findings)s, 0 FROM generate_series(1, %(records)s) r"
 )
+_VERDICTS = (
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,"
+    f" decided_at) SELECT {V7}, r.org_id, r.wg_id, r.task_id, r.session_id, %(device)s, %(device)s, 'review.verdict',"
+    " 'succeeded', r.at - interval '50 milliseconds', r.at FROM hub.pull_record r WHERE r.repo_id = %(repo)s"
+)
+"""The `review.verdict` that gave each record, decided at the record's time (#4476, `review_texts`)."""
+_OPERATIONS = (
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,"
+    f" decided_at) SELECT {V7}, %(org)s, %(wg)s, %(task)s, %(session)s, %(device)s, %(device)s, 'github.comment',"
+    " 'succeeded', o.at, o.at FROM (SELECT %(t0)s - make_interval(secs => 30 * i) AS at"
+    " FROM generate_series(1, %(operations)s) i) o"
+)
+"""Further operations of the measured session, before, among and after its verdicts."""
 _REVIEW_TODOS = (
     "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
     " number, session_id, created_at, state, state_at, done_repo_id, done_number, done_head_sha, done_session_id)"
@@ -169,6 +185,8 @@ def _seed(ops: Ops, task: str, session: str, repo: str) -> None:
         "open": OWN_OPEN,
         "records": RECORDS,
         "findings": FINDINGS,
+        "device": ops.device.id,
+        "operations": OPERATIONS,
     }
     with ops.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_TASKS, values)
@@ -176,10 +194,12 @@ def _seed(ops: Ops, task: str, session: str, repo: str) -> None:
         connection.execute(_OWN, values)
         connection.execute("UPDATE hub.task SET open_todos = %(open)s WHERE id = %(task)s", values)
         connection.execute(_RECORDS, values)
+        connection.execute(_VERDICTS, values)
+        connection.execute(_OPERATIONS, values)
         connection.execute(_REVIEW_TODOS, values)
         connection.execute(_OWN_REVIEW, values)
     with ops.hub.pool.connection() as connection:
-        connection.execute("ANALYZE hub.task, hub.task_todo_item, hub.pull_record")
+        connection.execute("ANALYZE hub.task, hub.task_todo_item, hub.pull_record, hub.operation")
         counted = connection.execute("SELECT count(*) FROM hub.task_todo_item").fetchone()
     assert counted is not None
     assert counted[0] >= TASKS * PER_TASK + OWN + RECORDS * FINDINGS
@@ -272,6 +292,7 @@ def _person_calls(clock: Clock, writer: SignedClient, todos: str, pull: str, bef
     # the page's last 40 to-dos came from 40 review records: the run of each, read with the page (#2413)
     assert len(later["todos"]) == 50
     assert sorted(later["review_runs"].values()) == [1] * RECORDS
+    assert len({named["operation_id"] for named in later["review_texts"].values()}) == RECORDS
     assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
     assert clock(f"{PULL_LIST}?before", lambda: writer.get(pull, params={"before": before}))["todos"]
     added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
@@ -290,6 +311,9 @@ def _session_calls(ops: Ops, clock: Clock, session: str) -> None:
     """One run of a session's operations through the registration, each a new operation, then two repetitions."""
     listing = _registration(ops, session, "task.todo_list", {})
     assert clock(f"{REGISTER} task.todo_list", lambda: ops.register(listing))["todo"]
+    reviews = _registration(ops, session, "task.todo_list", {"after": LATER, "texts": True})
+    worded = clock(f"{REGISTER} task.todo_list texts", lambda: ops.register(reviews))["todo"]
+    assert len(worded["review_texts"]) == RECORDS
     adding = _registration(ops, session, "task.todo_add", {})
     todo = clock(f"{REGISTER} task.todo_add", lambda: ops.register(adding))["todo"]["todo"]["id"]
     doing = _registration(ops, session, "task.todo_done", {"todo_id": todo, **DONE_BODY})

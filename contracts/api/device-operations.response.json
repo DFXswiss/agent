@@ -453,7 +453,7 @@
           "additionalProperties": false
         },
         "todo": {
-          "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
+          "description": "task.todo_list, task.todo_add and task.todo_done (pull-request-records.md, switch task_todos): the hub's answer, computed when it accepted the registration; the executor returns it as the result, the list's to-dos with the texts it opened, or fails with its error. task.complete with task_todo: the refusal while the task has open to-dos (params_invalid, reason open_todos, with their count), absent otherwise",
           "anyOf": [
             {
               "$ref": "../ops/objects.json#/$defs/result_task_todo_list"
@@ -485,6 +485,46 @@
               },
               "required": [
                 "error"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "task.todo_list with texts: the page with where the words of its review to-dos stand; the runner opens the texts and never passes review_texts on",
+              "properties": {
+                "todos": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "$ref": "../ops/objects.json#/$defs/task_todo"
+                  }
+                },
+                "next_after": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "open_todos": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 200
+                },
+                "review_texts": {
+                  "$ref": "../ops/objects.json#/$defs/todo_review_texts"
+                }
+              },
+              "required": [
+                "todos",
+                "next_after",
+                "open_todos",
+                "review_texts"
               ],
               "additionalProperties": false
             }

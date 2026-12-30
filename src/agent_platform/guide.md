@@ -1755,6 +1755,8 @@ A session lists, adds and marks done its own task's to-dos with the operations `
 a done or dropped one again.
 `done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
 `head`); the list is for members of the task's organization.
+Every to-do comes with its `text`: `text_state` `available` its own words, `review_summary` the whole summary of the
+review it came from (`finding_position` counts its finding there), else a sentence that says why there are none.
 
 ```sh
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>

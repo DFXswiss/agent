@@ -976,12 +976,16 @@
         },
         "task_todo": {
           "type": "object",
-          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list, nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
+          "description": "for task.todo_list, task.todo_add, task.todo_done and task.todo_drop (pull-request-records.md, switch task_todos), exactly then, and for task.complete to a hub whose device state names limits.api 10 or more: the clear fields the hub answers from (the parameters stay sealed) - after for the list and, to a hub whose device state names limits.api 22 or more, texts (the runner opens the texts itself and asks with it for review_texts), nothing for an add (the to-do's ID is the operation's ID) or task.complete, todo_id with repo, number and head_sha for a done to-do, todo_id for a drop (denied: only a person drops a to-do)",
           "properties": {
             "after": {
               "type": "integer",
               "minimum": 0,
               "maximum": 2147483647
+            },
+            "texts": {
+              "type": "boolean",
+              "const": true
             },
             "todo_id": {
               "$ref": "../common.json#/$defs/uuid"

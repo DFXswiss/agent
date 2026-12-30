@@ -648,6 +648,10 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
 The details this concept left open, decided in its sense when the list was built (switch `task_todos`):
 
 - A session's to-do takes the ID of its `task.todo_add`, so its text is the sealed parameters of that operation; a person's to-do takes the ID the client sealed its text under, the event `task.todo` of the task's workgroup, stored before the to-do itself.
+- A review's to-do has the words of its finding: `text` of the finding in `record`, 1 to 300 characters, sealed in the parameters of the `review.verdict` and never in the registration.
+  The hub names the verdict by the review record (`review_texts`, #4476): its operation decided at the time of the record in the record's session, so to-dos from before the change are read as well.
+  A finding without `text`, as every verdict before the change has it, shows the verdict's whole summary (`review_summary`).
+- `task.todo_list` and `agent-platform todo list` return every to-do with its text and never with null: without readable words the text says why (`agent_runner.queries.todo_words`).
 - A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
 - `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
 - The hub denies `task.todo_drop` to every session (`rights_denied`); a person drops a to-do in the web, with `agent-platform todo drop`, or through the hosted orchestrator, which runs that command for its person.
@@ -852,8 +856,8 @@ What the web client decides for the page and for the list of a task (behind `pul
   The record names no operation, so an accepted verdict cannot be told from a refused one of the same session, head and run.
   So the page reads the session's events to their start, whatever the store already holds, and opens the text only when they hold exactly one candidate; a walk that hit its bound or failed opens none.
   An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
-- A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
-- A to-do of a review has no text of its own: the list names its finding instead, by the review run, the finding's position and its class (always a task to-do), with a link to the page of its pull request, where the record shows the finding; it never says that a text cannot be opened.
+- A finding is shown by its position, class, harm and to-do; the web reads no words of a finding, which verdicts before #4476 do not hold.
+- The web shows no text of a to-do of a review: the list names its finding instead, by the review run, the finding's position and its class (always a task to-do), with a link to the page of its pull request, where the record shows the finding; it never says that a text cannot be opened.
   That link is the row's only link to the page of that pull request: the origin then names the pull request without a link.
   The run comes from the hub's answer of the task's list (`review_runs`, by record); without it, from an older hub, the finding is named without the run.
 - The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
@@ -895,7 +899,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.
-  The answer of the task's list adds `review_runs`: the run of each review record its to-dos came from, by the record's ID (#2413).
+  The answer of the task's list adds `review_runs`: the run of each review record its to-dos came from, by the record's ID (#2413), and `review_texts`: the verdict that holds the words of each, with its workgroup and task (#4476).
 - A change of a to-do (done, dropped, open again) and a new one name the organization and the task beside the to-do; a to-do of another task or organization is not found.
 - A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
 - The stored decision in an answer (`decision`, built, `contracts/api/pull.response.json`): null without a row, else `head_sha`, `assessed_sha`, `verdict`, `blockers`, `rule_version`, `assessed_at`, `facts_built_at`, `source_changed_at`, `on_head` and `covers`.
