@@ -23,8 +23,8 @@
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
 the rule is not asked. Its field `overview` is the row the job `subscriptions.overview` keeps for the caller
-(`agent_hub.subscriptions.overview`, ADR-4570), absent without a fresh one. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
-(`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
+(`agent_hub.subscriptions.overview`, ADR-4570), absent without a fresh one. The request itself reads and computes no
+figure: it leaves an order or fetches the answer of one (`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
 checks the membership in every request, and the caller's own, before it hands out an answer, that the caller may still
 see all it shows. A page of the hours from before SUB-HOURS-ORDER, which names no order but `partial`, is told to repeat
 its request (`429 rate_limited`) and gets the figures with its repetition (`_unnamed`, PR-3672). None of these three
