@@ -10,6 +10,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from . import git_act
 from .ai_accounts import load_ai_accounts
 from .allow import GATE_PAIRS, both_second_reviews_na, evaluate_allow
 from .model_slots import (
@@ -86,7 +87,7 @@ from .github_accounts import AccountError
 from .hub import Hub, HubError
 from .pr_guard_config import PrGuardLookupError, fetch_trusted_pr_guard, one_review_for
 from .pr_lifecycle import (
-    LIGHT_STATUS,
+    HUB_STATUSES,
     a38_passed_job_names_from_comment,
     required_check_matches,
 )
@@ -1114,6 +1115,10 @@ def phase_accept(store: Store, worker: WorkerConfig, task: dict[str, Any], runne
 
 
 def _rollup_state(check: dict[str, Any]) -> str:
+    """The state of a rollup entry; one that has not ended did not pass, whatever its conclusion says."""
+    status = str(check.get("status") or "").lower()
+    if status not in ("", "completed") and str(check.get("conclusion") or "").lower() in CI_SUCCESS:
+        return status
     for key in ("conclusion", "state", "status"):
         raw = check.get(key)
         if isinstance(raw, str) and raw:
@@ -1332,17 +1337,28 @@ def _a38_accepts_actual_check(
     )
 
 
-_SHOWN_URL = re.compile(r"https://github\.com/[^/]+/[^/]+/actions/runs/[0-9]+")
+def _check_name(check: dict[str, Any]) -> str:
+    return str(check.get("name") or check.get("context") or "check")
 
 
-def _shown_run(check: dict[str, Any]) -> bool:
-    """A check run the hub shows a dispatched run with: it belongs to no workflow and links the run itself, where
-    the check run of a workflow's job names its workflow and links its job."""
-    return (
-        not check.get("context")
-        and not check.get("workflowName")
-        and _SHOWN_URL.fullmatch(str(check.get("detailsUrl") or "")) is not None
-    )
+def _proves_a_run(check: object, known: git_act.Known) -> bool:
+    """Whether a passed entry of the rollup is evidence of its own beside the inventory of the runs.
+
+    A display only repeats a run, so an entry that may be one proves nothing (ADR-3794 point 4): a check
+    run without a workflow counts only when every check of its name the hub keeps itself ended so. The
+    hub's own statuses prove nothing either: ``agent/hub`` always passes, and ``agent/light-checks`` is the
+    display of an old head.
+    """
+    if not isinstance(check, dict) or _check_name(check) in HUB_STATUSES:
+        return False
+    if check.get("workflowName") or git_act.kind_of(check) == "status":
+        return True
+    kept = {
+        (status, conclusion)
+        for kind, name, status, conclusion in known.checks
+        if (kind, name) == ("check_run", _check_name(check))
+    }
+    return kept == {("completed", _rollup_state(check))}
 
 
 def _classify_rollup_and_inventory(
@@ -1350,17 +1366,15 @@ def _classify_rollup_and_inventory(
     latest: dict[str, dict[str, Any]],
     *,
     passed_a38: frozenset[str] = frozenset(),
+    known: git_act.Known = git_act.Known(),
 ) -> _CiObservation:
     """Classify fetched rollup+inventory facts. Never guesses from log text.
 
-    The hub's own entries repeat what the inventory says and are no checks: the state of the light
-    checks and the check runs that show a dispatched run (ADR-3794, `_shown_run`).
+    ``known.displays`` are the entries of the hub that only repeat what the inventory says; they are no
+    checks. An entry it does not name is one, whatever its name or link says, and so is one that shares its
+    name with another (``git_act.without_displays``).
     """
-    rollup = [
-        check for check in rollup
-        if not (isinstance(check, dict) and (LIGHT_STATUS in (check.get("context"), check.get("name"))
-                                             or _shown_run(check)))
-    ]
+    rollup = git_act.without_displays(rollup, known.displays)
     pending = False
     failures: list[str] = []
     action_required: list[str] = []
@@ -1437,7 +1451,7 @@ def _classify_rollup_and_inventory(
             latest=latest,
         )
     rollup_ok = any(
-        isinstance(check, dict)
+        _proves_a_run(check, known)
         and (
             _rollup_state(check) in CI_SUCCESS
             or _a38_accepts_actual_check(
@@ -1485,6 +1499,7 @@ def _observe_exact_head_ci(
     passed_a38: frozenset[str] = frozenset(),
 ) -> _CiObservation:
     """Shared exact-head CI observation for ``phase_ci`` and Ready-side rechecks."""
+    started = git_act.clocks()
     try:
         pr = _fetch_pr_json(runner, target, number, fields)
     except CiObservationTransportError:
@@ -1518,11 +1533,22 @@ def _observe_exact_head_ci(
         # Defensive: any other typed command failure stays transport, not reply-gated.
         return _CiObservation("transport", "inventory temporarily unavailable")
     latest = _latest_run_attempts(runs, head)
-    return _classify_rollup_and_inventory(
+    known = git_act.Known()
+    checks = [check for check in rollup if isinstance(check, dict)]
+    loose = [check for check in checks if not check.get("workflowName")]
+    proven = any(check.get("workflowName") and _rollup_state(check) in CI_SUCCESS for check in checks)
+    # Asked only where a display could change the answer: one that has not passed, or the only one that has.
+    if loose and (not proven or any(_rollup_state(check) not in CI_SUCCESS for check in loose)):
+        known = git_act.known_displays(target, number, head, started)
+    observed = _classify_rollup_and_inventory(
         rollup,
         latest,
         passed_a38=passed_a38,
+        known=known,
     )
+    if known.unknown and observed.kind in ("pending", "failed"):
+        return replace(observed, detail=f"{observed.detail}; displays unknown: {known.unknown}")
+    return observed
 
 
 def _latest_run_attempts(runs: list[dict[str, Any]], head: str) -> dict[str, dict[str, Any]]:

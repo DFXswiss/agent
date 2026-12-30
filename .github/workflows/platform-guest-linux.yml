@@ -152,7 +152,7 @@ jobs:
           if-no-files-found: ignore
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
+        if: always() && (steps.branch.outcome == 'success' || inputs.commit != '') && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-guest-linux / guest-linux (workflow_dispatch)
@@ -321,7 +321,7 @@ jobs:
           if-no-files-found: warn
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
+        if: always() && (steps.branch.outcome == 'success' || inputs.commit != '') && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-guest-linux / linux-root (workflow_dispatch)

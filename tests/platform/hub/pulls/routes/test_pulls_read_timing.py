@@ -41,6 +41,10 @@ REVIEWS, MAINS, SUBAGENTS = 4, 4, 2
 """A38 review comments per pull request (two of each run, 200,000 rows in all, `hub.core_review`), main sessions per
 seeded task (the newest still working while the task is open, 8,000 rows) and subagent sessions per main session
 (16,000 rows, `hub.session`): the `living` probe of the responsible task reads real sessions."""
+DISPLAYS, GENUINE = 40, 100
+"""The check runs of the mirror on the head: those of the hub's App that only show a run, and the others."""
+FIELDS = 700
+"""The further fields of each display's delivery: about 33 KiB, twice what GitHub sends of a check run."""
 P95_SECONDS = 0.100
 SLOWEST_SECONDS = 0.100
 """Every single request of one pull request (owner's rule of ADR-1191: percentiles never excuse a request)."""
@@ -110,6 +114,41 @@ WHERE m.org_id = %(org)s AND m.depth = 0 AND m.task_id::text LIKE '01a2742f-%%'
 """What only this test adds to `SEED` (which the timing tests of the merge decisions and the auto-fix reuse, at the
 volume they were measured at): the older heads' checks, the stored decisions, the review comments and the sessions
 that the statement of one pull request reads."""
+MIRROR_SEED = f"""
+INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,
+  fact_digest, seq, as_of, written_at, source)
+SELECT r, 'dfxswiss', 70, 'dfxswiss', 'dfxswiss/repo-' || r, false, false, false, 'main', sha256(r::text::bytea), 1,
+  %(now)s, %(now)s, 'delivery' FROM generate_series(1, {REPOS}) r;
+INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
+  owner, fact_digest, seq, as_of, written_at, source)
+SELECT r * 100000 + n * 10 + k, r, md5(r || '-' || n) || substr(md5(n::text), 1, 8), 'check-' || k, n, 15368,
+  'github-actions', 'completed', 'success', 'dfxswiss', sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery'
+FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, {PULLS}) n CROSS JOIN generate_series(1, 4) k;
+INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
+  owner, fact_digest, seq, as_of, written_at, source)
+SELECT 90000000 + r * 1000 + k, r, repeat('b', 40), CASE WHEN k <= {DISPLAYS} THEN 'heavy run ' ELSE 'check-' END || k,
+  k, CASE WHEN k <= {DISPLAYS} THEN 6080269 ELSE 15368 END,
+  CASE WHEN k <= {DISPLAYS} THEN 'dfx-agent' ELSE 'github-actions' END, 'completed', 'success', 'dfxswiss',
+  sha256(k::text::bytea), k, %(now)s, %(now)s, 'delivery'
+FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, {DISPLAYS} + {GENUINE}) k;
+INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, owner, headers, body, size, digest,
+  received_at)
+SELECT k, 'display-' || k, gen_random_uuid(), 'check_run', 'dfxswiss', '{{}}'::jsonb, b.body, octet_length(b.body),
+  sha256(b.body), %(now)s
+FROM generate_series(1, {DISPLAYS}) k CROSS JOIN LATERAL (SELECT convert_to(jsonb_build_object('check_run',
+  jsonb_build_object('id', k, 'status', 'completed', 'completed_at',
+    to_char(%(now)s::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
+  'repository', (SELECT jsonb_object_agg('url_' || n, md5(k || '-' || n)) FROM generate_series(1, {FIELDS}) n)
+  )::text, 'UTF8') AS body) b;
+INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, owner, seq, as_of, written_at, source)
+SELECT r * 1000 + k, r, repeat('b', 40), 'context-' || k, 'success', 'dev-one', 'dfxswiss', 1, %(now)s, %(now)s,
+  'delivery' FROM generate_series(1, {REPOS}) r CROSS JOIN generate_series(1, 20) k;
+UPDATE hub.gh_position SET seq = 1000, checks_since = 0, checks_through = 1000, checks_cleared = true
+WHERE name = 'projector'
+"""
+"""The mirror of the same repositories, from which one pull request reads the entries of its head that only show
+something (`agent_hub.ghmirror.displays`): 200,000 check runs of other commits, and on the head `DISPLAYS` displays
+beside `GENUINE` checks and 20 statuses, and the deliveries that wrote these displays."""
 SEEDED = (
     "hub.core_repo",
     "hub.core_branch",
@@ -122,6 +161,10 @@ SEEDED = (
     "hub.core_pull_decision",
     "hub.core_review",
     "hub.session",
+    "hub.gh_repo",
+    "hub.gh_check_run",
+    "hub.gh_status",
+    "hub.github_delivery_raw",
 )
 """The tables `SEED` writes (with `timing_links`): `quiet` vacuums and analyzes them as the server's superuser, waits
 for autovacuum and takes a checkpoint before the first timed call. ADR-1191 section 2 measures the hub's own work per
@@ -173,7 +216,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     # clock are more than the 600 a session may make per minute (`agent_hub.http.limits`), so that limit is raised.
     monkeypatch.setitem(limits.PER_MINUTE, "session", ((len(ROUTES) + 1) * CALLS) * 2)
     now = desk.hub.clock()
-    for statement in (SEED + ";" + ROUTE_SEED).split(";"):
+    for statement in (SEED + ";" + ROUTE_SEED + ";" + MIRROR_SEED).split(";"):
         if statement.strip():
             params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
@@ -189,6 +232,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert len(call(desk, *ROUTES["pulls of a count of the overview"], contract=True)["pulls"]) > IGNORED
     one = call(desk, *ROUTES["pull"], contract=True)
     assert (len(one["checks"]), len(one["reviews"])) == (20, REVIEWS)
+    assert len(one["displays"]["entries"]) == DISPLAYS
     assert one["task"] is not None  # its `living` read the newest main session of the task
     # the test hub has `pull_decision_read` and `e93_agent_db_authority` on: the one statement also reads the stored
     # decision by its key (501 is of the class `merge_ready`)

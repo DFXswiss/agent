@@ -5986,6 +5986,14 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `on_head` is true only when `head_sha` is the `head_sha` of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
     `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
     A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it.
+  - Field `displays` **(new, ADR-3794 point 4)**: the check runs of the head that only show something and are no checks, `{app_id, read_at, entries:[{kind, name, github_id, status, conclusion, at, stored_at}]}`.
+    They are the check runs of the App `app_id` that show a dispatched run or the light checks, of each name only the newest one; `kind` is always `check_run`.
+    `at` is the end of a check run that ended, else its start: GitHub's command line prints no ID, so a client matches an entry by name, state and `at`, and one it cannot match is a check.
+    A display whose delivery holds no such time is not named, and at most the 50 newest are.
+    `stored_at` is when the hub got the delivery that says so and `read_at` when it answers, both by the hub's clock: a client that read GitHub's list before leaves out what the hub knows only since then.
+    An entry whose name any other check or commit status of the head carries as well, in whatever case, is left out.
+    It is null while the hub's mirror cannot say it for the whole head (rebuilt, behind, a delivery unsettled, too many entries); a client then takes every entry for a check.
+    Where the hub keeps no mirror of the checks the answer has no `displays`.
   - `reviews` holds the review comments only (rows of `hub.core_review` with a comment ID); a row whose source is a review record (pull request records) is served as a record, never in `reviews`.
   - While the switch `pull_records` is on (docs/platform/pull-request-records.md, "The Agent API") the answer adds
     `counts:{open_blockers, todos_left, contained_open_todos}` and `head_records`: the

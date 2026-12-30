@@ -18,7 +18,7 @@ Every sentence below on the release suites or on a required run at the release h
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
   Changed by the amendment of 2026-12-24 on runners of their own (below): the parts of `platform-pr-check` run as jobs on runners of their own, and every light job has a time limit of 10 minutes as a safety net against a hung job.
   The default CI budget of 10 runner-minutes in total per push or pull request update stays and is held by the measured running time of all automatic jobs (`tests/platform/test_ci_budget.py`).
-  Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform tests` of `platform-pr-check` runs the static checks of `platform-static` with its one setup and posts their status, `static` ends within seconds, the light jobs cache their Python environment and mypy's results, and `check` warns when the whole event nears the budget.
+  Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform tests` of `platform-pr-check` runs the static checks of `platform-static` with its one setup and its job `check` posts their status, `static` ends within seconds, the light jobs cache their Python environment and mypy's results, and `check` warns when the whole event nears the budget.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -354,13 +354,14 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    The platform tests skip the guard in every light run (`LAUNCHER_CHECK=skipped`), since no light job builds the launcher.
    No cache of `npm` is added: a push installs nothing, and a cache that a feature branch saves serves only that branch, so it would cost its save and restore on runs that mostly use it once.
 2. The job `check` starts after the two parts (`needs`, `if: always()`) and is the required check under its unchanged name: it is green only when every part is green, and red when a part is missing, skipped, failed or cancelled.
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): it starts after the job `begin` as well and needs it green in the same way.
    The release gate judges every job of a light run's latest attempt, not only the job `check`, and fails on the first job that did not succeed, so a skipped part would fail every release head; this is why no part stands skipped.
    `.github/pr-guard.json`, the rulesets of `staging` and `main`, the hub and the gate `ci-after-review-1.yml` read the job `check` as before; the names of the parts are no required check and start neither with `check` nor with `static` ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md) decision 6).
    `tests/platform/test_develop_merge_gate.py` holds that no job of a light workflow stands skipped on a push to `develop`, `staging` or `main` or on a dispatch on `staging`.
-3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the part `platform` posts `pending` in its second step, and the job `check` posts the result last (ADR-2111, amendment below).
-   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a part posts `pending` only over an earlier result of the same head; the results stay, and the hub shows the run while it goes.
-   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` also posts the status `platform-static / static (workflow_dispatch)` of its static checks, their result, in its last step.
-4. Every light job, the two parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
+3. The commit status of a dispatched run stays one, `platform-pr-check / check (workflow_dispatch)`: the job `begin` posts `pending` over an earlier result, and the job `check` posts the result last (ADR-2111, amendment below).
+   Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): the run posts `pending` only over an earlier result of the same head; the results stay, and the hub shows the run while it goes.
+   Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the run also posts the status `platform-static / static (workflow_dispatch)` of the static checks of the part `platform`, their result, from its job `check`.
+4. Every light job, `begin`, the two parts, `check` and `static` of `platform-static.yml`, has `timeout-minutes: 10` on every event.
    This limit is a safety net against a hung job and never the budget: it is set so far above the longest measured healthy run of every job that no healthy run is cancelled by it.
    The input `extended` stays accepted and has no effect.
 5. The budget is held by measurement: `tests/platform/test_ci_budget.py` names every automatic job of every automatic workflow per event with its longest measured running time and its run, sums each event and fails above 600 s; a second test checks that the list names exactly the automatic jobs the workflow files run for that event.
@@ -376,7 +377,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
    Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the share warned on every normal run, so `check` now compares the whole event, its own jobs, the run of `platform-static` of the same head and the measured rest, and warns above 540 s.
    Measured since (decision 5): `static` at 111 s leaves a dispatch and the merge queue 360 s (600 - 13 - 111 - 60 = 416 s, rounded down to a whole minute), the same as a push.
    Each part also says its time in its last step and warns above 7 minutes, long before its safety net.
-7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most two runners at once, of the organization's 20 concurrent jobs.
+7. The concurrency group of the workflow stays, so a newer commit cancels every job of the run; a run holds at most three runners at once, in the first seconds while `begin` runs, and then two, of the organization's 20 concurrent jobs.
 8. A total above the budget is no reason to raise a figure or to lower an estimate: work beyond it moves to the manual suites, as CONTRIBUTING.md says.
 
 ### Consequences

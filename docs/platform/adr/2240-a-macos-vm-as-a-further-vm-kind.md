@@ -95,7 +95,7 @@ The ways compared:
 - **B. A tag order at the hub, no workflow at all (recommended).**
   The hub turns the tag into the order of section "Decision" and reports the result as a commit status at the tag's commit.
   The hub writes that status itself, through the one App "DFX Agent" and its credential provider ([ADR-1759](1759-one-github-app-for-dfx-agent.md)), as a central writing service ([E-93](../KONZEPT.md#e-93) point 7); statuses are coordination and go to the hub (ADR-538 section 4c point 5).
-  No second App, no check (only the role `approval` writes checks, ADR-1759 section 3), and no token at the central executor; the operation that writes it is D-2240-4.
+  No second App, no check (only the role `approval` writes checks that decide something, ADR-1759 section 3), and no token at the central executor; the operation that writes it is D-2240-4.
   - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches a VM that receives the secrets.
   - For it: it uses no GitHub Actions workflow, so it holds under D-2 and D-2 (e), and it fits [E-34](../KONZEPT.md#e-34), E-93 and [E-88](../KONZEPT.md#e-88).
   - Against it: the release job leaves the repository's workflow file, its log is served by the Agent API, and the repository needs the installation of "DFX Agent" and its webhook (Q-open 9).

@@ -2397,6 +2397,9 @@
   "src/agent_hub/ghmirror/ci.py": {
    "MAX_ROWS": "page"
   },
+  "src/agent_hub/ghmirror/displays.py": {
+   "MAX_ROWS": "page"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },
