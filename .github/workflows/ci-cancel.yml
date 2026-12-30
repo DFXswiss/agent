@@ -1,32 +1,29 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once", in one run per
 # push (ADR-957): a push to a feature branch, or the close of a pull request, starts one run of this workflow, and its
 # one job starts a chain of called workflows (ADR-957, addendum "One canceller row"): each link, ci-cancel-<target>.yml,
-# holds the concurrency group of one heavy suite or light workflow on that branch with `cancel-in-progress: true`, so it
-# cancels that target's running or waiting run, and calls the next link: test, platform-runner, platform-web,
-# platform-web-e2e, platform-static, platform-pr-check, then ci-cancel-nothing.yml, whose one job is skipped by
-# `if: false`. A job-level group shares its names with the workflow-level groups of the targets (`<workflow
-# name>-<ref>`). No job takes a runner: a job that calls a workflow runs on no runner itself, and only the skipped end
-# lists a check, so a pull request shows one row of the canceller instead of one per target. The heavy suites come
-# first: a light run the hub dispatches in the seconds the chain runs cancels only the light links, whose older runs
-# its own group cancels. GitHub nests at most ten workflows; the chain uses eight. No job name is a required check.
+# holds the concurrency group of one light workflow on that branch with `cancel-in-progress: true`, so it cancels that
+# target's running or waiting run, and calls the next link: platform-static, platform-pr-check, then
+# ci-cancel-nothing.yml, whose one job is skipped by `if: false`. A job-level group shares its names with the
+# workflow-level groups of the targets (`<workflow name>-<ref>`). No job takes a runner: a job that calls a workflow runs on no runner itself, and only the skipped end
+# lists a check, so a pull request shows one row of the canceller instead of one per target. GitHub nests at most ten
+# workflows; the chain uses four. No job name is a required check. No heavy suite runs in the CI (ADR-4554), so the
+# canceller has none to cancel.
 #
 # A push to develop, staging or main, or to a branch of the merge queue (gh-readonly-queue/**, ADR-1458), starts no
 # run of this workflow at all (ADR-957, addendum): the push runs of the three branches are the light checks themselves
-# and the release pull requests take their results, a heavy suite a person started there runs to its end and reports
-# on the commit it started on, and the queue's run of platform-pr-check is keyed by its branch. A tag push starts none
-# either: the trigger names branches only. So the light workflows (platform-static.yml, platform-pr-check.yml,
-# dispatched by ci-after-review-1.yml) and the heavy suites (test.yml, platform-runner.yml, platform-web.yml,
-# platform-web-e2e.yml, started by hand) are cancelled by a push of a feature branch, nested names included, or by the
-# close of a pull request from such a branch of this repository.
+# and the release pull requests take their results, and the queue's run of platform-pr-check is keyed by its branch. A
+# tag push starts none either: the trigger names branches only. So the light workflows (platform-static.yml,
+# platform-pr-check.yml, dispatched by ci-after-review-1.yml) are cancelled by a push of a feature branch, nested names
+# included, or by the close of a pull request from such a branch of this repository.
 #
 # A closed release pull request, fork pull request or other pull request whose head is develop, staging or main
 # cancels only its own runs (the group of its pull_request runs, refs/pull/<n>/merge, keyed by its number also when it
 # was merged and github.ref is its base branch), never the push runs of its head or its base. The deploy workflows
 # keep their serialization.
 #
-# The groups stay one per target and never shared between targets: a heavy suite a person started is cancelled only by
-# a newer commit of its feature branch or the close of that branch's pull request, or by a newer manual run of the same
-# suite on that branch (develop, staging and main included), never by the start of another suite or of a light check.
+# The groups stay one per target and never shared between targets: a light run is cancelled only by a newer commit of
+# its branch, the close of that branch's pull request or a newer run of the same workflow on that branch, never by the
+# start of the other light workflow.
 #
 # A run's checks land on the commit it ran for, and a skipped job is still a check there. So no run should start for a
 # commit that is or becomes the head of a release pull request (ADR-957, addendum "No canceller run on a release
@@ -55,4 +52,4 @@ permissions: {}
 jobs:
   cancel:
     name: cancel older runs
-    uses: ./.github/workflows/ci-cancel-test.yml
+    uses: ./.github/workflows/ci-cancel-platform-static.yml

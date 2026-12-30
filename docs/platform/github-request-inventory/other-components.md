@@ -126,8 +126,8 @@ Files of `deploy/` and `e2e/`:
 
 Workflows:
 
-- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `due-tests.yml`, `heavy-results.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-250, X-253 to X-261; X-225 to X-229 went with their workflow, ADR-2559).
-- `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-static.yml`, `platform-web-e2e.yml`, `platform-web.yml`, `test.yml`: `actions/checkout`, the artifact and cache actions (row X-232), and in the heavy ones the requests of rows X-260 and X-261.
+- `agent-core-dev.yaml`, `agent-core-prd.yaml`, `auto-release-pr.yaml`, `ci-after-review-1.yml`, `platform-release-gate.yml`, `platform-heavy-results-check.yml`, `platform-pr-check.yml`, `platform-release-source.yml`: `gh` or `git` in a `run` step (X-201 to X-224, X-230, X-231, X-239 to X-241, X-250, X-253 to X-259, X-261; X-225 to X-229 went with their workflow, ADR-2559, and X-242 to X-249 and X-260 with the workflows of the heavy suites, ADR-4554).
+- `platform-static.yml`, `platform-pr-check.yml`: `actions/checkout`, the artifact and cache actions (row X-232).
 - `ci-cancel.yml`, `ci-cancel-nothing.yml`: no step that calls GitHub.
 - No workflow uses `actions/github-script`, an App token action or `curl` to `api.github.com`.
 
@@ -414,14 +414,6 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-239 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | gh CLI | `gh workflow run platform-release-source.yml --ref {head} -f pr={n}` | push to `develop` or `staging`, `workflow_dispatch` | once per release pull request it opened | workflow `GITHUB_TOKEN` (note 3); not counted | starts the release source check | none (write) |
 | X-240 | `.github/workflows/platform-release-source.yml` | source / The head is the branch before the base on the release path | gh CLI | `gh api repos/{repo}/pulls/{n}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | state, base, head, author, merged | current at the judgment |
 | X-241 | `.github/workflows/platform-release-source.yml` | source / Report the result of the dispatched run as a commit status | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `workflow_dispatch` | once per run, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `release source branch` | none (write) |
-| X-242 | `.github/workflows/heavy-results.yml` | commit / The newest commit of develop, or the given one when it is on develop | git | `git fetch --no-tags --filter=tree:0 https://github.com/{repo}.git +refs/heads/develop:refs/heads/develop` | `workflow_dispatch` | once per run | unauthenticated, no API bucket; not counted | the commits of develop | current at the start of the run |
-| X-243 | `.github/workflows/heavy-results.yml` | enter / The jobs of this run | gh CLI | `gh api --paginate repos/{repo}/actions/runs/{id}/jobs?per_page=100` | `workflow_dispatch` | once per run, one page per 100 jobs | workflow `GITHUB_TOKEN` (note 3); not counted | the jobs of the run and their times | current when the suites ended |
-| X-244 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api repos/{repo}/git/refs -f ref={branch} -f sha={sha}` | `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | creates the branch of the result file | none (write) |
-| X-245 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api -X PUT repos/{repo}/contents/docs/platform/test-results.csv` | `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | commits the result file | none (write) |
-| X-246 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api repos/{repo}/pulls --input {file}` | `workflow_dispatch` | once per run | workflow `GITHUB_TOKEN` (note 3); not counted | opens the pull request | none (write) |
-| X-247 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api --paginate repos/{repo}/pulls?state=open&base=develop&per_page=100` | `workflow_dispatch` | once per run, one page per 100 open pull requests | workflow `GITHUB_TOKEN` (note 3); not counted | the open pull requests of older runs | current at the read |
-| X-248 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh pr close {n} --comment {text}` | `workflow_dispatch` | per open pull request of an older run | workflow `GITHUB_TOKEN` (note 3); not counted | closes the older pull request | none (write) |
-| X-249 | `.github/workflows/heavy-results.yml` | open / Open the pull request with the result file | gh CLI | `gh api -X DELETE repos/{repo}/git/refs/heads/{branch}` | `workflow_dispatch` | per pull request X-248 closed; once when X-245 or X-246 fails | workflow `GITHUB_TOKEN` (note 3); not counted | deletes the closed one's branch, or the one of X-244 | none (write) |
 | X-250 | `scripts/response_times_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then the contents of the needed files | every judging run of the release gate | once per judged head | anonymous (public repository); not counted | the route files and the response times of the release head | immutable |
 | X-251 | `scripts/release/self_update.py` | fetch | git | `git fetch {repository address} {sha}`, then the needed files | the hub's order to install an approved release | once per device per release, repeated only when it fails | anonymous (public repository); not counted | the approved release commit, checked against the approval's signature | immutable |
 | X-252 | `scripts/release/runner_update.py` | update_service | HTTPS download | `raw.githubusercontent.com/{repository}/{sha}/scripts/release/self_update.py` | the release update of a Mac | once per device when the script, its settings or its service differ | unauthenticated, no API bucket; not counted | the update service's script, checked against its checksum | immutable |
@@ -432,8 +424,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-257 | `.github/workflows/auto-release-pr.yaml` | create-release-pr / Open the missing release pull requests | gh CLI | `gh workflow run platform-release-gate.yml --ref {head} -f pr={n}` | push to `develop` or `staging`, `workflow_dispatch` | once per release pull request into `main` it opened | workflow `GITHUB_TOKEN` (note 3); not counted | starts the release gate | none (write) |
 | X-258 | `.github/workflows/platform-release-source.yml` | source / The head is the branch before the base on the release path | gh CLI | `gh api repos/{repo}/compare/{sha}...{head}?per_page=1` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run of another head | workflow `GITHUB_TOKEN` (note 3); not counted | whether the head replaced it | immutable |
 | X-259 | `.github/workflows/platform-release-source.yml` | source / Show the replaced or merged head as not judged | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per such run, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `release source branch` as `pending` | none (write) |
-| X-260 | the eight heavy workflows (note 11) | the first step | gh CLI | `gh api repos/{repo}/pulls?state=open&head={owner}:{branch}` | `workflow_dispatch` by the hub or a person | once per job without a predecessor, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | whether the branch is the head of an open pull request (ADR-3794) | current at the start |
-| X-261 | the suites, `platform-pr-check.yml`, `platform-heavy-results-check.yml` (note 11) | the steps for earlier results | gh CLI | `gh api --paginate .../commits/{sha}/status`, `gh api -X POST .../statuses/{sha}` | a run or its repeat | per step ≤ 3 reads, ≤ 3 posts per old result | workflow `GITHUB_TOKEN` (note 3); not counted | opens old results, keeps verdicts | current at the start |
+| X-261 | `platform-pr-check.yml`, `platform-heavy-results-check.yml` (note 11) | the steps for earlier results | gh CLI | `gh api --paginate .../commits/{sha}/status`, `gh api -X POST .../statuses/{sha}` | a run or its repeat | per step ≤ 3 reads, ≤ 3 posts per old result | workflow `GITHUB_TOKEN` (note 3); not counted | opens old results, keeps verdicts | current at the start |
 
 Notes:
 
@@ -452,23 +443,19 @@ Notes:
 9. These developer scripts are listed per function, not per request: `read_org` sends nine requests, `read_repo` nine plus two per branch and one per ruleset, the two probes about twenty each.
 10. `DISPATCH_TOKEN` is a stored token of an account or App that may send a repository dispatch to the repository named in the secret `DISPATCH_REPO`; the step ends without a request when either secret is unset.
 11. `actions/checkout` fetches over Git with the workflow token; Git transfers do not count against the REST budget.
-    `heavy-results.yml` and the suites it calls fetch the commit under test.
-    The eight heavy workflows of row X-260 are `due-tests.yml`, `heavy-results.yml`, `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` and `test.yml`.
-    The suites of row X-261 are those of them that post a commit status: `platform-guest-linux.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` and `test.yml`.
     `platform-heavy-results-check.yml`, which a person starts, reads the statuses in its judging step, up to three times with every page; its posts are row X-224.
     Each step of row X-261 tries its read of all pages up to three times, and a job can have more than one such step.
     In `platform-pr-check.yml` the job `begin` has two of them, one for the results of the light checks and one for `light checks of develop` on `develop`.
     The job `check` has the same two in a repeat, and there a third read in the step that posts the verdicts on the two lists.
     That last read replaces nothing: when the part `platform` was not repeated, it finds the verdicts that stand, so the step posts no older one over them, and the job fails when GitHub refuses it three times.
     A repeat of a dispatch on the head of `develop` without `platform` so makes up to nine tries in `check`, each of every page.
-    Only the calls of `heavy-results.yml` and a storage comparison skip its read, and `develop`, `staging` and `main` pass without it outside `due-tests.yml`.
     The artifact and cache actions talk to the Actions services of the run and are no request to the REST or GraphQL API.
 
 ## 4. Live versus legacy
 
 Runs on the platform or in its CI today:
 
-- The workflows of rows X-201 to X-232, X-239 to X-250 and X-253 to X-261; they are the CI and release automation of this repository.
+- The workflows of rows X-201 to X-232, X-239 to X-241, X-250, X-253 to X-259 and X-261; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
 - `scripts/release/runner_update.py` (rows X-193, X-194, X-233 and X-252): run on a device when a release is rolled out.
@@ -515,7 +502,6 @@ Polling loops in workflow steps:
   The older runs are read with `status={status}&per_page=100`, the newer ones with `per_page=10&page={n}` up to the first run that is not newer.
   It looks for older runs once and again after every wait, and for newer ones at the start, after every wait and before each changed status it posts, but not before the `pending` of a run that broke or ran out of time.
 - `platform-release-gate.yml`, `gh`: a transient failure of a read is retried after 1 second times the attempt number (`RETRY_SECONDS`).
-- `platform-web-e2e.yml` and `platform-hub-volume.yml`, "Start PostgreSQL 16": a loop with `sleep 1` that waits for the local database and sends nothing to GitHub.
 - `ci-after-review-1.yml` and `auto-release-pr.yaml` have no loop over time.
 
 Timers and loops outside workflows:
@@ -624,10 +610,6 @@ Workflows:
 - X-239: write.
 - X-240: `pull_request`.
 - X-241: write.
-- X-242: content read over Git.
-- X-243: `workflow_job`.
-- X-244 to X-246, X-248, X-249: write.
-- X-247: `pull_request`.
 - X-250: content read over Git.
 
 A workflow cannot read the hub's stored deliveries, so the workflow rows keep their requests unless the platform takes the job over; they spend the workflow token's budget, not the platform's.
@@ -839,11 +821,6 @@ A range holds only rows of the same verdict, scope and reason.
 | X-239 | `write` | `outside` | a write at GitHub | stays |
 | X-240 | `a` | `outside` | `pull_request` carries head, base, state and author | stays; a candidate if the platform takes the job over |
 | X-241 | `write` | `outside` | a write at GitHub | stays |
-| X-242 | `c-content` | `outside` | a Git transfer of code | stays |
-| X-243 | `a` | `outside` | `workflow_job` carries the jobs of a run | stays; a candidate if the platform takes the job over |
-| X-244 to X-246 | `write` | `outside` | a write at GitHub | stays |
-| X-247 | `a` | `outside` | `pull_request` carries the set of open pull requests and their heads | stays; a candidate if the platform takes the job over |
-| X-248 to X-249 | `write` | `outside` | a write at GitHub | stays |
 | X-250 | `c-content` | `outside` | a Git transfer of code | stays |
 | X-251 | `c-content` | `outside` | a Git transfer of code | stays |
 | X-252 | `c-content` | `outside` | a download of one file of the release from a GitHub host | stays |
@@ -853,23 +830,23 @@ The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.
 The verdicts those rows get are given there; the verdicts of X-001 to X-030 here say what each guard read asks for, so the two can be compared.
 The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules, and three kinds the ADR does not list: the reactions of a comment, the kind of an owner and the account of a token; the effective permission of a person is `b`, read at the delivery that needs it.
 
-Counts per verdict (245 rows):
+Counts per verdict (237 rows):
 
-- `a`: 106 rows.
+- `a`: 104 rows.
 - `b`: 18 rows.
 - `c-key`: 20 rows.
 - `c-event`: 5 rows.
-- `c-content`: 41 rows.
+- `c-content`: 40 rows.
 - `c-token`: 6 rows.
-- `write`: 49 rows.
+- `write`: 44 rows.
 
 Counts per scope:
 
 - `runner`: 30 rows (`a` 7, `b` 4, `c-key` 8, `c-content` 10, `c-token` 1).
 - `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 8, `c-event` 5, `c-content` 14, `c-token` 5, `write` 29).
-- `outside`: 70 rows (`a` 19, `b` 10, `c-key` 4, `c-content` 17, `write` 20).
+- `outside`: 62 rows (`a` 17, `b` 10, `c-key` 4, `c-content` 16, `write` 15).
 
-Of the `outside` rows, 15 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220, X-240, X-243 and X-247.
+Of the `outside` rows, 13 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220 and X-240.
 
 Candidates outside the plan:
 
@@ -892,10 +869,6 @@ Candidates outside the plan:
   Requests per run: 2 to 4 list reads (one per branch pair, one more after a failed create) and at most 2 creates.
   Trigger: a push to `develop` or `staging`, or a manual dispatch.
   Event that carries its fact: `pull_request`.
-- The run of every heavy suite (`heavy-results.yml`, X-243 and X-247).
-  Requests per run: one job list per 100 jobs of the run, one list of the open pull requests, three writes and two more per older pull request of its kind.
-  Trigger: a manual dispatch.
-  Events that carry its facts: `workflow_job`, `pull_request`.
 - The Actions queue exporter of the monitoring host (`actions_queue.py`, X-200), no workflow but the same kind of reader.
   Requests per tick: 2 to 4 reads per repository (two lists of at most two pages).
   Trigger: a timer every 5 minutes.

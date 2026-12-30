@@ -130,7 +130,6 @@ LISTED = {
         "tests/platform/test_ci_budget.py",
         "tests/platform/test_ci_pins.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
-        "tests/platform/test_ci_small_writeback.py",
         "tests/platform/test_ci_token_apart.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
@@ -141,7 +140,6 @@ LISTED = {
         "tests/platform/test_dispatch_status.py",
         "tests/platform/test_docs.py",
         "tests/platform/test_due_tests.py",
-        "tests/platform/test_due_tests_workflow.py",
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
         "tests/platform/test_fixed_limits.py",
@@ -170,7 +168,6 @@ LISTED = {
         "tests/platform/test_response_times.py",
         "tests/platform/test_response_times_check.py",
         "tests/platform/test_response_times_touched.py",
-        "tests/platform/test_results_workflow.py",
         "tests/platform/test_review_hold.py",
         "tests/platform/test_runner_coordination.py",
         "tests/platform/test_runner_decides_nothing.py",
@@ -356,8 +353,8 @@ def test_the_platform_tests_are_platform_tests_and_the_web_tests_node_tests() ->
 
 def test_the_light_jobs_run_every_listed_test() -> None:
     """Every feature gets the platform suite in the part `platform`, and the web suite in the part `web` when it
-    changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the job `vitest` of
-    platform-web.yml runs them, and the release into main needs its fresh result (ADR-2559)."""
+    changes what the web checks read (ADR-2546). A push runs no web or UI command (ADR-1998): the heavy
+    test runs of the web client hold these tests, and the release into main needs their fresh rows (ADR-2559)."""
     python_action = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
     node_action = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
     install_run = TOOL.INSTALL.replace(" install ", " install -q ", 1)
@@ -380,9 +377,9 @@ def test_the_light_jobs_run_every_listed_test() -> None:
             assert install < node < own, name
             assert steps[node] == {"uses": node_action, **decided, "with": {"node-version-file": "web/.nvmrc"}}
     platform = pr_job("platform")["steps"]
-    # the platform tests never read the launcher's build: no light job builds the launcher, and the job `e2e static`
-    # of platform-web.yml, started by hand, runs that guard right after its launcher check
-    # (`scripts/light_consistency.py launcher`, `run_launcher`)
+    # the platform tests never read the launcher's build: no light job builds the launcher, and the heavy test run
+    # `web/static checks of the end-to-end tests` runs that guard right after its launcher check
+    # (`scripts/light_consistency.py launcher`)
     assert platform[step_index(platform, name=STEPS["platform"])] == {
         "name": STEPS["platform"],
         "env": {"LAUNCHER_CHECK": "skipped"},
@@ -405,17 +402,16 @@ def test_the_light_jobs_run_every_listed_test() -> None:
         if "launcher-check" in str(step.get("run")) or "light_consistency.py launcher" in str(step.get("run"))
     ]
     assert found == []
-    web_suite = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]
-    e2e = [str(step.get("run")) for step in web_suite["e2e-static"]["steps"]]
-    guard = e2e.index("make launcher-check") + 1
-    assert e2e[guard] == "python3 -I scripts/light_consistency.py launcher"
+    kinds = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text("utf-8"))["kinds"]
+    heavy = [" && ".join(kind["commands"]) for kind in kinds]
+    guard = r"make launcher-check && python3 (?:-I )?scripts/light_consistency\.py launcher"
+    assert [text for text in heavy if re.search(guard, text)] != []
     # platform-static runs no check since ADR-2775: the part `platform` runs its static checks before its consistency
     # tests
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     assert step_index(platform, name="Static checks for this branch") < step_index(platform, name=STEPS["platform"])
-    vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
-    assert {"run": "npm run test:coverage"} in vitest
+    assert [text for text in heavy if "npm run test:coverage" in text] != []
 
 
 def step_run(name: str) -> str:
@@ -863,7 +859,6 @@ WEB_NOT_READ = {
         "web/tests/core/notifications/work-kinds.test.ts",
         "web/tests/ui/subscriptions-parity.test.tsx",
     },
-    ".github/workflows/platform-web-e2e.yml": {"web/tests/scripts/e2e-shards.test.ts"},
     "docs/platform/adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md": {
         "web/tests/core/pulls/address.test.ts"
     },

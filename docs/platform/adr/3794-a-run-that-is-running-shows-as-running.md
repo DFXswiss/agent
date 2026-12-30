@@ -6,6 +6,7 @@ It amends [ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md): th
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3: the role `coordinator` gets the operation `run.display`, which writes check runs that only show something.
 It amends [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md) point 1, [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md): a heavy workflow starts only on the branch of an open pull request, with the exceptions of point 9.
 It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md), [ADR-957](957-fewer-ci-runs-per-head.md), [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) and [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
+Point 9 is ended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): the heavy workflows it names are removed.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

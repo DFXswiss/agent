@@ -1483,7 +1483,7 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   The controller decides it at `src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433` and `src/agent_runner/ci/controller.py:2531`.
   On a draft without `ci` only a command starts them.
   A command for another head starts nothing.
-  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch`.
+  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and no workflow of it runs a heavy suite ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)).
   `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.
   `src/agent_hub/prflow/triggers.py:57` lists it as a command that is `ignored` once the hub alone coordinates the repository.
   Replaced by: the start of checks as a platform action for a member with write rights, which the controller takes from the hub, with the same effect (section "Order of the work").
@@ -1590,7 +1590,7 @@ A document or test is named by its file and the count of its lines that match `r
 
 - DFXswiss/agent restates its documents and the rules every session gets by the switch `records_decide` in a pull request of its own before the activation (section "The one activation", precondition 2).
   Its CI gate workflow and the rules every session gets end with its comments.
-  Its heavy GitHub suites start only by hand and need no action of this concept.
+  It has no heavy GitHub suites ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)), so they need no action of this concept.
   It needs the start of checks as a platform action only while the CI controller runs its `.agent/ci.json`, because there the checks start by `/agent-ci run`.
   Its entries stand in the subsection "DFXswiss/agent" above.
 

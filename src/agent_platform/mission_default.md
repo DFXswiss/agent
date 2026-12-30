@@ -15,7 +15,7 @@ A standing instruction of the user goes before this text.
 Look at the points in this order in every pass, and act on what you find before you go on.
 
 1. Red checks on `develop` or `staging`.
-2. Missing heavy suites on the heads of `develop`, `staging` and `main`, only where the user's rules allow you to start them, and never more than one heavy run at a time.
+2. Red, missing or old rows of the heavy runs on `develop`: wake the task responsible for the repair, or create one. Never start a heavy suite in the CI.
 3. Questions of tasks: answer what follows from the user's instructions, and bring the user only the rest.
 4. Pull requests with red checks, a conflict or open findings: wake the task responsible for the pull request, and never let two tasks work on one pull request.
 5. Merge blockers: write a comment that names the blocker, the head SHA and what resolves it, and write a new one only when something changed.

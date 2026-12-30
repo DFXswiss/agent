@@ -9,6 +9,7 @@ Amended by the addendum "A push to develop, staging or main starts no canceller 
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 Amended by the addendum "Every head of develop gets its light result" below: the commit status `light checks of develop` shows whether the light run of a head of `develop` ended.
 Amended by the addendum "A newer head of develop cancels the light runs of older heads" below (a decision of the owner), which supersedes the concurrency group per head of the addendum before it.
+Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): the links of the heavy suites are removed from the canceller's chain.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

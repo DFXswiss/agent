@@ -17,7 +17,6 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -865,21 +864,6 @@ def test_ignore_collect_of_a_split_file(suite: Path) -> None:
     assert shard.pytest_ignore_collect(suite / "a" / "test_one.py", config) is True  # shard 3 holds none
 
 
-def test_the_shards_split_as_the_plan_counts() -> None:
-    """The job `runner` sets `SPLIT_VARIABLE` to the plan's `SHARD_SECONDS`, so a shard splits exactly the files the
-    plan counted in pieces; the job `realhub` runs no shard and sets none."""
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "platform-runner.yml").read_text(encoding="utf-8"))
-    spec = importlib.util.spec_from_file_location("affected_tests_for_split", ROOT / "scripts" / "affected_tests.py")
-    assert spec is not None
-    assert spec.loader is not None
-    affected = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = affected
-    spec.loader.exec_module(affected)
-    assert float(workflow["jobs"]["runner"]["env"][shard.SPLIT_VARIABLE]) == affected.SHARD_SECONDS
-    assert shard.SPLIT_VARIABLE not in workflow["jobs"]["realhub"]["env"]
-    assert shard.VARIABLE not in workflow["jobs"]["realhub"]["env"]
-
-
 def test_a_missing_table_stops_the_run(tmp_path: Path) -> None:
     with pytest.raises(shard.ShardError, match="no table"):
         shard.load_seconds(tmp_path / "absent.json")
@@ -892,12 +876,10 @@ def test_a_table_of_whole_seconds_is_read_as_seconds(tmp_path: Path) -> None:
 
 
 def test_the_report_of_a_shard_is_an_ignored_run_artifact() -> None:
-    """The report a shard of platform-runner.yml writes into the checkout is no change of the branch: an untracked file
-    there would count as an added legacy file (`test_legacy_untouched.py` reads every untracked file git does not
+    """The report a shard writes into the checkout (07-testing.md) is no change of the branch: an untracked file there
+    would count as an added legacy file (`test_legacy_untouched.py` reads every untracked file git does not
     ignore), and the shard that runs that test after the report was first written would fail."""
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "platform-runner.yml").read_text(encoding="utf-8"))
-    report = workflow["jobs"]["runner"]["env"][shard.REPORT_VARIABLE]
-    assert "/" not in report  # in the root of the checkout, where the step "Seconds per test file" reads it
+    report = "shard-times.json"
     done = subprocess.run(
         ["git", "-C", str(ROOT), "check-ignore", "--no-index", "--quiet", report], capture_output=True, check=False
     )
