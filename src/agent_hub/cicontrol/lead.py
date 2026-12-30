@@ -52,6 +52,13 @@ def leads(connection: Any) -> bool:
     return row is not None and bool(row[0])
 
 
+def holds(connection: Any) -> bool:
+    """Whether the hub still leads, held until the transaction ends: a device's question (`heard`) waits for it, so what
+    the hub takes in this transaction was the hub's to take."""
+    row = connection.execute("SELECT leads FROM hub.ci_controller WHERE id = 1 FOR SHARE").fetchone()
+    return row is not None and bool(row[0])
+
+
 def look(connection: Any, now: datetime) -> bool:
     """The hub looks whether it leads now, and takes the lead after the silence (module docstring)."""
     if leads(connection):
