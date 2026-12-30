@@ -709,6 +709,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
     `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value, or of one of `volume-values.csv`, as they are, unless the test VM was slower, and names it with both values.
+    It does so only while the row holds nothing back until the next night's values can be merged: the ignore still holds 48 hours ahead, or the value is at most 24 hours old.
+    After that the value of the test VM is entered, so no row waits for a person; `python3 -I scripts/response_times_check.py` goes on naming the slow value of production.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory

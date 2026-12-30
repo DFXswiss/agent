@@ -5,6 +5,7 @@ It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-h
 Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run, its pull request, the nightly start, the entries of repositories and the page are there.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): from its package RA-07 on, a member reads only the runs of repositories they reach, and an admin of the organization all of them (point 11).
+Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -83,6 +84,9 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
     The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
     Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
 18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
+    It stays only while its row holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
+    After that the script enters the VM's value (amendment of 2026-12-30, [#4486](https://github.com/DFXswiss/agent/pull/4486)): merging the pull request has to be enough, and no run and no person renewed a kept row, so it would have turned develop and the release red for good.
+    The value of production is not lost: `production-values.csv` keeps it, and the check of the response times names it.
 19. A VM downloads its source itself: the measured commit and, when it measures, the repositories its entry names in `beside`, each at the head of develop at the start of the run.
     Those stand in directories of their own at the root of the VM, `/<alias>` or `/<name>`, so a page can be measured with the backend it calls.
     The device asks for the links once the VM is there, and a job of the hub gets them from GitHub with the App's operation `measuring.source`, which only reads: no request waits for GitHub, and no link is old when the VM uses it.

@@ -69,15 +69,20 @@ merges lines of a test VM for endpoints no change touches, as the measuring run 
 database is smaller than production's, so a value of a test VM says nothing against a slow one of production:
 `production-values.csv` beside the file holds the values over `BOUND_MS` measured in production, and a row of one of
 them stays as it is, also its `ignored_until`, unless the test VM was slower than production. The row stays kept after
-such a slower value too, ignored or not, until a value no slower than production's is entered without this option.
-Standard output names each kept row with both values. The counts stay as they are.
+such a slower value too, until a value no slower than production's is entered without this option. Standard output names
+each kept row with both values. The counts stay as they are.
+
+A kept row is renewed by nobody, so it stays only while it holds nothing back until the next night's values can be
+merged (`lasts`): its ignore still holds `RENEWAL_HOURS` ahead, or its value is at most `KEPT_HOURS` old. After that
+the value of the test VM is entered like any other, by no hand and no new ignore. `production-values.csv` keeps the value
+of production, and `scripts/response_times_check.py` goes on naming it.
 
 A small database is no proof against a volume like production's either: `volume-values.csv` beside the file holds the
 values over `BOUND_MS` that the volume scenes measured (`scripts/measure_response_time.py --volume`, `update` with
-`volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way.
-Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and takes out
-each one it measured within it, so only a measurement at volume, or one without this option, ends the protection. Its
-lines replace a value of the file only as a row is replaced (`replaces`): an older measurement, or a faster one of the
+`volume`), in the form of `production-values.csv`, and `--keep-production` keeps a row of one of them the same way and
+as long. Only a measuring run of the scenes changes that file: it puts in each route it measured over the bound and
+takes out each one it measured within it. The scenes are test runs of the other list as well, so an overrun at volume
+stays red there every night, whatever the row here holds. Its lines replace a value of the file only as a row is replaced (`replaces`): an older measurement, or a faster one of the
 same time, leaves the value. The run's standard output marks each line `scene=volume` (`VOLUME_MARK`), so feeding it
 into another checkout treats the routes of those lines as the run itself does, `volume-values.csv` included.
 
@@ -142,6 +147,12 @@ BOUND_MS = 100.0
 """The bound of every hub call (rule E-87, ADR-1191)."""
 IGNORE_DAYS = 30
 """How far ahead an `ignored_until` of one of the two lists may lie. The one place of this number."""
+RENEWAL_HOURS = 48
+"""How long a row a night leaves as it is must still hold nothing back (`lasts`): a day until the next night, and one
+more until somebody merged what that one entered."""
+KEPT_HOURS = 24
+"""How old a kept value without an ignore may be (`lasts`): it is then `RENEWAL_HOURS` away from the 72 hours of
+`scripts/response_times_check.py`."""
 UNTIL = "%Y-%m-%dT%H:%M:%SZ"
 UNTIL_FORM = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
 _AGAIN = 'set it again with the script of the list (`--ignore "<name>" <time>`) or take it back (`--unignore`)'
@@ -541,16 +552,27 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
     return sorted(rows.values(), key=order)
 
 
-def production_kept(held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row]) -> list[str]:
-    """The endpoints of `found` whose row holds a value of production over the bound that a test VM cannot replace: the
-    row is still that value, or a slower one entered since, and the new one is no slower than production was."""
+def production_kept(
+    held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row], now: datetime
+) -> list[str]:
+    """The endpoints of `found` whose row holds a value of production over the bound that a test VM does not replace at
+    the time `now`: the row is still that value, or a slower one entered since, the new one is no slower than production
+    was, and the row holds nothing back until a later night renewed it (`lasts`)."""
     kept = []
     for endpoint in sorted(found.keys() & held.keys() & production.keys()):
         row, real = held[endpoint], production[endpoint]
         same = row.measured_at == real.measured_at or float(row.duration_ms) > float(real.duration_ms)
-        if same and float(found[endpoint].duration_ms) <= float(real.duration_ms):
+        if same and float(found[endpoint].duration_ms) <= float(real.duration_ms) and lasts(row, now):
             kept.append(endpoint)
     return kept
+
+
+def lasts(row: Row, now: datetime) -> bool:
+    """Whether a row nobody renews at the time `now` holds nothing back until the values of the next night can be merged
+    (`RENEWAL_HOURS`, `KEPT_HOURS`)."""
+    if ignored(row.ignored_until, now + timedelta(hours=RENEWAL_HOURS))[0] is not None:
+        return True
+    return row.measured_at is not None and now - row.measured_at <= timedelta(hours=KEPT_HOURS)
 
 
 def within(row: Row) -> bool:
@@ -870,6 +892,12 @@ def store_counts(path: Path, held: Mapping[str, Count], counts: Mapping[str, Cou
         put(path.with_name(COUNTS), counts_text(counts.values()))
 
 
+def production_values(path: Path) -> dict[str, Row]:
+    """The values of `PRODUCTION` beside the response-time file `path`, none when it is missing."""
+    file = path.with_name(PRODUCTION)
+    return read(file.read_text(encoding="utf-8")) if file.exists() else {}
+
+
 def volume_values(path: Path) -> dict[str, Row]:
     """The values of `VOLUME_VALUES` beside the response-time file `path`, none when it is missing."""
     file = path.with_name(VOLUME_VALUES)
@@ -904,13 +932,19 @@ def store_volume(path: Path, measured: Mapping[str, Row]) -> None:
 
 
 def update(
-    path: Path, lines: Iterable[str], routes: Iterable[str], *, keep: bool = False, volume: bool = False
+    path: Path,
+    lines: Iterable[str],
+    routes: Iterable[str],
+    *,
+    keep: bool = False,
+    volume: bool = False,
+    now: datetime | None = None,
 ) -> tuple[int, int, int, list[str], list[str]]:
     """Merge the measurements of `routes` in the log `lines` (`fed`) into the file at `path` (created when missing) and
     its counts into `COUNTS` beside it; the counts of the rows replaced, the rows added and the `hub.request` lines
     skipped, the measured endpoints that are none of `routes`, and what to say of each of `routes` with a request over
-    the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`),
-    and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and `keep`) the lines
+    the bound. With `keep` the values of production and of the volume scenes stay and are named (`production_kept`, at
+    the time `now`), and so do the counts; a missing `PRODUCTION` is an error then, never no value. With `volume` (and `keep`) the lines
     are those of a measuring run of the volume scenes: only production's values stay, and `VOLUME_VALUES` takes the
     measured ones (`store_volume`). Without `volume` the same holds for each endpoint with a line of `VOLUME_MARK`, the
     output of such a run fed again, with or without `keep`."""
@@ -933,7 +967,7 @@ def update(
             # a route measured at volume here is protected by production's value alone, as in the run itself
             volumes = {name: row for name, row in volume_values(path).items() if name not in scenes}
             protected = slower(production, volumes)
-            for name in production_kept(held, found, protected):
+            for name in production_kept(held, found, protected, now or datetime.now(UTC)):
                 tested = found.pop(name).duration_ms
                 where = "production" if protected[name] is production.get(name) else "volume"
                 print(f"{where} value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
@@ -1052,7 +1086,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
                 print(f"removed, no route of the hub: {name}", file=sys.stderr)
             return 0
         lines = stdin if stdin is not None else sys.stdin
-        replaced, added, skipped, foreign, over = update(args.file, lines, named, keep=args.keep_production)
+        replaced, added, skipped, foreign, over = update(args.file, lines, named, keep=args.keep_production, now=now)
     except (OSError, ValueError) as error:
         print(f"{args.file}: {error}; nothing was written", file=sys.stderr)
         return 2
