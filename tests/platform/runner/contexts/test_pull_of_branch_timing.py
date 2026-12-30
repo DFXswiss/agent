@@ -1,6 +1,7 @@
-"""The pull request of a reused branch outside the core repositories (`agent_runner.contexts.store.pull_of_branch` with
-`open_only`, #2439) stays within the statement budget of 100 ms at a representative volume of this device's
-`runner.operation` (the bound of ADR-1191 for every statement).
+"""The pull request of a reused branch (`agent_runner.contexts.store.pull_of_branch`, #2439; since Review 2 of #4454 for
+every repository, with the IDs and names of each candidate gathered from its reads and creations) stays within the
+statement budget of 100 ms at a representative volume of this device's `runner.operation` (the bound of ADR-1191 for
+every statement).
 
 Volume: `ROWS` succeeded operations of other tasks and of the measured task over `REPOS` repositories (the measured one
 among them) and the pull request numbers 1 to `NUMBERS`, each number in one repository, every repository with every
@@ -12,11 +13,12 @@ the newer ones without it, as rows written before the plain result kept it), clo
 So the probe of the reads of #9001 walks every newer read without `state`, and #9001 is a candidate of two thirds of
 the `READS` rows.
 
-Measured, `ROUNDS` times each: the statement of `pull_of_branch` with `open_only` that names #9002, the task's newest
+Measured, `ROUNDS` times each: the statement of `pull_of_branch` that names #9002, the task's newest
 and open one, and the one with `others`, whose only candidate is the closed #9001 and which therefore names none, each
 call at most `BOUND_MS`. The plan of both reads the newest observation of a candidate number by the two indexes of
 runner migration `20261224091000_operation_pull_state`, for the four operation types above, and by the second one the
-creation whose outcome counts. Not judged is how it finds the candidates and how it reads that outcome itself
+creation whose outcome counts. Not judged is how it finds the candidates, how it gathers their IDs and names (the
+reads `r` and creations `c` of a candidate, forward scans within the budget) and how it reads that outcome itself
 (`runner.pr_outcome`, empty here). The test marked `timing` holds the bound. The test of every run (ADR-3753) judges
 the same answers and plans on the smaller volume `PLANNED`, no time."""
 
@@ -119,7 +121,7 @@ async def seed(ck: Any, now: datetime) -> None:
 
 
 async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, list[float]]:
-    """`ROUNDS` calls of `pull_of_branch` with `open_only` (for the measured task, or with `others`), each in ms."""
+    """`ROUNDS` calls of `pull_of_branch` (for the measured task, or with `others`), each in ms."""
     took: list[float] = []
     found: set[int | None] = set()
     for _round in range(ROUNDS):
@@ -127,16 +129,7 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
             began = time.perf_counter()
             found.add(
                 await store.pull_of_branch(
-                    conn,
-                    TASK,
-                    REPO,
-                    BRANCH,
-                    at=now,
-                    others=others,
-                    timed=not others,
-                    open_only=True,
-                    head_repo=REPO,
-                    head_repo_id=UP,
+                    conn, TASK, REPO, BRANCH, at=now, others=others, head_repo=REPO, head_repo_id=UP
                 )
             )
             took.append((time.perf_counter() - began) * 1000)
@@ -176,16 +169,7 @@ async def plans(ck: Any, now: datetime) -> list[str]:
         explaining = Explaining(conn)
         for others in (False, True):
             await store.pull_of_branch(
-                cast(Any, explaining),
-                TASK,
-                REPO,
-                BRANCH,
-                at=now,
-                others=others,
-                timed=not others,
-                open_only=True,
-                head_repo=REPO,
-                head_repo_id=UP,
+                cast(Any, explaining), TASK, REPO, BRANCH, at=now, others=others, head_repo=REPO, head_repo_id=UP
             )
     return explaining.plans
 
@@ -223,7 +207,7 @@ def test_the_pull_request_of_a_reused_branch_is_the_open_one_and_read_by_its_ind
 @pytest.mark.timing
 def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(rig: Rig) -> None:
     times = _found(rig)
-    print(f"pull_of_branch open_only: {ROUNDS} calls each, slowest {max(times['own']):.1f} ms")
-    print(f"pull_of_branch others, open_only: slowest {max(times['others']):.1f} ms")
+    print(f"pull_of_branch: {ROUNDS} calls each, slowest {max(times['own']):.1f} ms")
+    print(f"pull_of_branch others: slowest {max(times['others']):.1f} ms")
     assert max(times["own"]) <= BOUND_MS, times["own"]
     assert max(times["others"]) <= BOUND_MS, times["others"]
