@@ -871,7 +871,8 @@ def test_a_default_branch_switched_away_and_back_ends_the_line(checkpoints: Chec
 def test_a_proof_probes_its_base_on_the_line_by_one_index_entry(checkpoints: Checkpoints, ops: Ops) -> None:
     """Finding 6 of Review 2 of #4414: the proof read every head of the line for each row it looked at, so its cost
     grew with the line. It probes the index (`repo_id`, `sha`) now (`EXISTS`), and a base deep in a long line still
-    proves the head once a read counted the line's newest head (`test_merge_owners_timing.py` measures 1,000 pushes)."""
+    proves the head once a read counted the line's newest head (`test_merge_owners_timing.py` measures 1,000 pushes).
+    `line + 0` and `id + 0` keep the planner from walking the repository's rows by `id` instead (tr-6fc3e945df57)."""
     desk = checkpoints.outbox.desk
     found = desk.rows("SELECT indexdef FROM pg_indexes WHERE tablename = 'core_default_head'")
     indexes = [str(row[0]) for row in found]
@@ -879,7 +880,7 @@ def test_a_proof_probes_its_base_on_the_line_by_one_index_entry(checkpoints: Che
     assert not any("(repo_id, line)" in index for index in indexes), indexes
     [(source,)] = desk.rows("SELECT prosrc FROM pg_proc WHERE proname = 'core_head_chain'")
     assert "d.sha = x.base_sha" in source
-    assert "d.id <= kept_checked" in source
+    assert "d.line + 0 = kept_line AND d.id + 0 <= kept_checked" in source
     assert "IN (SELECT bases.sha" not in source
     proved_against(checkpoints, ops, BASE)
     confirmed(checkpoints, BASE)
