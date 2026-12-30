@@ -26,7 +26,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.sessions import taskstate
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.measured import measured
+from tests.platform.hub.measured import measured as figure
 from tests.platform.hub.quiet import quiet
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -176,4 +176,4 @@ def test_whether_a_task_works_is_one_bounded_statement_for_many_sessions(
         finally:
             connection.execute("RESET plan_cache_mode")
     for name, seconds in figures.items():  # the row `WORK taskstate.works` takes the slowest; no test judges it
-        measured(WORK, seconds, name)
+        figure(WORK, seconds, name)
