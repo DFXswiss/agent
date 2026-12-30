@@ -15,6 +15,7 @@ import pytest
 
 from agent_runner import sealfile
 from agent_runner.workvm import jobs, pieces, remote
+from agent_runner.workvm.placed_source import PlacedShell
 from tests.platform.runner.workvm.test_remote_shell import TASK, Hub, SimVm, seal, sealed_scratch, tar_of
 
 OTHER_TASK = "0193002d-0000-7000-8000-0000000000b8"
@@ -102,6 +103,34 @@ def test_a_fresh_vm_gets_only_what_its_device_lacks(tmp_path: Path) -> None:
         assert carried(hub) < 1_000_000
         await server.close()
         assert not [path for path in (tmp_path / "device-2").rglob("*") if path.is_file()]
+
+    asyncio.run(scene())
+
+
+def test_a_sealed_push_of_the_sources_shell_goes_by_pieces(tmp_path: Path) -> None:
+    """The way of production: the source's archive is ciphertext on its disk, and the VM gets its content."""
+
+    async def scene() -> None:
+        contents = await (await store(tmp_path)).open(TASK)
+        source = sealed_scratch(tmp_path / "source")
+        tar = source / "push.tar"
+        sealfile.write_bytes(tar, tar_of(workspace()))
+        assert tar.read_bytes().startswith(sealfile.MAGIC)
+        carries: list[int] = []
+        for number in range(2):
+            vm = SimVm(tmp_path / f"vm-{number}")
+            remote_shell, hub, _ = device(vm, tmp_path / f"device-{number}", contents)
+
+            async def connect(found: remote.RemoteShell = remote_shell) -> remote.RemoteShell:
+                return found
+
+            shell = PlacedShell(connect, lambda _line: None)
+            assert (await shell(APPLY, stdin=tar, timeout=60.0, limit=4096)).returncode == 0
+            await shell.close()
+            assert there(vm) == workspace()
+            assert vm.calls == [tuple(APPLY)]
+            carries.append(carried(hub))
+        assert carries[1] * 50 < carries[0]
 
     asyncio.run(scene())
 
