@@ -19,6 +19,7 @@ import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { fixConflicts } from '../../../core/pulls/fix';
 import { loadLinks } from '../../../core/pulls/links';
+import { watchList } from '../../../core/pulls/queries';
 import { canFix, endedOf, stateOf, storedOf } from '../../../core/pulls/view';
 import { linkList, listKey, type PullLink } from '../../../core/pulls/state';
 import type { PullUntold } from '../../../core/store/slices/pulls';
@@ -163,6 +164,13 @@ export function PullLine({
   useEffect(() => {
     if (load) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
   }, [app, org, task.wg_id, task.task_id, load, count, open]);
+  // the live channel brings an end without the link's stored state: the task's list is read again for it
+  useEffect(() => {
+    if (!load) return undefined;
+    const key = listKey(task.wg_id, task.task_id);
+    const read = () => loadLinks(app.tasks, org, task.wg_id, task.task_id, false, { again: true });
+    return watchList(app.store, key, key, read);
+  }, [app, org, task.wg_id, task.task_id, load]);
   if (!load || links.length === 0) return null;
   return (
     <div className="flex flex-col gap-1 px-2 pb-2 text-sm">

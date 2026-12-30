@@ -444,7 +444,8 @@ function beginRead(store: Store, key: string): () => boolean {
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
  * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
  * further page is left alone. With `autoFix` the page is followed by the read of its pull requests' auto-fix (module
- * comment).
+ * comment). With `again` as many pages are read as the list holds and shown at once, so a reader further down keeps the
+ * place (`core/pulls/queries.ts` `watchList`).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -455,6 +456,7 @@ export async function loadLinks(
   options: {
     readonly autoFix?: boolean;
     readonly obligations?: boolean;
+    readonly again?: boolean;
   } = {},
 ): Promise<void> {
   const { store } = context;
@@ -466,11 +468,17 @@ export async function loadLinks(
   const newest = beginRead(store, key);
   // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
   const current = () => store.generation === generation && newest();
+  const pages = options.again === true && known !== undefined ? Math.ceil(known.ids.length / LIST_LIMIT) : 1;
+  const read = (cursor: string | null) =>
+    readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
   listLoading(store, key);
   let page: Page;
   try {
-    const cursor = more ? known!.nextCursor : null;
-    page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
+    page = await read(more ? known!.nextCursor : null);
+    for (let count = 1; count < pages && page.nextCursor !== null && current(); count += 1) {
+      const further = await read(page.nextCursor);
+      page = { ...page, items: [...page.items, ...further.items], nextCursor: further.nextCursor };
+    }
   } catch (error) {
     if (current()) listFailed(store, key, sendErrorCode(error));
     return;

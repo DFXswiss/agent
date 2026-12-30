@@ -15,6 +15,10 @@
 //   its reason, never read by itself, and `open` also without a kept merge state or after a failed read. An answered
 //   read never replaces it: one that found an open link merged or closed, and any one of an unknown link, counts as no
 //   read, whichever view asked for it (`contradicts`);
+// - an end the live frame `pr_watch` brought after the row was loaded (`PullWatch.live`) shows at once over the state
+//   `open` or `unknown` the row was loaded with, until the hub's next row of the link replaces both. It is no
+//   derivation: the hub stored this end and sent it later than the row, and the frame carries no stored state. An end
+//   the row was loaded with is no newer than its stored state, so a pull request opened again stays open;
 // - a link whose address does not open shows the same stored state and reason, without a link to GitHub, and is never
 //   read;
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
@@ -135,6 +139,9 @@ export function displayOf(
   const status = other ? null : asked;
   if (ended !== null && status?.status !== 'ready' && status?.status !== 'checking')
     return { kind: 'ended', state: ended.outcome, at: ended.at, url };
+  // the hub's newest word: an end that arrived after the row and its stored state (module comment)
+  if (ended === null && stored !== null && kept?.live === true)
+    return keptOf(kept, true, url, asked?.status === 'failed' ? asked.code : null);
   // only a read that runs (another view may have asked for it) shows in place of the hub's word that it knows no state
   if (stored?.state === 'unknown' && status?.status !== 'checking')
     return { kind: 'unknown', reason: stored.reason, url };
@@ -193,10 +200,12 @@ export const stateOf = (display: PullDisplay): string =>
  *  the hub knows as ended or whose kept state the hub calls current - except a kept conflict, since "Fix conflicts"
  *  needs the pull request itself (a fork is not fixable), as `agent-platform pr show` does. A kept end of a link the hub
  *  stores as open (opened again) is no merge state: such a row reads once, like one without a kept state. Never for one
- *  of an unknown state either: the hub has no row of it to answer with. */
+ *  of an unknown state either: the hub has no row of it to answer with. Nor for an end that arrived after the stored
+ *  state (`PullWatch.live`): its list is read again instead. */
 export const readsByItself = (ended: Ended | null, kept: PullWatch | null, stored: Stored | null = null): boolean =>
   ended === null &&
   stored?.state !== 'unknown' &&
+  !(stored !== null && kept?.live === true) &&
   (kept === null || !kept.current || kept.state === 'conflict' || (stored?.state === 'open' && !isLive(kept)));
 
 /** How a link ended as `displayOf` takes it, null while the hub knows of no end: the stored state decides wherever the

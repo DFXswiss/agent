@@ -12,9 +12,14 @@
 // - `watchQuery` and `rereadQueries`: a list on the screen is read again after a link, an unlink or a change of a link's
 //   person, as many pages as it holds (`loadQuery` `again`). The hub decides which entries it holds then; a list nobody
 //   looks at is not read.
+// - `watchList`: the same for a list that shows rows, which is also read again after the live frame `pr_watch` brought
+//   the end of a link it holds (`PullsState.lastEnd`): the frame carries no stored state, and only a new row brings it.
+//   The hub sends the frame at once and works the stored state out in a pass that follows within 10 s
+//   (contracts/changes/PULLS-LINK-STATES.md), so the lists are read `END_REREAD_MS` after the last such frame, once for
+//   all of them and one list at a time; the rows show the end meanwhile (`core/pulls/view.ts`).
 //
 // The client orders, filters and counts nothing of these lists (CONTRIBUTING "The frontend shows what the database holds").
-import type { Store } from '../store/store';
+import { type Store, subscribe } from '../store/store';
 
 /** The orders of the open list; the first one is what the pages start with, as every list of pull requests does. */
 export const LINK_SORTS = ['newest', 'oldest', 'need'] as const;
@@ -94,4 +99,39 @@ export async function rereadQueries(store: Store, wg: string): Promise<void> {
   for (const entry of [...(watched.get(store) ?? [])]) {
     if (entry.wg === wg) await entry.read();
   }
+}
+
+/** How long after the last live end the lists that hold its link are read again: past the hub's pass (module comment). */
+export const END_REREAD_MS = 12_000;
+
+/** The reads after a live end that wait for their time, by what they read again. */
+const waiting = new WeakMap<Store, Map<string, ReturnType<typeof setTimeout>>>();
+
+function rereadAfterEnd(store: Store, group: string): void {
+  const timers = waiting.get(store) ?? new Map<string, ReturnType<typeof setTimeout>>();
+  waiting.set(store, timers);
+  clearTimeout(timers.get(group));
+  const run = () => {
+    timers.delete(group);
+    void store.queue('pulls after an end', () => rereadQueries(store, group));
+  };
+  timers.set(group, setTimeout(run, END_REREAD_MS));
+}
+
+/** Reads the list `key` again with `rereadQueries` of `group` and after a live end of a link it holds (module comment)
+ *  until the returned function is called. `group`: the workgroup for a list the hub orders and filters, whose lists are
+ *  read together; the list's own key for one that only its own links concern. */
+export function watchList(store: Store, group: string, key: string, read: () => Promise<void>): () => void {
+  const forget = watchQuery(store, group, read);
+  const quiet = subscribe(
+    store,
+    (state) => state.pulls.lastEnd,
+    (end) => {
+      if (end !== undefined && store.getState().pulls.lists[key]?.ids.includes(end.id)) rereadAfterEnd(store, group);
+    },
+  );
+  return () => {
+    forget();
+    quiet();
+  };
 }
