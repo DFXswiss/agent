@@ -540,8 +540,9 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
                 await run(ctx(env, params, start))
             assert lost.value.retryable
             opened.append(pull(start + timedelta(seconds=1)))
-            # attempt 2 of the same operation finds it: the session's own creation
-            assert "existing" not in await run(ctx(env, params, start, attempt=2))
+            # attempt 2 of the same operation finds it: the session's own creation, opened after the operation's row
+            again = await run(ctx(env, params, start, attempt=2))
+            assert "existing" not in again and "found_again" not in again
             # before this operation sent a POST (attempt 1) and without an earlier operation, it is an adoption
             assert (await run(ctx(env, params, start)))["existing"] is True
             # another account's pull request, or one opened before the operation, is an adoption
@@ -567,7 +568,13 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
                 )
             later = start + timedelta(hours=3)
             opened[0] = pull(start + timedelta(seconds=1))
-            assert "existing" not in await run(ctx(env, params, later, session_id))
+            found = await run(ctx(env, params, later, session_id))
+            # follow-up of #4532: opened before this operation's row, so no opening of its number at the row's time
+            # (`contexts.store.pull_of_branch`); the mark stays in this device's plain column (`records.DEVICE_ONLY`)
+            assert "existing" not in found and found["found_again"] is True
+            assert records.references("github.create_pull_request", found)["found_again"] is True
+            result_ok("github.create_pull_request", found)
+            assert "found_again" not in records.stripped(found)
             assert (await run(ctx(env, params, later, uuid7())))["existing"] is True  # another session
             # a pull request of the same account opened hours after that operation ended is no creation of the session
             opened[0] = pull(start + timedelta(hours=2))

@@ -2950,16 +2950,24 @@ A hub that went back to a version from before them gets none: what waits is writ
   (unless the device itself opened it again later), first one that could be open at the push (the newest row at or
   before it), else the one opened (or opened again) first after it, by that moment alone; rows of one number whose
   pull request ID, head branch or head repository ID contradict, or that lie before and from a creation that did not
-  find it open, are never one pull request, and they follow each other: from the first row that proves the newer one
-  the older one is over (unless a row proves it after that), a newer one not known opened takes no push before the older one's last proof, a row without an ID that names no branch (or one both name) belongs to the one whose time it
-  lies in, and a closing without an ID or a branch counts against every one of its number that may be open then
-  (begun by then and not ended by a newer one before it, or a newer one not known opened; Review 2 of #4461), and a
-  reopening or a read that says open without them counts for the same ones (Review 1 of #4532); a number
-  with more than `store.ENOUGH` closings, reads and merge preparations is read as the first and the last row of each
-  class in each stretch of time the rule compares with (index `operation_pull_seen`; the rows placed by time are cut
-  only at the openings (never at an adoption), the push and when each pull request begins and is last proven, so the
-  steps grow with the classes, not with their square or with the classes times the creations); the head's repository only
-  excludes, and one of which nothing is known counts only while none fits by an ID or a name.
+  find it open (the session's own pull request found again after a lost answer, `found_again`, is no such creation),
+  are never one pull request, and they follow each other: from the first row that proves a newer one begun after the
+  older one's last proof the older one is over, whichever pull requests of the number lie between (follow-up of
+  #4532), a newer one not known opened takes no push before the last proof of the ones before it, a row without an ID
+  that names no branch (or one both name) belongs to the one whose time it lies in, a recorded merge or closing of a
+  creation reaches every other group of its part its facts do not exclude, and a closing without an ID or a branch
+  counts against every one of its number that may be open then (begun by then and not ended by a newer one before it,
+  or a newer one not known opened; Review 2 of #4461), and a reopening or a read that says open without them counts
+  for the same ones (Review 1 of #4532); a number with more than `store.ENOUGH` closings, reads and merge preparations
+  is read as the first and the last row of each class in each stretch of time the rule compares with (index
+  `operation_pull_seen`; rows that name no branch and no head repository ID without their task, by type and state,
+  index `operation_pull_unnamed`; the rows placed by time are cut only at the openings (never at an adoption), the push
+  and when each pull request begins and is last proven): at most two steps per class and stretch, 2K + 3 stretches for
+  K openings and 2(K + 2P) + 3 for the classes placed by time with P pull requests of the number by their facts, so
+  the steps grow with the classes times the openings and with the reads that name a branch without a head repository
+  ID times the pull requests of the number, never with the tasks of the rows that name neither (ADR-650, addendum of
+  2026-12-31); the head's repository only excludes, and one of which nothing is known counts only while none fits by
+  an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries

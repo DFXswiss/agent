@@ -155,9 +155,11 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   A repository made anew numbers from 1 again: rows of one number before and from a creation that did not find it open
   (which opened a new pull request then), and rows that name two IDs of a pull request, two head branches or two IDs
   of the head's repository, are two pull requests, joined only by these facts.
-  The pull requests of one number follow each other in time: from the first row that proves the newer one, the older
-  one is over for every later push (where no row proves the older one after it; rows that interleave show no order), and a newer one not known opened counts for no push before the older one's last
-  proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in.
+  The pull requests of one number follow each other in time: from the first row that proves a newer one begun after
+  the older one's last proof, the older one is over for every later push, whichever pull requests of the number lie
+  between (rows that interleave show no order, so a newer one that interleaves with it does not end it; addendum of
+  2026-12-31), and a newer one not known opened counts for no push before the last proof of the ones before it; a row
+  without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in.
   A closing without an ID or a branch counts against every pull request of its number that may be open then (Review 2
   of #4461, addendum below), since no link is better than a wrong one, and a reopening or a read that says open
   without them counts for the same ones.
@@ -199,10 +201,12 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   no ID of the head's repository also the moment each pull request of the number begins (when the one before it ends)
   and its last proof.
   The first and the last row of each class between the openings already tell these moments, so the second read cuts
-  only there, never at the time of every row found, whose count grows with the classes (Review 1 of #4532: the steps
+  only there, never at the time of every row found, whose count grows with the rows (Review 1 of #4532: the steps
   of the index grew with the square of the classes).
   An adoption is no cut: its time counts only through the first and the last proof of its pull request and the newest
   state at the push, which these rows keep (the steps grew with the classes times the creations).
+  The bound of these steps is stated in the addendum of 2026-12-31: they grow with the classes times the openings and
+  with the classes placed by time times the pull requests of the number, not linearly in the classes alone.
   A row in the middle of such a stretch is placed like the first and the last of its class there and tells nothing they
   do not.
   Runner migration `20261230131500_operation_pull_seen` adds the indexes `operation_pull_named` and
@@ -211,3 +215,40 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   nothing rather than a wrong one, so a push to the one still open after such a closing waits for a pull request opened
   later or is skipped.
   Creations of a number (openings and adoptions) are still read in full: each is one creating call of a session.
+
+## Addendum (2026-12-31, follow-up of #4532): every row of a pull request, and the bound of the reads
+
+- A third pull request of a number ends every older one whose last proof lies before its first, not only the one next
+  to it: where the two before it interleave, neither ends the other, and the third ended only the newer of them, so
+  the older one stayed open for good.
+  Likewise a newer one not known opened began after the last proof of every one before it that it follows, not only
+  of the one next to it.
+- A recorded merge or closing of a creation (`runner.pr_outcome`) reaches every other group of its part that its facts
+  do not exclude: one that names its branch and no other, no other ID of a pull request, no other ID of the head's
+  repository where the creation names one, and that was not over before the creation.
+  An adoption stored without the ID of its head's repository between reads that name one makes two groups of one pull
+  request; only the adoption's group knew its merge, and the reads' group took the pushes after it.
+  The outcome reaches the other group as a creation that names no fact and opens nothing.
+- The session's own pull request found again after a lost answer (`github.create_pull_request` without `existing`) was
+  opened earlier, by an operation whose answer was lost, at a moment no row names; its result also names
+  `found_again`, kept in the device's plain column alone (`records.DEVICE_ONLY`), and the rule takes that creation for
+  no opening.
+  Taken for one, it split the pull request in two at its time: the rows before it were another pull request.
+- The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of
+  #4532: the statement "linear in the classes" was false).
+  The steps of the index are at most two per class and stretch of time: for every class the stretches between the K
+  openings of the number and the push (2K + 3), and for the classes placed by time also between the beginnings and
+  last proofs of the P pull requests of the number by their facts (2(K + 2P) + 3).
+  A row that names no branch and no ID of the head's repository (a closing, a reopening, a read of an issue) is read
+  without its task, by type and state (index `operation_pull_unnamed`, runner migration
+  `20261230234500_operation_pull_unnamed`): it is never a row of the scope, proves no fact, and the rule reads of it
+  only its time, type and state, so such rows of any number of tasks are at most ten classes.
+  Before, N reads of one number on N heads (N pull requests one after the other, no opening) and such reads of N tasks
+  spread over them cost about 16N² steps (2N classes, 4N stretches, two steps each); now about 25N (two classes in
+  those stretches, the N reads on a head each in three, and one step of `_CLASSES` per class of each task).
+  A read that names a branch without an ID of its head's repository keeps its task in its class (a row of the scope
+  names the branch), so these classes still count times the pull requests of the number: the steps grow with the
+  classes times the openings and with these classes times the pull requests by their facts, never with the tasks of
+  the rows that name neither.
+  The timing fixture `tests/platform/runner/contexts/test_pull_of_branch_timing.py` measures that shape (`UNNAMED`)
+  and the shapes with every creation an opening (`OPENINGS`).

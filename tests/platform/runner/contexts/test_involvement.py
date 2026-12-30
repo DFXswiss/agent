@@ -1196,6 +1196,107 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
     run(rig, body)
 
 
+Step = tuple[str, dict[str, Any], dict[str, Any], int | None]
+"""A row of `test_every_row_of_a_pull_request_counts_for_all_of_it`: type, params, result and the ID of the head's
+repository it names; type `merged` records the merge of the creation of the step `params["of"]`."""
+
+
+def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
+    """Follow-up of #4532, each red at develop 7e0b2964. (a) The recorded merge of an adoption stored without the ID of
+    its head's repository, between reads that name one, reached only the adoption's group, so the reads' group of the
+    same pull request took the push after the merge: no link now. (b) A third pull request of a number ended only the
+    one next to it: #1 of `a` in 5, read between two reads of #1 of `b` in 7 (they interleave), then #1 of `c` in 9;
+    the push to `a` in 5 after it took the first one, which the third ended - none now; and a push to `c` in 9 between
+    the reads of `a` went to the third one, though it began only after the last read of `a` - none now. (c) The
+    session's own pull request found again after a lost answer (`found_again`, no `existing`) counted as opened by that
+    row, so the read before it was another pull request: both rows prove the one pull request now."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        moments = iter(range(1, 100_000))
+        start = ck.contexts.now() - timedelta(days=1)
+        read = "github.get_pull_request"
+
+        async def put(repo: str, step: Step) -> str:
+            op_type, params, result, head = step
+            moment = next(moments)
+            op_id = f"0193000f-0000-7000-8000-{moment:012d}"
+            stored = {**result, "head_repo_id": head} if op_type in IDENTIFIED and head is not None else result
+            async with ck.contexts.sessions.transaction() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
+                    " created_at) VALUES (%s, %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)",
+                    (
+                        op_id,
+                        session_id(1),
+                        TASK,
+                        WG,
+                        ORG,
+                        op_type,
+                        Jsonb({"repo": repo, **params}),
+                        Jsonb(stored),
+                        start + timedelta(seconds=moment),
+                    ),
+                )
+            return op_id
+
+        async def answer(
+            repo: str, branch: str, head_id: int, steps: list[Step]
+        ) -> tuple[tuple[int, tuple[str, ...]] | None, list[str]]:
+            made: list[str] = []
+            pushed = ""
+            for step in steps:
+                if step[0] == "merged":
+                    async with ck.contexts.sessions.transaction() as conn:
+                        at = start + timedelta(seconds=next(moments))
+                        await conn.execute(
+                            "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+                            " VALUES (%s, 'merged', %s, %s)",
+                            (made[step[1]["of"]], at, at),
+                        )
+                    made.append("")
+                    continue
+                made.append(await put(repo, step))
+                pushed = made[-1] if step[0] == "github.push" else pushed
+            async with ck.contexts.sessions.transaction() as conn:
+                cur = await conn.execute("SELECT created_at FROM runner.operation WHERE id = %s", (pushed,))
+                row = await cur.fetchone()
+                assert row is not None
+                found = await store.proof_of_branch(
+                    conn, TASK, repo, branch, at=row[0], others=False, head_repo=repo, head_repo_id=head_id
+                )
+            return found, made
+
+        def seen(number: int, branch: str, head: int) -> Step:
+            return (read, {"number": number}, {"head": {"ref": branch}, "state": "open"}, head)
+
+        def push(branch: str, head: int) -> Step:
+            return ("github.push", {"branch": branch}, {"sha": "d" * 40}, head)
+
+        merged_half: list[Step] = [
+            (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
+            seen(1, "b", 7),
+            (CREATE, {"head": "b"}, {"number": 1, "id": 2001, "existing": True}, None),
+            seen(1, "b", 7),
+            ("merged", {"of": 2}, {}, None),
+            push("b", 7),
+        ]
+        third = [seen(1, "a", 5), seen(1, "b", 7), seen(1, "a", 5), seen(1, "c", 9), push("a", 5)]
+        third_begun = [seen(1, "a", 5), seen(1, "b", 7), push("c", 9), seen(1, "a", 5), seen(1, "c", 9)]
+        found_again: list[Step] = [
+            seen(7, "h", 5),
+            (CREATE, {"head": "h"}, {"number": 7, "id": 70, "found_again": True}, 5),
+            push("h", 5),
+        ]
+        assert (await answer("owner/case-merged-half", "b", 7, merged_half))[0] is None
+        assert (await answer("owner/case-third", "a", 5, third))[0] is None
+        assert (await answer("owner/case-third-begun", "c", 9, third_begun))[0] is None
+        proof, made = await answer("owner/case-found-again", "h", 5, found_again)
+        assert proof == (7, tuple(sorted(made[:2])))
+
+    run(rig, body)
+
+
 def test_reads_without_an_id_are_never_placed_by_a_commit(rig: Rig) -> None:
     """Review 2 of #4448: the task read the owner's #544 and a member's #545 of a fork with the same branch name through
     the hub, which names no ID of a head's repository. Neither the head a read saw nor the head the write found tells
