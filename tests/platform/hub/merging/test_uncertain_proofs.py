@@ -793,7 +793,7 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     [(second,)] = release.desk.rows("SELECT id FROM hub.release_request WHERE NOT merge_owner")
     third, now = uuid4(), release.hub.clock()
     release.desk.execute(_COPY, third, "e" * 64, now + timedelta(hours=12), now, now, second)
-    with pytest.raises(psycopg.errors.CheckViolation, match="release_request_one_rollout|another valid release text"):
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_REFERS, mine, now, third)
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
     release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
@@ -820,11 +820,11 @@ def test_the_database_refuses_a_second_rollout_record_the_previous_hub_writes(ch
     _stopped(release)
     mine, _device = _refused_order(release, release.key.approve(release.text))
     release.merged_on_github()
-    with pytest.raises(psycopg.errors.UniqueViolation, match="merge_request_one_rollout_record|has a record"):
+    with pytest.raises(psycopg.errors.UniqueViolation, match="has a record or a live request"):
         release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
     release.settle()
     assert _merged_records(release) == [(mine, HEAD, MERGED)]
-    with pytest.raises(psycopg.errors.UniqueViolation, match="merge_request_one_rollout_record|has a record"):
+    with pytest.raises(psycopg.errors.UniqueViolation, match="has a record or a live request"):
         release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
     assert _merged_records(release) == [(mine, HEAD, MERGED)]
 
