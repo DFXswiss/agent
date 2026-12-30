@@ -950,9 +950,7 @@ def test_the_audit_of_an_org_is_read_oldest_first_page_by_page(watch: Watch) -> 
     no `seq`; `target` has no order."""
     base = watch.now().replace(microsecond=0) - timedelta(hours=1)
     shown = watch.mine.default_wg
-    added = [
-        add(watch, "operation.accepted", watch.admin, wg=shown, at=base + timedelta(minutes=n)) for n in range(5)
-    ]
+    added = [add(watch, "operation.accepted", watch.admin, wg=shown, at=base + timedelta(minutes=n)) for n in range(5)]
     path = f"/v1/orgs/{watch.mine.id}/audit"
     asked = {"action": "operation", "from": format_time(base), "limit": "2"}
     for who in (watch.admin, watch.member):

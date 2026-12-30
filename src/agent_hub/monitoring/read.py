@@ -1016,8 +1016,8 @@ _PART_KEYS: Mapping[str, Callable[[str], str | UUID]] = {
 
 
 def _after(alias: str, order: str, at: datetime | None, key: Any, params: dict[str, Any], way: str) -> str:
-    """SQL: the row `{alias}` follows the cursor `(at, key)` in the order of `order` and the ID, both in the direction
-    `way`, every row without."""
+    """SQL: the row `{alias}` follows the cursor `(at, key)` in the order of `order` and the ID, both in the
+    direction `way`, every row without."""
     if at is None:
         return "true"
     params.update({"at": at, "key": key})

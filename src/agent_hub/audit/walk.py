@@ -896,8 +896,7 @@ def top_statement(asked: Asked, wgs: Sequence[UUID], below: Sequence[int], most:
         " AND start >= {low} AND start < {high} ORDER BY start DESC LIMIT %(most)s) AS c"
     )
     newest = (
-        "SELECT seq FROM hub.audit WHERE org_id = %(org)s AND wg_id >= k.id AND wg_id <= k.id"
-        f" AND {beyond} LIMIT 1"
+        f"SELECT seq FROM hub.audit WHERE org_id = %(org)s AND wg_id >= k.id AND wg_id <= k.id AND {beyond} LIMIT 1"
     )
     return (
         f"SELECT k.number - 1, greatest(p.top, {uncounted}), p.more"

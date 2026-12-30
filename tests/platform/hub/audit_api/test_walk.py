@@ -1177,7 +1177,7 @@ def test_rows_a_member_of_many_workgroups_may_not_read_change_no_page(
     place = (scene.tasks[0][0], None, None, scene.targets[0], "{}")
     first = BASE + 2000 if sort is None else BASE - 2000
     rows = [
-        (first + n,scene.now - timedelta(hours=n), scene.people[2], "user", ACTIONS[n % 6], org, wg, *place)
+        (first + n, scene.now - timedelta(hours=n), scene.people[2], "user", ACTIONS[n % 6], org, wg, *place)
         for n, (org, wg) in enumerate(
             [(watch.mine.id, watch.hidden), (watch.mine.id, None), (watch.other.id, None)] * (ROWS // 3)
         )
