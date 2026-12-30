@@ -190,7 +190,7 @@ function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readon
   const taskId = taskIn(task);
   const freePercent = within(free, 0, FREE_PERCENT_MAX);
   const bounds = Object.fromEntries(
-    BOUND_NAMES.map((name) => [name, within(typed[name], 1, BOUNDS[name].max)] as const).filter(
+    BOUND_NAMES.map((name) => [name, within(typed[name], BOUNDS[name].min, BOUNDS[name].max)] as const).filter(
       ([, value]) => value !== null,
     ),
   ) as Partial<Record<Bound, number>>;
@@ -234,7 +234,7 @@ function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readon
       </label>
       {BOUND_NAMES.map((name) => (
         <label key={name} className={LABEL}>
-          {t(`measuring.setting.field.${name}`, { max: BOUNDS[name].max })}
+          {t(`measuring.setting.field.${name}`, { min: BOUNDS[name].min, max: BOUNDS[name].max })}
           <input
             className={FIELD}
             inputMode="numeric"

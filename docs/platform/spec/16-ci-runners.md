@@ -2598,13 +2598,15 @@ The same job keeps, at any hour, every night that passed without a run of a meas
    | `device_vms` | the measuring VMs of one device, of every organization | 2 | 1 to 4 |
    | `device_cores` | their cores | 4 | 1 to 6 |
    | `total_vms` | the measuring VMs of the organization on all devices | 8 | 1 to 32 |
-   | `total_cores` | their cores | 24 | 1 to 64 |
+   | `total_cores` | their cores | 24 | 16 to 64 |
 
-   A VM with more cores than `device_cores`, a large one, goes only to a device without another measuring VM, on at most two devices of the platform at a time, and no other one joins it; it counts in full in `total_cores`.
+   A change names only what it sets: the rest, the free share as well, keeps its value, also beside another change at the same time, and every placement reads the setting under the placement lock.
+   On a device that hosts measuring VMs of several organizations, the least `device_vms` and `device_cores` of their settings and of the one whose VM comes next hold.
+   A VM with more cores than the `device_cores` of its own organization, a large one, goes only to a device without another measuring VM, on at most two devices of the platform at a time, and no other one joins it; it counts in full in `total_cores`.
    A device stays for the CI: the second large VM, and every VM of the largest size of its device's class, is placed only while a further online device that serves the workgroup and announced `ci.placed_check` and `run.placed` hosts no large measuring VM.
    At most one VM of the largest size of its device's class runs at a time.
    A started VM the hub gave up, by a stop or because its device was offline, counts within these bounds until the device's `ci.job` row `ended` of that placement is there, at most 2 hours after its start.
-   One with more cores than `total_cores` goes only while the organization has no other measuring VM.
+   No VM exceeds `total_cores`, not even the only one of its organization; it is therefore at least 16, the cores of the largest VM a run may need, or the rows of such a VM would never be renewed.
    CI checks and test runs go first (`agent_hub.measuring.precedence`): in the transaction of every placement the hub reads what waits, and a device that could run it gets no measuring VM, whatever room it has now.
    A device could run it when it serves its workgroup, announced the feature of such a placement, has a class that offers the cores and did not refuse it.
    Such a wait is a check in state `requested` (section 18.1a), a check the hub had no room for within the last 60 seconds (`hub.ci_wait`), and the waiting start of the VM of a `test.run` (`hub.work_start`).
@@ -2629,7 +2631,9 @@ The same job keeps, at any hour, every night that passed without a run of a meas
    A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`; until that row the hub counts the VM (point 1).
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished (`no_room`).
    The last one holds only when no device started a VM of the organization within the same 12 hours: a VM that waits for its turn within the bounds of point 1 is not given up, and a refused or never started placement keeps none waiting.
+   A VM that started and was lost later counts with its start (`lost_started_at`).
    From the start of its run a VM that measures waits at most 20 hours and one that enters results at most 24, whatever else goes on; then it stays not finished (`too_late`).
+   The hub moves the runs on before it ends such VMs, so a run past its limit places none, not even one that would only now enter the results.
    The pull request names the reason beside each row of such a VM.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.

@@ -1804,6 +1804,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
     index (`org_id`, `started_at`) WHERE `started_at` IS NOT NULL (`measuring_job_begun`, since `20261230110000_measuring_capacity_bound`): whether a device started a VM of an organization lately
+    index (`org_id`, `lost_started_at`) WHERE `lost_started_at` IS NOT NULL (`measuring_job_lost`, since `20261230130300_measuring_bounds_hold`): the same for a VM that was lost later
+  - Lost VM (since the same migration): `lost_started_at` NULL, when a device started the VM the platform lost first; the repetition empties `started_at`.
     index (`left_starts[1]`) WHERE `left_starts[1]` IS NOT NULL (`measuring_job_given_up`, since the same migration): the jobs with a VM the hub gave up lately
   - Given-up VMs (since the same migration): `left_devices` uuid[], `left_placements` integer[] and `left_starts` timestamptz[] (equally long, DEFAULT '{}') name the started VMs of the job the hub gave up, by a stop or because their device was offline, the newest first.
     Each counts within the bounds until its device's `ci.job` row says that it ended, at most 2 hours after its start (spec 16 §18.1b); a job loses at most two VMs, so it names no more.
@@ -1818,7 +1820,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The job empties the links after two minutes; they are in no history row and not in the export.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`; the four bounds since `20261230110000_measuring_capacity_bound`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
-  - Bounds: `device_vms` DEFAULT 2 (1-4), `device_cores` DEFAULT 4 (1-6), `total_vms` DEFAULT 8 (1-32), `total_cores` DEFAULT 24 (1-64): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all for the organization (spec 16 §18.1b).
+  - Bounds: `device_vms` DEFAULT 2 (1-4), `device_cores` DEFAULT 4 (1-6), `total_vms` DEFAULT 8 (1-32), `total_cores` DEFAULT 24 (16-64 since `20261230130300_measuring_bounds_hold`, 1-64 before): how many measuring VMs are placed at the same time and how many cores they have together, on one device and in all for the organization (spec 16 §18.1b).
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
 - Table: `measuring_night` (migration `20261230102058_measuring_nights`)
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `night` date, `waits` NULL, `reason` NULL, `closed_at` NULL

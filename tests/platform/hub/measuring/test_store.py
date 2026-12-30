@@ -332,6 +332,26 @@ def test_a_job_waits_on_while_vms_of_its_organization_start(writer: psycopg.Conn
     assert store.give_up(writer, placed_at + rules.NO_ROOM) == 2
 
 
+@pytest.mark.parametrize("left", [False, True])
+def test_a_started_vm_that_was_lost_was_a_turn_all_the_same(
+    writer: psycopg.Connection[Any], repo: UUID, left: bool
+) -> None:
+    """Also when a device refuses the repetition, which is no turn of its own."""
+    run_id = begin(writer, repo).run_id
+    assert plan(writer, run_id)
+    started_at = NOW + timedelta(hours=11)
+    assert store.lost(writer, begun(writer, started_at), "vm_lost", started_at, left=left)
+    assert store.give_up(writer, NOW + rules.NO_ROOM) == 0
+    again = store.place(writer, store.waiting(writer, 1)[0].id, DEVICE, started_at + timedelta(hours=1), SESSION)
+    assert again is not None
+    assert store.claim(writer, again, UUID(uuid7()), started_at + timedelta(hours=1)) == "first"
+    assert store.refused(writer, again, "no_capacity", started_at + timedelta(hours=1))
+    writer.execute("UPDATE hub.measuring_run SET created_at = %s", (started_at,))  # its last limit is not near
+    late = started_at + rules.NO_ROOM
+    assert store.give_up(writer, late - timedelta(seconds=1)) == 0
+    assert store.give_up(writer, late) == 3
+
+
 def test_a_placement_without_a_started_vm_keeps_no_job_waiting(writer: psycopg.Connection[Any], repo: UUID) -> None:
     """Neither one a device refuses, before its start or after it, nor one that is only placed."""
     run_id = begin(writer, repo).run_id

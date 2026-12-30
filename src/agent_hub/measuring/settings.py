@@ -6,10 +6,13 @@
   finds room.
 - `bounds`: how many measuring VMs may run at the same time and how many cores they may have together, on one device and
   in all, by day as by night (`Bounds`, `agent_hub.measuring.place`).
+
+A change names only what it sets (`write`): the rest keeps its value, also beside another change at the same time.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
@@ -17,9 +20,17 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import vm_size
 from agent_hub.centralbuilds.store import owners
 
 Connection = psycopg.Connection[Any]
+
+FREE_PERCENT = 30
+"""The free share of a first setting that names none."""
+LEAST_TOTAL_CORES = vm_size.ALL_SIZES[-1]
+"""The least cores in all an organization can set: those of the largest VM a run may need (`plan.vms`). Its VMs never
+have more together than the setting says, so with fewer the rows of such a VM would never be renewed. The table refuses
+less as well (migration `20261230130300_measuring_bounds_hold`)."""
 
 
 @dataclass(frozen=True)
@@ -51,28 +62,59 @@ class Setting:
         return {"task_id": str(self.task_id), **self.shares}
 
 
+_FIRST = {"free_percent": FREE_PERCENT, **asdict(Bounds())}
+"""The numbers of a first setting that names none, by their columns."""
+_COLUMNS = ", ".join(("task_id", *_FIRST))
+_WRITE = (
+    f"INSERT INTO hub.measuring_setting AS m (org_id, set_by, set_at, {_COLUMNS})"
+    " VALUES (%(org)s, %(person)s, %(now)s, %(task)s,"
+    f" {', '.join(f'coalesce(%({name})s::integer, {first})' for name, first in _FIRST.items())})"
+    " ON CONFLICT (org_id) DO UPDATE SET set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at,"
+    " task_id = EXCLUDED.task_id,"
+    f" {', '.join(f'{name} = coalesce(%({name})s::integer, m.{name})' for name in _FIRST)}"
+    " WHERE m.task_id <> EXCLUDED.task_id"
+    f" OR {' OR '.join(f'm.{name} <> coalesce(%({name})s::integer, m.{name})' for name in _FIRST)}"
+    f" RETURNING {_COLUMNS}"
+)
+"""One statement, so that a number nobody named is the one of the row as it is now, whoever changed it meanwhile. A
+setting that changes nothing gives no row."""
+
+
+def _setting(row: tuple[Any, ...]) -> Setting:
+    return Setting(row[0], row[1], Bounds(*row[2:]))
+
+
 def read(connection: Connection, org_id: UUID) -> Setting | None:
     row = connection.execute(
-        "SELECT task_id, free_percent, device_vms, device_cores, total_vms, total_cores FROM hub.measuring_setting"
-        " WHERE org_id = %s",
+        f"SELECT {_COLUMNS} FROM hub.measuring_setting WHERE org_id = %s",
         (org_id,),
     ).fetchone()
-    return None if row is None else Setting(row[0], row[1], Bounds(*row[2:]))
+    return None if row is None else _setting(row)
 
 
-def write(connection: Connection, org_id: UUID, setting: Setting, person: UUID, now: datetime) -> bool:
-    """Keep the setting; False when its task is none of the organization or has no main session yet, so that nobody
-    would bear a VM of it."""
-    owner = owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
+def bounds(connection: Connection, orgs: Collection[UUID]) -> dict[UUID, Bounds]:
+    """The bounds of those of these organizations that have a setting."""
+    if not orgs:
+        return {}
+    rows = connection.execute(
+        f"SELECT org_id, {_COLUMNS} FROM hub.measuring_setting WHERE org_id = ANY(%s)", (list(orgs),)
+    ).fetchall()
+    return {row[0]: _setting(row[1:]).bounds for row in rows}
+
+
+def write(
+    connection: Connection, org_id: UUID, task_id: UUID, named: Mapping[str, int], person: UUID, now: datetime
+) -> tuple[Setting, bool] | None:
+    """Set the task and the `named` numbers (the names of `Setting.shares`); the others keep their value, or get the one
+    of a first setting. The setting as it is now, and whether this changed it; None when the task is none of the
+    organization or has no main session yet, so that nobody would bear a VM of it."""
+    owner = owners(connection, [str(task_id)]).get(str(task_id))
     if owner is None or owner["org_id"] != str(org_id):
-        return False
-    connection.execute(
-        "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, device_vms, device_cores, total_vms,"
-        " total_cores, set_by, set_at) VALUES (%(org)s, %(task)s, %(free_percent)s, %(device_vms)s, %(device_cores)s,"
-        " %(total_vms)s, %(total_cores)s, %(person)s, %(now)s) ON CONFLICT (org_id) DO UPDATE SET"
-        " task_id = EXCLUDED.task_id, free_percent = EXCLUDED.free_percent, device_vms = EXCLUDED.device_vms,"
-        " device_cores = EXCLUDED.device_cores, total_vms = EXCLUDED.total_vms, total_cores = EXCLUDED.total_cores,"
-        " set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at",
-        {"org": org_id, "task": setting.task_id, "person": person, "now": now, **setting.shares},
-    )
-    return True
+        return None
+    given = {name: named.get(name) for name in _FIRST}
+    row = connection.execute(_WRITE, {"org": org_id, "task": task_id, "person": person, "now": now, **given}).fetchone()
+    if row is not None:
+        return _setting(row), True
+    kept = read(connection, org_id)  # the statement holds its row, so it is the one that needed no change
+    assert kept is not None
+    return kept, False

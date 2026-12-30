@@ -23,12 +23,13 @@ export const UNDER_WAY: ReadonlySet<RunState> = new Set(['listing', 'measuring',
 export const FREE_PERCENT = 30;
 export const FREE_PERCENT_MAX = 90;
 /** How many of the runs' VMs run at the same time, and with how many cores: by the hub's name of each bound the value it
- *  begins with, as the hub sets it by itself, and the largest one it takes. */
+ *  begins with, as the hub sets it by itself, and the least and the largest one it takes. A run may need a VM of 16
+ *  cores, so fewer in all would leave its rows unmeasured. */
 export const BOUNDS = {
-  device_vms: { first: 2, max: 4 },
-  device_cores: { first: 4, max: 6 },
-  total_vms: { first: 8, max: 32 },
-  total_cores: { first: 24, max: 64 },
+  device_vms: { first: 2, min: 1, max: 4 },
+  device_cores: { first: 4, min: 1, max: 6 },
+  total_vms: { first: 8, min: 1, max: 32 },
+  total_cores: { first: 24, min: 16, max: 64 },
 } as const;
 export type Bound = keyof typeof BOUNDS;
 export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];

@@ -71,16 +71,19 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
     A run never takes the capacity of the CI: the setting also bounds how many measuring VMs are placed at the same time and how many cores they have together (`agent_hub.measuring.settings.Bounds`).
     One device holds at most 2 of them with 4 cores, a third of the cores of the smallest device class, whichever organization they belong to; an organization has at most 8 with 24 cores in all, as many cores as two such devices have.
     These defaults hold for every setting that names no other bound; an administrator can set others, for one device at most 4 VMs and 6 cores, half of that class, and in all at most 32 VMs and 64 cores.
+    The cores in all are never fewer than 16, those of the largest VM a run may need: the VMs of an organization never have more cores together than its setting says, not even a single one, so with fewer the rows of such a VM would never be renewed.
+    When a device hosts the VMs of several organizations, the strictest of their settings and of the one whose VM comes next holds there.
     The bounds count every kind of measuring VM, and they are the same by day and by night: a run the night did not finish goes on as slowly as before.
-    A VM with more cores than one device may give is still measured, because its row would otherwise never be renewed: alone among the measuring VMs of its device, on at most two devices of the platform at a time, and counted in full in all.
+    A VM with more cores than one device may give by the setting of its own organization is still measured, because its row would otherwise never be renewed: alone among the measuring VMs of its device, on at most two devices of the platform at a time, and counted in full in all.
     A second one is placed only while a further online device that serves the workgroup and takes CI checks and test runs hosts no such VM.
     The same holds for every VM of the largest size of its device's class, which leaves nothing of the device to others, and at most one of these runs at a time: a run never takes the only device of the CI whole.
-    One with more cores than the organization may have in all goes only while it has no other VM.
     A VM the hub gave up, by a stop or because its device was offline, counts within every bound until its device has written that it ended, at most two hours after its start: no VM lives longer.
     CI checks and test runs go first: while one waits for a device, no measuring VM is placed on a device that could run it, whatever room it has now, and the VMs that already run stay (`agent_hub.measuring.precedence`).
     A check no device has room for waits at its CI controller, which asks the hub for room again every few seconds; the hub keeps for 60 seconds that it answered no (`hub.ci_wait`), so it knows of that check as well.
     A VM no device took within 12 hours stays not finished when no device started a VM of its organization within the same time: one that waits for its turn within the bounds is still measured, and a placement a device refused or never started is no such turn.
+    A VM that started and was lost later is one.
     A run always ends: a VM that measures and still waits 20 hours after the start of its run stays not finished, whatever else goes on, and one that enters the results after 24 hours.
+    That holds before every placement, also for the VMs a run gets only then, as after an outage of the hub.
     The job keeps the reason, `no_room` or `too_late`, and the pull request names it beside each row that was not finished.
     A placement holds the task and session it was made for; when the task changes before the device starts the VM, the VM is placed again.
 13. A device only hosts a VM: the hub chooses it, names the commit and the rows, and judges every end (E-76).

@@ -11,7 +11,8 @@
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
   to, without which no run starts, and the share of each device's VM memory they leave free for other work.
   `[--device-vms N] [--device-cores N] [--total-vms N] [--total-cores N]`: the most VMs and cores that run at the same
-  time, on one device and in all; what is not named keeps its value.
+  time, on one device and in all. What is not named keeps its value, the free share as well; a first setting begins
+  with 30 percent and the hub's own bounds.
 """
 
 from __future__ import annotations
@@ -28,12 +29,14 @@ from agent_platform.repos import ALIAS_RE, REPO_RE
 from agent_runner.crypto.ids import is_uuid7
 
 BOUNDS = {
-    "device_vms": (4, "VMs on one device"),
-    "device_cores": (6, "cores of the VMs on one device"),
-    "total_vms": (32, "VMs on all devices together"),
-    "total_cores": (64, "cores of the VMs on all devices together"),
+    "device_vms": (1, 4, "VMs on one device"),
+    "device_cores": (1, 6, "cores of the VMs on one device"),
+    "total_vms": (1, 32, "VMs on all devices together"),
+    "total_cores": (16, 64, "cores of the VMs on all devices together"),
 }
-"""The bounds of the measuring VMs that run at the same time: the largest value of each and what it counts."""
+"""The bounds of the measuring VMs that run at the same time: the least and the largest value of each and what it
+counts. A run may need a VM of 16 cores, so fewer in all would leave its rows unmeasured."""
+FREE_HELP = "percent of each device's VM memory left free, 0 to 90; kept as it is when not named, at first 30"
 NO_SETTING = (
     "No measuring run of these repositories starts, neither at night nor by hand: an organization admin has to name the"
     " task its VMs belong to first (agent-platform measure setting --org <org_id> --task <task_id>)."
@@ -87,17 +90,18 @@ def stop(account: Account, org: str, run: str) -> dict[str, Any]:
     return {"id": answer.get("id"), "stopped": answer.get("stopped")}
 
 
-def setting(account: Account, org: str, task: str, free: int, bounds: dict[str, int | None]) -> dict[str, Any]:
-    """`measure setting` (module docstring); `bounds` by the names of `BOUNDS`, None for one that is not named."""
+def setting(account: Account, org: str, task: str, free: int | None, bounds: dict[str, int | None]) -> dict[str, Any]:
+    """`measure setting` (module docstring); `bounds` by the names of `BOUNDS`. A number that is None is not named."""
     task = _run("task", task)
-    if not 0 <= free <= 90:
+    if free is not None and not 0 <= free <= 90:
         raise PlatformError("invalid_argument", argument="free", value=str(free))
     named = {name: value for name, value in bounds.items() if value is not None}
     for name, value in named.items():
-        if not 1 <= value <= BOUNDS[name][0]:
+        least, most, _what = BOUNDS[name]
+        if not least <= value <= most:
             raise PlatformError("invalid_argument", argument=name.replace("_", "-"), value=str(value))
     org = member_org(account, org)
-    body = {"task_id": task, "free_percent": free, **named}
+    body = {"task_id": task, **({} if free is None else {"free_percent": free}), **named}
     answer = account.call("PUT", f"/v1/orgs/{segment(org)}/measuring-setting", body)
     return {name: answer.get(name) for name in ("task_id", "free_percent", *BOUNDS)}
 
@@ -154,10 +158,10 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--task", required=True, help="a task of the organization that has a main session")
-    sub.add_argument("--free", type=int, default=30, help="percent of each device's VM memory left free, 0 to 90")
-    for name, (most, what) in BOUNDS.items():
+    sub.add_argument("--free", type=int, help=FREE_HELP)
+    for name, (least, most, what) in BOUNDS.items():
         sub.add_argument(
             f"--{name.replace('_', '-')}",
             type=int,
-            help=f"the most {what} at the same time, 1 to {most}; kept as it is when not named",
+            help=f"the most {what} at the same time, {least} to {most}; kept as it is when not named",
         )

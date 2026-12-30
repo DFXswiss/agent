@@ -111,7 +111,7 @@ describe('the page of the measuring runs', () => {
     );
     expect(screen.getByTestId('measuring.setting')).toHaveTextContent('30% of the VM memory');
     expect(screen.getByTestId('measuring.setting.bounds')).toHaveTextContent(
-      'Test VMs at the same time, at most: 1 per device (cores: 2), 6 in all (cores: 12).',
+      'Test VMs at the same time, at most: 1 per device (cores: 2), 6 in all (cores: 16).',
     );
     expect(within(screen.getByTestId('measuring.setting')).getByRole('link')).toHaveAttribute(
       'href',
@@ -274,20 +274,21 @@ describe('the page of the measuring runs', () => {
     }
     type('free', '40');
     // a first setting begins with the bounds the hub has by itself, and no bound opens a whole device
-    for (const [bound, first, over] of [
-      ['device_vms', '2', '5'],
-      ['device_cores', '4', '7'],
-      ['total_vms', '8', '33'],
-      ['total_cores', '24', '65'],
+    for (const [bound, first, under, over] of [
+      ['device_vms', '2', '0', '5'],
+      ['device_cores', '4', '0', '7'],
+      ['total_vms', '8', '0', '33'],
+      ['total_cores', '24', '15', '65'],
     ] as const) {
       expect(screen.getByTestId(`measuring.setting.dialog.${bound}`)).toHaveValue(first);
-      for (const value of [over, '0', '']) {
+      for (const value of [over, under, '']) {
         type(bound, value);
         expect(confirm).toBeDisabled();
       }
       type(bound, first);
       expect(confirm).toBeEnabled();
     }
+    expect(screen.getByLabelText('Cores of the test VMs in all (16 to 64)')).toHaveValue('24');
     type('total_vms', '3');
     // what it costs stands in the dialog, not behind a symbol
     expect(screen.getByTestId('measuring.setting.dialog')).toHaveTextContent('are billed to this task');
@@ -306,7 +307,7 @@ describe('the page of the measuring runs', () => {
     fireEvent.click(await screen.findByTestId('measuring.setting.edit'));
     fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
     await waitFor(() => expect(screen.queryByTestId('measuring.setting.dialog')).toBeNull());
-    const kept = { task_id: TASK, free_percent: 30, device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 };
+    const kept = { task_id: TASK, free_percent: 30, device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 };
     expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, kept]]);
   });
 

@@ -34,7 +34,7 @@ describe('the reads of the measuring runs', () => {
     expect(page.setting).toEqual({
       taskId: TASK,
       freePercent: 30,
-      bounds: { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 },
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 },
     });
     expect(page.repositories.map(nameOf)).toEqual(['dfxswiss/front-api', 'api']);
     expect(page.runs[0]).toMatchObject({ id: RUN, state: 'done', number: 141, rows: { total: 24, failed: 2 } });
@@ -148,7 +148,7 @@ describe('the writes of the measuring runs', () => {
       { repo: null, alias: 'api', id: RUN, joined: true, reason: null },
     ]);
     await stopRun(t.context, t.org, RUN);
-    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 };
+    const bounds = { device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 16 };
     await saveSetting(t.context, t.org, { taskId: TASK, freePercent: 40, bounds });
     expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40, ...bounds }]);
   });
