@@ -12,7 +12,9 @@ which could give it the other one.
 - **The implementer** (`program_of`) of a named pull request is the session that pushed to it last, by its involvement
   rows (`hub.pr_involvement`, role `pushed`, the partial index `pr_involvement_pushed`), of whichever task of the
   workgroup. A device reports such a row up to a poll later, so the task's last push counts while it is younger than
-  `UNTOLD` and has no row yet. A reviewer never pushes, its rights profile refuses it.
+  `UNTOLD` and has no row yet. A device that never read, opened or merged the base into the pull request reports none
+  at all: where the named one is the only pull request linked to the task, the push counts for it however old it is.
+  A reviewer never pushes, its rights profile refuses it.
 - **Without a named pull request**, or for one nobody of the workgroup is known to have pushed to, it is the session of
   the task that pushed last, however long ago (the partial index `operation_task_pushed`), else the requesting one.
 - **The child** runs its task's program (`TASKS`) or gets a combination of its own with the other program and the access
@@ -41,7 +43,11 @@ MAX_TAGS = 65
 (`agent_hub.contexts.same.ALIASES_MAX`)."""
 UNTOLD = timedelta(minutes=2)
 """How long a push without an involvement row counts for the named pull request: a device reports its pushes every 15
-seconds (`agent_runner.contexts.tasks.POLL_S`). A push of a branch without a pull request never gets a row."""
+seconds (`agent_runner.contexts.tasks.POLL_S`). A push of a branch without a pull request never gets a row, and neither
+does one of a device that does not know the branch's pull request (`agent_runner.contexts.store.pull_of_branch`)."""
+SOLE_LINKS = MAX_TAGS + 1
+"""The links of the task read to tell that it has no other pull request than the named one: one more than one pull
+request can have, so another one is always among them."""
 PROGRAM_SQL = (
     "WITH last AS (SELECT o.id, o.session_id, o.created_at FROM hub.operation o"
     " WHERE o.task_id = %(task)s AND o.type = 'github.push' AND o.state IN ('accepted', 'executing', 'succeeded')"
@@ -50,7 +56,10 @@ PROGRAM_SQL = (
     " CROSS JOIN LATERAL (SELECT v.session_id, v.at FROM hub.pr_involvement v WHERE v.wg_id = %(wg)s"
     " AND v.epoch = p.epoch AND v.tag = p.tag AND v.role = 'pushed' ORDER BY v.at DESC, v.id DESC LIMIT 1) i"
     " ORDER BY i.at DESC LIMIT 1),"
-    " untold AS (SELECT l.session_id FROM last l WHERE l.created_at > %(untold)s"
+    " untold AS (SELECT l.session_id FROM last l WHERE (l.created_at > %(untold)s OR (SELECT bool_and(k.mine) FROM"
+    " (SELECT EXISTS (SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS p(epoch, tag)"
+    " WHERE p.epoch = o.epoch AND p.tag = o.tag) AS mine FROM hub.pr_link o WHERE o.task_id = %(task)s"
+    f" LIMIT {SOLE_LINKS:d}) k))"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement v WHERE v.id = l.id)"
     " AND NOT EXISTS (SELECT 1 FROM told t WHERE t.at > l.created_at))"
     " SELECT COALESCE(sc.agent_program, tc.agent_program) FROM hub.session s"
@@ -61,7 +70,8 @@ PROGRAM_SQL = (
 )
 """The program of the implementer (module docstring): its own combination before the one of its task, null for a session
 of a task without one. Every part is one row of an index (`operation_task_pushed`, per tag `pr_involvement_pushed`, and
-primary keys), so the statement stays bounded in a task and a pull request of any size (ADR-1191)."""
+primary keys) or at most `SOLE_LINKS` of one (`pr_link_task`), so the statement stays bounded in a task and a pull
+request of any size (ADR-1191)."""
 
 
 class PullTag(Strict):

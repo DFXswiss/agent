@@ -32,7 +32,8 @@ The check H4b (`agent_hub.operations.register`) finds the model outside the task
 
 1. The request names the pull request it is for (`pull_request`), and the hub learns it by its opaque link tags alone (`contracts/changes/REVIEW-1-PULL.md`).
    The implementer is the session of the workgroup that pushed to that pull request last, however long ago.
-   A device reports the pull request of a push within seconds; until it has, for at most two minutes, the newest push of the task counts for the named one.
+   A device that knows the pull request of a push reports it within seconds; until it has, for at most two minutes, the newest push of the task counts for the named one.
+   A device that never opened or read the pull request reports nothing for its pushes: where the named one is the only pull request linked to the task, the newest push of the task counts for it without a time limit.
    Without a named pull request, or for one no session is known to have pushed to, it is the session of the task that pushed last, else the requesting one.
 2. Where that session runs the task's own program, the reviewer does too, without a choice.
 3. Where it runs another one, the reviewer gets a combination of its own with that program and waits for a device of it.
@@ -79,6 +80,10 @@ A task without a combination takes every model the catalog offers for some acces
 - The newest push decides, whoever made it: a session that only takes the base branch in or adds CSV rows and pushes counts as the implementer from then on.
   A `github.rebase` does not count.
 - For at most two minutes after a push the hub does not know its pull request, and a push to another pull request of the task can decide meanwhile.
+  Only the newest push of the task is looked at: a slightly older one the hub does not know the pull request of yet can be missed until its report arrives.
+- In a task with several pull requests, a push from a device that does not know the pull request counts for two minutes only; the last reported push decides afterwards.
+  In a task with one pull request, a later push to a branch without a pull request counts for that one.
+- The record check knows the first and the present model of the giving session and its direct subagents: it also refuses a model that only a deeper subagent ran, or one a session changed to and left again.
 - A task whose program a person named, or one without a combination, runs every subagent on its own program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5), also the reviewer of a pull request another task pushed to.
 - A device without the workgroup key of an old epoch cannot name the tag of a pull request last pushed under it; the task's newest push decides then.
 - The hub does not refuse a Review 1 that names a Review 2 model of the other program: it reads such a request as a Review 2.

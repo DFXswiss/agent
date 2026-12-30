@@ -205,6 +205,32 @@ def test_each_pull_request_of_a_task_gets_the_program_of_its_own_implementer(key
     assert program_of() == PROGRAM[OTHER[kind]]
 
 
+@both
+def test_a_push_of_a_device_that_does_not_know_the_pull_request_counts_while_it_is_the_only_one(
+    keys: Keys, kind: str
+) -> None:
+    """Red before (Review 1 of #4517): the main session opened the pull request on its device, a subagent on the other
+    program pushed the change from one that never read it. No row ever comes, and after two minutes the older push of
+    the main session decided."""
+    task, session, _better = _started(keys, kind)
+    _told(keys, _pushes(keys, session), "a")
+    _implementer(keys, session, kind)
+    keys.hub.clock.advance(10 * implementer.UNTOLD.total_seconds())
+
+    def program_of(*places: tuple[int, str]) -> str:
+        with keys.hub.pool.connection() as connection:
+            return implementer.program_of(connection, **_values(keys, task, session, *places))
+
+    assert program_of((1, "a")) == PROGRAM[kind]  # not linked to the task: the hub cannot tell whose push it was
+    linked = (
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)"
+    )
+    keys.execute(linked, keys.bill.scene.wg, _tag("a"), task, session, keys.hub.clock())
+    assert program_of((2, "x"), (1, "a")) == PROGRAM[OTHER[kind]]
+    keys.execute(linked, keys.bill.scene.wg, _tag("b"), task, session, keys.hub.clock())
+    assert program_of((1, "a")) == PROGRAM[kind]  # it can belong to the other one: the last reported push decides
+
+
 def test_the_implementer_is_read_from_the_end_of_two_indexes(keys: Keys) -> None:
     """However large the task and the pull request are (ADR-1191): no scan of the operations or of the involvement."""
     task, session, _better = _started(keys, FIRST)
