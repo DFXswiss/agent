@@ -37,13 +37,14 @@ pull request; a wrong one only where the device cannot tell it from its knowledg
 - `closed_unseen`: the wrong pull request was closed at the write, and the device knows no closing of it by then;
 - `cached_state`: as `closed_unseen`, but a read answered from the cache said it was open;
 - `opened_unseen`: the wrong pull request was opened only after the write, and the device knows no creation of it;
-- `truth_unknown`: the device stored nothing of the right pull request before the registration;
+- `truth_unknown`: the device stored no row that names the right pull request with the branch (a creation, read or
+  merge preparation) before the registration - a closing or reopening alone names no branch;
 - `reopened_unseen`: the right pull request was reopened - before the write, unseen, or only after it -, and the
   device knows it closed at the write.
 
 Not generated: a pull request number used again by a repository made anew (its rows would be one pull request's).
 Liveness: a write whose truth the device created with the head's ID, to a world of that pull request alone, with the
-write's fresh ID, gets it; and most writes whose truth the device knows something of get it (`FLOOR`)."""
+write's fresh ID, gets it; and most writes whose truth a row of the device names with the branch get it (`FLOOR`)."""
 
 from __future__ import annotations
 
@@ -73,8 +74,9 @@ WORLDS = 500
 WRITES = 3
 END = 1000.0
 """The seconds of a world."""
-FLOOR = 0.4
-"""The share of the writes whose truth the device knows something of at the registration that must get it."""
+FLOOR = 0.8
+"""The share of the writes whose truth a row of the device names with the branch at the registration that must get
+it."""
 INSERT = (
     "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
     " VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, 'succeeded', %s, %s, %s)"
@@ -91,6 +93,8 @@ CATEGORIES = (
     "reopened_unseen",
 )
 """The cases the device cannot tell apart from its knowledge (module docstring)."""
+NAMING = frozenset({"github.create_pull_request", "github.get_pull_request", "github.merge_base"})
+"""The rows that name a pull request with its branch; a closing or reopening (`github.update_issue`) names none."""
 
 
 @dataclass
@@ -361,6 +365,11 @@ def _newest_state(write: Write, pull: Pull) -> Row | None:
     return max(stated, key=lambda row: row.at) if stated else None
 
 
+def _branched(write: Write, pull: Pull) -> bool:
+    """Whether a stored row names `pull` with the branch (`NAMING`): only such a row makes it a candidate."""
+    return any(row.pull is pull and row.kind in NAMING for row in write.rows)
+
+
 def _unknown_head(write: Write, pull: Pull) -> bool:
     return not _names(write, pull) and (write.write_id is None or not _ids(write, pull))
 
@@ -383,7 +392,7 @@ def _right_missed(write: Write, right: Pull) -> set[str]:
     found: set[str] = set()
     newest = _newest_state(write, right)
     right_ids, right_names, moved = _ids(write, right), _names(write, right), write.moved.lower()
-    if not any(row.pull is right for row in write.rows):
+    if not _branched(write, right):
         found.add("truth_unknown")
     if newest is not None and newest.state == "closed":
         found.add("reopened_unseen")
@@ -494,7 +503,7 @@ def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apar
                     number = await store.pull_of_branch(conn, write.task, REPO, write.branch, others=True, **asked)
                 answer = None if number is None else write.pull(number)
                 right = truth(write.world, write.written, write.at)
-                if right is not None and any(row.pull is right for row in write.rows):
+                if right is not None and _branched(write, right):
                     with_truth += 1
                     right_ones += answer is right
                 if clear(write, right):
