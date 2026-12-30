@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-124 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-125 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -137,7 +137,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   - `cicontrol.links` (3 s) asks for the download link of a head a device takes (H-114, `sources.SourceReader.link`);
   - `cicontrol.statuses` (5 s) and `cicontrol.migrations` (15 s) write commit statuses (H-121 and H-122, role `coordinator`, operation `status.hub`);
   - `cicontrol.releases` (30 s) opens a release pull request (H-123, role `coordinator`, operation `pull.release`).
-- Amended on 2026-12-30: ADR-4550 lets `cicontrol.statuses` write check runs (H-124, role `coordinator`, operation `ci.checks`); H-121 is left for a name of which a commit status stands on the head already.
+- Amended on 2026-12-30: ADR-4550 lets `cicontrol.statuses` write check runs (H-125, role `coordinator`, operation `ci.checks`); H-121 is left for a name of which a commit status stands on the head already.
   Both take their room, as H-122 does, from the shared budget of note 11.
   The device's controller sent the same writes with a key of its own and polled every open pull request; the hub reads those from its records.
   For a private repository it sends `GET /repos/{o}/{r}/tarball/{sha}` once per read; a public one needs no request of the API.
@@ -428,7 +428,7 @@ Notes:
     That is at most 20 + 3600 / 10 = 380 requests an hour of the one hub process, plus the rest of the last write; only the last two jobs never wait for it (ADR-1661).
     Amended on 2026-12-28 (#3766): within that budget H-104 goes to the heads whose checks ended first, then to those whose checks run, then to those that wait, the one due longest first; the number of requests stays.
     Amended on 2026-12-28 (ADR-3794): `prflow.run_checks` takes its room for H-118 from the same budget, so the number of requests an hour stays.
-    Amended on 2026-12-30 (ADR-4550): so do `cicontrol.statuses` for H-121 and H-124 and `cicontrol.migrations` for H-122, which had no budget before; without room a pass ends, and the next one begins with the check runs that ended.
+    Amended on 2026-12-30 (ADR-4550): so do `cicontrol.statuses` for H-121 and H-125 and `cicontrol.migrations` for H-122, which had no budget before; without room a pass ends, and the next one begins with the check runs that ended.
     That is less than 5 percent of the installation's 7,850 an hour; the planner plans at most `plan.STATUS_LIMIT` 100 statuses per head.
     Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2).
     Amended on 2026-12-24: #2549 constructs `GitHubWriter` in `records.outside_light` for H-77 alone, over E2 with the role `coordinator`, while the switch `pull_records_outside_hub` acts.
@@ -487,8 +487,8 @@ Notes:
 | `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |
 | `INTERVAL_SECONDS`, `RETRY_FIRST`, `RETRY_MAX` | `prflow/cistatus.py` | 15 s, 30 s, 15 min | H-104 (#2915) |
 | `INTERVAL_SECONDS`, `RETRY_FIRST`, `RETRY_MAX`, `SETTLED`, `TRIED_FOR` | `prflow/runchecks.py` | 15 s, 30 s, 15 min, 2 min, 1 h | H-118 (ADR-3794) |
-| `STATUS_SECONDS`, `AGAIN`, `GIVE_UP`, `SELDOM`, `FORGOTTEN` | `cicontrol/jobs.py`, `cicontrol/statuses.py` | 5 s, 60 s, 1 h, 1 h, 15 days | H-121, H-124 (ADR-4550) |
-| `SETTLED`, `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 2 min, 1 h, 1 h, 100 | H-124 (ADR-4550) |
+| `STATUS_SECONDS`, `AGAIN`, `GIVE_UP`, `SELDOM`, `FORGOTTEN` | `cicontrol/jobs.py`, `cicontrol/statuses.py` | 5 s, 60 s, 1 h, 1 h, 15 days | H-121, H-125 (ADR-4550) |
+| `SETTLED`, `PATIENCE`, `TRIED_FOR`, `PAGE` | `cicontrol/checkruns.py` | 2 min, 1 h, 1 h, 100 | H-125 (ADR-4550) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
@@ -523,7 +523,7 @@ Notes:
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `merging/jobs.py` | 10 s, 30 s | H-62 to H-66 |
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES` | `prflow/live.py` | 30 s, 100, 10 | H-71, H-75 to H-77, H-82 (note 11) |
-| `PACE_BURST`, `PACE_SECONDS` | `prflow/live.py` | 20, 10 s | The same rows, H-104, H-118, H-121, H-122 and H-124: together at most 380 requests an hour (#2801, note 11) |
+| `PACE_BURST`, `PACE_SECONDS` | `prflow/live.py` | 20, 10 s | The same rows, H-104, H-118, H-121, H-122 and H-125: together at most 380 requests an hour (#2801, note 11) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
@@ -734,7 +734,7 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
 - **The check runs of dispatched runs** (ADR-3794, `prflow.run_checks`):
   - H-118: one check run per run, created at its start and ended at its end; one whose creation came through late is ended too.
 - **The checks of the hub's CI controller** (#4534, ADR-4550, `cicontrol.statuses`, `cicontrol.migrations`):
-  - H-124: the check runs `agent/<check>` and `agent/ci`, one per phase, and the end of those a device's controller left.
+  - H-125: the check runs `agent/<check>` and `agent/ci`, one per phase, and the end of those a device's controller left.
   - H-121: the commit statuses of these names, only where one stands on the head already.
   - H-122: the commit status `agent/migrations`.
 - **Legacy hub:**
@@ -743,7 +743,7 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
   - H-92: create a comment.
 - **Token exchanges** (a `POST`, but no change of a repository's state): H-01, H-02, H-07, H-08 and the OAuth exchange H-83.
 
-No call site in these trees writes a comment on a pull request, a label or a webhook redelivery; since ADR-3794 H-104 and H-118 write check runs, since ADR-4550 also H-124.
+No call site in these trees writes a comment on a pull request, a label or a webhook redelivery; since ADR-3794 H-104 and H-118 write check runs, since ADR-4550 also H-125.
 The provider's allow-list (`WRITES` in `dfx_app/provider.py`) names `pull.comment` and `approval.check`, but nothing calls them.
 Amended on 2026-12-23: #2319 adds the write `PATCH …/pulls/{n}` of the text of a pull request with exactly the field `body` (operation `pull.text`, job `pulls.page_link`, behind the switch `pull_page_link`), after one read of the same pull request (section 1, callers of E2).
 Amended on 2026-12-26: #2889 adds the write `POST …/statuses/{sha}` of the results of the two reviews of a release (operation `status.release`, job `release.records`; section 1, callers of E2).
