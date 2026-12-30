@@ -28,7 +28,8 @@ This file is the index: the entries and the routes are files of the directory [h
 - A pull request that repairs a violation, or measures a call, changes the call's route file and entry in the same pull request, with its figures and their source.
 - The volume test (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, marker `volume`) names each of its calls and each of its known violations (`KNOWN_OVER`) by an entry of this inventory; `tests/platform/test_volume_known_over.py` fails when one names an entry this inventory does not have.
   Its `KNOWN_OVER` is empty since 2026-12-30.
-- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) has such a list per call and state (`KNOWN_OVER`), empty since 2026-12-30: neither of its calls (entries V7 and V33) is a known violation in the states it measures.
+- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) has such a list per call and state (`KNOWN_OVER`), empty since 2026-12-30: the rows it had were over the former bound of 100 ms, the slowest with 162.9 ms.
+  Its two calls stay violations by other figures of their entries, [V7](hub-call-inventory/V7.md) and [V33](hub-call-inventory/V33.md).
   `tests/platform/test_access_candidates_known_over.py` fails when a row names an entry this inventory does not have, evidence that entry does not hold word for word, or a slowest figure within the maximum of the call.
 - Every reader of the inventory reads its files through `tests/platform/hub_call_inventory.py`, and no other code parses them.
 
