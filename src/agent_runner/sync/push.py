@@ -19,7 +19,8 @@ direct call (`push_once`, `drain`) stores it before it returns, and so does the 
 
 An answer that needs a new item (`sync.resync`, `_follow_ups`) is stored at once, the position and the new items in one
 transaction: never one without the other. While that transaction fails both stay in memory and the next push stores
-them first; when the runner ends before it, the items go again and `replayed` leads to the same new items.
+them first, unless the store has the position already (only the confirmation of the commit was lost); when the runner
+ends before it, the items go again and `replayed` leads to the same new items.
 
 Hedged push (ACC-FINAL, ADR-050): a push still unanswered `hedge_after` seconds after it left is sent once more, with
 the same body and a new signature, on another connection of the pool (the first one is busy). The first verified
@@ -44,7 +45,8 @@ Answer handling:
   and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
   `session_transition` the session's full current state follows as a new item, or a refused final one without its nulls
   (`sync.resync`), so a refusal never leaves the hub's state wrong for good. The same follows a `replayed` one that
-  names a null: the answer that got lost may have been a refusal. The exception is a live state without a null whose
+  names a null: the answer that got lost may have been a refusal. A refused `usage` item with `parts` follows once
+  more without them (`resync.without_parts`). The exception is a live state without a null whose
   refusal is lost and that is sent again: the hub keeps its state until the session's next change of state.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
@@ -226,6 +228,8 @@ class Pusher:
         self._acked: int | None = None
         # session -> (its transition, the hub's answer) that a new item follows; stored with `_acked`, never without
         self._follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        # the refused `usage` items that go once more in another form (`resync.without_parts`), stored likewise
+        self._again: list[dict[str, Any]] = []
         # (scope, scope_id) -> clock time the waiting queue was last logged
         self._waiting_logged: dict[tuple[str, str], float] = {}
 
@@ -322,7 +326,7 @@ class Pusher:
         return batch
 
     async def _prepare(self) -> tuple[int, _Batch]:
-        if self._follow_ups:
+        if self._follow_ups or self._again:
             await self._store_acked()  # an earlier try failed: the position never goes without them
         async with self.pool.connection() as conn:
             fatal = await outbox.sync_fatal(conn)
@@ -358,7 +362,8 @@ class Pusher:
     async def _store_acked(self) -> bool:
         """Store the acknowledged position now, when one waits for the next push's transaction, together with the items
         that follow from the answer (module docstring); True when an item was written. A store failure keeps both in
-        memory and propagates."""
+        memory and propagates. When only the confirmation of the commit was lost, the store has the position and the
+        items already: they are not written once more, since a repeated `usage` would count twice."""
         if self._acked is None:
             return False
         lines: list[str] = []
@@ -367,13 +372,20 @@ class Pusher:
             if self._follow_ups:
                 # before the session rows are read: a transition written meanwhile is never followed by an older state
                 await outbox.order_lock(conn)
+            if (await outbox.pushed_origin_seq(conn) or 0) >= self._acked:
+                written = bool(self._follow_ups or self._again)
+                self._follow_ups, self._again = {}, []
             await outbox.acknowledge(conn, self._acked)
             for session_id, (sent, result) in self._follow_ups.items():
                 line, wrote = await self._follow_up(conn, session_id, sent, result)
                 lines.append(line)
                 written = written or wrote
+            for usage in self._again:
+                await outbox.enqueue(conn, self.storage_key, resync.USAGE, usage)
+                lines.append(f"usage_again session_id={usage.get('session_id')}")
+                written = True
         self._acked = None
-        self._follow_ups = {}
+        self._follow_ups, self._again = {}, []
         for line in lines:
             self.line(line)
         return written
@@ -608,6 +620,7 @@ class Pusher:
         acked = min(acked, last)
         resealed = False
         follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        again: list[dict[str, Any]] = []
         for result in results:
             seq = _int(result.get("origin_seq")) if isinstance(result, dict) else None
             if seq is None or not first <= seq <= last:
@@ -619,6 +632,8 @@ class Pusher:
             self._confirm(entry, result)
             if entry["item_kind"] == resync.SESSION_TRANSITION and seq <= acked:
                 self._keep(follow_ups, entry["body"], result)
+            usage = resync.without_parts(entry["item_kind"], entry["body"], result) if seq <= acked else None
+            again += [] if usage is None else [usage]
             if status == "rejected":
                 self._rejected(seq, entry, result)
             elif status == "reseal" and seq in batch.epochs:
@@ -629,8 +644,8 @@ class Pusher:
             # the hub stored something of this process: a later conflict is real; single items end
             self.conflict_repairable = self.probe = False
         self._acked = acked if acked > pushed else None
-        self._follow_ups = follow_ups
-        reported = await self._store_acked() if follow_ups else False
+        self._follow_ups, self._again = follow_ups, again
+        reported = await self._store_acked() if follow_ups or again else False
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
 

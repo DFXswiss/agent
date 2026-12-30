@@ -221,6 +221,7 @@ from agent_platform.credentials import (
     OAUTH_FIELDS,
     OAUTH_OPTIONAL,
     PROGRAM_SUBSCRIPTION_FIELDS,
+    serves_own,
     valid_mailbox,
     valid_program_subscription,
     valid_use,
@@ -744,7 +745,7 @@ def open_shown(
 
 
 OWN_SESSIONS = "own_sessions"
-"""What `OwnRecord.shown` names for the record that serves the user's own sessions until its owner chooses a use."""
+"""What the tool names as the use of a record that serves the user's own sessions and nobody else (`shown_own`)."""
 
 
 @dataclass(frozen=True)
@@ -783,11 +784,18 @@ class OwnRecord:
     def serves(self) -> bool:
         """Whether any session may use the record; one that is only measured serves none."""
         use = self.use()
-        return self.primary or bool(use["pool"] or use["orgs"])
+        return self._marked() or bool(use["pool"] or use["orgs"])
 
     def shown(self, account: Account) -> object:
-        """The use as the tool shows it (`shown_use`), `OWN_SESSIONS` for a record without a chosen one."""
-        return OWN_SESSIONS if self.primary else shown_use(account, self.use())
+        """The use as the tool shows it (`shown_own`)."""
+        return shown_own(account, self.use(), marked=self._marked())
+
+    def _marked(self) -> bool:
+        """The record is the primary one and serves the own sessions (`serves_own`); one that does not open is taken for
+        one that does."""
+        if self.body is None or self.header is None:
+            return self.primary
+        return self.primary and serves_own(self.kind, str(self.header["owner"]), self.body)
 
 
 def _serves(use: object) -> bool:
@@ -974,7 +982,7 @@ def _entry(
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if primary else shown_use(account, use or {"pool": False, "orgs": []}),
+        use=shown_own(account, use, marked=primary and serves_own(meta["kind"], account.user_id, body)),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
@@ -1321,6 +1329,14 @@ def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
     if account.user_id not in use["orgs"]:
         return use
     return {**use, "own": True, "orgs": [org for org in use["orgs"] if org != account.user_id]}
+
+
+def shown_own(account: Account, use: dict[str, Any] | None, *, marked: bool) -> object:
+    """The use of one of the user's records as the tool shows it: `OWN_SESSIONS` for a primary one that serves the own
+    sessions (`marked`) and nobody else; every other one names whom it serves (`shown_use`), so nobody who names its use
+    anew ends a release the tool did not show."""
+    shown = shown_use(account, use or {"pool": False, "orgs": []})
+    return OWN_SESSIONS if marked and not (shown["pool"] or shown["orgs"]) else shown
 
 
 def _only_organizations(account: Account, orgs: list[str]) -> None:
@@ -2057,6 +2073,14 @@ def _first_words(account: Account, kind: str, before: set[str], body: dict[str, 
     body["use"] = own_use(account.user_id)
 
 
+def _last_words(account: Account, kind: str, body: dict[str, Any], *, left_out: bool) -> None:
+    """An edit took the last name and note from the user's primary record that `left_out` the own sessions only because
+    it had one without a use (`serves_own`): without words it would give them to the own sessions, which nobody chose.
+    So the use it had is sealed with it, nobody."""
+    if left_out and "use" not in body and serves_own(kind, account.user_id, body):
+        body["use"] = {"pool": False, "orgs": []}
+
+
 def _comparing(compared: sublist.Compared | None) -> dict[str, Any]:
     """The field `compared` of a write that holds only while another record is in its state (`change`)."""
     if compared is None:
@@ -2081,7 +2105,9 @@ def _explain_write(error: PlatformError) -> None:
 
 
 def _mark_as_use(account: Account, body: dict[str, Any], *, marked: bool) -> None:
-    """The body of the user's `marked` primary record gets the use its mark stands for, the own sessions."""
+    """The body of the user's `marked` primary record gets the use its mark stands for, the own sessions. One that
+    leaves them out (`serves_own`) is none: no runner gives it to them, so the edit starts from the use it holds,
+    and only `--own` gives them."""
     if marked:
         body["use"] = own_use(account.user_id)
 
@@ -2141,11 +2167,14 @@ def change(
             raise unverified(error.code) from None
         version, sig = int(str(header["version"])), str(answer["record"]["sig"])
         opened = _continued(opened, read_record(kind, (version, sig), body), body)
-        if released and org is None and answer.get("primary") is True and body.get("use") == own_use(account.user_id):
+        first = released and org is None and answer.get("primary") is True
+        marked = first and serves_own(kind, account.user_id, body)
+        if marked and body.get("use") == own_use(account.user_id):
             del body["use"]  # sealed with a name for the mark a chosen use ends, no choice of the owner
         before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
+        left_out = not serves_own(kind, account.user_id, body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
-        _mark_as_use(account, body, marked=released and org is None and answer.get("primary") is True)
+        _mark_as_use(account, body, marked=marked)
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
@@ -2153,6 +2182,7 @@ def change(
             own = _gives_own(account, body, before, org)
             if primary and org is None:
                 _first_words(account, kind, fields, body)
+                _last_words(account, kind, body, left_out=left_out)
             said = Addressed(email, _released(account, header, body, before, org), [])
             if org is None:
                 new_login = primary and not same

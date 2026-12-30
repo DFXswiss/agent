@@ -613,7 +613,7 @@
         },
         "parts": {
           "type": "array",
-          "description": "contract change USAGE-PARTS: the requests delta adds up, each with its time, so that the hub charges each one by the use its subscription had then (12-billing.md section 4); absent for a single request and where nothing is charged by the subscription; sent only to a hub whose device state has subscriptions.usage_parts",
+          "description": "contract change USAGE-PARTS: the requests delta adds up, each with its time, so that the hub charges each one by the use its subscription had then (12-billing.md section 4); their counters add up to delta and the last one has the item's at, else the item is refused; absent for a single request and where nothing is charged by the subscription; sent only to a hub whose device state has subscriptions.usage_parts",
           "minItems": 2,
           "maxItems": 100,
           "items": {

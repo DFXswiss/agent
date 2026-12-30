@@ -84,7 +84,7 @@ def _told(record_id: str, use: object = "own_sessions") -> dict[str, Any]:
     step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
     if use == "own_sessions":
         return {"subscription_id": record_id, "use": use, "next": step}
-    return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": credentials.OWN_LOGIN + step}
+    return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": credentials.OWN_USE + step}
 
 
 def _first_id(hub: HubFake, user: User) -> str:

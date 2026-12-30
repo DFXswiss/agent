@@ -690,16 +690,16 @@ OWN_SESSIONS = "own_sessions"
 """The use an answer names for a record that serves the own sessions (`subscriptions.OWN_SESSIONS`)."""
 CHOOSE_USE = (
     "the login is stored, but this subscription is not released for your user's own sessions, so they do not run on "
-    'it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
+    "it: when your user wants that, `agent-platform subscriptions use --id <id> --own` releases it to them, with every "
+    "`--org` and `--pool` it keeps named again; `agent-platform subscriptions list` names its ID and its use"
 )
-"""What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
-OWN_LOGIN = (
-    "this subscription is not released for your user's own sessions, so they do not run on it: a login of their own "
-    "serves them, with `agent-platform claude login --email <address>` or `agent-platform program login`, whichever is "
-    "of its provider; this command releases the subscription to an organization: "
+"""What `own_sessions: false` of a login without an ID asks for."""
+OWN_USE = (
+    "this subscription is not released for your user's own sessions, so they do not run on it: when your user wants "
+    "that, `--own` in this command releases it to them; every `--org` and `--pool` it keeps is named again: "
 )
-"""What `own_sessions: false` of a further record asks for, before the command of its use: no page and no command gives
-the own sessions a further record whose use leaves them out."""
+"""What `own_sessions: false` of a further record says before the command of its use, which gives the own sessions any
+number of records."""
 FULL_LOGIN = "oauth_login"
 """The kind of a login that renews itself, while it holds its refresh token."""
 
@@ -707,10 +707,10 @@ FULL_LOGIN = "oauth_login"
 def whom(record_id: str, use: object) -> dict[str, Any]:
     """What an answer says of the record that holds a login: its ID, whom it serves and the command that changes
     that. A use as `subscriptions.shown_use` shows it that leaves the own sessions out is followed by that fact, and
-    its next step names what gives them a login first (`OWN_LOGIN`)."""
+    its next step names what releases it to them first (`OWN_USE`)."""
     step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
     if isinstance(use, dict) and use.get("own") is not True:
-        return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": OWN_LOGIN + step}
+        return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": OWN_USE + step}
     return {"subscription_id": record_id, "use": use, "next": step}
 
 

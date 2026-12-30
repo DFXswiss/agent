@@ -421,7 +421,8 @@ async def _gone_at_owner(
     record that does not verify, whatever ID it names, the copy goes all the same and the owner is read with the next
     reconcile. It stays when the hub still answers this record for the owner, also a former version of it, which is
     refused once it verified (`version_conflict`): it is newer than the list then (`cache.confirmed`), but for a
-    deletion this device learnt since that read began. It stays also
+    deletion this device learnt since that read began. An empty list that came since and that nobody proved yet may be
+    such a deletion: the copy stays, but the answer does not make it newer, and the owner is read again. It stays also
     while its deletion is not `proven`: then only an answer of this read removes it. `owners`: those whose copy it is,
     None for everyone's. A caller whose read is cut short lets the copy leave without one (`_withdrawn`)."""
     for owner in await _owners(context, record_id, kind) if owners is None else owners:
@@ -434,7 +435,10 @@ async def _gone_at_owner(
             verified = isinstance(exc, RecordRefused) and exc.code == "version_conflict"
             still = verified and isinstance(header, Mapping) and header.get("id") == record_id
             if still and isinstance(answer, Mapping) and not cache._gone_since(context, answer, asked):
-                cache.confirmed(context, owner, kind, asked)
+                if cache.unlisted(context, answer, asked, unproven=True):
+                    cache.unread(context).add(owner)
+                else:
+                    cache.confirmed(context, owner, kind, asked)
             elif not proven or await cache.purge(context, owner, kind, record_id=record_id):
                 cache.unread(context).add(owner)
 
@@ -1009,6 +1013,7 @@ async def put_sealed(
             return None
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
+                held.clear()  # the hub stored nothing: a login stored again meanwhile stays (`recall`)
                 return None
             raise CredentialUnavailable("refused", refusal.code) from None
         stored = answer.get("version")

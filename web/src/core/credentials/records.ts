@@ -672,7 +672,7 @@ export type Summary =
 
 /** Whether no device gives the owner's primary record to the owner's own sessions: its stored use does not name the
  *  owner, or a record of the first provider has a name or a note and no use (`operator.serves_owner` of the runner). */
-function leavesOwnOut(kind: SubscriptionKind, body: Readonly<Record<string, unknown>>, owner: string): boolean {
+export function leavesOwnOut(kind: SubscriptionKind, body: Readonly<Record<string, unknown>>, owner: string): boolean {
   if (body.use !== undefined) return !servesOwn(body.use as SubscriptionUse, owner);
   return kind === 'claude_subscription' && hasWords(body);
 }
