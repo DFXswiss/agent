@@ -1086,6 +1086,7 @@ def _unstarted_non_allowlisted_hold(
 
 
 DISPLAY_APP = 6080269
+DISPLAY_SLUG = "dfx-agent"
 """The one App of DFX Agent, whose check runs show dispatched runs on the page of a pull request (ADR-3794)."""
 LIGHT_STATUS = "agent/light-checks"
 """The status in which the hub of agent.dfx.swiss shows the state of the light checks (`agent_hub.pulls.derive`): it
@@ -1099,7 +1100,7 @@ def _display(check: Mapping) -> bool:
     workflow runs, so it is no check. The App's verdicts are named `agent/<name>`."""
     app = check.get("app")
     name = str(check.get("name")).strip().lower()
-    own = isinstance(app, Mapping) and app.get("id") == DISPLAY_APP
+    own = isinstance(app, Mapping) and app.get("id") == DISPLAY_APP and app.get("slug") in (None, DISPLAY_SLUG)
     return own and (name == LIGHT_STATUS or not name.startswith("agent/"))
 
 

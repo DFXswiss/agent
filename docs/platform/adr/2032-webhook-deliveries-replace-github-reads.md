@@ -408,6 +408,7 @@ Older gaps, not changed by it:
 - Nor does it look for one lost more than three days before both the opening and the oldest row of the head; no delivery says since when a commit exists.
 - A refusal with `403` (`owner`) is no loss for `losses.lost`, also where GitHub names this repository or none.
 - The hub, the device and the coordinator tell a display by the App's ID alone in some places and by its slug alone in others, and a status in one of the hub's two names is left out whoever posted it.
+  Since #4535 a check run is no display where it or its check suite also names another ID or slug.
 - The reader's rollup itself knows no App; it would need the App stored in `hub.core_check`, so a migration.
 
 ## 10. Open decisions of the owner
