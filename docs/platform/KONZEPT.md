@@ -4824,22 +4824,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-30
 - **Rule:**
   1. **Instant.**
-     Whatever happens that concerns what the user sees must be visible in the open app in less than 1 second after the platform can know of it.
-  2. **Event-based from end to end.**
-     The source has to report the event, the hub has to pass it on at once, and the app has to receive it over an open connection of the Agent API and show it.
+     Anything that alters what the user sees must appear in the open app within one second of the moment the platform is able to know of it.
+  2. **Pushed from end to end.**
+     The source has to announce the event, the hub has to forward it immediately, and the app has to take it from a connection of the Agent API it keeps open.
   3. **Never by an interval.**
-     A cron job, a timer or a polling loop must never be the way an event reaches the system or the user, whatever its interval.
-  4. **Reload is a real comparison.**
-     A user's Reload must order a comparison with the source at once and show that it runs until the result is there.
+     No event may arrive in the hub or on a page through a scheduled job, a timer or repeated polling, however short the interval.
+  4. **Reload compares for real.**
+     A user's Reload must start a fresh comparison with the source immediately, and the page has to show that it is in progress until its result has arrived.
      The hub has to carry it out in the background, for GitHub through the central synchronizer; the request must not wait for it, and the page has to keep the stored state meanwhile.
   5. **Reconnect and catch up.**
-     A lost connection must reconnect by itself and catch up at once on what was missed.
-  6. **A periodic comparison is only a safety net.**
-     It may exist only beside the event path, to find lost events, and every event it finds must be logged as a defect of that path.
+     A broken connection must come back without any action of the user and deliver immediately what was missed.
+  6. **Periodic comparison only as a safety net.**
+     It is allowed solely as an extra that detects lost events, and each one it detects must be logged as a defect of the event path.
   7. **No silent exception.**
-     For a source that demonstrably offers no events, the pull request has to name the source, the evidence and the fastest possible way, and the owner decides before the merge.
-  8. **What breaks the rule is a defect.**
-     An existing path is repaired and is no precedent; a new or changed one is a merge blocker of every review.
+     If a source provably provides no events, the pull request has to state the source, the evidence and the fastest way that remains, and the owner decides before the merge.
+  8. **Violations are defects, old and new.**
+     An existing one awaits repair and justifies nothing; an added or changed path that breaks the rule is a merge blocker of every review.
 - **Bezug:** The full text is `CONTRIBUTING.md`, "Hard rule: every event reaches the user in under one second, event-based".
   Changes [E-93](#e-93) point 3 and [E-101](#e-101) point 3 in one place: the comparison a user orders with Reload is the one read a person's action may cause, and only the hub may make it in the background, for GitHub the central synchronizer; no request, check, release or merge may.
   Keeps the rest of both rules, the periodic reassessment of E-93 point 5 included, which may only be a safety net beside the prompt one.

@@ -1,8 +1,8 @@
 # agent
 
 > **Hard rule: every event must reach the user in under one second, event-based.**
-> A cron job, a timer or a polling loop must never be the way an event reaches the system or the user; a periodic comparison may only be a safety net.
-> The built state does not meet this everywhere yet: every path that still depends on an interval is a defect to repair, not a precedent.
+> News has to be pushed from the source to the open app; nothing the user sees may depend on a timer, and a periodic comparison may only catch what the push lost.
+> The built state does not meet this everywhere yet: every path that still depends on an interval is a defect and justifies no new one.
 > The binding text for every change: [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based).
 
 This repository holds the agent work of DFX: the local session-store client `agent` (below), the legacy hub

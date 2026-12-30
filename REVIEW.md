@@ -13,15 +13,15 @@ Sentences after it do not remove the task.
 
 This is a rule of the owner ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based)), and every review has to check it.
 It says what a change must do, not what is built everywhere: many pages and several jobs of the hub still work by an interval today, and a Reload orders no comparison yet.
-Ask of every diff: does it add or change a path by which an event the user sees reaches the system or the user, and is that path a cron job, a timer or a polling loop instead of an event?
-If yes, that is a blocking defect: a finding of the class `merge_blocker` with the harm `rule`.
+Follow every piece of news the diff touches from its source to the page: where a step the diff adds or changes waits for an interval (a scheduled job, a timer, repeated polling) instead of being pushed, the change breaks the rule.
+Report that as a finding of the class `merge_blocker` with the harm `rule`.
 Each of these is such a finding as well:
 
-- The change replaces an event path by an interval, or chooses a shorter interval where the source offers an event.
-- The change adds an open connection of the frontend that does not reconnect by itself or does not catch up at once on what was missed.
-- The change adds or changes a Reload that only reads what was stored last, that does not show that the comparison runs, or that makes the request wait for the source.
-- The change adds a periodic comparison a user depends on, or one that does not log an event it finds as a defect of the event path.
-- The change takes events from a source without events, and the pull request does not name the source, the evidence, the fastest possible way and the owner's decision.
+- The change replaces a push by an interval, or shortens an interval where the source can send an event.
+- The change adds an open connection of the frontend that stays down until the user acts, or that does not deliver at once what was missed meanwhile.
+- The change adds or changes a Reload that merely returns the stored state, that hides that the comparison is in progress, or that makes the request wait for the source.
+- The change adds a periodic comparison the user depends on, or one that finds a lost event without logging it as a defect of the event path.
+- The change connects a source that provides no events, and the pull request lacks one of the four things point 7 asks for: the source, the evidence, the fastest way that remains or the owner's decision.
 
 Not a defect: a periodic comparison beside a working event path that logs what it finds, a timer that only redraws what the page already holds (a countdown, the age of a value), a retry after a failure, and the sampling of a measured load, which is no event.
 Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
