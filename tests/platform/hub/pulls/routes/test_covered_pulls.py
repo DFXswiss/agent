@@ -1,0 +1,473 @@
+"""U-HUB-covered-pulls: the page "Pull Requests" and `GET /v1/orgs/{org}/pulls/states` cover every repository of a
+GitHub owner with an active webhook as completely as the core repositories (ADR-1516, `agent_hub.pulls.shown`).
+
+Checked here: every open pull request of such a repository, also one without a task, is in the lists and in every total,
+a total is the number of the rows of both tables, and the pages run over both; a repository that becomes a core one
+counts once; the machine is never asked for one, and its row is worked out again only when it is due; the history counts
+such a repository from its time on, leaves every older snapshot as it is and says how many repositories the line counts;
+what the hub cannot read is outside the totals and named to an admin only; and the list of the core repositories,
+`/pulls/summary`, names the same ones as before."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.coordinator import nextstep, nextstore
+from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
+from agent_hub.pulls import every, history, shown, states
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
+from tests.platform.hub.pulls.routes.test_pull_overview import count, counts_path, get, open_list, put
+
+Json = dict[str, Any]
+NOT_CORE = {"kind": "idle", "step": "not_core", "unknown": None, "by": None, "since": None, "until": None}
+
+
+@pytest.fixture
+def seed(desk: Desk) -> CoveredSeed:
+    return CoveredSeed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+def pulls_path(desk: Desk, route: str) -> str:
+    return f"/v1/orgs/{desk.scene.org}/pulls/{route}"
+
+
+def ask(desk: Desk, route: str, actor: Any = None, status: int = 200, **params: str) -> Json:
+    extensions = NOT_CONTRACT if status != 200 else {}
+    response = (actor or desk.scene.reader).browser.get(pulls_path(desk, route), params=params, extensions=extensions)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def stored(desk: Desk, after: str | None = None, *, admin: bool = False) -> Json:
+    """The answer of `GET /v1/orgs/{org}/pulls/states` as its route takes it from `agent_hub.pulls.states`."""
+    user = desk.scene.admin.id if admin else desk.scene.reader.id
+    place = None if after is None else UUID(after)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        return states.states(
+            connection, UUID(str(desk.scene.org)), UUID(str(user)), after=place, records=False, names=admin
+        )
+
+
+def every_row(desk: Desk, **params: str) -> tuple[list[Json], int]:
+    """Every row of `open-all` over all of its pages, and the total every page names."""
+    rows: list[Json] = []
+    totals: set[int] = set()
+    after: str | None = None
+    while True:
+        more = {} if after is None else {"after": after}
+        page = ask(desk, "open-all", None, 200, **{"kind": "all", "form": every.FORM, **params, **more})
+        rows += page["pulls"]
+        totals.add(page["total"])
+        after = page["next"]
+        assert page["more"] == (after is not None)
+        if after is None:
+            [total] = totals
+            return rows, total
+
+
+def names(rows: list[Json]) -> list[tuple[str, int]]:
+    return [(row["repo"], row["number"]) for row in rows]
+
+
+def world(seed: CoveredSeed) -> SimpleNamespace:
+    """A core repository with three open pull requests, one more core one the setting does not name with one, and two
+    covered ones with three and two (and one ended). They were opened alternately in both tables."""
+    now = seed.now
+    core = seed.repo("example-org/core", read_at=now, reconciled_at=now)
+    other = seed.repo("example-org/other", read_at=now, reconciled_at=now)
+    tool = seed.covered("example-org/tool")
+    zoo = seed.covered("second-org/zoo")
+    for number in (1, 2, 3):
+        seed.pull(core, number, created_at=now - timedelta(hours=10 * number))
+        seed.covered_pull(tool, number, created_at=now - timedelta(hours=10 * number + 5), draft=number == 2)
+    seed.pull(other, 1, created_at=now - timedelta(hours=100))
+    seed.covered_pull(zoo, 1, created_at=now - timedelta(hours=1), release=True)
+    seed.covered_pull(zoo, 2, created_at=now - timedelta(hours=200), mergeable="conflict", mergeable_current=True)
+    seed.covered_pull(zoo, 3, state="closed", closed_at=now)
+    return SimpleNamespace(core=core, other=other, tool=tool, zoo=zoo)
+
+
+EVERY = {
+    ("example-org/core", 1),
+    ("example-org/core", 2),
+    ("example-org/core", 3),
+    ("example-org/other", 1),
+    ("example-org/tool", 1),
+    ("example-org/tool", 2),
+    ("example-org/tool", 3),
+    ("second-org/zoo", 1),
+    ("second-org/zoo", 2),
+}
+
+
+def test_every_open_pull_request_of_an_owner_with_a_webhook_is_in_the_lists_and_the_counts(
+    desk: Desk, seed: CoveredSeed
+) -> None:
+    world(seed)
+    put(desk, ["Example-Org/Core"])
+    found = get(desk, counts_path(desk))
+    # the setting first, then the core repository it does not name, then the covered ones
+    assert found["repos"] == [
+        {"repo": "Example-Org/Core", "open": 3},
+        {"repo": "example-org/other", "open": 1},
+        {"repo": "example-org/tool", "open": 3},
+        {"repo": "second-org/zoo", "open": 2},
+    ]
+    assert (found["total"], found["uncounted"]) == (9, 0)
+    assert found["figures"]["all"]["no_task"] == 9  # none of them has a task
+    assert (found["figures"]["feature"]["open"], found["figures"]["release"]["open"]) == (8, 1)
+    assert found["counted_at"] == format_time(desk.hub.clock())
+    rows, total = every_row(desk)
+    assert {(repo.lower(), number) for repo, number in names(rows)} == EVERY
+    assert total == len(rows) == found["total"]
+    zoo = next(row for row in rows if row["repo"] == "second-org/zoo" and row["number"] == 2)
+    assert (zoo["state"], zoo["task"], zoo["task_hidden"]) == ("conflict", None, False)
+    assert zoo["work"] == {**NOT_CORE, "overdue": False}
+    listed = open_list(desk, repo="example-org/tool")
+    assert (listed["open"], [row["number"] for row in listed["pulls"]]) == (3, [3, 2, 1])
+    assert not any(row["ignored"] for row in listed["pulls"])
+
+
+def test_an_organization_without_a_setting_shows_the_repositories_of_its_owners(desk: Desk, seed: CoveredSeed) -> None:
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    assert count(desk) == 1
+    assert get(desk, counts_path(desk))["repos"] == [{"repo": "example-org/tool", "open": 1}]
+    assert every_row(desk)[1] == 1
+
+
+@pytest.mark.parametrize("sort", every.SORTS)
+def test_the_pages_run_over_both_tables_in_one_order(desk: Desk, seed: CoveredSeed, sort: str) -> None:
+    world(seed)
+    put(desk, ["example-org/core"])
+    whole, total = every_row(desk, sort=sort)
+    assert total == len(EVERY)
+    keys: dict[str, Any] = {
+        "newest": lambda row: (row["created_at"], row["id"]),
+        "oldest": lambda row: (row["created_at"], row["id"]),
+        "changed": lambda row: (row["changed_at"], row["id"]),
+        "state": lambda row: (-shown.STATES.index(row["state"]), row["created_at"], row["id"]),
+    }
+    assert whole == sorted(whole, key=keys[sort], reverse=sort != "oldest")
+    for limit in ("1", "2", "4"):
+        assert every_row(desk, sort=sort, limit=limit) == (whole, total)
+
+
+def test_each_total_is_the_number_of_its_rows(desk: Desk, seed: CoveredSeed) -> None:
+    world(seed)
+    put(desk, ["example-org/core"])
+    questions: list[dict[str, str]] = [{"kind": kind} for kind in every.KINDS]
+    questions += [{"state": state} for state in shown.STATES] + [{"next": actor} for actor in shown.NEXT]
+    questions += [{"repo": repo} for repo in ("example-org/core", "example-org/tool", "second-org/zoo")]
+    questions += [{"person": "none"}, *({"age": age} for age in every.PAGE_AGES)]
+    for question in questions:
+        rows, total = every_row(desk, limit="2", **question)
+        assert len(rows) == total, question
+
+
+def test_a_pull_request_of_a_task_belongs_to_its_workgroup_and_person(desk: Desk, seed: CoveredSeed) -> None:
+    task = seed.task(desk.scene.wg, str(desk.scene.writer.id))
+    hidden = seed.id()
+    seed.run(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%(id)s, %(org)s, false, 0)",
+        {"id": hidden, "org": seed.org},
+    )
+    secret = seed.task(hidden, str(desk.scene.writer.id))
+    tool = seed.covered("example-org/tool")
+    seed.covered_pull(tool, 1, responsible_task=task)
+    seed.covered_pull(tool, 2, responsible_task=secret)
+    seed.covered_pull(tool, 3)
+    count(desk)
+    scope = {"wg": str(desk.scene.wg), "person": str(desk.scene.writer.id)}
+    rows, total = every_row(desk, **scope)
+    assert (names(rows), total) == ([("example-org/tool", 1)], 1)
+    assert ask(desk, "open-counts", None, 200, form=every.FORM, **scope)["total"] == 1
+    whole = {row["number"]: (row["task"], row["task_hidden"]) for row in every_row(desk)[0]}
+    assert (whole[1][0]["id"], whole[2], whole[3]) == (task, (None, True), (None, False))
+    hidden_ones = {row["number"]: row["task_hidden"] for row in stored(desk)["pulls"]}
+    assert hidden_ones == {1: False, 2: True, 3: False}
+
+
+def test_a_repository_that_becomes_a_core_one_counts_once(desk: Desk, seed: CoveredSeed) -> None:
+    tool = seed.covered("example-org/tool")
+    seed.covered_pull(tool, 1)
+    seed.covered_pull(tool, 2)
+    count(desk)
+    assert every_row(desk)[1] == 2
+    # listed as a core repository while its covered row is not retired yet, then retired
+    core = seed.repo("example-org/tool", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(core, 1)
+    seed.pull(core, 2)
+    seed.pull(core, 3)
+    for state in ("covered", "retired"):
+        seed.run("UPDATE hub.covered_repo SET state = %(state)s WHERE id = %(id)s", {"state": state, "id": tool})
+        count(desk)
+        found = get(desk, counts_path(desk))
+        assert (found["repos"], found["total"]) == ([{"repo": "example-org/tool", "open": 3}], 3), state
+        rows, total = every_row(desk)
+        assert (sorted(names(rows)), total) == ([("example-org/tool", number) for number in (1, 2, 3)], 3), state
+    pulls = stored(desk)["pulls"]
+    assert [(row["number"], row["display_only"]) for row in pulls] == [(1, False), (2, False), (3, False)]
+
+
+def test_the_setting_places_a_covered_repository(desk: Desk, seed: CoveredSeed) -> None:
+    world(seed)
+    put(desk, ["Second-Org/Zoo", "example-org/core"])
+    found = get(desk, counts_path(desk))
+    assert [(row["repo"], row["open"]) for row in found["repos"]] == [
+        ("Second-Org/Zoo", 2),
+        ("example-org/core", 3),
+        ("example-org/other", 1),
+        ("example-org/tool", 3),
+    ]
+
+
+def test_the_machine_is_never_asked_for_a_covered_pull_request(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+
+    def refuse(_connection: Any, pulls: Any, _now: Any) -> Any:
+        raise AssertionError(f"asked for {pulls}")
+
+    monkeypatch.setattr(nextstep, "read", refuse)
+    assert count(desk) == 1
+    assert every_row(desk)[1] == 1
+
+
+def test_a_covered_row_is_worked_out_again_only_when_it_is_due(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = seed.covered("example-org/tool")
+    opened = seed.now - timedelta(hours=30)  # its age class does not change within the test
+    first, second = (seed.covered_pull(tool, number, created_at=opened) for number in (1, 2))
+    worked: list[set[str]] = []
+    keep = nextstore.keep_covered
+
+    def noted(connection: Any, pulls: Any, now: Any) -> nextstore.Kept:
+        worked.append({str(pull) for pull in pulls})
+        return keep(connection, pulls, now)
+
+    monkeypatch.setattr(nextstore, "keep_covered", noted)
+
+    def passed() -> tuple[int, set[str]]:
+        worked.clear()
+        changed = count(desk)
+        return changed, set().union(*worked)
+
+    assert passed() == (2, {first, second})
+    assert passed() == (0, set())
+    desk.hub.clock.advance(5)
+    seed.run(
+        "UPDATE hub.covered_pull SET title = 'Another', draft = true, changed_at = %(at)s, read_at = %(at)s"
+        " WHERE id = %(id)s",
+        {"at": desk.hub.clock(), "id": first},
+    )
+    assert passed() == (1, {first})
+    # the time alone: the one that changed a while later than the other is not due yet
+    desk.hub.clock.advance(shown.AGE_SECONDS - 4)
+    assert passed() == (0, {second})
+    assert passed() == (0, set())
+    desk.hub.clock.advance(5)
+    assert passed() == (0, {first})
+
+
+def test_a_covered_repository_the_hub_cannot_work_out_keeps_its_count_only_for_a_while(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As a core repository (`shown.settle`): a row that cannot be worked out again is no present one for ever."""
+    tool = seed.covered("example-org/tool")
+    seed.covered_pull(tool, 1)
+    count(desk)
+
+    def fail(*_args: Any) -> Any:
+        raise ValueError("invented")
+
+    monkeypatch.setattr(nextstore, "keep_covered", fail)
+
+    def after(seconds: float) -> Any:
+        desk.hub.clock.advance(seconds)
+        seed.run("UPDATE hub.covered_repo SET read_at = %(at)s", {"at": desk.hub.clock()})
+        count(desk)
+        return get(desk, counts_path(desk))["repos"][0]["open"]
+
+    assert after(shown.LATE_SECONDS) == 1
+    assert after(shown.STALE_SECONDS) == 1
+    assert after(5) is None
+
+
+def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_only(
+    desk: Desk, seed: CoveredSeed
+) -> None:
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    for name, state in (("old", "archived"), ("closed", "not_installed"), ("secret", "forbidden"), ("gone", "retired")):
+        seed.covered_pull(seed.covered(f"example-org/{name}", state=state), 1)
+    # a core repository the setting does not name: refused by GitHub, and one whose first reconciliation runs
+    seed.pull(seed.repo("example-org/refused", read_at=seed.now, reconciled_at=seed.now, read_error="forbidden"), 1)
+    seed.pull(seed.repo("example-org/starting", read_at=seed.now), 1)
+    count(desk)
+    member, admin = get(desk, counts_path(desk)), get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert (member["total"], member["uncounted"], len(member["repos"])) == (1, 0, 1)
+    assert (member["unreadable_total"], member["unreadable"]) == (4, None)
+    assert admin["unreadable"] == [
+        {"name": "example-org/closed", "reason": "not_installed"},
+        {"name": "example-org/old", "reason": "archived"},
+        {"name": "example-org/refused", "reason": "forbidden"},
+        {"name": "example-org/secret", "reason": "forbidden"},
+    ]
+    left = ("unreadable",)
+    assert {k: v for k, v in member.items() if k not in left} == {k: v for k, v in admin.items() if k not in left}
+    assert every_row(desk)[1] == 1
+    # a member reads the core repositories in the summary, too
+    core = {"example-org/refused": "forbidden", "example-org/starting": None}
+    found = {one["repo"]: one["read_error"] for one in stored(desk)["repos"]}
+    assert found == {**core, "example-org/tool": None}
+    found = {one["repo"]: one["read_error"] for one in stored(desk, admin=True)["repos"]}
+    assert found == {
+        **core,
+        "example-org/tool": None,
+        "example-org/closed": "not_installed",
+        "example-org/secret": "forbidden",
+    }
+
+
+def test_the_core_repositories_stay_the_ones_of_the_summary(desk: Desk, seed: CoveredSeed) -> None:
+    """`repo overview`, the merge and the start of a check take `/pulls/summary` as the list of the core repositories,
+    and a pull request of any other one is none of the hub's."""
+    seed.pull(seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now), 1)
+    before = ask(desk, "summary")
+    assert [repo["repo"] for repo in before["repos"]] == ["example-org/core"]
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    count(desk)
+    assert ask(desk, "summary") == before
+    ask(desk, "example-org/tool/1", status=404)
+    response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls")
+    assert [(row["repo"], row["number"]) for row in response.json()["pulls"]] == [("example-org/core", 1)]
+
+
+# ------------------------------------------------------------------------------------------------------- the history
+
+
+def pass_of(desk: Desk) -> int:
+    return history.run_job(SimpleNamespace(pool=desk.hub.pool, clock=desk.hub.clock))
+
+
+def next_slot(desk: Desk, seed: CoveredSeed) -> None:
+    """The hub's clock into the next slot, every repository read there."""
+    target = history.slot_of(desk.hub.clock()) + history.SLOT + timedelta(seconds=5)
+    desk.hub.clock.advance((target - desk.hub.clock()).total_seconds())
+    for table in ("core_repo", "covered_repo"):
+        seed.run(f"UPDATE hub.{table} SET read_at = %(at)s", {"at": desk.hub.clock()})
+
+
+def drawn(desk: Desk) -> tuple[list[tuple[Any, str]], list[tuple[int, int]]]:
+    """The points of the chart, and its coverage as the index of the slot with the number of repositories."""
+    answer = ask(desk, "open-history", days="1")
+    slots = [point["at"] for point in answer["points"]]
+    return (
+        [(point["open"], point["state"]) for point in answer["points"]],
+        [(slots.index(one["slot"]), one["repos"]) for one in answer["coverage"]],
+    )
+
+
+def kept(desk: Desk) -> list[tuple[Any, ...]]:
+    return desk.fleet.rows("SELECT * FROM hub.core_pull_open_snapshot ORDER BY slot")
+
+
+def test_the_history_counts_a_repository_from_its_time_on_and_marks_it(desk: Desk, seed: CoveredSeed) -> None:
+    core = seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(core, 1)
+    put(desk, ["example-org/core"])
+    assert pass_of(desk) == 1
+    next_slot(desk, seed)
+    assert pass_of(desk) == 1
+    assert drawn(desk) == ([(1, "complete"), (1, "complete")], [(0, 1)])
+    old = kept(desk)
+    # a repository of the owner comes: found, but not reconciled yet, so the line goes on without it
+    next_slot(desk, seed)
+    tool = seed.covered("example-org/tool", reconciled_at=None, read_at=None)
+    seed.covered_pull(tool, 1)
+    seed.covered_pull(tool, 2)
+    assert pass_of(desk) == 1
+    next_slot(desk, seed)
+    seed.run("UPDATE hub.covered_repo SET reconciled_at = %(at)s", {"at": desk.hub.clock()})
+    assert pass_of(desk) == 1
+    assert drawn(desk) == (
+        [(1, "complete"), (1, "complete"), (1, "complete"), (3, "complete")],
+        [(0, 1), (3, 2)],
+    )
+    assert kept(desk)[:2] == old
+
+
+def test_a_failed_read_leaves_a_gap_and_a_lost_repository_a_mark(desk: Desk, seed: CoveredSeed) -> None:
+    core = seed.repo("example-org/core", read_at=seed.now, reconciled_at=seed.now)
+    seed.pull(core, 1)
+    tool = seed.covered("example-org/tool")
+    seed.covered_pull(tool, 1)
+    put(desk, ["example-org/core"])
+    assert pass_of(desk) == 1
+    next_slot(desk, seed)
+    seed.run("UPDATE hub.covered_repo SET read_failure = 'unavailable' WHERE id = %(id)s", {"id": tool})
+    assert pass_of(desk) == 0  # a later pass of the slot may still find it
+    desk.hub.clock.advance(history.SLOT_SECONDS - history.LAST_TRY_SECONDS + 60)
+    seed.run("UPDATE hub.core_repo SET read_at = %(at)s", {"at": desk.hub.clock()})
+    assert pass_of(desk) == 1
+    next_slot(desk, seed)
+    seed.run("UPDATE hub.covered_repo SET read_failure = NULL, state = 'not_installed' WHERE id = %(id)s", {"id": tool})
+    assert pass_of(desk) == 1
+    assert drawn(desk) == ([(2, "complete"), (None, "partial"), (1, "complete")], [(0, 2), (2, 1)])
+
+
+# -------------------------------------------------------------------------------------------------------- the states
+
+
+def test_the_states_hold_every_open_pull_request_page_by_page(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world(seed)
+    extra = seed.repo("example-org/extra", read_at=seed.now, reconciled_at=seed.now, coordinated=False)
+    seed.pull(extra, 1)
+    gone = seed.repo("example-org/gone", unlisted_at=seed.now)
+    seed.pull(gone, 1)
+    whole = stored(desk)
+    assert (whole["more"], whole["next"]) == (False, None)
+    assert set(names(whole["pulls"])) == {*EVERY, ("example-org/extra", 1)}
+    # only a core repository's pull request is one the platform works on
+    works = {repo for repo, _number in names([row for row in whole["pulls"] if not row["display_only"]])}
+    assert works == {"example-org/core", "example-org/other"}
+    assert [(one["repo"], one["reader"], one["read_error"]) for one in whole["repos"]] == [
+        ("example-org/core", "not_configured", None),
+        ("example-org/extra", "not_configured", None),
+        ("example-org/other", "not_configured", None),
+        ("example-org/tool", "ok", None),
+        ("second-org/zoo", "ok", None),
+    ]
+    monkeypatch.setattr(states, "STATES_MAX", 3)
+    rows: list[Json] = []
+    after: str | None = None
+    while True:
+        page = stored(desk, after)
+        assert page["repos"] == (whole["repos"] if after is None else [])
+        assert len(page["pulls"]) <= 3
+        rows += page["pulls"]
+        # the last one of a page ends before the next page is asked for: its place stays
+        after = page["next"]
+        if after is None:
+            break
+        for table in ("core_pull", "covered_pull"):
+            seed.run(f"UPDATE hub.{table} SET state = 'closed', closed_at = now() WHERE id = %(id)s", {"id": after})
+    assert rows == whole["pulls"]
+
+
+def test_the_states_refuse_an_unknown_place(desk: Desk, seed: CoveredSeed) -> None:
+    assert stored(desk) == {"pulls": [], "repos": [], "next": None, "more": False}
+    with pytest.raises(HubError) as refused:
+        stored(desk, seed.id())
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/after"]})

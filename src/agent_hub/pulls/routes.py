@@ -425,7 +425,8 @@ async def get_open_counts(
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, wanted)
-        return overview.counts(connection, org_id, scope, older, limit=size)
+        admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
+        return overview.counts(connection, org_id, scope, older, limit=size, names=admin)
 
     # one state of the database for every statement: the figures, the rows and the setting are of the same moment
     return await _read(context, principal, org, "open_counts", work, one_state=True)

@@ -97,7 +97,7 @@
     "review": {
       "type": "object",
       "properties": {
-        "result": { "enum": ["no_defect", "defects", null] },
+        "result": { "enum": ["no_defect", "defects", "invalid", null] },
         "on_head": { "type": "boolean" }
       },
       "required": ["result", "on_head"],
