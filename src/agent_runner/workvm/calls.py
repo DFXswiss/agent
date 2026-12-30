@@ -64,7 +64,7 @@ from agent_runner.crypto.keys import ed25519_sign, ed25519_verify_b64u
 from agent_runner.runplace import stream
 from agent_runner.runplace.seal import digest
 from agent_runner.runplace.source import Keys
-from agent_runner.workvm import jobs, remote
+from agent_runner.workvm import jobs, pieces, remote
 
 PHASE = remote.PHASE
 KEY = b"K"
@@ -76,7 +76,10 @@ KEY_RECORD_BYTES = 4096
 """The largest sealed key (`enc`, the sealed JSON of one key and the tag stay far below)."""
 KEY_SECONDS = 30.0
 """How long the target waits for the key record after the pairing before it leaves the stream."""
-BUSY_TRIES = 5
+BUSY_TRIES = 30
+"""How often the source opens an end the hub refuses `busy`, for each attempt of a call (`remote.ATTEMPTS`): a place
+comes free when another VM's stream goes idle (`remote.IDLE_SECONDS`), so an attempt waits longer than that. The call's
+own time ends the wait earlier (`placed_source.PlacedShell`), also when the answer of its tool call is due."""
 BUSY_SECONDS = 2.0
 JOIN_TRIES = round(stream.PAIR_SECONDS / BUSY_SECONDS)
 """How often the target opens an end the hub refuses `busy`: about as long as the source's end waits for its pairing."""
@@ -210,6 +213,7 @@ class _Placed:
     spawn: remote.Spawn | None = None
     hold: remote.Hold = contextlib.nullcontext
     now: Callable[[], datetime] = jobs.utc_now
+    contents: pieces.Task | None = None
     server: remote.RemoteServer | None = None
     task: asyncio.Task[None] | None = None
     again: bool = False
@@ -249,15 +253,17 @@ class Calls:
         spawn: remote.Spawn | None = None,
         hold: remote.Hold = contextlib.nullcontext,
         now: Callable[[], datetime] = jobs.utc_now,
+        contents: pieces.Task | None = None,
     ) -> None:
         """The target holds the VM of `placement` and serves its calls from now on (once; a repetition changes
         nothing). `spawn` starts its long-lived processes (`remote.PROCESSES`: `browser_live.spawn_process` of the same
         shell); without it each of them is refused. `hold` surrounds each while it lives. `now` is the clock `shell`
-        measures the age of a call with (`jobs.CAME`)."""
+        measures the age of a call with (`jobs.CAME`). `contents` is what this device keeps of the workspace of the
+        placement's task (`pieces.Store.open`); without it each push comes whole."""
         found = _checked(placement)
         name = str(found["placement_id"])
         if name not in self.placed:
-            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now)
+            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold, now, contents)
 
     def server(self, placement: str) -> remote.RemoteServer | None:
         """The placement's server once a stream brought its key (its `served` is the time of the last call)."""
@@ -319,6 +325,7 @@ class Calls:
                         now=found.now,
                         spawn=found.spawn,
                         hold=found.hold,
+                        contents=found.contents,
                     )
                 elif not hmac.compare_digest(found.server.seal.key, key):
                     raise stream.StreamBroken("key_changed")

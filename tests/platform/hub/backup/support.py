@@ -1386,6 +1386,12 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, now),
             ),
             (
+                # the gesture of one approval: its key and its ECDSA value `r` (20261230080000_release_gesture)
+                "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at) VALUES"
+                " ('SHA256:' || repeat('A', 43), decode(repeat('01', 32), 'hex'), %s, %s, %s, %s)",
+                (new_id(), org, wg, now),
+            ),
+            (
                 "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
                 " tree, approved_by, approved_no_access, read_at, read_error, error_at) VALUES (%s, 1830,"
                 " repeat('c', 40), repeat('b', 40), repeat('e', 40), repeat('b', 40), repeat('c', 40),"

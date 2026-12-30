@@ -19,6 +19,8 @@ deletes, purges, prunes or replaces a row, the answers of the API change as desc
 unreadable by any API (`02-data-model.md` principle 6 and §2.10; each such place below says what is kept); the exempt
 places and their reasons are listed there.
 
+Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
+
 ## 1. Conventions
 
 - Topic: Base path
@@ -814,7 +816,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/orgs/{org}/merge-rules?limit=` / `PUT /v1/orgs/{org}/merge-rules` **(ADR-1153, amendment of 2026-12-26)**
   - Right: org:member / org:admin
   - Request → Response: → `{rules:[{repo, base, merge_after, pulls, repair_ignores, verified_rows, database_notice, set_by, set_at}], total, repos}` / `{repo, base, merge_after, pulls, repair_ignores?, verified_rows?, database_notice?}` → the answer of `GET`: when the hub merges a finished pull request, per repository and base (`hub.core_merge_rule`).
-    `merge_after` is `review1` (after a clean Review 1, Review 2 follows the merge) or `both` (after both reviews, as without a rule); `pulls` is `all` or, with `review1` only, `admins` (the creating task belongs to an admin of the organization).
+    `merge_after` is `review1` or `both` (also the meaning of no rule); `pulls` is `all` or, with `review1` only, `admins`.
+    What these values mean for the reviews of a pull request is in `docs/a38.md`, "Which reviews Ready and a merge need".
     `repair_ignores` says whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374); without it in the body the stored value stays, false without a rule and never true for `main`.
     `verified_rows` says whether the repository's light workflow names the verdict on its heavy test rows and no head is Ready or merged without a green one (ADR-3478); one rule with it holds for every pull request of the repository, and it is stored and refused like `repair_ignores`.
     `database_notice` says whether the hub judges the database change notice of a pull request into that base itself (ADR-3826, amendment of 2026-12-28); likewise kept without it in the body, false without a rule and never true for `main`.
@@ -974,7 +977,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `act` is `merge` while the pull request is open, else `rollout`, the approval of a release that was merged on GitHub; `refusal` is why it is refused, null when it is not; `conditions` (at most 80) are what the person passes over with it, a check that did not pass as `<state>: <name>`.
     `right` is the account's right as in `GET /v1/orgs/{org}/person-acts`.
     `refusal` of a merge is `not_open`, `facts_missing`, `not_mergeable`, `github_unclear`, `account_unknown`, `right_unread` or `right_missing`; what GitHub's own rules hold is a condition, and GitHub judges it at the write.
-    `refusal` of a rollout is `not_merged`, `facts_missing`, `request_ordered` (the release of this head was ordered already) or, without a release grant, the missing right or `account_unconfirmed`.
+    `refusal` of a rollout is `not_merged`, `facts_missing`, `request_ordered` (the release of this head was ordered already under a text that is still valid; once every such text expired, a valid text may roll the recorded merge out again, ADR-1660 note 14) or, without a release grant, the missing right or `account_unconfirmed`.
     With `limit` (1 to 200) alone (contracts/changes/LISTS-RELEASE.md) `pulls`, `migrations` (both series together), `switches`, `checks`, `open` and the names in `exception` hold at most that many entries, and the totals are `pulls_total`, `migrations_total` over both series beside the `total` of each, `switches_total`, `checks_total`, `open_total` and `checks_total` in `exception`.
     `checks` then begins with the ones that did not pass, followed by those `open` names, by the release gate and the ones GitHub requires on `main` and by the others; `checks_not_passed` counts the failed, missing and running ones.
     What the hub refuses is decided over every check, never over a shortened list.
@@ -5283,6 +5286,7 @@ A support person holds `wg:read`/`task:read` on a released workgroup and – on
 Every other route answers as for an outsider (`404`/`403`).
 The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
+That polling is a defect against [E-105](../KONZEPT.md#e-105).
 Notifications `support.release`, `support.access`,
 `support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
 
@@ -5752,7 +5756,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, reading and writing only the rows whose rollup changes (a re-run takes the row of its check suite, and only the newest run of a name counts),
     a `push` to a listed branch sets the branch's head only while the stored head is NULL or the payload's `before` (else the queued branch read decides) and marks the merge state of its open pull requests not current,
     each change a row of `hub.core_pull_change` with cause `delivery`;
-    `merge_ready` takes the review rule of every merge (Review 1 and Review 2 of the head, no author waived, ADR-1153, since #2451), each class change a row;
+    `merge_ready` takes Review 1 and Review 2 of the head, no author waived (ADR-1153, since #2451), and decides no merge (`docs/a38.md`, "Which reviews Ready and a merge need"), each class change a row;
     after the commit the reads GitHub must answer go into the reader's dirty queue (`agent_hub.pulls.queue`):
     the pull request for `pull_request`, a review, a review comment or a comment,
     every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
@@ -6121,7 +6125,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `uncounted` is the number of repositories of the setting without a current count, whose pull requests no row holds.
   - `state` is the first that holds of `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready` (`agent_hub.pulls.shown`).
     `sort=state` orders by the same sequence, then newest first.
-  - `waiting` needs Review 1 and Review 2 on the head without defects, for every author, as every merge does (ADR-1153); a superseded pull request, a release one as well, that is otherwise ready is `waiting`, too, since `superseded` keeps it from its merge.
+  - `waiting` needs Review 1 and Review 2 on the head without defects, for every author (ADR-1153); which reviews a merge needs is in `docs/a38.md`, "Which reviews Ready and a merge need".
+    A superseded pull request, a release one as well, that is otherwise ready is `waiting`, too, since `superseded` keeps it from its merge.
   - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`.
   - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup.
   - `next` says who acts next, the same for every reader, derived with `work` by one function (`agent_hub.coordinator.nextstep.actor`):
@@ -6282,6 +6287,7 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
+Every event has to reach the pages of the web client over it, in under one second and never by an interval; a page that still depends on an interval today is a defect ([E-105](../KONZEPT.md#e-105)).
 The stream stays open, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
@@ -8958,8 +8964,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     (`hub.core_pull_task`, as H3d reads it, under every key epoch) and decides from its own facts of exactly the head,
     whoever asks (ADR-1905): a pull request the session's task works on, an open draft at that head, no person's
     draft hold as ADR-1905 reads it (only a person's Ready ends a person's `convert_to_draft`; the `actor`'s, bots'
-    and apps' draft events hold nothing, `hubfacts.READY_HOLD`), a Review 2 model it could decide, Review 1 and a
-    clean Review 2 of the head with that model;
+    and apps' draft events hold nothing, `hubfacts.READY_HOLD`), a Review 2 model it could decide, and the reviews
+    Ready needs at the head (`docs/a38.md`, "Which reviews Ready and a merge need"), a Review 2, where one is among them, with that model;
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
     `waits_for` - the hub keeps that it waits for a person -, `earlier_open` - an earlier pull request the line `Merge order` of
@@ -9141,7 +9147,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
     the review rule of ADR-1153 decision 1 and the light-check rule of ADR-1153 decision 10 are, since WP-29c (ADR-1932, amendment of 2026-12-21), no check of the runner: the hub's merge executor judges them on its kept facts of exactly the pinned head and refuses with its reason (ADR-1660);
-    Review 1 and a Review 2 without any defect, of the model the hub decided for the base, must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
+    the reviews the merge needs (`docs/a38.md`, "Which reviews Ready and a merge need"), a Review 2, where one is among them, of the model the hub decided for the base, must name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
     the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
     the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head;
     a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), still refuses in its pre-check with `review_rule=<code>` or `checks_rule=<code>`, with the Review 2 model of its own policy or of `review2_models` (fail closed)

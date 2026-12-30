@@ -19,10 +19,11 @@ from agent_hub.dfx_app import ci_checks, display
 from agent_hub.dfx_app.identity import CI_CHECKS
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import sources
+from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
-from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
+from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_open
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
 
@@ -86,6 +87,7 @@ class GitHub:
         self.links = 0
         self.fault: Exception | None = None
         self.answer, self.arrives = checkrun.DONE, True
+        self.linked = True
 
     def available(self) -> bool:
         return True
@@ -97,6 +99,8 @@ class GitHub:
 
     def link(self, _commit: sources.Commit) -> str:
         self.links += 1
+        if not self.linked:
+            raise NotWritten("source_http_404")
         return LINK
 
     def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
@@ -243,6 +247,15 @@ class Scene:
         now = self.hub.clock()
         heard = now - lead.SILENT
         self.desk.execute("UPDATE hub.ci_controller SET heard_at = %s, seen_at = %s, leads = true", heard, now)
+
+    def asks(self) -> None:
+        """The CI controller of a platform device asks for its starts; the scene's device is one for this question."""
+        device = self.checkpoints.outbox.device.id
+        kind = "UPDATE hub.device SET kind = %s, owner_org = %s WHERE id = %s"
+        [owner] = self.desk.rows("SELECT owner_org FROM hub.device WHERE id = %s", device)[0]
+        self.desk.execute(kind, "platform", None, device)
+        assert device_open(self.checkpoints)[0] == 200
+        self.desk.execute(kind, "org", owner, device)
 
     def wait(self, seconds: int, *, step: int = 30) -> None:
         """Time goes on while the hub looks every `step` seconds."""

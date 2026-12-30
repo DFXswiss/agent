@@ -264,7 +264,7 @@ def _kept(
             " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s",
             {
                 "failure": failure,
-                "facts": json.dumps({**({"heavy_rows": "success"} if rows else {}), **json.loads(facts)}),
+                "facts": json.dumps({**({"heavy_rows_v2": "success"} if rows else {}), **json.loads(facts)}),
                 "built": built,
                 "changed": changed,
                 "repo": str(scene.repo.id),
@@ -307,8 +307,10 @@ def test_every_rank_of_the_builds(scene: Scene) -> None:
     assert urgent == [readied, support.NUMBER, changed]
 
 
-def test_facts_of_an_earlier_build_are_due_at_once(scene: Scene) -> None:
-    """Review 2 of #3595: facts that name no state of the rows of the heavy runs decide nothing (`hubfacts.fresh`), so
+@pytest.mark.parametrize("before", ["{}", '{"heavy_rows": "success"}'])
+def test_facts_of_an_earlier_build_are_due_at_once(scene: Scene, before: str) -> None:
+    """Review 2 of #3595: facts that name no state of the rows of the heavy runs decide nothing (`hubfacts.fresh`), and
+    neither do those of a build that judged them without the proof of the latest attempt (Review 2 of #4351), so
     they are built anew at once and not only after `REBUILD_S`, ranked as aged ones: a finished pull request first,
     every change of a head before them, and none of them urgent."""
     _many(scene, 4)
@@ -319,7 +321,7 @@ def test_facts_of_an_earlier_build_are_due_at_once(scene: Scene) -> None:
     for number in (finished, named):
         _row(scene, number, **FINISHED)
     for number, rows in ((support.NUMBER, True), (finished, False), (plain, False), (named, True)):
-        _kept(scene, number, built=now - timedelta(seconds=5), changed=False, rows=rows)
+        _kept(scene, number, built=now - timedelta(seconds=5), changed=False, rows=rows, facts="{}" if rows else before)
     _kept(scene, changed, built=now - timedelta(seconds=5), changed=True)
     with scene.desk.hub.pool.connection() as connection:
         due = hubfacts.due(connection, now, limit=20)

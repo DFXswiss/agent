@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -53,12 +53,15 @@ FORGOTTEN = timedelta(days=15)
 ROOM_AFTER = timedelta(seconds=60)
 """How long a check waits for a device before its status says so."""
 HEADS = 500
+"""The heads one read looks at. A pass goes on until it has seen every one, so heads without a change never hide a later
+one that has one."""
 REPLACED = 3
 """The place in a pass of a head that goes on under a new definition: its new check runs are created first."""
 _DUE = (
     "SELECT h.id, h.org_id::text, h.task_id::text, r.full_name, h.head_sha, h.digest, h.invalid, h.state, h.reason,"
     " h.posted, h.post_after, h.ended_at FROM hub.ci_head h JOIN hub.core_repo r ON r.id = h.repo_id"
-    " WHERE h.settled_at IS NULL AND h.post_after <= %s ORDER BY h.post_after, h.id LIMIT %s"
+    " WHERE h.settled_at IS NULL AND h.post_after <= %s AND (h.post_after, h.id) > (%s, %s)"
+    " ORDER BY h.post_after, h.id LIMIT %s"
 )
 _CHECKS = (
     "SELECT DISTINCT ON (c.head_id, c.name) c.head_id, c.place, c.id, c.name, c.cpus, c.attempt, c.held,"
@@ -221,10 +224,15 @@ class Turn:
         return min(found, default=None)
 
 
-def _due(connection: Any, now: datetime, records: bool) -> list[tuple[Head, Turn | None, int | None]]:
-    """The heads that are due, each with its turn and the turn's rank; without a turn where judging it failed, which is
-    logged and never stops the others."""
-    heads = [Head(*row) for row in connection.execute(_DUE, (now, HEADS)).fetchall()]
+FIRST = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+
+
+def _due(
+    connection: Any, now: datetime, records: bool, after: tuple[datetime, UUID]
+) -> list[tuple[Head, Turn | None, int | None]]:
+    """The next heads that are due behind `after`, the place of the last one seen, each with its turn and the turn's
+    rank; without a turn where judging it failed, which is logged and never stops the others."""
+    heads = [Head(*row) for row in connection.execute(_DUE, (now, *after, HEADS)).fetchall()]
     ids = [head.id for head in heads]
     checks: dict[UUID, list[Check]] = {ident: [] for ident in ids}
     runs: dict[UUID, dict[str, tuple[Run, ...]]] = {ident: {} for ident in ids}
@@ -254,6 +262,19 @@ def _due(connection: Any, now: datetime, records: bool) -> list[tuple[Head, Turn
             LOG.exception("cicontrol.statuses head=%s not_judged", head.id)
             found.append((head, None, None))
     return found
+
+
+def _every_due(context: Any, now: datetime, records: bool) -> list[tuple[Head, Turn | None, int | None]]:
+    """Every head that is due, read `HEADS` at a time before the first write, so the ranks order all of them."""
+    found: list[tuple[Head, Turn | None, int | None]] = []
+    after = FIRST
+    while True:
+        with transaction(context.pool) as connection:
+            due = _due(connection, now, records, after)
+        found += due
+        if len(due) < HEADS:
+            return found
+        after = due[-1][0].post_after, due[-1][0].id
 
 
 def _keep(connection: Any, head: Head, entry: Entry) -> None:
@@ -338,11 +359,9 @@ def write(context: Any, *, led: bool = True) -> int:
     """One pass (module docstring); the number of writes GitHub took. `led`: the hub leads, so it also ends what nobody
     else does (`checkruns.close`)."""
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
-    with transaction(context.pool) as connection:
-        found = _due(connection, now, records)
     writes = Writes(context, WRITER[0], live.PACE[0])
     owing: list[tuple[int, Turn]] = []
-    for head, turn, rank in found:
+    for head, turn, rank in _every_due(context, now, records):
         if turn is None:
             _move(context, head, head.post_after, now + AGAIN)
         elif rank is not None and (head.ended_at is None or head.ended_at > now - FORGOTTEN):

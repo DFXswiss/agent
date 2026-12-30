@@ -28,6 +28,8 @@
 > deviation stays open.
 > Where this chapter puts a work or browser VM on its session's device (§2 capacity, the mirror, §13.2), it describes
 > today's state, an open gap of ADR-1774 section 5 and an open deviation of E-78, never a rule.
+
+> Rule [E-105](../KONZEPT.md#e-105): where this chapter describes an interval or a poll that carries an event the user sees, it describes the built state; that place is a defect against the rule, not the intended design.
 > The owner sharpened [E-78](../KONZEPT.md#e-78) point 6 on 2026-12-22: "es muss vollständig egal sein auf welchem
 > gerät die vm läuft"; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end the
 > binding, with the workspace transfer of ADR-2020 D-2020-13.
@@ -352,7 +354,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
 | `workvm_output` | `{job_id, offset?, limit?, wait_seconds?}` | job |
 | `workvm_kill` | `{job_id, signal?}` | job |
 | `workvm_status` | `{}` | `{workvm, jobs}` |
-| `workvm_sync` | `{direction, path?}` | `{direction, path, files, bytes, deleted, skipped}` |
+| `workvm_sync` | `{direction, path?, run_id?}` | `{direction, path, files, bytes, deleted, skipped, missing?, missing_count?}` |
 | `workvm_browse` | `{url, action?, selector?, text?, wait_ms?, path?}` | `{url, final_url, status, title, text, screenshot?, job_id}`, or `starting` |
 
 - `workvm_browse` drives the preinstalled Chromium (Playwright) through the helper `/usr/local/bin/workvm-browse` in
@@ -483,6 +485,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   on the host and imports it (`replace=true`).
   The answer counts added/changed (`files`), `deleted` and `skipped`.
   Limits of the guest import (512 MiB, 100 000 entries) apply.
+  `from_run` needs `run_id` and `path` and uses no VM: the kept result files of that earlier `test.run` of the task come into the workspace (§12.2c, ADR-4574).
 - **File modes** (HOT-62, both directions and `test.run`): git's mode of a file survives the mirror.
   The guest's export
   names each file's `mode` (`100755` when its owner execute bit is set, else `100644`); `to_vm` writes a file `0755` or
@@ -1913,6 +1916,19 @@ it runs on the device whose controller holds its head archive.
   So parts that ran on several devices are together on the device of their session.
   Files that do not arrive are `not_collected`, and the run keeps the result of its command: a disk that fills up while they come, or a stream that breaks until the hub closes the result, the run is stopped or an ask is refused.
   Files that arrived and cannot be stored are `not_kept`; when an archive is stored, the parts that wait on this device for the device of their session count for `device_bytes` as well.
+- Into the workspace (ADR-4574, `agent_runner.workvm.runfiles`): `workvm_sync` with direction `from_run`, `run_id` and `path` brings the kept files below the folder `path` to the same path of the session's workspace, so a session can read and commit them.
+  - `path` is a relative folder of the workspace by the rules of `files`; a kept file itself and the workspace as a whole cannot be named.
+  - The files take the way of `from_vm` (§3): merged on the device and imported by the guest, without links, `.git` and protected names, within 512 MiB and 100 000 entries for the folder.
+    A file that Git ignores arrives, because the run named it.
+  - A workspace file the run does not have stays; `deleted` counts only a file that lies where the run has a folder, or the reverse.
+    A file keeps the execute bit of the workspace file at its path; a new one is not executable.
+  - As with `from_vm`, the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
+    What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
+    A change the session makes in the folder between the export and the import is lost as well.
+  - The answer names as `missing` (the first 100, with `missing_count`) what the run did not keep at, below or above the folder.
+    A call that takes longer than the session waits for it is answered `timeout` by the guest and goes on: its answer, and `missing` with it, does not arrive; the same call again, while the run is kept, names it.
+  - `not_found` when this device keeps no files of the run for the task (the cases of `present` false above) or none below the folder, with the reason; `params_invalid` without `run_id` or `path`, and for `run_id` with another direction.
+  - `target` has no meaning here, and no work VM is needed or started.
 - Limit, not the target of E-92: a session on another device (a subagent there, or the session after a move) does not find them; the run then names that part as absent (ADR-2488, Limits).
 - The module `agent_runner.workvm.resultfiles` knows nothing of test runs, so a CI check can use it as it is.
 
@@ -1922,6 +1938,12 @@ Example, two parts and their combination:
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.a -m pytest tests/a", "files": ["parts"]}}
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage run --data-file=parts/.coverage.b -m pytest tests/b", "files": ["parts"]}}
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage combine .test-runs/*/parts/.coverage.* && coverage report --fail-under=100", "files_from": ["tr-0123456789ab", "tr-0123456789ac"]}}
+```
+
+Example, rendered images into the workspace, the arguments of `workvm_sync` after a run with `"files": ["repos/example-org/example-repo/baselines"]`:
+
+```json
+{"direction": "from_run", "run_id": "tr-0123456789ab", "path": "repos/example-org/example-repo/baselines"}
 ```
 
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
@@ -1937,6 +1959,9 @@ Example, two parts and their combination:
   A report that comes later, also `started`, is answered with that state: the device deletes the VM of a first start, and stops the one of a resume and keeps its disk.
   A device that is of the version again before such a request or report goes on with the start.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
+  The session's device tries as long for each of the three attempts of a call (`calls.BUSY_TRIES`), within the call's own time: a place comes free once another VM's stream was idle for 30 s.
+  The time in which a call's input or output travels does not count as the call's own time while it moves on (`placed_source.PlacedShell`, at most an hour in all), so a large workspace reaches its VM over a slow line as well.
+  A volume that was not opened because the VM gave no answer is told apart from one the VM could not open (`manager.volume_message`).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).
   An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission and at every resume of its kept disk; a refused resume keeps the disk.
@@ -1959,6 +1984,8 @@ Example, two parts and their combination:
 - Its session need not run on this device: the VM's runtime is billed to that session, its samples name it with the role `session`, and the device sends no `workvm.state` event for it.
 - Its samples say `executing` while a call of its session is in progress or a job runs in it: known from the call that started the job and from the job list the health pass reads anyway, so at most one such answer old.
 - The placement ends when the hub lists it no more, when a report finds it ended, or when its VM went: the calls end, the VM is deleted (`placement_ended`), its scratch directory goes, and `ended` is reported with the reason.
+  What stays are the contents of its workspace, sealed with the task's key, for the next VM of the task on this device (`agent_runner/workvm/pieces.py`): at most 1 GiB per task and 8 GiB per device, dropped at the next placement after 24 hours without a use, at a restart of the daemon and with the task's wipe.
+  A push into a placed VM sends only the contents the device lacks, compressed; a device that keeps none gets the push whole.
   A desired state without the section names no placement and ends none; an empty list ends all.
 - **One rule for every kept disk**: once the hub may have counted the VM as running, the target deletes its disk only after the hub confirmed the end of the placement, or when the last time the hub named for this disk (`kept_until`) is over.
   - The end is confirmed by a report that finds the placement ended or unknown (`404 not_found`), by a list that names it no more, and by the answer `ended` to `ending`.

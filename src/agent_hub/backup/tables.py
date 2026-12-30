@@ -554,6 +554,8 @@ RULES: tuple[TableRule, ...] = (
     # the pull requests people named in repositories the hub does not keep (20261228191500_person_acts_any_repository)
     TableRule("person_pull", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the gesture of every release approval, once in any encoding (20261230080000_release_gesture)
+    TableRule("release_gesture", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the reviews of a release a person started, after their records (20261226105959_release_review_run)

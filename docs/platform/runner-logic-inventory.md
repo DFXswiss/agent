@@ -594,7 +594,7 @@ covers that.
     names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no
     runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of
     mutations).
-  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
+  - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), [the reviews Ready needs](../a38.md#which-reviews-ready-and-a-merge-need) of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
 - ID: RG-02
@@ -6981,6 +6981,12 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/pieces.py`
+  - Items: none - carries the push of a workspace into a placed work VM (ML-18) as the contents its device lacks and a recipe of the same tar; it decides nothing: the source decides what is pushed, and without kept contents the push goes whole (transport, format)
+  - `PIECE`, `INLINE`, `BATCH`, `LEVEL`, `DIGEST` (format): how a tar is cut into contents and how they are packed for one call
+  - `MIN_BYTES`, `MAX_TAR` (format): a smaller push goes as it is, and the target builds no larger tar from a recipe, however small it came (zero trust, ADR-820 section 3)
+  - `TASK_BYTES`, `DEVICE_BYTES`, `KEEP_SECONDS` (physics): what the copies may take of the device's own disk; a copy that went is sent again, so no decision depends on them
+  - `STEP_SECONDS` (transport): how long one batch may take to be stored on the target
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
@@ -7008,6 +7014,8 @@ covers that.
   - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
   - `ENTRY_BYTES`, `LIST_BYTES`, `ROW_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
   - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
+- Module: `src/agent_runner/workvm/runfiles.py`
+  - Items: none - brings the kept result files of a test run of the session's task into its workspace (`workvm_sync` `from_run`, ADR-4574); which files are kept and until when are the hub's limits (`resultfiles.py`)
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`

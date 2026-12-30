@@ -130,6 +130,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 Reads are coalesced per pull request: at most one read per 3 seconds; a delivery during a read marks it dirty and it is read once more after the read.
 
 **Reconciliation.**
+Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): the webhook deliveries have to be the way an event arrives, and the reconciliation below may only be a safety net.
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
@@ -242,6 +243,7 @@ The stored flag is `merge_ready`, and its count is `merge_ready`; there is no ot
 `merge_ready` states these facts; the A38 guard's status stays the authority for a merge.
 Since [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) the waiver of `one_review_authors` lets no pull request merge: every merge needs Review 1 and a defect-free Review 2 of the merged head.
 Since #2451 `merge_ready` takes that same rule, so no page or answer shows a pull request ready to merge that the merge refuses for its reviews; the waiver stays the Ready rule's alone (ADR-1153 decision 1).
+Changed on 2026-12-30: which reviews Ready and a merge need, and who still reads `one_review_authors`, is in `docs/a38.md`, "Which reviews Ready and a merge need", alone; `merge_ready` keeps asking for both reviews.
 A row the reader wrote under the waiver before differs from what its facts give and is read again at the next reconciliation (`agent_hub.pulls.reader._differs`).
 A `core_pull` row whose review counts nobody read after the merge (one written only from the merge's delivery) is written with `written_by` `delivery`, and the reader writes it again once it read the review comments of the merged head (ADR-1153, decision point 4).
 

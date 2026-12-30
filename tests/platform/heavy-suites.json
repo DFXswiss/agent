@@ -1770,6 +1770,7 @@
         "tests/platform/runner/workvm/test_test_rule*",
         "tests/platform/runner/workvm/test_full_suite*",
         "tests/platform/runner/workvm/test_result*",
+        "tests/platform/runner/workvm/test_runfiles*",
         "tests/platform/runner/workvm/test_a38*",
         "tests/platform/runner/workvm/test_lifetime*",
         "tests/platform/runner/workvm/test_typed*"

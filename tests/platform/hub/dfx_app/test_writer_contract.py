@@ -58,6 +58,10 @@ def _request(repo: str = "DFXswiss/agent", org: str = TENANT) -> Pinned:
     return Pinned("req-1", repo, 7, "develop", HEAD, "v1", 0, org=org)
 
 
+WITHOUT_WRITER = [executor._EXPIRED, executor._WAITING_BASES, executor._TRIED_AFTER]
+"""The statements of a pass without a writer, in their order."""
+
+
 class _NoRows:
     def fetchall(self) -> list[tuple[object, ...]]:
         return []
@@ -72,10 +76,11 @@ class _Transaction:
 
 
 class _Connection:
-    """Answers only the two statements that run without a writer, with no rows: `_EXPIRED` (leases that ran out go
-    back to the queue) and `_WAITING_BASES` (requests waiting for the hub's facts, which no write reaches; ADR-1660
-    section 4). Every other statement - the bases of the ordinary queue (`_BASES`), a claim, an assessment, an audit
-    row - fails the test."""
+    """Answers only the three statements that run without a writer, with no rows: `_EXPIRED` (leases that ran out go
+    back to the queue), `_WAITING_BASES` (requests waiting for the hub's facts, which no write reaches; ADR-1660
+    section 4) and `_TRIED_AFTER` (the window of tried requests whose merge the hub's facts may prove, settled without
+    a writer; the follow-up of #4452, point 2; empty here, so `_TRIED_PROVEN` does not run). Every other statement -
+    the bases of the ordinary queue (`_BASES`), a claim, an assessment, an audit row - fails the test."""
 
     def __init__(self, seen: list[str]) -> None:
         self.seen = seen
@@ -90,7 +95,7 @@ class _Connection:
         return _Transaction()
 
     def execute(self, statement: str, _params: object = None) -> _NoRows:
-        if statement not in (executor._EXPIRED, executor._WAITING_BASES):
+        if statement not in WITHOUT_WRITER:
             raise AssertionError(f"the executor claimed before the provider was ready: {statement}")
         self.seen.append(statement)
         return _NoRows()
@@ -125,7 +130,7 @@ def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_back
     assert writer.available() is False
     cold = NoClaimPool()
     assert executor.run_pass(cold, clock, writer=writer) == 0  # type: ignore[arg-type]
-    assert cold.seen == [executor._EXPIRED, executor._WAITING_BASES]
+    assert cold.seen == WITHOUT_WRITER
     assert not github.calls  # readiness is read from memory: no request
     # the background job verifies: ready
     made.verify()
@@ -138,7 +143,7 @@ def test_no_claim_before_the_provider_is_ready_and_the_queue_resumes_on_the_back
     calls = len(github.calls)
     lost = NoClaimPool()
     assert executor.run_pass(lost, clock, writer=writer) == 0  # type: ignore[arg-type]
-    assert lost.seen == [executor._EXPIRED, executor._WAITING_BASES]
+    assert lost.seen == WITHOUT_WRITER
     assert len(github.calls) == calls  # no request to GitHub while not ready
     # the binding is back: the next pass of the background job makes it ready again, without a restart
     bindings.bound[(TENANT, APP_ID)] = OURS

@@ -40,9 +40,13 @@ HEAVY_ROWS = "heavy test rows"
 check: a heavy run starts only after fully green light checks (`light_alone`). The commit status of this name only shows
 the result, and only a final one: while a run is open there is none, which is never green. Where the head owes the
 result, the hub reads it from the run itself (`agent_hub.automerge.heavyrows`)."""
-ROWS = "heavy_rows"
+ROWS = "heavy_rows_v2"
 """The kept fact with the state of `HEAVY_ROWS`, written by every build: `success`, `failure`, `OPEN`, or `pending`
-while nobody judged the rows or their verdict did not read (`rows_state`)."""
+while nobody judged the rows or their verdict did not read (`rows_state`). The name carries the version of that
+judgement: facts of an older build, which could take the job of an earlier attempt for the last one, or of one before
+the check lack this name, so no decision takes them (`hubfacts.fresh`) and they are built anew at once
+(`hubfacts._UNNAMED`). A change of what the judgement accepts takes a new name. The facts of a build before this name
+hold the same states under `heavy_rows`, which nobody reads any more."""
 OPEN = "open"
 """The state of `HEAVY_ROWS` while a heavy run the change owes has no row yet: it is due or still runs, so the check has
 no result (ADR-3478, amendment of 2026-12-28 on open runs). Neither red nor green: it holds the head like `pending`, and
@@ -73,6 +77,21 @@ def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str,
     states = [run_state(newest), *(status_state(status) for status in statuses if status["context"] == name)]
     rest = [status for status in statuses if status["context"] != name]
     return [*rest, {"context": name, "state": worst(states), "id": newest.get("id")}]
+
+
+ACTIONS_SLUG = "github-actions"
+"""The slug of the App that posts the check runs of GitHub Actions."""
+FOREIGN = "foreign"
+"""The key of a listed check run that names another app than GitHub Actions: no workflow run posted it. Absent for one
+of GitHub Actions and for one that names no app, which proves nothing (`agent_hub.automerge.heavyrows`, ADR-3478)."""
+
+
+def foreign(run: Run) -> dict[str, Any]:
+    """`FOREIGN` for a check run of GitHub's REST API that another app than GitHub Actions posted; nothing for any other
+    one."""
+    app = run.get("app")
+    slug = app.get("slug") if isinstance(app, Mapping) else None
+    return {FOREIGN: True} if isinstance(slug, str) and slug and slug != ACTIONS_SLUG else {}
 
 
 def judged(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -265,7 +284,8 @@ def light_unseen() -> dict[str, Any]:
 
 def rows_state(facts: Mapping[str, Any]) -> str:
     """The state of `HEAVY_ROWS` in the kept facts (`ROWS`). Facts of a build before that fact say nothing of the rows,
-    also not that they were found complete, so they are `pending`; no decision takes them (`hubfacts.fresh`)."""
+    also not that they were found complete, so they are `pending`; no decision takes them (`hubfacts.fresh`). The same
+    holds for facts whose verdict an older version of the judgement gave (`ROWS`)."""
     found = facts.get(ROWS)
     return found if found in ("success", "failure", OPEN) else "pending"
 

@@ -1,0 +1,40 @@
+{
+  "columns": [
+    ["fingerprint", "text"],
+    ["gesture", "bytea"],
+    ["approval_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["parsed", "boolean"]
+  ],
+  "primary_key": ["fingerprint", "gesture"],
+  "indexes": [
+    "(fingerprint) WHERE (NOT parsed)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "fingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "gesture": {"bytes": "0101010101010101010101010101010101010101010101010101010101010101"},
+    "approval_id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "append_only": [
+      "a gesture of a release approval stays as it was given, so it counts once in every encoding (ADR-1821 section 7,",
+      "migration 20261230080000_release_gesture)"
+    ],
+    "primary_key": [
+      "one gesture of a key counts once (ADR-1821 section 7, migration 20261230080000_release_gesture)"
+    ],
+    "indexes": [
+      "the unread signatures of a key, which the hub reads itself at every approval (migration 20261230080000_release_gesture)"
+    ],
+    "append_only_sample": [
+      "one gesture of a release approval (ADR-1821 section 7, migration 20261230080000_release_gesture)"
+    ]
+  }
+}

@@ -166,7 +166,7 @@ def _checks(
     later build's `failure` beside them when one is given, `more` facts (the list of ADR-1469) and the fact `triage` of
     ADR-1467 when given; `source_read_at` is the row's newest read or change, as the build records it
     (`hubfacts._DUE`)."""
-    named = {"checks": checks, "light_missing": light_missing, "red_checks": red, "heavy_rows": "success"}
+    named = {"checks": checks, "light_missing": light_missing, "red_checks": red, "heavy_rows_v2": "success"}
     kept: dict[str, Any] = {**named, **(more or {})}
     facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
     ops.desk.execute(
@@ -1724,6 +1724,54 @@ def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) 
     assert [item["session_id"] for item in both] == [early_session, late_session]
 
 
+@pytest.mark.parametrize("ci", ["pending", "failure", "unread"])
+def test_a_job_for_the_rows_is_listed_only_while_its_head_waits_for_them(ops: Ops, ci: str) -> None:
+    """Review 2 of #4351: a light check may start again or go red after the pass that ordered the job. The device gets
+    it no more from then on, although no pass ran yet; the next pass withdraws it, and it comes again with the rows."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+    green = {"red": False, "checks": "success"}
+    alone = {
+        "pending": {"red": False, "checks": "pending"},
+        "failure": {"red": True, "checks": "failure"},
+        "unread": green,
+    }
+
+    def built(light: dict[str, Any], rows: str = "open") -> None:
+        more = {"heavy_rows_v2": rows, "light_alone": light}
+        _checks(ops, repo, "pending", built=_now(ops), red=light["red"], more=more)
+
+    built(green)
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reason) == ("fix_checks", machine.ROWS_OPEN)
+    [job] = _jobs(ops)
+    assert (job["id"], texts.ROWS_READ in job["text"]) == (str(order.id), True)
+    built(alone[ci], "pending" if ci == "unread" else "open")
+    assert _jobs(ops) == []
+    assert _state(ops, task).order == order  # no pass ran yet
+    built(green)
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    built(alone[ci], "pending" if ci == "unread" else "open")
+    _sweep(ops, _now(ops))
+    after = _state(ops, task).order
+    if ci == "failure":
+        assert after is not None
+        assert (after.kind, after.reason) == ("fix_checks", None)
+        assert [item["id"] for item in _jobs(ops)] == [str(after.id)]
+        return
+    assert (after, _jobs(ops)) == (None, [])
+    built(green)
+    _sweep(ops, _now(ops))
+    again = _state(ops, task).order
+    assert again is not None
+    assert (again.id != order.id, again.reason, _state(ops, task).rounds) == (True, machine.ROWS_OPEN, 1)
+    assert [item["id"] for item in _jobs(ops)] == [str(again.id)]
+
+
 def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     """`store.wait_of` with fresh facts reads no row: with the triage of ADR-1467 its `checks` decide, a failure whose
     re-run still goes is pending, one without is held (Review 2 of #1944)."""
@@ -2029,7 +2077,7 @@ def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_
     assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
 
 
-RUNNING = {"checks": "pending", "heavy_rows": "pending"}
+RUNNING = {"checks": "pending", "heavy_rows_v2": "pending"}
 """What a build says of a head whose light checks run."""
 
 
@@ -2391,10 +2439,10 @@ def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
     assert store.checks_of(None) == "pending"
     assert store.checks_of({"checks": "failure", "red_checks": True, "light_missing": False}) == "failure"
     assert store.checks_of({"checks": "failure", "red_checks": False, "light_missing": False}) == "pending"
-    green = {"checks": "success", "red_checks": False, "light_missing": False, "heavy_rows": "success"}
+    green = {"checks": "success", "red_checks": False, "light_missing": False, "heavy_rows_v2": "success"}
     assert store.checks_of(green) == "success"
     assert store.checks_of({**green, "light_missing": True}) == "pending"
-    del green["heavy_rows"]  # an earlier build: it says nothing of the rows
+    del green["heavy_rows_v2"]  # an earlier build: it says nothing of the rows
     assert store.checks_of(green) == "pending"
     assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
 
@@ -2403,7 +2451,13 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
     the runs to re-run and the left-out failures reach the machine only then."""
     stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
-    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale, "heavy_rows": "success"}
+    found = {
+        "checks": "failure",
+        "red_checks": True,
+        "light_missing": False,
+        "triage": stale,
+        "heavy_rows_v2": "success",
+    }
     assert store.checks_of(found) == "failure"  # off: as ADR-1417
     assert store.checks_of(found, True) == "success"
     assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
@@ -2430,7 +2484,7 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
             "red_checks": True,
             "light_missing": False,
             "light_alone": alone,
-            "heavy_rows": "failure",
+            "heavy_rows_v2": "failure",
             "triage": {**alone, "stale": 0, "rerun": [], "going": False},
         }
 
@@ -2443,9 +2497,9 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
         (False, "pending", "pending"),
         (True, "failure", "failure"),
     ):
-        unrun = {**found(red, state), "checks": "pending", "red_checks": False, "heavy_rows": "open"}
+        unrun = {**found(red, state), "checks": "pending", "red_checks": False, "heavy_rows_v2": "open"}
         assert store.checks_of(unrun, triage) == ci
-    unjudged = {**found(False, "success"), "heavy_rows": "pending"}
+    unjudged = {**found(False, "success"), "heavy_rows_v2": "pending"}
     assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
     nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
     assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending

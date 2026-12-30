@@ -379,7 +379,11 @@ SPEC_TOOLS = {
         "job_id command state exit_code output output_start output_bytes duration_ms synced",
     ),
     "workvm_status": ("target", "mac workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
-    "workvm_sync": ("target direction path", "direction path files bytes deleted skipped"),
+    # the kept result files of a test run (contracts/changes/ADR-4574.md)
+    "workvm_sync": (
+        "target direction path run_id",
+        "direction path files bytes deleted skipped missing missing_count",
+    ),
     "workvm_browse": (
         "cpus url action selector text wait_ms path",
         # the starting answer is shared with workvm_exec, whose start names its size (ADR-390)
