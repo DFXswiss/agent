@@ -1,7 +1,8 @@
 """Routes of the platform area (03-api.md sections 4.1 to 4.3).
 
 - `POST /v1/platform/log` (root): append root-signed entries (`agent_hub.platform.log`); after commit the hint
-  `decertified` to every newly decertified device and the signal `device.decertified`;
+  `decertified` to every newly decertified device and the signal `device.decertified`, and a certification or
+  decertification of a device is laid over the stored answer of the platform overview (`_lay_over_fleet`);
 - `GET /v1/platform/log` (browser, `user`): `?after=&limit=` gives entries ascending, `head` and `next_after`;
 - `GET /v1/platform/enrollments` (root): verified pending enrollments and the platform log (at most
   `paging.CAP_LARGE` entries with `truncated: true` when cut, or one page `?after=&limit=` with `next_after`,
@@ -187,7 +188,7 @@ def user_of(principal: Any) -> UUID:
 
 
 @router.post("/v1/platform/log", auth="root", right="root")
-async def append_log(body: AppendRequest, context: Context) -> dict[str, Any]:
+async def append_log(body: AppendRequest, context: Context, request: Request) -> dict[str, Any]:
     now = context.clock()
     root = context.config.platform_root_key
     result = await in_transaction(
@@ -207,6 +208,9 @@ async def append_log(body: AppendRequest, context: Context) -> dict[str, Any]:
         close_keys(user, [agent_key_id(agent)])
     orchestrator.publish_hints(list(result.hints))
     await publish_rows_async(context, result.notices)
+    # last: a slow, failing or cancelled overlay delays and skips nothing above, first of all no end of a revoked key
+    if any(entry["type"] in ("device_certify", "device_decertify") for _seq, entry in result.appended):
+        await _lay_over_fleet(request, context)
     return {"head": result.head.to_json()}
 
 
@@ -381,13 +385,15 @@ async def get_fleet(
     hub builds once when it starts serving, and a platform admin's read asks the app's builder for the next build and
     keeps the answer current for `fleet_store.KEEP_SECONDS` (`fleet_store.Builds.ask`): a reader who polls every 15 s
     gets an answer at most `fleet_store.REFRESH_SECONDS` and one build old; without a reader nothing is built. While no
-    answer of this release's form is stored (`fleet_store.FORM`), the
-    reader gets `503 unavailable` with `Retry-After: 1` and its read has asked for the first
-    build. The answer names the time it was built for (`built_at`) and is `outdated` - logged once per stored answer -
-    when that is more than `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading
-    gets the answer stored last so, and asks for a build at once. What a platform
-    operator changes through the hub - the pause, the class and the retirement of a device - is read with the answer
-    and laid over it (`fleet_pages.View`): whoever changed it never sees the value from before. The head, repository
+    answer of this release's form is stored (`fleet_store.FORM`), and while the part asked for shows a listed device, or
+    a number it moves, that changed since the build without the change laid over the answer (`fleet_pages.misses`), the
+    reader gets `503 unavailable` with `Retry-After: 1` and its read has asked for the next build. The answer names the
+    time it was built for (`built_at`) and is `outdated` - logged once per stored answer - when that is more than
+    `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading gets the answer stored
+    last so, and asks for a build at once. What a platform operator changes through the hub - the pause, the class and
+    the retirement of a device - the hub stores beside the answer before it answers the change (`_lay_over_fleet`), and
+    it is laid over the answer here (`fleet_pages.View`): whoever changed it never sees the value from before. The head,
+    repository
     and pull request of a CI check go only to a reader who is an active member of the check's org
     (`fleet_pages.Index.pulls`, the reader's orgs read in the same statement): never to another platform admin. The
     process keeps the bytes of the answer it read last, and the statement sends them again only for a newer answer
@@ -414,7 +420,7 @@ async def get_fleet(
         queue = await asyncio.to_thread(fleet_pages.queue, context.pool, user, asked, context.clock())
         return Response(_json(queue), media_type="application/json")
     copies = fleet_store.copies_of(request.app.state)
-    stored = await asyncio.to_thread(fleet_store.read, context.pool, user, copies)
+    stored = await asyncio.to_thread(fleet_store.read, context.pool, user, copies, asked)
     builds = fleet_builds(request.app.state, context)
     builds.ask()
     if stored is None:
@@ -432,9 +438,21 @@ async def get_fleet(
     return Response(body, media_type="application/json")
 
 
+async def _lay_over_fleet(request: Request, context: HubContext) -> None:
+    """After the commit of a change of a device (an operator's, or a certification in the platform log): the stored
+    answer of `GET /v1/platform/fleet` shows it at once (`fleet_store.lay`). A failure is logged and never turns the
+    stored change into an error; the reads then find that the answer misses the change and serve nothing that shows the
+    device until the next build has it (`fleet_store.read`). A route calls it last, after everything else that follows
+    its commit: the end of revoked keys, hints, signals and notifications never wait for it."""
+    try:
+        await asyncio.to_thread(fleet_store.lay, context.pool, fleet_store.copies_of(request.app.state))
+    except Exception:
+        LOG.error("fleet: a device's change could not be laid over the stored answer", exc_info=True)
+
+
 @router.put("/v1/platform/devices/{device}/pause", auth="browser", right="platform:operator")
 async def put_device_pause(
-    device: str, body: PauseRequest, context: Context, principal: CurrentPrincipal
+    device: str, body: PauseRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
     now = context.clock()
     user = user_of(principal)
@@ -445,12 +463,14 @@ async def put_device_pause(
     if answer["changed"] and not body.paused:
         # after commit: the waiting sessions of the device's workgroups may go there now
         signals.emit("device.pause", device_id=device_id)
+    if answer["changed"]:
+        await _lay_over_fleet(request, context)
     return answer
 
 
 @router.put("/v1/platform/devices/{device}/vm-class", auth="browser", right="platform:operator")
 async def put_device_vm_class(
-    device: str, body: VmClassRequest, context: Context, principal: CurrentPrincipal
+    device: str, body: VmClassRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
     now = context.clock()
     user = user_of(principal)
@@ -461,6 +481,7 @@ async def put_device_vm_class(
     if answer["changed"]:
         # after commit: the waiting sessions of the device's workgroups are placed by the new class
         signals.emit("device.pause", device_id=device_id)
+        await _lay_over_fleet(request, context)
     return answer
 
 
@@ -550,7 +571,7 @@ async def put_device_operator_root(
     "/v1/platform/devices/{device}/retire", auth="browser", right="platform:operator", feature=DEVICE_RETIREMENT
 )
 async def post_device_retire(
-    device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal
+    device: str, body: RetireRequest, context: Context, principal: CurrentPrincipal, request: Request
 ) -> dict[str, Any]:
     now = context.clock()
     user = user_of(principal)
@@ -571,6 +592,7 @@ async def post_device_retire(
         except Exception:
             LOG.error("device retire: the hints could not be published", exc_info=True)
         signals.emit("device.retired", device_id=device_id)
+        await _lay_over_fleet(request, context)
     return done.answer
 
 

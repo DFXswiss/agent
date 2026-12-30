@@ -37,6 +37,13 @@ def built(browser: Any, timeout: float = WAIT_SECONDS) -> None:
         time.sleep(0.01)
 
 
+def laid(browser: Any) -> None:
+    """What the hub does after an operator's change of a device (`agent_hub.platform.routes`), for a test that changed
+    `hub.device` itself: lay it over the stored answer `browser`'s app reads (`fleet_store.lay`)."""
+    state = browser.base.app.state
+    fleet_store.lay(state.hub.pool, fleet_store.copies_of(state))
+
+
 def idle(browser: Any) -> None:
     """End the span in which the builder of `browser`'s app keeps the answer current (`fleet_store.Builds.idle`): it
     builds no more once no sign stands. Nothing to end before the first read."""

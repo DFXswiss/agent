@@ -26,7 +26,7 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   and a single one is written without. A row that was merged for a hub that took them is written without them once
   the device state says that the hub does not, for example after a way back of the hub: it judges the item by its `at`.
   An item that was already written then is refused as a whole; the pusher reports it once more without them
-  (`sync.resync.without_parts`).
+  (`sync.resync.as_before`).
 - `flush(conn, env, every=False)`: writes the outbox items of the rows whose first delta is `WINDOW_S` old or whose
   session has ended (`stopped`, `failed`, or no longer known), all rows with `every` - each that no journal page holds
   at that moment (below). The daemon task `usage_merge`

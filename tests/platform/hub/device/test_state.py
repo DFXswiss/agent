@@ -58,7 +58,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `follows` of the core reviews (16); what a read of
         # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
         # facts (19); ADR-3800: `rerun_target` in a registration of `github.rerun` (20)
-        "api": 20,
+        "api": 21,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -97,6 +97,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "admin_private": True,
         "usage_unknown": True,
         "usage_parts": True,
+        "run_usage_records": True,
         "primary_renewal": True,  # the renewal of a person's own first-program login
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
@@ -196,7 +197,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 20,
+        "api": 21,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

@@ -211,7 +211,8 @@ export function MoreLine({ waiting = null, testId }: { readonly waiting?: number
 }
 
 /** While the list is read: "Loading", or the failure with "Try again", also beside the rows shown before (`rows`, their
- *  number). The own list, which is read in parts (`part`), says it of a record that could not be read as well. */
+ *  number). `part`: what was read, which says it of a record that could not be read as well, and for the own list, read
+ *  in parts, why it is not whole. */
 export function LoadState<T>({
   state,
   reload,
@@ -222,7 +223,7 @@ export function LoadState<T>({
   readonly state: Loaded<T>;
   readonly reload: () => void;
   readonly testId?: string;
-  readonly part?: OwnManaged | null;
+  readonly part?: (Pick<OwnManaged, 'items'> & Partial<Pick<OwnManaged, 'failed'>>) | null;
   readonly rows?: number;
 }) {
   const { t } = useI18n();

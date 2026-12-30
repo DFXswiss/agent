@@ -1054,6 +1054,7 @@ A person with several subscriptions could not say that a second one serves the o
     The use at the time of the request decides, also when its owner changed it before the report arrived.
     For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
 11. The choice of a program takes any of these records, not only the marked one, for both programs by the same code.
+   A record counts only for the devices whose kind it verifies on, for the choice, the placement and the reviewer alike.
    - A new task and a subagent (`agent_hub.agents.choice`): each verified record is an own subscription of its program, judged by its limits, its reading and its need of a login and counted by its placements.
      It counts only while a device of the workgroup takes such records, and a subagent that needs one goes only to such a device.
      Such a device is judged like the order judges it (`shared.TAKES_OWN`), so none goes to a device behind a relay with an older executor, and on every other device the choice is the one without these records.

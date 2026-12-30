@@ -36,7 +36,7 @@ TYPE = "review.verdict"
 REPO = "invented-org/invented-core"
 HEAD = "a" * 40
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
-ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID = (UUID(int=index) for index in range(1, 7))
+ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID, OPERATION = (UUID(int=index) for index in range(1, 8))
 IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
 """`pull_records` on, `records_decide` off: the review record is stored beside its comment."""
 IN_CORE_ONLY = Switches("dev", IN_ADDITION.on - {features.PULL_RECORDS_ALL_REPOSITORIES})
@@ -141,7 +141,16 @@ def test_an_accepted_review_is_the_record_with_its_class(cls: str | None, state:
     rows = {first: listed, review_records.PULL_HELD: (HEAD, True, False), store.REVIEW_RECORDED: None}
     answers, connection = connected(rows)
     decision = review_records.decide(
-        connection, TYPE, facts, switches=switches, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW
+        connection,
+        TYPE,
+        facts,
+        switches=switches,
+        org=ORG,
+        wg=WG,
+        task=TASK,
+        session=SESSION,
+        operation=OPERATION,
+        now=NOW,
     )
     assert decision is not None
     assert decision.record is not None

@@ -78,7 +78,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, refusals, renewal, replaced, unopened
+from agent_runner.quota import account, ahead, need, outcome, refusals, renewal, replaced, unopened
 from agent_runner.quota import reading as read_of
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
@@ -195,7 +195,7 @@ class FurtherPoller(OwnLogins):
             self.expiry[item.id] = known
         if known[1] is None or not (force or now >= known[1] - renewal.RENEW_BEFORE_S):
             return False
-        if item.id in self.handed:
+        if item.id in self.handed or (not force and ahead.only_new(self.context)):
             return False
         return await self.renewals().renew(item, now, force=force)
 
@@ -217,8 +217,7 @@ class FurtherPoller(OwnLogins):
                     self.handed.add(waiting.id)
                     continue  # the central executor writes it (ADR-538 step P2)
                 await self.renewals().write(waiting, now)
-        for owner in [name for name in self.listed if name not in named]:
-            del self.listed[owner]
+        self.listed = {owner: at for owner, at in self.listed.items() if owner in named}
         seen: set[str] = set()
         for owner in named:
             if now - self.listed.get(owner, -POLL_S) >= POLL_S:
@@ -231,6 +230,9 @@ class FurtherPoller(OwnLogins):
                 read_of.begin(self.context)
                 if replaced.seen(self.signed, item.login):
                     await self.anew(item)
+                read = self.polled.get(item.id) == item.version or ahead.renewed(self.context, item.login)
+                if read and ahead.only_new(self.context):
+                    continue  # read already: a new login goes first
                 if now >= self.reseal_after.get(item.id, float("-inf")):
                     if await subscriptions.reseal(self.context, item):
                         continue  # measured at the next tick, with the re-sealed version
@@ -376,6 +378,9 @@ class FurtherPoller(OwnLogins):
         changed = self.polled.get(item.id) != item.version
         at_once = changed and now >= self.limited.get(item.id, float("-inf"))  # a new version
         if not at_once and now < state.next_at:
+            return
+        old = not at_once or ahead.renewed(self.context, item.login)
+        if old and not ahead.takes(self.context, f"read:{item.id}"):
             return
         await self.poll(item, state, now)
 

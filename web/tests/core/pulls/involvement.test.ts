@@ -349,6 +349,8 @@ describe('the pages of the tasks', () => {
     const second = await readInvolvement(t.context, t.org, t.wg, { ref: REF }, 'behind');
     expect([second.next, second.tasks.map((task) => [task.taskId, task.roles])]).toEqual([null, [[TASK, ['created']]]]);
     expect(t.client.of(ROUTE)[1]!.target).toContain(`limit=${TASKS_PAGE}&before=behind`);
+    await readInvolvement(t.context, t.org, t.wg, { ref: REF }, 'behind', true);
+    expect(t.client.of(ROUTE)[2]!.target).toContain(`limit=${TASKS_PAGE}&before=behind&sort=oldest`);
   });
 
   it('takes a page of a hub before the number of the reviews', async () => {
@@ -387,10 +389,13 @@ describe('the pages of the tasks', () => {
     const body = t.client.of(POST)[0]!.body as { at: string[] };
     expect(body).toMatchObject({ limit: TASKS_PAGE, before: 'here' });
     expect([body.at.length, body.at.at(-1)]).toEqual([PLACES_MAX + 1, `${t.wg}.1.${link.tag}`]);
+    expect(body).not.toHaveProperty('sort');
     // past the bound of a body the oldest epochs are left out: that is said, and no total is named
     hold(PLACES_POSTED + 1);
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ total: null, truncated: true });
     expect((t.client.of(POST)[1]!.body as { at: string[] }).at).toHaveLength(PLACES_POSTED);
+    await readInvolvement(t.context, t.org, t.wg, { ref: REF }, null, true);
+    expect(t.client.of(POST)[2]!.body).toMatchObject({ limit: TASKS_PAGE, sort: 'oldest' });
   });
 
   it('reads every epoch for an opened row, so what stands under the oldest one alone is there', async () => {

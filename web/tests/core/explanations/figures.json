@@ -165,6 +165,7 @@
     "platform-fleet.devices-truncated.one": "state",
     "platform-fleet.failed": "error",
     "platform-fleet.filter.none": "empty",
+    "platform-fleet.filter.pending": "state",
     "platform-fleet.orgs.failed": "error",
     "platform-fleet.vms.failed": "error",
     "platform-fleet.free.none": "empty",

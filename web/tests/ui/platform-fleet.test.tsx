@@ -743,6 +743,72 @@ describe('platform overview: the landing page', () => {
     expect(screen.queryByTestId('platform-fleet.filter.reset')).toBeNull();
   });
 
+  it('marks the rows of the choice before while the hub answers another filter slowly', async () => {
+    const w = await adminWorld();
+    const answer = w.client.routes.get(GET)!;
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const body = screen.getByTestId('platform-fleet.devices.body');
+    expect(body).toHaveAttribute('aria-busy', 'false');
+    expect(screen.queryByTestId('platform-fleet.devices.pending')).toBeNull();
+    let release: () => void = () => undefined;
+    const slow = () => {
+      const wait = new Promise<void>((resolve) => (release = resolve));
+      w.client.on(GET, async (...sent) => {
+        await wait;
+        return answer(...sent);
+      });
+    };
+    slow();
+    const state = screen.getByTestId('platform-fleet.filter.state');
+    fireEvent.change(state, { target: { value: 'restricted' } });
+    // the rows stay readable, said to be those of the choice before
+    expect(body).toHaveAttribute('aria-busy', 'true');
+    expect(within(body).getByTestId('platform-fleet.devices.pending')).toHaveTextContent(
+      'These devices still belong to the previous selection.',
+    );
+    expect(devices()).toHaveLength(2);
+    release();
+    await waitFor(() => expect(body).toHaveAttribute('aria-busy', 'false'));
+    expect(screen.queryByTestId('platform-fleet.devices.pending')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.devices.empty')).toHaveTextContent('No device matches the filters.');
+    // from no row to another choice: nothing is said of its matches before the hub answered
+    slow();
+    fireEvent.change(state, { target: { value: 'offline' } });
+    expect(body).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('platform-fleet.devices.empty')).toHaveTextContent('Loading');
+    expect(screen.queryByTestId('platform-fleet.devices.pending')).toBeNull();
+    release();
+    await waitFor(() => expect(devices().map((row) => row.dataset.device)).toEqual([OTHER_DEVICE]));
+    expect(body).toHaveAttribute('aria-busy', 'false');
+  });
+
+  it('keeps the rows of the choice before marked when the read of another filter fails', async () => {
+    const w = await adminWorld();
+    const answer = w.client.routes.get(GET)!;
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const body = screen.getByTestId('platform-fleet.devices.body');
+    w.client.on(GET, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'offline' } });
+    expect(await screen.findByTestId('platform-fleet.error')).toBeVisible();
+    expect(body).toHaveAttribute('aria-busy', 'true');
+    expect(within(body).getByTestId('platform-fleet.devices.pending')).toBeVisible();
+    expect(devices()).toHaveLength(2);
+    // back to the choice the rows belong to: they are current again, whatever the read says
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: '' } });
+    expect(body).toHaveAttribute('aria-busy', 'false');
+    expect(screen.queryByTestId('platform-fleet.devices.pending')).toBeNull();
+    // the next answer brings the rows of the filter
+    w.client.on(GET, answer);
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'offline' } });
+    await waitFor(() => expect(devices().map((row) => row.dataset.device)).toEqual([OTHER_DEVICE]));
+    expect(body).toHaveAttribute('aria-busy', 'false');
+    expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+  });
+
   it('shows the first LANDING_ROWS of more devices and leads to all of them; says what the hub cut', async () => {
     const w = await adminWorld();
     const many = Array.from({ length: 12 }, (_, index) =>
@@ -1716,6 +1782,34 @@ describe('platform overview: one device', () => {
     fireEvent.change(state, { target: { value: 'running' } });
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms?state=running`);
     await waitFor(() => expect(open()).toEqual(['agent', 'pool', 'work']));
+  });
+
+  it('marks the groups while the hub answers another state, and names no number of the state before', async () => {
+    const w = await adminWorld();
+    const answer = w.client.routes.get(GET)!;
+    mount(w, at, `/platform/fleet/${DEVICE}?state=stopped`);
+    await screen.findByTestId('platform-fleet.device');
+    const line = (name: string) => within(group(name)).getByTestId('platform-fleet.group.vms.toggle');
+    expect(line('broken')).toHaveTextContent('1 of 1');
+    expect(group('broken')).toHaveAttribute('aria-busy', 'false');
+    let release: () => void = () => undefined;
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    w.client.on(GET, async (...sent) => {
+      await wait;
+      return answer(...sent);
+    });
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'running' } });
+    await waitFor(() => expect(group('broken')).toHaveAttribute('aria-busy', 'true'));
+    // the group itself has one VM, whatever the state; how many match is not known yet
+    expect(line('broken')).toHaveTextContent(/^Set aside1$/);
+    // a group with a warning is open: it shows no VM of the state before
+    expect(within(group('agent')).getByTestId('platform-fleet.group.pending')).toHaveTextContent('Loading');
+    expect(within(group('agent')).queryByTestId('platform-fleet.group.none')).toBeNull();
+    expect(within(group('agent')).queryAllByTestId('platform-fleet.vm')).toHaveLength(0);
+    release();
+    await waitFor(() => expect(group('broken')).toHaveAttribute('aria-busy', 'false'));
+    expect(line('broken')).toHaveTextContent('0 of 1');
+    expect(screen.queryByTestId('platform-fleet.group.pending')).toBeNull();
   });
 
   it('says above the device which VMs and organizations the hub cut, never which devices', async () => {
@@ -2694,6 +2788,53 @@ describe('platform overview: an answer being built or outdated', () => {
     await run(1000);
     expect(reads(w)).toBe(BUILDING_READS + 1);
     expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it.each([
+    ['orgs', 'platform-fleet.org-row', { part: 'orgs', orgs: [{ org_id: TEAM, private: false, owner_id: null }] }],
+    [
+      'vms',
+      'platform-fleet.vm',
+      { part: 'vms', vms: [vmJson('vm-00000001', { org_id: null, wg_id: null })], orgs: [], images: [], ci_pulls: [] },
+    ],
+  ])('waits on the %s of a device while the hub builds, and recovers by itself', async (part, row, page) => {
+    const w = await admin();
+    let ready = false;
+    w.client.on(GET, () => {
+      if (!ready) throw building(1);
+      return { ...page, next_before: null, total: 1 };
+    });
+    mount(w, at, `/platform/fleet/${DEVICE}/${part}`);
+    await run();
+    expect(reads(w)).toBe(1);
+    expect(screen.getByTestId(`platform-fleet.${part}.loading`)).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    ready = true;
+    await run(1000);
+    expect(reads(w)).toBe(2);
+    expect(screen.getAllByTestId(row)).toHaveLength(1);
+    // such refusals without end: the rows stay, the last one in a row names the failure, and the poll ends it
+    ready = false;
+    await run(POLL_MS - 1000);
+    expect(reads(w)).toBe(3);
+    await run((BUILDING_READS - 2) * 1000);
+    expect(reads(w)).toBe(1 + BUILDING_READS);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await run(1000);
+    expect(screen.getByTestId(`platform-fleet.${part}.failed`)).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId(row)).toHaveLength(1);
+    ready = true;
+    await run(POLL_MS);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // a page that is gone sends no waiting read again: the next poll is refused, then the page closes
+    const before = reads(w);
+    ready = false;
+    await run(POLL_MS - BUILDING_READS * 1000 + 1000);
+    const sent = reads(w);
+    expect(sent).toBe(before + 1);
+    cleanup();
+    await run(POLL_MS);
+    expect(reads(w)).toBe(sent);
   });
 
   it('shows forbidden, a network failure and a 503 without Retry-After at once, with their code', async () => {

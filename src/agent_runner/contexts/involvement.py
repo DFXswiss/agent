@@ -46,14 +46,19 @@ the task's newest push or rebase of its branch before it (`head_of`); without a 
 without `pull`, or with `pull` and no head for a repository of the list. A push to a branch
 without a pull request waits as above and names none.
 
-A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
+A read counts once per session and pull request (the first one); outside the core repositories, while the hub keeps
+them, every `github.get_pull_request` that showed a head is registered (`_shows_head`): the hub proves by the row that
+the read a review record names was one of this pull request, and whether a read is late enough to count depends on
+registrations and reads this device does not know, so it leaves none out (ADR-4405). Such a row says no more than
+every read's: never the head, and the repository and the number in the clear only where the installation of the core
+organization reaches the repository (`_listed`, ADR-1316 D-2). A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
 the session for the pull request's creator (as its link is sealed as adopted, CI-02). When its own session created
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest; outside the core
-repositories while the hub keeps them the newest at or before the push or rebase, else the first after it, and never
+repositories while the hub keeps them the newest at or before the push or rebase, else the first after it; and never
 one the store knows closed by then, `store.OPEN_NOW`, so a branch name used again after its pull request was
 closed waits for the new pull request instead of giving the closed one its head). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
@@ -61,14 +66,13 @@ an operation of another task counts, the one nearest in time to the push (a bran
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
 resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
-rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head lies in
+rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head may lie in
 the repository the write moved counts (`store.pull_of_branch` with `head_repo`, the push's `fork` or the rebased fork,
-and `head_repo_id`, the write's plain `result.head_repo_id`): where the write and the candidate both name GitHub's
-immutable ID of the repository of the head, the IDs decide, so a renamed fork keeps its pull request and two different
-IDs never match, whatever the names; where either names none, the names decide as before the IDs were kept (a creation
-by the repository of its head, a read or a merge preparation only for a write to the repository itself). So a branch
-of a fork never names the pull request of the same branch name in the repository the fork belongs to, nor the reverse,
-and no write links less than before the IDs were kept.
+and `head_repo_id`, the write's plain `result.head_repo_id`, kept from the cache where `head_repo_id_kept`), by the
+table of `store.pull_of_branch`: by the identity of that repository alone - equal IDs first, then a creation in that
+repository by its name, then a read or a merge preparation without an ID for a write to the repository itself, last
+for a write to a fork a row whose ID differs from a kept one; two different IDs never match where the write's came
+from GitHub now or the write went to the repository itself, and a commit decides nothing.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -157,7 +161,7 @@ async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | 
             role = NUMBERED[touch.type]
     if repo is None or number is None:
         return "params"
-    if role == "read":
+    if role == "read" and not _shows_head(core, touch, repo):
         async with env.sessions.transaction() as conn:
             if await store.read_before(conn, touch, repo, number):
                 return "read_before"
@@ -175,19 +179,24 @@ async def _branched(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int
     moved = _text(params.get("repo")) if touch.type == "github.rebase" else _text(result.get("fork")) or repo
     if repo is None or branch is None or moved is None:
         return "params"
-    head: dict[str, Any] = {"head_repo": moved, "head_repo_id": _number(result.get("head_repo_id"))}
+    head: dict[str, Any] = {
+        "head_repo": moved,
+        "head_repo_id": _number(result.get("head_repo_id")),
+        "head_repo_kept": result.get("head_repo_id_kept") is True,  # from the cache: confirms, never excludes
+    }
     # the task's own pull request first; another task's only once the wait is over, the one nearest the push
     others = env.now() - touch.created_at > RESOLVE_WINDOW
     timed = core[2] and not _core_repo(core, touch, repo)
     async with env.sessions.transaction() as conn:
-        # outside, a pull request closed before the push never takes its head (a branch name used again)
+        # a pull request known closed before the write never takes it (a branch name used again, a newer read of a
+        # closed one), in the core repositories too (Review 2 of #4439)
         at = touch.created_at
         number = await store.pull_of_branch(
-            conn, touch.task_id, repo, branch, at=at, others=False, timed=timed, open_only=timed, **head
+            conn, touch.task_id, repo, branch, at=at, others=False, timed=timed, open_only=True, **head
         )
         if number is None and others:
             number = await store.pull_of_branch(
-                conn, touch.task_id, repo, branch, at=at, others=True, open_only=timed, **head
+                conn, touch.task_id, repo, branch, at=at, others=True, open_only=True, **head
             )
     return repo, number, role
 
@@ -361,6 +370,16 @@ def _core_repo(core: Core, touch: Touch, repo: str) -> bool:
     """Whether the row names a listed core repository: a repository of the list the installation only reaches
     (`reached`, ADR-1316 D-2) counts as outside the core repositories for `all_repositories` (module docstring)."""
     return _listed(core, touch, repo) and repo.lower() not in core[3]
+
+
+def _shows_head(core: Core, touch: Touch, repo: str) -> bool:
+    """Whether the row is a `github.get_pull_request` outside the core repositories that showed a head, while the hub
+    keeps those (`all_repositories`): each is registered. Every other read counts once per session and pull
+    request."""
+    if touch.type != "github.get_pull_request" or not core[2] or _core_repo(core, touch, repo):
+        return False
+    head = touch.result.get("head")
+    return isinstance(head, Mapping) and _sha(head.get("sha")) is not None
 
 
 def _sha(value: object) -> str | None:

@@ -645,7 +645,8 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
-core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time
+core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time read:flag
+  stamp:number checked:number clean:flag
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
   form:code check_run_id:number
@@ -744,7 +745,7 @@ early_stop_event: tasks | id:uuid case_id:uuid org_id:uuid wg_id:uuid task_id:uu
 event_removed: events | scope_id:uuid scope_seq:number id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid
   author_id:uuid kind:code ts:time size:number received_at:time reason:code removed_at:time
 fleet_answer: metrics | id:number seq:number began_at:time wanted:flag built_at:time overview:bytes checks:clear
-  marks:clear form:number pages:bytes pages_of:number
+  marks:clear form:number pages:bytes pages_of:number moved:clear
 gh_a38_review: webhooks | id:number repository_id:number number:number run:number head_sha:code outcome:code
   defects:number model:word blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
   written_at:time source:code owner:code
@@ -857,6 +858,8 @@ log_query: prodlogs | operation_id:uuid attempt:number org_id:uuid wg_id:uuid ta
   owner_id:uuid triggered_by:uuid device_id:uuid logql:clear range_start:time range_end:time row_limit:number
   direction:code outcome:code entries:number started_at:time finished_at:time
 logs_release: prodlogs | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:time
+list_total: logs | list:code scope_id:uuid totals:json
+list_total_due: logs | id:number list:code scope_id:uuid
 mac_booking: operations | id:uuid org_id:uuid wg_id:uuid device_id:uuid operation_id:uuid booked_by:uuid state:code
   minimum_hours:number created_at:time started_at:time minimum_until:time ends_at:time ended_at:time ended_by:uuid
   minimum_charged:flag duration_minutes:number
@@ -992,7 +995,10 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   head_at:time open_blockers:number todos_left:number created_at:time updated_at:time state:code facts:clear
   read_at:time ready_head:code ready_operation:uuid ready_actor:number ready_at:time ready_outcome:code light_head:code
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
-  merge_failure:code merge_built_at:time merge_asked:code
+  merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
+  head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
+  head_observed:code head_observed_at:time
+pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code
   created_at:time updated_at:time last_used_at:time

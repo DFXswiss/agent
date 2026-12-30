@@ -1,0 +1,8 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "review_record": {
+    "refused": "stale_head",
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd"
+  }
+}

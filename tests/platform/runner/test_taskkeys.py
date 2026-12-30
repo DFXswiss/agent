@@ -3,22 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 import os
 import re
 import stat
 import threading
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import bulkio, identity, taskkeys
+from agent_runner.central import handover
+from agent_runner.central import operations as central_operations
 from agent_runner.contexts import involvement
 from agent_runner.crypto import storage
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.keys import x25519_public_raw
 from agent_runner.errors import RunnerError
-from agent_runner.operations import records
+from agent_runner.operations import records, results
+from agent_runner.operations.pipeline import Pipeline
 from agent_runner.taskkeys import KeyGone, TaskKeys
 
 TASK = "01930004-0000-7000-8000-000000000001"
@@ -209,6 +216,43 @@ def test_the_id_of_the_heads_repository_stays_in_the_plain_column_alone() -> Non
     assert records.references("github.comment", {"head_repo_id": 42}) == {}
 
 
+def test_no_path_out_of_the_device_names_a_device_only_key() -> None:
+    """Red without the repair (Review 2 of #4439, finding 1): a duplicate of a `github.create_pull_request` whose
+    original's sealed result does not open (another task key, or none) was answered from the plain references, with
+    `head_repo_id`, against the result contract the guest checks. One rule now: every `Operation` read from the store
+    is stripped (`records._row`), the answer of a duplicate is too whatever form its original is known by, and a
+    central executor's copies and re-deliveries are (`central.operations.Executor`)."""
+    plain = {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True, "head_repo_id": 42}
+    row: dict[str, Any] = {field.name: None for field in dataclasses.fields(records.Operation)}
+    row.update(id="01930005-0000-7000-8000-000000000001", task_id=TASK, type="github.create_pull_request")
+    row.update(result=plain, result_ct=None, answer_ct=None)
+    loaded = asyncio.run(records._row(row))
+    assert loaded.result == records.stripped(plain)
+    original = SimpleNamespace(id="d", duplicate_of="o", type="github.create_pull_request")
+    answer = Pipeline.duplicate_answer(cast(Any, original), results.Outcome("succeeded", result=plain))
+    assert answer["result"] == records.stripped(plain)
+    assert records.shaped("github.create_pull_request", answer["result"])
+    # a central executor's own copy, and the result it seals again for the guest's boot key - also from a copy kept
+    # before the rule, which still names the key
+    kem, boot = X25519PrivateKey.generate(), X25519PrivateKey.generate()
+    device, operation, session = (f"01930005-0000-7000-8000-00000000000{n}" for n in (2, 3, 4))
+    executor = SimpleNamespace(kem=kem, device=device, _sign=lambda *_args: "sig")
+    routed = SimpleNamespace(operation=operation, session=session, type="github.create_pull_request")
+    routed.device, routed.boot_key = device, "boot"
+    copy = central_operations.Executor._copy(cast(Any, executor), cast(Any, routed), plain, None)
+    ids = {"executor": device, "operation_id": operation, "session_id": session}
+    own = handover.result_fields(**ids, recipient=device)
+    assert handover.open_result(kem, own, copy.result)[1] == records.stripped(plain)
+    old = dataclasses.replace(
+        copy, result=handover.seal_result(x25519_public_raw(kem), own, op_type=routed.type, result=plain)
+    )
+    sealed, _sig = central_operations.Executor._sealed_result(
+        cast(Any, executor), x25519_public_raw(boot), operation, session, old
+    )
+    to_boot = handover.result_fields(**ids, recipient=handover.BOOT)
+    assert handover.open_result(boot, to_boot, sealed)[1] == records.stripped(plain)
+
+
 # `result->>'key'`, `result->'key'`, `result ? 'key'` (also with a table alias) in the runner's SQL
 _RESULT_KEY = re.compile(r"\bresult\s*(?:->>?|\?)\s*'([a-z0-9_]+)'")
 
@@ -238,6 +282,8 @@ def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
         ("github.push", "fork"),  # `involvement._branched`: the repository the push moved, by its name
         ("github.push", "head_repo_id"),  # the same by its GitHub ID, which decides where both sides name one
         ("github.rebase", "head_repo_id"),  # the same (Review 2 of #4423)
+        ("github.push", "head_repo_id_kept"),  # the ID came from the cache: confirms, never excludes (#4448)
+        ("github.rebase", "head_repo_id_kept"),
         ("github.push", "sha"),  # `involvement.head_of`
         ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),

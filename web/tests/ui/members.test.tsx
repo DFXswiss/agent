@@ -302,7 +302,7 @@ describe('invitations', () => {
     });
     fireEvent.click(screen.getByTestId('members.invites.menu.more'));
     fireEvent.click(screen.getByTestId('members.invites.revoke'));
-    expect(await screen.findByTestId('members.invites.error')).toHaveAttribute('data-code', 'rate_limited');
+    expect(await screen.findByTestId('members.invites.revoke-error')).toHaveAttribute('data-code', 'rate_limited');
     w.client.on(`POST /v1/orgs/${w.org}/invites/${id}/revoke`, async (body) => {
       const entry = (body as { entry: { body: { seq: number } } }).entry;
       const result = await w.hub.append(w.me.id, {
@@ -457,6 +457,10 @@ describe('the list pages of the members and their invitations', () => {
     expect(await screen.findByTestId('members.invites.error')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.queryByTestId('lists.loading')).toBeNull();
     expect(screen.queryByTestId('members.invites.empty')).toBeNull();
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => ({ invites: [], next_before: null, total: 0 }));
+    fireEvent.click(screen.getByTestId('members.invites.error.retry'));
+    expect(await screen.findByTestId('members.invites.empty')).toBeVisible();
+    expect(screen.queryByTestId('members.invites.error')).toBeNull();
   });
 
   it.each(['all', 'invites'])('waits for the log of the organization on the page "%s"', async (page) => {

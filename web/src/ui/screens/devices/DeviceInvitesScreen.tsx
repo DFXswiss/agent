@@ -12,8 +12,9 @@ import { asGiven, byText, useWholeList } from '../../calm/orders';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { InviteErrors } from '../members/InviteErrors';
 import { sameValue } from '../members/lists';
-import { InviteError, inviteKey, InviteMenu, useOpenInvites } from '../members/OpenInvites';
+import { inviteKey, InviteMenu, useOpenInvites } from '../members/OpenInvites';
 import { PagedNotes } from '../members/PagedNotes';
 import { useInviteLabel } from './AddDevice';
 import { DevicesClosed, useDeviceOrg } from './device-org';
@@ -51,7 +52,7 @@ export function DeviceInvitesScreen() {
   const { t, locale } = useI18n();
   const view = useDeviceOrg(org);
   const label = useInviteLabel(view.state, view.directory);
-  const { list, code, revoking, revoke } = useOpenInvites(org, view.admin ? view.head : null);
+  const { list, failed, revoking, revoke } = useOpenInvites(org, view.admin ? view.head : null);
   const items = useMemo(
     () => (list.rows ?? []).map((row): Item => ({ row, label: label(row), busy: revoking, onRevoke: revoke })),
     [list.rows, label, revoking, revoke],
@@ -73,10 +74,10 @@ export function DeviceInvitesScreen() {
       listId="devices.invites"
       title={t('devices.invites.title')}
       back={{ to: devicesPath(org), label: t('devices.title') }}
-      {...((code !== null || list.truncated) && {
+      {...((failed !== null || list.code !== null || list.truncated) && {
         intro: (
           <>
-            <InviteError code={code} />
+            <InviteErrors failed={failed} list={list} testId="devices.invites" />
             <PagedNotes list={list} note="devices.invites.truncated" testId="devices.invites" />
           </>
         ),
@@ -90,7 +91,7 @@ export function DeviceInvitesScreen() {
       sorts={sorts}
       ready={list.rows !== null}
       empty={
-        list.rows === null && code !== null ? null : (
+        list.rows === null && list.code !== null ? null : (
           <p className="text-gray-600" data-testid={none}>
             {t(none)}
           </p>

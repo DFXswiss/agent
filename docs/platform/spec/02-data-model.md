@@ -202,6 +202,17 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `wg_device` [P]
   - Columns: (`wg_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL
   - Notes: effective assignments: explicit and through the organization (ADR-075)
+- Table: `list_total` ([KONZEPT E-101](../KONZEPT.md#e-101), hub migration `20261229204500_list_totals`)
+  - Columns: (`list`,`scope_id`) PK, `list` CHECK in (`outdated_vms`,`device_candidates`,`org_devices`), `scope_id` uuid (a workgroup, or the organization of `org_devices`; no FK), `totals` jsonb (an object of numbers: `all`, and for `org_devices` one per choice of the filters `retired` and `kind`, such as `none.org`)
+  - Notes: the totals that `GET /v1/workgroups/{wg}` with `outdated`, `GET /v1/workgroups/{wg}/device-candidates` and `GET /v1/orgs/{org}/devices` name beside their rows (`agent_hub.workgroups.totals`).
+    The job `workgroups.list_totals` counts the marked ones every 2 s, one process at a time.
+    While a mark of its scope stands, and before its first count, an answer leaves the total of its devices out and counts `outdated_total` from the rows it read.
+    History class `3c`, not exported.
+- Table: `list_total_due` (same migration)
+  - Columns: `id` bigint identity PK, `list` CHECK as above, `scope_id` uuid NULL (NULL: every scope of the list); index (`list`,`scope_id`); the writer may read and delete
+  - Notes: a mark per change that moves a stored total, inserted in the change's own transaction by the triggers `<table>_list_totals*` of `vm`, `wg_device`, `org_member`, `device`, `org` and `wg` (enabled always, so also in a restore) and never unique, so no writer waits for another one's mark.
+    The job removes the marks it read in the transaction of its count; a change that commits meanwhile keeps its own.
+    A change of a device or of an organization's platform access marks every scope.
 - Table: `org_device` [P] **(new, ADR-075)**
   - Columns: (`org_id`,`device_id`) PK, `assigned_seq`, `unassigned_seq` NULL
   - Notes: assignments to the whole organization
@@ -1908,7 +1919,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has the origin `api` or `release` and a `grant_id` or a `person_act`, or neither with the origin `api` into a base that is not `staging` or `main` (an admin's, hub migration `20261229150000_admin_merge_request`), a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
     indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`),
-    (`lease_until`) of the running ones, (`person_act`) of the queued ones that have one, and (`wg_id`, `idempotency_key`) of the hub's requests refused with `workflows_permission_missing` (`merge_request_workflows_refused`, hub migration `20261228225500_auto_merge_state_refused`, read by `agent_hub.automerge.granted`)
+    (`lease_until`) of the running ones, (`person_act`) of the queued ones that have one, (`wg_id`, `idempotency_key`) of the hub's requests refused with `workflows_permission_missing` (`merge_request_workflows_refused`, hub migration `20261228225500_auto_merge_state_refused`, read by `agent_hub.automerge.granted`),
+    and (`org_id`, `repo`, `base`, `created_at`, `id`) of the queued ones of the executor that wait for the hub's facts after a refusal that may hide a merge (`merge_request_waiting`, hub migration `20261230013000_merge_request_waiting`, read by `agent_hub.merging.executor._settle_waiting`)
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant, by an admin without one, or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
     A request with a `person_act` is never claimed: the central executor writes that merge with the person's own account, and the job `personacts.settle` ends the request (`agent_hub.personacts.settle`)
 - Table: `merge_freeze`
@@ -2019,14 +2031,26 @@ The backup exports none of them: a restored hub projects its audit again.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
 - Table: `core_default_head`
-  - Columns: PK `id` bigint (identity), `org_id` (the repository's organization), `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex; null for a deleted branch), `line` bigint (at most `id`), `at` timestamptz
-  - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `line`) INCLUDE (`branch`, `sha`)
-  - Notes: one row per delivered push to a listed core repository's default branch (ADR-695 addendum of 2026-12-29, hub migration `20261229160000_core_default_head`, `agent_hub.automerge.heads.default_pushed` from `agent_hub.pulls.handoff`).
-    `line` is the `id` of the row that began the run of pushes that were not forced and each started where the one before ended, as `core_branch.linear_since` keeps it by time.
-    A forced push, a deleted branch, a lost delivery or one out of order, and the first push after GitHub's default branch changed begin a new line with the row's own `id`; a second hook's copy of the newest push adds no row.
-    The order is the `id`, never a clock; within a line every head is an ancestor of the newest one.
-    The current line is the line of the repository's newest row while that row names the branch `core_repo` names as default.
-    The migration seeds the line from `core_branch.pushed_sha` where the default branch is a listed branch; any other repository begins one with its next push to the default branch.
+  - Columns: PK `id` bigint (identity), `org_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex), `line` bigint NULL (at most `id`), `at` timestamptz, `read` boolean (default false), `stamp` bigint NULL, `checked` bigint NULL (at most `id`), `clean` boolean (default false)
+  - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `sha`) INCLUDE (`line`, `id`)
+  - Notes: one row per delivered push to a listed core repository's default branch, and one per read of the hub that counted a head or found a doubt (ADR-695 addendum of 2026-12-29, hub migrations `20261229160000_core_default_head` and `20261229214500_core_default_head_confirmed`).
+    `org_id` is the repository's organization, `sha` is null for a deleted branch or a head no read may confirm, `line` is null in doubt, and `at` is the hub's clock, never older than the newest row's.
+    `agent_hub.automerge.heads.default_pushed` writes the deliveries from `agent_hub.pulls.handoff`, `heads.confirm_default` the reads from `agent_hub.pulls.reader`.
+    One rule: a head counts only when the hub's own read found it, or a later head of a chain of plain pushes from it, on the default branch, with the repository's newest row still the newest under the repository's advisory lock; a delivery alone never makes a head count.
+    The read decides at once when it found exactly the head of a waiting newest row of the line, otherwise only when it began at least a minute after the newest row; a read within that minute writes nothing.
+    A delivered push keeps the line (`line` of the line's newest row, `read` false: its head waits) only when it is not forced, leaves a head, starts exactly at the head of the line's newest row of the same branch, and GitHub's time of the push (`repository.pushed_at`) is newer than `stamp`, the newest GitHub push time the line knows (a tie is no newer).
+    The line's newest row is the newest row itself, or the newest row of a line before `clean` doubts.
+    After `clean` doubts such a row keeps no read row (`checked` null), so nothing counts until a read finds its head.
+    After a doubt that names a head, a plain push from exactly that head with a newer time, and then from the chain's newest head, writes a chain row: `line` the doubt's `id`, neither `read` nor `clean`, `checked` null, so nothing counts on it.
+    A read that found exactly a chain row's head decides once it began a minute after the doubt (not after the newest row) and goes on with the chain's line.
+    Every other push adds a row in doubt (`line` null): forced, a deleted branch, one that starts elsewhere, one without a time or with an older one (then `sha` null: known to be out of order), the first one after GitHub's default branch changed; a second hook's copy of the newest push adds no row.
+    A read row (`read`, `checked` its own `id`) goes on with the newest row's line when it found that row's head, or with the line of the line's newest row when the newest row is a `clean` doubt and it found that row's head, and begins a line (`line` = its own `id`) when the newest row is another doubt and it found its head.
+    A read that found another head adds a row in doubt with it, also while the line holds, and one that names another default branch than the newest row always does.
+    A read's `stamp` is GitHub's `repository.pushedAt` of the same answer; `checked` is the line's newest read row at or before the row; `clean` marks a row of a counted line, or a doubt from a plain push delivered out of order that named no head and follows a row of a counted line or a clean doubt.
+    The order is the `id`, never a clock; within a line every head is an ancestor of the head of the line's newest row.
+    The function `core_default_line(repo)` answers the current line: the line of the repository's newest row while that row names a head and the branch `core_repo` names as default, its `checked` row is a read of that line, and `gh_delivery_gap` names no push of the repository the hub missed since a minute before that read; else null, and no proof counts.
+    `core_head_chain` counts a `base_sha` only as a head of that line with an `id` up to the newest row's `checked`, and reads the newest such row of each head of a proof once, with its task.
+    Every row from before `20261229214500_core_default_head_confirmed` came from a delivery and has no read row, so its heads count no more; such rows look like a chain, so the first read that begins a minute after the row their line began with and finds the newest row's head continues that line, and its heads count from then on.
     A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them.
     The backup carries the rows of the organization with those of `core_head_write`; without them no proof counts
 - Table: `step_confirmation`
@@ -2555,6 +2579,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - A review carried over to a later head (migration `20261226150000_review_carry`, [ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)): the kind `carried_review` with `carried_from` → `pull_record`, `carried_head` text (the reviewed SHA, never `head_sha`) and `carried_proof` (`patch`, `lists`), the three set exactly on such a record (`pull_record_carried_facts`).
     Unique (`repo_id`, `number`, `head_sha`, `run`) WHERE `kind` = `carried_review` (`pull_record_carried`), and unique (`pull_id`, `head_sha`, `run`) of the same kind (`pull_record_outside_carried`).
     It has the run, passes, models and `automerge_class` of its review and no findings; written by `agent_hub.records.store.carry_record`.
+- Table: `pull_record_wait` [AO] **(new, [ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md))**
+  - Columns: `operation_id` uuid PK, `org_id` uuid, `first_at` timestamptz
+  - Notes: since migration `20261229224200_pull_record_wait`: when a verdict that waits for an observation of the hub first came, in the hub's own time (`agent_hub.records.awaited`).
+    Written once, after the registration it belongs to was rolled back, so it names an operation the hub may not hold and has no reference; read by its key alone.
 - Table: `pull_record_comparison` [AO] **(new, [ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md))**
   - Columns: (`record_id` → `pull_record`, `head_sha`) PK, `org_id`, `repo_id` → `core_repo` NULL, `pull_id` → `pull_record_pull` NULL, `number`, `run` smallint (1, 2), `reviewed_head`, `old_base` and `new_base` NULL, `proof` NULL (`patch`, `lists`), `reason` NULL (`own_commit`, `other_branch`, `too_many`, `own_change`, `too_large`, `unreadable`, `retargeted`), `at`
     `old_base` is the old merge base of the oldest merge since the reviewed head and `new_base` the new one of the last merge compared; without a merge both are that of the head
@@ -2567,7 +2595,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `pull_record_pull` **(new, [pull request records](../pull-request-records.md), last step)**
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` (`owner/name` in lower case), `number`, `head_sha`, `task_id` → `task`, `head_at`, `open_blockers` and `todos_left` integer NOT NULL default 0 (each CHECK >= 0), `created_at`, `updated_at`
   - Keys: unique (`org_id`, `repo`, `number`) (`pull_record_pull_key`); index (`org_id`, `repo`, `head_sha`) (`pull_record_pull_head`, migration `20261224090004_pull_record_pull_head`), the read of a head without a number of `GET /v1/device/core-reviews/{owner}/{name}/{head}`
-    Index (`org_id`, `head_at`) (`pull_record_pull_head_at`, migration `20261226150000_review_carry`), the pass that compares new heads (ADR-2930)
+    Index (`org_id`, `head_at`) (`pull_record_pull_head_at`, migration `20261226150000_review_carry`), the pass that compares new heads (ADR-2930), of the hub before `pull_record_pull_head_named`
+    Index (`org_id`, `GREATEST(head_at, head_moved_at)`) (`pull_record_pull_head_named`, migration `20261229161742_pull_record_pull_head_read`), the same pass since then
   - Notes: since migration `20261223213000_pull_record_pull`: one pull request outside the core repositories of one organization, behind the switch `pull_records_all_repositories`.
     Written only from the involvement rows of `github.create_pull_request`, `github.push` and `github.rebase` (role `rebased`, its new head) a device registers (`agent_hub.records.outside.note`), never from a review: head and task as the device names them, an older registration that arrives later changes nothing (`head_at`).
     The counts are changed by `agent_hub.records.store.insert_record` in the transaction of a review record, and by a new head; no read counts.
@@ -2590,6 +2619,20 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_built_at` timestamptz: the time of the last build; `merge_asked` text (a SHA): the head the job last asked the merge executor for, so it asks once per head.
     Partial index `pull_record_pull_merge_due` (`org_id`, `updated_at`, `id`) of the open rows the last read names no draft, green and mergeable, and `pull_record_pull_merge_ready` (`merge_built_at`, `id`) of the open rows with a build and no failure.
     The history trigger keeps no version for a change of the six columns alone, and `hub.merge_request.origin` also admits `records_outside`.
+    Since migration `20261229161742_pull_record_pull_head_read` ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)):
+    `head_read_at` timestamptz NULL: the start of the newest read of the hub's own that named the head the row keeps, never of a session's read; the history trigger keeps no version for a change of it alone.
+    `head_seen_at` timestamptz NULL: when the hub accepted the session's read that moved the row to its head.
+    `registered_at` timestamptz NULL: the time of the newest registration while a session's read alone names the head, null otherwise; `head_at` is then 1970, so the hub before ADR-4405 does not compare the row's reviews and reads nothing of GitHub because of a verdict.
+    The trigger `pull_record_pull_registered` (BEFORE UPDATE, per row) compares a registration that hub writes with `registered_at`: one that ended no later changes nothing, a newer one takes the row and empties the column.
+    `head_seen_at` makes no row due for a read of the hub, and while `registered_at` is set the comparison of earlier reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read of the head or a registration that names it, however late that one arrives.
+    `head_confirmed_at` timestamptz NULL: when the hub accepted the newest session's read that named the head the row kept already; no older read moves the row, it makes no row due, and the history trigger keeps no version for a change of it alone.
+    `head_moved_at` timestamptz NULL: the start of the hub's own read that moved the row to its head or confirmed one a session's read alone had named.
+    `left_read_at` timestamptz NULL: the newest of `head_read_at`, `head_seen_at`, `head_confirmed_at` and `head_moved_at` the row has lost with a head it left; it orders the reads and keeps no head against a registration.
+    The trigger `pull_record_pull_left` (BEFORE UPDATE, per row) empties each of these four that the write does not set, in every write that changes `head_sha`, whichever hub code writes, so none of them ever speaks for another head than the kept one.
+    `noted_by` uuid NULL: the operation of the newest registration, whose row of `pr_involvement` carries the opaque tag of the pull request, so a session's read is proven to be one of the same pull request; null on an older row.
+    `head_observed` text NULL and `head_observed_at` timestamptz NULL: the head and the time of the hub's newest read that showed one, once a later read that failed or showed none emptied `facts`.
+    The trigger `pull_record_pull_observed` (BEFORE UPDATE, per row) writes them, whichever hub code reads, so no session's read older than that read moves the row, also after a rollback; until then `facts` and `read_at` say the same.
+    A read moves `head_sha` to the head GitHub named only when it began after the newest read and at least five minutes after the newest registration; no read changes the time of the newest registration (`registered_at`, else `head_at`), so a registration that arrives after a read is compared with registrations alone.
   - Since migration `20261224133446_pull_record_pull_recheck`, behind the same switch: `pull_record_pull_due` is made anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour, until `read_due_at` is `infinity` after a week without a change.
     Partial indexes `pull_record_pull_ready_claimed` (`updated_at`, `id`) of the Readies `claimed` or `reverting` and `pull_record_pull_light_claimed` (`updated_at`, `id`) of the starts `claimed`, which the jobs settle after a stop of the hub.
   - Since migration `20261224160514_pull_record_pull_merge_built` (#2598), behind the same switch: `pull_record_pull_merge_due` is made anew as (`org_id`, `merge_built_at` NULLS FIRST, `id`) over the same rows, so the reader builds a row never built first, then the oldest build.
@@ -2891,13 +2934,15 @@ The backup exports none of them: a restored hub projects its audit again.
     the placement judges the free room of the session VMs by the same figures (`agent_hub.scheduler.sessionvms.STATEMENT`, ADR-3028);
     the platform overview finds the work and CI VMs sampled within its window through it instead of every raw sample of that window (rule E-87); derived from the samples, so a replaced row is not kept (§2.10, class `3c`); exported with the device's samples
 - Table: `fleet_answer`
-  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `pages` bytea NULL, `pages_of` bigint NULL (both or none), `form` smallint (0)
+  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `pages` bytea NULL, `pages_of` bigint NULL (both or none), `form` smallint (0), `moved` text NULL
   - Notes: the newest answer of `GET /v1/platform/fleet` the hub built outside the request (ADR-1191 §4, hub migration `20261226085904_fleet_answer`, `agent_hub.platform.fleet_store`):
     its number (`seq`, one more with every answer stored), the hub time it was built for (`built_at`), the answer as the hub writes it without the reader's own parts, the orgs' own parts of the CI checks and what each listed device held in the build's snapshot of its state, pause and class;
     `seq` and `built_at` name the answer together, as `seq` starts again when the row is written anew: a hub process that holds the bytes of that answer reads only the two with the right;
     `pages` the index of that answer the same build prepares - where each row begins, its rank in every order, what the filters compare and the numbers the pages show (hub migration `20261227124027_fleet_answer_pages`, `agent_hub.platform.fleet_pages.prepared`) -, so that a page reads only its rows;
     `pages_of` the `seq` of the answer the index belongs to: a hub of an earlier release stores an answer without one, and its reader makes it then;
     `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form, never one a release with other fields stored;
+    `moved` what an operator, a release or the platform log changed of the devices since the build, as JSON: the devices that left, the changed values of the others, the figures and totals as they stand then, and what each changed device held, which a read compares with the device;
+    `moved` (hub migration `20261229201500_fleet_answer_moved`, `fleet_store.lay`) is stored when the change is made and with every build, so no request counts it (KONZEPT E-101), and it is NULL while nothing changed;
     `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `fleet_device_step`
   - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `measurements` integer (≥ 1), `figures` integer (0..`measurements`), `cpu_use_sum`, `memory_use_sum`, `disk_use_milli_sum`, `use_milli_sum` bigint (≥ 0), `cores` integer NULL (≥ 1);
@@ -3709,6 +3754,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (KONZEPT E-101): `model_name` (written by the job `models.names` from the model catalog of the configuration)
+  - Tables (KONZEPT E-101): `list_total` (counted by the job `workgroups.list_totals` from `device`, `org_member`, `wg_device` and `vm`) and `list_total_due` (the marks of the totals a change moved, removed with their count)
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)

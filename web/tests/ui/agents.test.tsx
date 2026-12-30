@@ -4,7 +4,7 @@
 // agent, never used), no orchestrator,
 // the `?agent=` hint, the dialogs of "Disconnect" and "Disconnect all agents" with a refused attempt, and the account
 // audit with its agent markers.
-import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -569,6 +569,71 @@ describe('AgentsSection', () => {
     expect(states).toHaveLength(72);
     expect(states.filter((state) => state === 'active')).toHaveLength(12);
     expect(states.filter((state) => state === 'revoked')).toHaveLength(60);
+  });
+
+  it('orders by name and searches only once every agent is read', async () => {
+    let agents: unknown[] = [];
+    let fail = false;
+    let release: () => void = () => undefined;
+    let gate = Promise.resolve();
+    const hold = () => {
+      gate = new Promise((resolve) => (release = resolve));
+    };
+    const w = await world({
+      'GET /v1/me/agents': async (_m, target) => {
+        if (target.includes('before=')) {
+          await gate;
+          if (fail) throw new HubError('unavailable', 503);
+        }
+        // two pages of the 72 agents
+        return answerOf(agents, target.replace('limit=100', 'limit=50'));
+      },
+    });
+    const made = (await manyAgents(w)) as Record<string, unknown>[];
+    const id = (at: number) => made[at]!.agent_id;
+    // the first page holds no name that comes first, and one label that does not open: it has no name to order by
+    agents = made.map((agent, at) => (at === 5 ? { ...agent, label_ct: 'AAAA' } : agent)).reverse();
+    const shown = () => screen.getAllByTestId('agents.item').map((item) => item.dataset.agent);
+    hold();
+    mount(w, <AccountCards />, '/settings/agents?sort=name');
+    expect(await screen.findByTestId('agents.all.reading')).toHaveTextContent('once every agent is loaded');
+    // the order of the hub, although the address names the other one
+    expect(shown().slice(0, 2)).toEqual([id(71), id(70)]);
+    const sort = screen.getByTestId('agents.all.sort') as HTMLSelectElement;
+    expect([...sort.options].map((option) => option.value)).toEqual(['newest', 'name']);
+    release();
+    await waitFor(() => expect(shown()[0]).toBe(id(0)));
+    expect(screen.queryByTestId('agents.all.reading')).toBeNull();
+    toEnd('agents.all.rows');
+    expect(shown().at(-1)).toBe(id(5));
+    cleanup();
+
+    hold();
+    fail = true;
+    mount(w, <AccountCards />, '/settings/agents');
+    await waitFor(() => expect(screen.getAllByTestId('agents.item').length).toBeGreaterThan(0));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name or computer' }), {
+      target: { value: 'agent 0' },
+    });
+    // neither a result nor that there is none, not even when the next page does not load
+    const silent = () => {
+      for (const part of ['agents.item', 'agents.empty', 'agents.all.none', 'agents.all.none-loaded'])
+        expect(screen.queryByTestId(part), part).toBeNull();
+    };
+    expect(screen.getByTestId('agents.all.reading')).toBeVisible();
+    silent();
+    release();
+    expect(await screen.findByTestId('agents.load-failed')).toBeVisible();
+    expect(screen.queryByTestId('agents.all.reading')).toBeNull();
+    silent();
+    fail = false;
+    fireEvent.click(screen.getByTestId('agents.retry'));
+    await waitFor(() => expect(shown()).toEqual([id(0)]));
+    // by the computer as well; the agent without an open label is not found, and what the hub can read is not searched
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'mac' } });
+    await waitFor(() => expect(screen.getByTestId('agents.all.count')).toHaveAttribute('data-count', '71'));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'disconnected' } });
+    expect(await screen.findByTestId('agents.all.none')).toBeVisible();
   });
 
   it('lists the whole account audit on its page and reads on with the cursor', async () => {

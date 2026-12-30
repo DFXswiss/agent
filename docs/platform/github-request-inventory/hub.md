@@ -302,7 +302,7 @@ Notes:
 4. In the mode of the shared provider there are two `Scope` objects, the process scope and the merge executor's own (`merging/jobs.py` `wire`), each reading every 300 s.
    After an answer that may lack a further installation's repositories (ADR-2842), and after a failed one, a scope reads again after `INSTALLED_RETRY_SECONDS` 30 s.
    Until every named further installation had a definite answer since the start or a refusal, each of these reads asks for them as well (H-06a).
-5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
+5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `pushedAt` (page one: the newest push time of the line of the default branch, `agent_hub.automerge.heads`), `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
 6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
@@ -377,6 +377,7 @@ Notes:
     A failed exchange keeps nothing; corrected after Review 2 of #4420, its bound depends on where it fails and what follows.
     The first token of an attempt (WRITE, or WORKFLOWS refused only for now): the request goes back `unwritten` without an attempt, looked at again after `executor.RECHECK_SECONDS` 60 s, so at most one per permission set and look, 60 an hour per request.
     WORKFLOWS refused for good (`not_granted`): `github_writer._lacking` asks WRITE once (`_granted`), then the request ends `refused` with `workflows_permission_missing`, or a head not known goes on with WRITE; at most two exchanges, once per attempt.
+    WORKFLOWS refused for good and WRITE refused as well: `_lacking` raises the refusal, and the executor puts the request back `unwritten` without an attempt (`executor._run`, `_back`), looked at again after `RECHECK_SECONDS` 60 s; two exchanges per look, so at most 120 an hour per request, until a token comes or the request is cancelled (Review 2 of #4431).
     The token of the one write more (`_again`) refused only for now: the write ends `unclear`, which costs an attempt, so at most `executor.MAX_ATTEMPTS` 3 per request.
     A failed token of the read after an unclear answer (`executor._retried`): `_unread` puts it back with an attempt after 60 s, and after `MAX_ATTEMPTS` 3 it ends `failed`, so at most 3 per request.
     A late answer: a token past its age or expiry bound where it is published, also after waiting for the lock, is dropped and followed by at most one fresh exchange per ask, and a second late one is `unreachable` (Review 2 of #4390 and of #4420).
@@ -430,6 +431,7 @@ Notes:
     A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
     `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.
     `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, the base (#2598), whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    Since [ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) the read also keeps the head it names; a verdict that waits for the head or moves it asks for no read and moves no row's turn.
     A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.

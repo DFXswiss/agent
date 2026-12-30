@@ -456,32 +456,32 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     stop = {"wg": scene_.wg, "key": "auto-" + str(uuid7()), "now": now}
     statements: dict[str, tuple[str, Any]] = {
         "executor._EXPIRED": (executor._EXPIRED, {"now": now}),
-        "executor._EXPIRED_WAITING": (executor._EXPIRED_WAITING, {"now": now}),
         # the bases of every organization (a writer without an organization limit) and of the writer's ready one
         "executor._BASES": (
             executor._BASES,
-            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None, "stopped": False},
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None},
         ),
         "executor._BASES (ready organization)": (
             executor._BASES,
-            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": [str(org)], "stopped": False},
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": [str(org)]},
         ),
-        # the bases of the requests a cancel stopped while they wait for the hub's facts (`executor._settle_stopped`)
-        "executor._BASES (stopped)": (
-            executor._BASES,
-            {"limit": executor.BASES_PER_PASS, "recheck": recheck, "orgs": None, "stopped": True},
+        # the bases of the requests that wait for the hub's facts (`executor._settle_waiting`); the same over a backlog
+        # of 300,000 queued requests in `test_waiting_timing.py`
+        "executor._WAITING_BASES": (
+            executor._WAITING_BASES,
+            {"limit": executor.BASES_PER_PASS, "recheck": recheck},
         ),
         "executor._OLDEST (queued)": (
             executor._OLDEST,
-            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck, "stopped": False},
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
         ),
         "executor._OLDEST (merge queue)": (
             executor._OLDEST,
-            {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now, "stopped": False},
+            {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
         ),
-        "executor._OLDEST (stopped)": (
-            executor._OLDEST,
-            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck, "stopped": True},
+        "executor._OLDEST_WAITING": (
+            executor._OLDEST_WAITING,
+            {"org": org, "repo": "dfxswiss/front-api", "base": "develop", "recheck": recheck},
         ),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before

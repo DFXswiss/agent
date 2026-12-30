@@ -32,7 +32,8 @@ import { ResponsiveTable } from '../../calm/ResponsiveTable';
 import { DialogActions } from '../../responsive/Sheet';
 import { AccessPicker } from './AccessPicker';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
-import { InviteFailure, statusAttributes, statusKey, useInviteStatuses } from './invite-list';
+import { statusAttributes, statusKey, useInviteStatuses } from './invite-list';
+import { InviteErrors } from './InviteErrors';
 import { sameValue } from './lists';
 import { PagedNotes } from './PagedNotes';
 import '../../../core/i18n/lazy/names';
@@ -249,12 +250,12 @@ export function InviteStatuses(props: {
   readonly allTo: string;
 }) {
   const { t } = useI18n();
-  const { list, code, entries, columns, none, dialog } = useInviteStatuses({ ...props, limit: PREVIEW });
+  const { list, failed, entries, columns, none, dialog } = useInviteStatuses({ ...props, limit: PREVIEW });
   return (
     <Overview total={list.total} more={list.more} allTo={props.allTo} testId="members.invites-list">
       {/* no number beside the card's title: the link below the card names the hub's total (rule E-58) */}
       <Card title={t('members.invites.title')} testId="members.invites">
-        <InviteFailure code={code} />
+        <InviteErrors failed={failed} list={list} testId="members.invites" />
         <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
         {none && (
           <p className="px-4 pb-4 text-sm text-gray-600" data-testid="members.invites.empty">

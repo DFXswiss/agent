@@ -470,6 +470,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
         ),
+        "list_total": (
+            "latest",
+            "at most two rows per workgroup and one per organization: the newest totals of their device lists"
+            " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
+        "list_total_due": (
+            "retention",
+            "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
+            " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
@@ -756,6 +766,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
             " record per session and run at a head and one release record per type, head and task, append-only",
         ),
+        "pull_record_wait": (
+            "record",
+            "at most one per verdict that waited for an observation of the hub, append-only (ADR-4405)",
+        ),
         "pull_record_comparison": (
             "record",
             "at most one per run of a review and head of a pull request that moved on after it, append-only (ADR-2930)",
@@ -774,8 +788,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
         "core_default_head": (
             "record",
-            "one per delivered push to a listed core repository's default branch, append-only (ADR-695); a second"
-            " copy of the newest push adds none",
+            "one per delivered push to a listed core repository's default branch, and one per read that added a head"
+            " or found the line in doubt, append-only (ADR-695); a second copy of the newest push adds none",
         ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),

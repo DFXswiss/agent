@@ -1200,6 +1200,10 @@
   "src/agent_hub/workgroups/routes.py": {
    "OUTDATED_MAX": "page"
   },
+  "src/agent_hub/workgroups/totals.py": {
+   "MARKS_MAX": "page",
+   "SCOPES_MAX": "page"
+  },
   "src/agent_hub/wraps/catchup.py": {
    "ORG_CRED_MAX": "answer"
   },
@@ -2796,6 +2800,7 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
+   "PUSHED_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/read.py": {
@@ -3052,6 +3057,9 @@
   },
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
+  },
+  "src/agent_hub/merging/github_writer.py": {
+   "RATE_LIMIT_STATUSES": "external"
   },
   "src/agent_hub/merging/grants.py": {
    "MAX_OPEN": "open"

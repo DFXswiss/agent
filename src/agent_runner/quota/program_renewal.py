@@ -130,7 +130,7 @@ from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE
 from agent_runner.login.program_login import claims as claims_of
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import claims, need, program_account, reading, refusals, renewal, replaced
+from agent_runner.quota import ahead, claims, need, program_account, reading, refusals, renewal, replaced
 from agent_runner.quota.further import owners
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.program_quota import here
@@ -786,6 +786,8 @@ class ProgramRenewer(OwnLogins):
         """Write `sealed` as the renewal of exactly the record `base`; None after a `version_conflict`. `renewed`:
         it holds the login the provider gave (`cache.send_expecting`), no mark of a refused renewal."""
         version, sig = subscriptions.state_of(int(base["header"]["version"]), base)
+        if renewed:
+            ahead.stored(self.context, _login(sealed))
         if slot.record is None:
             return await cache.put_renewal(
                 self.context, slot.owner, KIND, sealed, version, sig=sig, renewed=renewed, words=base
@@ -821,7 +823,9 @@ class ProgramRenewer(OwnLogins):
             force = force or refused == _login(record)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False
-            return await self._exchange(slot, record, body, now, forced=force)
+            # only due: a new login is read first
+            made = force or ahead.takes(self.context, f"renewal:{record_id}")
+            return made and await self._exchange(slot, record, body, now, forced=force)
         finally:
             body.clear()
 

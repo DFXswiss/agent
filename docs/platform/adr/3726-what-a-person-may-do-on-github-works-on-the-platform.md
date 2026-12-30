@@ -6,6 +6,7 @@ It also amends what [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.m
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28, not built yet): an act needs that the person reaches the repository through the platform.
 For everybody else its page and its order answer as for an unknown repository.
 Reading is enough, an admin of the organization always reaches it, and no grant or write access is added; GitHub goes on judging the right at the write.
+Amended by [ADR-4405](4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) (2026-12-29) for "Ready, checks and comparable actions": a task of an admin records a review of any task's pull request, and a head the hub has not seen yet refuses no review record as outdated.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

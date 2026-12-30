@@ -174,6 +174,11 @@ describe('the outdated VMs of a workgroup', () => {
     const found = await loadWorkgroupDevices(t.context, t.wg, 10);
     expect(t.client.of(route)[0]!.target).toBe(`/v1/workgroups/${t.wg}?outdated=10`);
     expect([found.outdatedTotal, outdatedVms(found.devices).length]).toEqual([14, 1]);
+    // an older hub says nothing of more; between a change and its count the hub names no number, but still says it
+    expect(found.outdatedMore).toBe(false);
+    t.client.on(route, () => ({ outdated_more: true, devices: [{ device_id: 'd1', vms: [vm] }], members: [] }));
+    const uncounted = await loadWorkgroupDevices(t.context, t.wg, 10);
+    expect([uncounted.outdatedTotal, uncounted.outdatedMore]).toEqual([null, true]);
   });
 });
 

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names no read of the pull request with a review record and does not register a second read of it, so in a repository the hub's App may not read its record at a head pushed past the platform is refused head_not_seen however often it is given; and it reads that reason and other_task without the head, the task and the step that works"}
