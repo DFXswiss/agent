@@ -382,6 +382,40 @@ describe('MailboxesSection', () => {
     await waitFor(() => expect(screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/)).toHaveLength(1));
   });
 
+  it('orders the mailboxes by name once every one is read', async () => {
+    const { t, hub } = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000002${10 + n}`;
+    for (let n = 0; n < 27; n += 1) await hub.add(id(n), body({ name: `box-${99 - n}` }));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const request = t.client.request.bind(t.client);
+    vi.spyOn(t.client, 'request').mockImplementation(async (method, target, options) => {
+      if (target.startsWith('/v1/me/mailboxes?') && target.includes('before=')) await gate;
+      return request(method, target, options);
+    });
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m?sort=name');
+    const cards = () => screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/).map((card) => card.dataset.testid);
+    // until then in the order of the hub, and the page says so
+    expect(await screen.findByTestId('mailboxes.all.reading')).toHaveTextContent('once every mailbox is loaded');
+    await waitFor(() => expect(cards()[0]).toBe(`mbcard.${id(0)}`));
+    release();
+    await waitFor(() => expect(cards()[0]).toBe(`mbcard.${id(26)}`));
+    expect(screen.queryByTestId('mailboxes.all.reading')).toBeNull();
+    fireEvent.change(screen.getByTestId('mailboxes.all.sort'), { target: { value: 'changed' } });
+    await waitFor(() => expect(cards()[0]).toBe(`mbcard.${id(0)}`));
+  });
+
+  it('puts a mailbox without a name last in the order by name', async () => {
+    const { t, hub } = await world();
+    const id = (n: number) => `0190f000-0000-7000-8000-0000000002${10 + n}`;
+    await hub.add(id(0), body());
+    await hub.add(id(1), body({ name: 'box-b' }));
+    await hub.add(id(2), body({ name: 'box-a' }));
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m?sort=name');
+    const cards = () => screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/).map((card) => card.dataset.testid);
+    await waitFor(() => expect(cards()).toEqual([2, 1, 0].map((n) => `mbcard.${id(n)}`)));
+  });
+
   it('keeps the draft of the mailbox being changed while a search does not find it', async () => {
     const { t, hub } = await world();
     await twelve(hub);
@@ -437,6 +471,9 @@ describe('MailboxesSection', () => {
     act(() => names(t));
     expect(shown()[0]).toHaveTextContent('Main (Acme)');
     expect(shown()[1]).toHaveTextContent(WG2.slice(0, 8));
+    // by name: the start of an ID stands before a word
+    fireEvent.change(screen.getByTestId('mailboxes.workgroups.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(screen.getAllByRole('listitem')[0]).toHaveTextContent(WG2.slice(0, 8)));
   });
 
   it('reads a further page of the mailboxes at the end of its list page', async () => {

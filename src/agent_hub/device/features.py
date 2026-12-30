@@ -244,6 +244,10 @@ MAC_REFUSAL = "mac.refusal"
 names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
 `agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
 runner's parser refuses it, so it reads the neutral reason of the code as before."""
+CHILD_REFUSAL = "child.refusal"
+"""The runner reads `child_refused` of a registration answer (contracts/changes/CHILD-REFUSED.md): the hub names why it
+refused a `subagent.request` and what is allowed (`agent_hub.operations.child_refusal`) only to such a device, whose
+parser takes the field; an older runner's parser refuses it, so it reads the neutral reason of the code as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -570,7 +574,11 @@ Since `subscriptions.own` (ADR-1882, "Built: the own sessions as a use") every r
 valid announcement is 72 tokens. A hub of 72 keeps them all and has no room for another one, so the bound rises to 80
 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,639 bytes of header value, and `devices[].features` takes 80. The
 token sorts before `subscriptions.own_words`: a hub of 64, 60, 56, 52 or 48 cuts it or one more token for it, only of a
-fully configured central executor."""
+fully configured central executor.
+
+Since `child.refusal` (ADR-4487) every runner announces one more, so the largest valid announcement is 73 tokens and 80
+leaves room for seven. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully
+configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

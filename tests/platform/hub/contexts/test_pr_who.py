@@ -16,7 +16,7 @@ from agent_hub.crypto import context
 from agent_hub.operations import limits
 from tests.platform.hub.agents.support import agent_client, stored_agent
 from tests.platform.hub.autofix.support import without_auto_fix
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, rounds_within
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, rounds_within, stored_states
 from tests.platform.hub.contexts.test_pr_involvement import done, involve, path, sealed, subagent
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
@@ -174,6 +174,7 @@ def test_the_list_names_the_newest_title_of_each_listed_task(checkpoints: Checkp
     scene, desk = ops.scene, ops.desk
     task, _main, _review = created(checkpoints, ops)  # two title events
     titled(ops, task, 1)
+    stored_states(checkpoints)
     path = f"/v1/workgroups/{scene.wg}/pr-links"
     status, page = error(scene.reader.browser.get(path, params={"state": "open"}))
     assert status == 200

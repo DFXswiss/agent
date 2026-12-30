@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, ignores, readied, review_columns, standing, unchanged
+from agent_hub.automerge import hubdecide, hubfacts, ignores, mirrored, readied, review_columns, standing, unchanged
 from agent_hub.coordinator import jobs as coordinator_jobs
 from agent_hub.merging import requests
 from agent_hub.pulls import derive, handoff
@@ -31,7 +31,21 @@ from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, PU
 from tests.platform.hub.automerge.test_hubfacts_told import told_scene
 from tests.platform.hub.automerge.test_hubfacts_unchanged import NEXT, OWN, Lane, red
 from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _many, _row
-from tests.platform.hub.automerge.test_mirrored import AUTHOR, HUMAN, MERGE, PERSON, STATES, Scene, State, at, listed
+from tests.platform.hub.automerge.test_mirrored import (
+    AUTHOR,
+    HIDDEN,
+    HUMAN,
+    MERGE,
+    PASSED,
+    PERSON,
+    STATES,
+    Scene,
+    State,
+    at,
+    gap,
+    listed,
+    ordinary,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.ghmirror import test_checks as checks
 
@@ -456,6 +470,7 @@ AFTER: dict[str, Callable[[Readied], object]] = {
     "the setting of the ignored rows": asks_repairs,
     "no note": lambda _draft: TOLD.clear(),
     "a restart": lambda _draft: hubfacts.reset(),
+    "a lost delivery of a check": lambda draft: gap(draft.scene, "check_run", closed_by="expired"),
     "aged facts": lambda draft: draft.scene.clock.advance(hubfacts.REBUILD_S + 1),
     "a check of the merge commit": lambda draft: another_merge_commit(
         draft, checks.run(9, "completed", 6, conclusion="failure", name="test", sha=OWN)
@@ -485,6 +500,125 @@ def test_every_other_change_and_every_doubt_builds_again(draft: Readied, name: s
     AFTER.get(name, nothing)(draft)
     assert draft.build() > 1
     assert built < draft.kept()[1] == draft.scene.clock()
+
+
+HEAD_RUNS = f"/repos/{REPO}/commits/{HEAD}/check-runs"
+
+
+@pytest.fixture
+def hiding(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Readied:
+    """A draft whose failed run GitHub never delivered: a newer pass of its name hides it in every row of the hub."""
+    draft = Readied(stored, monkeypatch, ordinary(PASSED, pull=DRAFT))
+    assert draft.kept()[0]["red_checks"] is False
+    draft.github.world.lists[HEAD_RUNS] = [HIDDEN["check_run"], *draft.github.world.lists[HEAD_RUNS]]
+    return draft
+
+
+def given_up(draft: Readied) -> None:
+    gap(draft.scene, "check_run", closed_by="expired")
+
+
+def behind(draft: Readied) -> None:
+    draft.scene.execute("UPDATE hub.gh_hook_health SET compared_at = NULL")
+
+
+def foreign_gap(draft: Readied) -> None:
+    gap(draft.scene, "issue_comment", repository=checks.REPO_ID + 1)
+
+
+def not_reconciled(draft: Readied) -> None:
+    draft.stored.reconciled(draft.scene.clock() - timedelta(seconds=mirrored.RECONCILED_S + 1))
+
+
+def uncertain(draft: Readied) -> None:
+    """A run of a workflow whose own run the hub does not hold: `ci.head_checks` says `unsettled`."""
+    draft.scene.execute(
+        "UPDATE hub.gh_check_run SET app_slug = 'github-actions', suite_id = 999 WHERE name = 'integration'"
+    )
+
+
+UNLOADED: dict[str, Callable[[Readied], object]] = {
+    "the ledger is behind": behind,
+    "a comment of another repository is missing": foreign_gap,
+    "the reader did not reconcile": not_reconciled,
+}
+"""States in which the build gets no mirror, each for a reason that says nothing of the head's checks."""
+
+
+@pytest.mark.parametrize("name", ["the gap is open", "the rows are uncertain", *UNLOADED])
+def test_a_ready_after_a_known_loss_asks_github_whatever_the_mirror_proves(hiding: Readied, name: str) -> None:
+    """The security finding of the reviews of #4451: only a loaded mirror named the loss (`Mirrored.doubted`). Red
+    before: without one, or with uncertain rows, the Ready kept the draft's green facts over the lost failure."""
+    built = hiding.kept()[1]
+    hiding.out_of_draft()
+    if name == "the gap is open":
+        gap(hiding.scene, "check_run")
+    else:
+        given_up(hiding)
+        {**UNLOADED, "the rows are uncertain": uncertain}[name](hiding)
+    held = hiding.scene.load()
+    assert (held is None) is (name != "the rows are uncertain")
+    assert held is None or (held.head, held.doubted) == (None, None)
+    assert hiding.build() > CARRIED
+    facts, now, *_rest = hiding.kept()
+    assert built < now == hiding.scene.clock()
+    assert (facts["draft"], facts["checks"], facts["red_checks"]) == (False, "failure", True)
+
+
+@pytest.mark.parametrize("name", [name for name in UNLOADED if name != "the reader did not reconcile"])
+def test_a_ready_without_a_loss_keeps_the_facts_whatever_the_mirror_proves(draft: Readied, name: str) -> None:
+    """The other side: no build and no request more than before the ledger was asked. Without a reconciliation no tip
+    of the base is proven (`standing.tips`), so that Ready was always built."""
+    built = draft.kept()[1]
+    draft.out_of_draft()
+    UNLOADED[name](draft)
+    assert draft.scene.load() is None
+    assert draft.build() == CARRIED
+    facts, now, *_rest = draft.kept()
+    assert (facts["draft"], now) == (False, built)
+
+
+def test_a_loss_older_than_every_row_counts_for_a_ready(hiding: Readied) -> None:
+    """It looks back as a build does: `BEFORE_S` before the oldest row, which may lie long before the opening."""
+    early = checks.when(-5 * 24 * 60)
+    hiding.scene.execute("UPDATE hub.gh_check_run SET as_of = %s WHERE id = 1", early)
+    hiding.out_of_draft()
+    gap(hiding.scene, "check_run", closed_by="expired", minute=-6 * 24 * 60)
+    behind(hiding)
+    assert hiding.build() > CARRIED
+    assert hiding.kept()[0]["red_checks"] is True
+
+
+def test_a_loss_long_before_every_row_costs_a_ready_nothing(draft: Readied) -> None:
+    draft.out_of_draft()
+    gap(draft.scene, "check_run", closed_by="expired", minute=-mirrored.BEFORE_S // 60 - 1)
+    behind(draft)
+    assert draft.build() == CARRIED
+
+
+def test_a_ready_during_a_rebuild_of_the_mirror_is_built(draft: Readied) -> None:
+    """The rows the rebuild cleared do not show how old the head is, so how far to look back is unknown."""
+    draft.out_of_draft()
+    draft.scene.execute("UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'")
+    assert draft.build() > CARRIED
+    assert draft.kept()[1] == draft.scene.clock()
+
+
+def test_a_pull_request_without_a_row_is_doubtful(draft: Readied) -> None:
+    with draft.stored.desk.hub.pool.connection() as connection:
+        assert not mirrored.doubtful(connection, *draft.key, draft.scene.clock())
+        assert mirrored.doubtful(connection, draft.key[0], NUMBER + 1, draft.scene.clock())
+
+
+def test_a_loss_the_ledger_finds_during_the_read_of_a_ready_builds_again(
+    hiding: Readied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The build that follows asks GitHub too, although the mirror it got was loaded before the loss (`doubt`)."""
+
+    async def found(_read: hubfacts.AppRead) -> None:
+        gap(hiding.scene, "check_run")
+
+    assert while_github_answers(hiding, monkeypatch, found)["red_checks"] is True
 
 
 def test_a_change_during_the_read_is_never_taken_for_known(draft: Readied, monkeypatch: pytest.MonkeyPatch) -> None:

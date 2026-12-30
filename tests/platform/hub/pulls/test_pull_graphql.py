@@ -430,19 +430,79 @@ def test_a_page_of_the_reconciliation() -> None:
     assert (empty.default_branch, empty.guard) == (None, ())
 
 
-def test_the_first_page_names_the_newest_push_time_of_the_repository() -> None:
-    """Review 1 of #4440, finding 2: the read's `stamp` is GitHub's `pushedAt` of the same answer, never the hub's
-    clock; a page without it or with null names none, one that is no time makes the answer invalid."""
-    pushed = graphql.parse_page(page_answer(pushedAt="2026-12-29T20:00:05Z"), first=True, guard=False, branches=())
-    assert pushed.pushed == 1798574405
-    assert graphql.parse_page(page_answer(), first=True, guard=False, branches=()).pushed is None
-    assert graphql.parse_page(page_answer(pushedAt=None), first=True, guard=False, branches=()).pushed is None
-    assert graphql.parse_page(page_answer(pushedAt="x"), first=False, guard=False, branches=()).pushed is None
-    with pytest.raises(graphql.AnswerInvalid):
-        graphql.parse_page(page_answer(pushedAt="yesterday"), first=True, guard=False, branches=())
-    with pytest.raises(graphql.AnswerInvalid):
-        graphql.parse_page(page_answer(pushedAt=7), first=True, guard=False, branches=())
-    assert "pushedAt @include(if: $first)" in graphql.reconcile_query(1)
+def compared(status: str, head: str, *, ahead: Any = 0, tip: str = SHA) -> dict[str, Any]:
+    """GitHub's comparison of the default branch at `tip` with the commit `head`."""
+    return {"status": status, "aheadBy": ahead, "baseTarget": {"oid": tip}, "headTarget": {"oid": head}}
+
+
+def test_the_first_page_names_what_github_says_the_default_branch_contains() -> None:
+    """ADR-695 addendum of 2026-12-30: the first page asks GitHub, in the same request, to compare the default branch
+    with each wanted head (`base<i>`), and names the tip and exactly the heads GitHub answered contained at that tip.
+    Every answer of another form names nothing contained and never makes the read invalid; no `pushedAt` is asked."""
+    query = graphql.reconcile_query(1, 0, 2)
+    assert "$base0: String!" in query
+    assert "$base1: String!" in query
+    assert "pushedAt" not in query
+    assert "base1: compare(headRef: $base1) { status aheadBy baseTarget { oid } headTarget { oid } }" in query
+    assert "compare" not in graphql.reconcile_query(1)
+    other, again = "c" * 40, "d" * 40
+    bases = ("a" * 40, SHA, other, again, "e" * 40, "f" * 40, "1" * 40, "2" * 40)
+    default = {
+        "name": "main",
+        "target": {"oid": SHA.upper()},
+        "base0": compared("BEHIND", bases[0]),
+        "base1": compared("IDENTICAL", bases[1]),
+        "base2": compared("DIVERGED", other, ahead=1),
+        "base3": compared("BEHIND", again, tip=other),  # compared with another tip: no answer for this one
+        "base4": compared("BEHIND", other),  # another head than asked
+        "base5": compared("BEHIND", "f" * 40, ahead=True),
+        "base6": None,  # a head GitHub cannot resolve
+    }
+    page = graphql.parse_page(page_answer(defaultBranchRef=default), first=True, guard=False, branches=(), bases=bases)
+    assert (page.default_branch, page.default_tip, page.contained) == ("main", SHA, bases[:2])
+    # outside only for a comparison of exactly the asked head and the tip with something ahead; anything else no answer
+    assert page.compared == {**dict.fromkeys(bases), bases[0]: True, bases[1]: True, other: False}
+    unnamed = graphql.parse_page(
+        page_answer(defaultBranchRef={"name": "main", "base0": compared("BEHIND", bases[0])}),
+        first=True,
+        guard=False,
+        branches=(),
+        bases=bases[:1],
+    )
+    assert (unnamed.default_tip, unnamed.contained) == (None, ())
+    found = graphql.ancestry({"target": {"oid": "x"}, "base0": compared("BEHIND", bases[0])}, bases[:1])
+    assert found == (None, {bases[0]: None})
+    assert graphql.ancestry(None, bases) == (None, dict.fromkeys(bases))
+    assert graphql.ancestry(default, (bases[2],))[1] == {bases[2]: None}, "base0 compared another head than asked"
+    later = graphql.parse_page(
+        page_answer(defaultBranchRef=default), first=False, guard=False, branches=(), bases=bases
+    )
+    assert (later.default_tip, later.contained) == (None, ())
+
+
+def test_github_s_rest_compare_reads_as_the_comparison_of_the_first_page() -> None:
+    """Second analysis of #4457, point 3, and the third, point 5: for what the first page left unanswered the reader
+    asks the REST compare `/repos/{repo}/compare/{tip}...{commit}`, read as `ancestry` reads a comparison: contained for
+    `behind` or `identical` with nothing ahead and exactly the asked commit as the merge base, outside for `ahead` or
+    `diverged` with something ahead, each only when GitHub compared exactly the tip; anything else no answer."""
+    commit = "d" * 40
+
+    def rest(status: Any, ahead: Any = 0, base: Any = SHA, merge: Any = commit) -> dict[str, Any]:
+        answer = {"status": status, "ahead_by": ahead, "base_commit": {"sha": base}, "commits": []}
+        return answer | {"merge_base_commit": {"sha": merge}}
+
+    assert graphql.compared_rest(rest("behind"), SHA, commit) is True
+    assert graphql.compared_rest(rest("identical", merge=SHA), SHA, SHA) is True
+    assert graphql.compared_rest(rest("diverged", 3, merge="e" * 40), SHA, commit) is False
+    assert graphql.compared_rest(rest("ahead", 1, merge=SHA), SHA, commit) is False
+    assert graphql.compared_rest(rest("behind", base="c" * 40), SHA, commit) is None, "another tip than asked"
+    assert graphql.compared_rest(rest("behind", merge="e" * 40), SHA, commit) is None, "another merge base"
+    assert graphql.compared_rest(rest("behind", merge=None), SHA, commit) is None, "no merge base"
+    assert graphql.compared_rest(rest("identical", merge=SHA), SHA, commit) is None, "the tip is not the commit"
+    assert graphql.compared_rest(rest("behind", ahead=True), SHA, commit) is None
+    assert graphql.compared_rest(rest("diverged", 0), SHA, commit) is None
+    assert graphql.compared_rest({"status": "behind", "ahead_by": 0}, SHA, commit) is None
+    assert graphql.compared_rest(None, SHA, commit) is None
 
 
 @pytest.mark.parametrize(

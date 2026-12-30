@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "epoch": 2,
+      "tag": "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo",
+      "sealed": null,
+      "task_id": "01930033-0000-7000-8000-000000000004",
+      "session_id": "01930033-0000-7000-8000-000000000005",
+      "linked_by": null,
+      "created_at": "2026-11-24T12:00:00.000Z",
+      "outcome": null,
+      "outcome_at": null,
+      "assignee_id": null,
+      "stale": true,
+      "person_id": "01930033-0000-7000-8000-000000000006",
+      "state": "open",
+      "state_reason": null,
+      "opened_at": "2026-11-24T12:00:00.000Z",
+      "opened_known": true,
+      "age": "3d"
+    }
+  ],
+  "next_cursor": null,
+  "counts": {
+    "open": 1,
+    "conflict": 0,
+    "untold": 0,
+    "waiting": 1,
+    "stale": 1,
+    "unknown": 6,
+    "unknown_reasons": {
+      "not_core": 3,
+      "not_tied": 2,
+      "not_read_yet": 1,
+      "read_failed": 0
+    },
+    "obligation": 2
+  },
+  "total": 1
+}

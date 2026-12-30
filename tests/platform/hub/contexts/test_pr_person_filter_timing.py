@@ -24,7 +24,7 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass
 from tests.platform.hub.contexts.test_merge_obligations_timing import LIMIT as OBLIGATIONS_LIMIT
 from tests.platform.hub.contexts.test_merge_obligations_timing import LINKS, OPEN_EVERY
 from tests.platform.hub.contexts.test_merge_obligations_timing import SEEDED as OBLIGATIONS_SEEDED
@@ -53,6 +53,7 @@ def test_the_open_pull_requests_of_one_person_answer_within_100_ms(
     with monkeypatch.context() as seeding:
         seeding.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
         seed(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
@@ -132,6 +133,8 @@ def test_the_open_obligations_of_one_person_answer_within_100_ms(
         "UPDATE hub.task SET assignee_id = %s WHERE id IN (SELECT id FROM seeded_task WHERE n %% 3 = 0)",
         (scene.reader.id,),
     )
+    held_open(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *OBLIGATIONS_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 

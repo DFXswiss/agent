@@ -571,6 +571,41 @@ describe('AgentsSection', () => {
     expect(states.filter((state) => state === 'revoked')).toHaveLength(60);
   });
 
+  it('has the hub list the agents oldest first, also of one half, and offers no such order without it', async () => {
+    let agents: unknown[] = [];
+    const targets: string[] = [];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => {
+        targets.push(target);
+        const oldest = target.includes('sort=oldest');
+        return answerOf(oldest ? [...agents].reverse() : agents, target);
+      },
+    });
+    agents = await manyAgents(w);
+    mount(w, <AccountCards />, '/settings/agents?state=live');
+    const shown = () => screen.getAllByTestId('agents.item').map((item) => item.dataset.agent);
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    const newest = shown();
+    const sort = screen.getByTestId('agents.all.sort') as HTMLSelectElement;
+    fireEvent.change(sort, { target: { value: 'oldest' } });
+    // the control stays while the order is read
+    expect(screen.getByTestId('agents.all.sort')).toHaveValue('oldest');
+    await waitFor(() => expect(shown()).toEqual([...newest].reverse()));
+    expect(targets.at(-1)).toBe('/v1/me/agents?limit=100&state=live&sort=oldest');
+    cleanup();
+    const before = await world({
+      'GET /v1/me/agents': (_m, target) => {
+        if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+        return answerOf(agents, target);
+      },
+    });
+    agents = await manyAgents(before);
+    mount(before, <AccountCards />, '/settings/agents?state=live&sort=oldest');
+    await waitFor(() => expect(shown()).toEqual(newest));
+    const options = [...(screen.getByTestId('agents.all.sort') as HTMLSelectElement).options];
+    expect(options.map((option) => option.value)).toEqual(['newest', 'name']);
+  });
+
   it('orders by name and searches only once every agent is read', async () => {
     let agents: unknown[] = [];
     let fail = false;
@@ -600,7 +635,7 @@ describe('AgentsSection', () => {
     // the order of the hub, although the address names the other one
     expect(shown().slice(0, 2)).toEqual([id(71), id(70)]);
     const sort = screen.getByTestId('agents.all.sort') as HTMLSelectElement;
-    expect([...sort.options].map((option) => option.value)).toEqual(['newest', 'name']);
+    expect([...sort.options].map((option) => option.value)).toEqual(['newest', 'oldest', 'name']);
     release();
     await waitFor(() => expect(shown()[0]).toBe(id(0)));
     expect(screen.queryByTestId('agents.all.reading')).toBeNull();

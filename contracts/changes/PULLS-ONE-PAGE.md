@@ -23,6 +23,8 @@ While the switch is off the hub answers exactly as before and the web client sho
 
 ## Hub
 
+Since PULLS-LINK-STATES.md the person of each link and every figure per person are stored rows; the points below on how a request found and counted them describe the hub before it.
+
 - The person is a condition per row of the links the other conditions found (`person_filter`): for the open list the open links of one workgroup from the partial index `pr_link_open`, then one lookup of the task's primary key and of an agent's per row, the lookups the column `person_id` makes already.
 - The aggregate of `conflict` and `waiting` (`_open_counts`) takes the same condition inside its subquery of the open links, and `untold` (`untold_count_of` in `agent_hub.contexts.store`) the statement `watch._UNTOLD_COUNT`, unchanged, with the same rule over the link and its task that statement joins already.
 - `untold_count_of` takes `watch._UNTOLD_COUNT` with the counted-link condition (PR-LINK-SAME.md), with or without `person`.

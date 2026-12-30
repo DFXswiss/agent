@@ -50,8 +50,9 @@ OFF_S = 300.0
 START_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 """A start's ID, a UUIDv7 (the area refuses another one before it asks the hub)."""
 OUTCOMES = frozenset({"taken", "refused"})
-WAITING = ("head_not_synced", "archive_not_synced")
-"""What a start of ADR-4463 waits for of the controller's own regular poll (KONZEPT E-93): no read answers the start."""
+WAITING = ("head_not_synced",)
+"""What a start of ADR-4463 waits for: the controller's poll does not follow the head, and is not made to for the start
+(KONZEPT E-93)."""
 REASONS = frozenset(
     {
         "unknown_check",

@@ -13,20 +13,20 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
-from agent_hub.contexts import same, store
+from agent_hub.contexts import linkstates, same, store
 from agent_hub.crypto import context
-from agent_hub.db.pool import transaction
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, link_pass, stored_states
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -120,7 +120,9 @@ def aliases(*epochs: int, number: int = 4212) -> list[dict[str, Any]]:
 
 
 def first_page(ops: Ops, **query: str) -> dict[str, Any]:
-    """The first page of the workgroup's open list (the page `/o/<org>/pulls` reads), with its figures."""
+    """The first page of the workgroup's open list (the page `/o/<org>/pulls` reads), with its figures, after the hub
+    read the pull request of every link and stored the states."""
+    stored_states(ops, one=True)
     status, found = error(
         ops.scene.reader.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links", params={"state": "open", **query})
     )
@@ -693,10 +695,6 @@ def _check_invariant(connection: Any, wg: UUID, told: bool, path: list[str]) -> 
     for root, members in roots.items():
         oldest = min(members, key=lambda row: (row[2], int(row[0]), str(row[1]).encode()))
         assert (int(oldest[0]), str(oldest[1])) == root, (path, "the root is not the oldest", root)
-    counted = connection.execute(
-        f"SELECT count(*) FROM hub.pr_link l WHERE l.wg_id = %s AND l.outcome IS NULL{same.counted('l')}", (wg,)
-    ).fetchone()
-    assert counted == (len(roots),), (path, counted, roots)
     if told:
         assert len(roots) <= 1, (path, "the links the hub was told about are counted twice", roots)
 
@@ -772,28 +770,20 @@ def test_the_invariant_holds_after_every_sequence_of_up_to_three_writes(ops: Ops
 
 
 def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:
-    """`untold` of `counts` reads the same counted links as the rows (`store.open_facts` over the rows of the list)."""
+    """The stored figure `untold` counts the counted link of a pull request alone."""
     hub, wg = ops.hub, UUID(ops.scene.wg)
     _first, creator = ops.session()
     assert link(ops, creator, 1) == (200, {"replayed": False})
     rotate(ops, 2)
     _second, continuer = ops.session()
     assert resolve(ops, continuer, 2) == (200, {"replayed": False})
+    stored_states(ops, one=True)
     hub.clock.advance(30 * DAY)  # past the bound of ADR-608 for both links (neither was read by the watch)
 
     def untold() -> int:
+        link_pass(ops)
         with hub.pool.connection() as connection:
-            found = store.list_links(
-                connection,
-                wg,
-                task_id=None,
-                cursor=None,
-                limit=10,
-                now=hub.clock(),
-                online_seconds=60,
-                open_only=True,
-            )
-        return int(found["counts"]["untold"])
+            return int(store.counts(connection, wg, store.Choice(state="open"))["untold"])
 
     assert untold() == 2
     with hub.pool.connection() as connection, connection.transaction():
@@ -935,29 +925,17 @@ def test_a_pull_request_continued_after_its_task_closed_shows_the_watched_link(o
     assert (mine["counts"]["open"], mine["counts"]["conflict"], mine["counts"]["untold"]) == (1, 1, 1)
 
 
-class Recording:
-    """A connection that keeps every statement with its parameters."""
-
-    def __init__(self, connection: Any) -> None:
-        self.connection = connection
-        self.statements: list[tuple[str, Any]] = []
-
-    def execute(self, query: str, params: Any = None) -> Any:
-        self.statements.append((query, params))
-        return self.connection.execute(query, params)
-
-
 OPEN, WATCHED, ENDED, MARKED = 620, 3000, 3000, 100
-"""The links of the plan below in the mix of the measured list: open ones, those only the conflict watch holds merged,
+"""The links of the plan below in the mix of a large workgroup: open ones, those only the conflict watch holds merged,
 those with an outcome, and the open links marked with the one before them."""
 
 
-def test_the_open_list_reads_the_links_of_a_pull_request_by_their_key_without_statistics(
+def test_the_job_reads_the_links_of_a_pull_request_by_their_key_without_statistics(
     ops: Ops, migrated_db: HubDatabase
 ) -> None:
-    """A table just filled, before the first statistics (its autovacuum is off): the planner expects one open link in
-    the workgroup. It must read the links of a pull request by their key all the same (`same._members`, the index
-    `pr_link_root`), never every open link for each open one (ADR-1191)."""
+    """A table just filled, before the first statistics (its autovacuum is off): the planner expects few links in the
+    workgroup. The job must find the links of a pull request by their key all the same (`same.members`, the index
+    `pr_link_root`), never by reading every link for each one (ADR-1191)."""
     task, _session = ops.session()
     with migrated_db.admin() as admin:
         admin.execute("ALTER TABLE hub.pr_link SET (autovacuum_enabled = off)")
@@ -978,28 +956,14 @@ def test_the_open_list_reads_the_links_of_a_pull_request_by_their_key_without_st
         2 * MARKED,
         ops.scene.wg,
     )
-    ops.desk.execute(
-        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
-        " SELECT %s, 1, lpad(i::text, 42, '0') || 'A', 'merged', now(), now() FROM generate_series(%s::int, %s::int) i",
-        ops.scene.wg,
-        OPEN + 1,
-        OPEN + WATCHED,
-    )
-    with transaction(ops.hub.pool) as connection:
-        recording = Recording(connection)
-        page = store.list_links(
-            cast(Any, recording),
-            UUID(ops.scene.wg),
-            task_id=None,
-            cursor=None,
-            limit=50,
-            now=ops.hub.clock(),
-            online_seconds=120,
-            open_only=True,
-        )
-        assert page["counts"]["open"] == OPEN - MARKED
-        [(query, params)] = [found for found in recording.statements if same.counted_link() in found[0]]
-        ((plan,),) = connection.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
+    wg = UUID(ops.scene.wg)
+    keys = [(1, f"{number:042d}A") for number in range(1, linkstates.BATCH + 1)]
+    params = linkstates._params(wg, keys)
+    with ops.hub.pool.connection() as connection:
+        found = connection.execute(linkstates._GROUPS, params, prepare=False).fetchall()
+        ((plan,),) = connection.execute("EXPLAIN (FORMAT JSON) " + linkstates._GROUPS, params, prepare=False).fetchall()
+    assert {(row[2], row[3]) for row in found} == set(keys)
+    assert len({(row[0], row[1]) for row in found}) == linkstates.BATCH // 2  # each pair is one pull request
     with migrated_db.admin() as admin:
         statistics = "SELECT count(*) FROM pg_catalog.pg_stats WHERE schemaname = 'hub' AND tablename = 'pr_link'"
         assert admin.execute(statistics).fetchone() == (0,), "the table was analyzed: another state was planned"
@@ -1007,10 +971,61 @@ def test_the_open_list_reads_the_links_of_a_pull_request_by_their_key_without_st
     while nodes:
         node = nodes.pop()
         nodes += node.get("Plans", [])
-        if node.get("Relation Name") == "pr_link" and node["Alias"] in ("same_link", "same_age"):
+        if node.get("Relation Name") == "pr_link":
             read[node["Alias"]] = node.get("Index Cond") or node.get("Recheck Cond") or ""
-    assert set(read) == {"same_link", "same_age"}, plan
     # the whole key: by the epoch alone the index would still give every link of that epoch
-    for condition in read.values():
-        assert "(COALESCE(same_epoch, epoch) = " in condition, read
-        assert "(COALESCE(same_tag, tag) = " in condition, read
+    [condition] = [value for alias, value in read.items() if alias.startswith("m")]
+    assert "(COALESCE(same_epoch, epoch) = " in condition, read
+    assert "(COALESCE(same_tag, tag) = " in condition, read
+
+
+def test_the_job_reads_a_workgroup_newer_than_the_statistics_by_the_keys_of_its_links(
+    ops: Ops, migrated_db: HubDatabase
+) -> None:
+    """The statistics know another workgroup only, so the planner takes a new one for empty. Each statement of the job
+    that looks links up must use their whole key all the same (`linkstates._WG`), never read every link of the workgroup
+    (ADR-1191; docs/platform/hub-call-inventory/V36.PR4393.md)."""
+    task, _session = ops.session()
+    new, now = uuid7(), datetime.now(UTC)
+    insert = (
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+        " SELECT %s, 1, lpad(i::text, 42, '0') || 'A', %s, %s, now() FROM generate_series(1, %s) i"
+    )
+    with migrated_db.admin() as admin:
+        for table in ("pr_link", "pr_link_state"):
+            admin.execute(f"ALTER TABLE hub.{table} SET (autovacuum_enabled = off)")
+        admin.execute(insert, (ops.scene.wg, task, ops.scene.writer.id, OPEN))
+        admin.execute("ANALYZE hub.pr_link, hub.pr_link_state")
+        admin.execute(insert, (new, task, ops.scene.writer.id, 20_000))  # too many for a plan that reads them all
+    keys = [(1, f"{number:042d}A") for number in range(1, linkstates.BATCH + 1)]
+    params = {**linkstates._params(UUID(new), keys), "now": now, "states": ["closed"] * len(keys)}
+    with ops.hub.pool.connection() as connection:
+        groups, _ends = linkstates._work_out(connection, UUID(new), keys, now, 90)
+        rows = [row for group in groups for row, _version in group]
+        assert {row.key for row in rows} == set(keys)
+        values = {
+            "wg": new,
+            "whole": True,
+            **{name: [getattr(row, name) for row in rows] for name in linkstates.COLUMNS},
+        }
+        for name, sql, given in (
+            ("facts", linkstates._facts_sql(), params),
+            ("groups", linkstates._GROUPS, params),
+            ("kept", linkstates._KEPT, params),
+            ("ended", linkstates._ended_sql(), params),
+            ("left", linkstates._LEFT, params),
+            ("make", linkstates._MAKE, params),
+            ("lock", linkstates._LOCK.format(table="pr_link"), params),
+            ("keep", linkstates._KEEP, values),
+            ("settle", linkstates._settle_sql(), params),
+        ):
+            ((plan,),) = connection.execute("EXPLAIN (FORMAT JSON) " + sql, given, prepare=False).fetchall()
+            nodes, conditions = [plan[0]["Plan"]], []
+            while nodes:
+                node = nodes.pop()
+                nodes += node.get("Plans", [])
+                looked_up = node.get("Relation Name") in ("pr_link", "pr_link_state") and "Scan" in node["Node Type"]
+                if looked_up and node["Alias"].split("_")[0] in ("p", "s", "l", "x"):
+                    conditions.append(node.get("Index Cond") or node.get("Recheck Cond") or "")
+            assert conditions, name
+            assert all("(tag = " in condition for condition in conditions), (name, conditions)

@@ -6,8 +6,9 @@
 <!-- switch: pull_records -->
   A review run also gives its record in the optional parameter `record`, for example `"record": {"run": 1,
   "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo", "text":
-  "The empty list has no test."}], "automerge_class": "bugfix"}` (topic `reviews`).
-  Give every `task_todo` its `text`, 1 to 300 characters that name what is missing and where: the to-do shows it.
+  "An empty list has no test."}], "automerge_class": "bugfix"}` (topic `reviews`);
+  each `task_todo` takes `text` (1-300 characters), none with `reopens`;
+  run 1 is given by a session of the agent program that implemented the pull request;
   `automerge_class` only when the pull request's text declares an auto-merge class and the review
   confirms it at this head.
 <!-- switch end -->

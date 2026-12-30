@@ -42,10 +42,10 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent_hub.audit import recorder
-from agent_hub.auth.fields import Uuid7
+from agent_hub.auth.fields import Uuid7, not_null
 from agent_hub.config import LokiLogin
 from agent_hub.device import features
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -102,6 +102,11 @@ class LogsSearch(views.Search):
     """Body of `POST /v1/workgroups/{wg}/logs/search`."""
 
     outcome: str | None = None
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def _outcome_not_null(cls, value: object) -> object:
+        return not_null(value)
 
 
 def _hidden(login: LokiLogin) -> list[str]:

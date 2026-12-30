@@ -1,11 +1,12 @@
 // Every workgroup one mailbox is released to, the list page `/settings/connections/mailboxes/workgroups?mailbox=<id>`
 // (06-web.md section 8.1): the release is sealed in the mailbox's record, so the browser opens that record and shows
-// the names in the order of the release, with a search over them.
-import { useEffect, useState } from 'react';
+// the names in the order of the release or by name, with a search over them.
+import { useEffect, useMemo, useState } from 'react';
 import '../../../../core/i18n/lazy/mailbox';
 import { loadMailbox } from '../../../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../../../core/requests/client';
-import { FullListPage } from '../../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { asGiven, byText } from '../../../calm/orders';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -39,7 +40,14 @@ interface Answer {
 
 export function MailboxWorkgroupsScreen() {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const sorts = useMemo(
+    (): readonly SortDef<Item>[] => [
+      { id: 'release', label: t('mailbox.release.sort'), compare: asGiven },
+      { id: 'name', label: t('calm.list.sort.name'), compare: byText(textOf, locale) },
+    ],
+    [t, locale],
+  );
   const [id] = useQueryParam('mailbox');
   const [turn, setTurn] = useState(0);
   const [held, setHeld] = useState<Answer | null>(null);
@@ -76,6 +84,7 @@ export function MailboxWorkgroupsScreen() {
       Row={WorkgroupRow}
       same={sameItem}
       text={textOf}
+      sorts={sorts}
       ready={mailbox !== null}
       empty={
         mailbox !== null ? (

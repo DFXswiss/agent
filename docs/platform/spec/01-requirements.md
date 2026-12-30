@@ -1907,6 +1907,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The platform alone decides who reaches a repository: only what an admin of the organization assigned to a workgroup is reachable, an empty list means nothing, the hub decides for every GitHub identity, path by path with the packages, new repositories are for admins only, members can ask for access, and the rollout restores today's state.
   - Status: offen
   - Where: [ADR-3765](../adr/3765-the-platform-decides-who-reaches-a-repository.md); the packages RA-01 to RA-12 in [repository-access/specification.md](../repository-access/specification.md)
+- ID: E-104
+  - Ref: [E-104](../KONZEPT.md#e-104)
+  - Rule (short): The implementer and Review 1 of a pull request always run on the same agent program; a Review 1 requested without a model runs on the implementer's program by itself, and Review 2 is unchanged.
+  - Status: built
+  - Where: [ADR-4487](../adr/4487-review-1-runs-the-implementers-agent-program.md): `agent_hub.agents.implementer`, `agent_hub.operations.register`; `REVIEW.md` ("How a review is given")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

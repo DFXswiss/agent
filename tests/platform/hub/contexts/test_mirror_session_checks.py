@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from agent_doubles.github import webhooks as gh
 from agent_hub.ghmirror import ci, projector, sessionchecks, sessionread
 from agent_hub.pulls import derive
+from agent_runner.github import merge
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import operation
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org, fresh_budget, ops
@@ -135,6 +136,26 @@ def test_the_checks_of_a_head_by_number_sha_and_branch(scene: Checks) -> None:
     assert scene.read(ref=HEAD)["head_sha"] == HEAD
     assert scene.reason(ref="feature") == "incomplete"
     assert scene.reason() == "incomplete"
+
+
+@pytest.mark.parametrize("app", [(778, "other-ci"), ACTIONS])
+@pytest.mark.parametrize("conclusion", ["failure", None])
+def test_a_run_another_app_passed_later_is_still_named_to_the_session(
+    scene: Checks, conclusion: str | None, app: tuple[int, str]
+) -> None:
+    """Both witnesses say `success`, since their rollup knows no App; the device judges the rows it gets."""
+    status = "completed" if conclusion else "in_progress"
+    scene.send(
+        *([flow(900, 501, conclusion=conclusion)] if app == ACTIONS else []),
+        ("check_run", run(11, status, 5, conclusion=conclusion, name="unit", suite=501, app=app)),
+        ("check_run", run(12, "completed", 5, conclusion="success", name="unit", suite=502)),
+    )
+    found = ci.head_checks(scene.writer, scene.double.id, "invented-org", HEAD, scene.now, enabled=True)
+    assert (found.state, found.counts) == ("success", {"success": 1})
+    scene.agree()
+    named = scene.read()["check_runs"]
+    assert sorted(str(one["conclusion"]) for one in named) == sorted([str(conclusion), "success"])
+    assert merge.checks_state(named, []) == ("failure" if conclusion else "pending")
 
 
 def test_a_branch_of_a_fork_is_no_branch_of_the_repository(scene: Checks) -> None:

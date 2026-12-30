@@ -5,10 +5,11 @@
 // passkey (the hub refuses it with `last_passkey`, e.g. when another device removed one meanwhile). Removing the passkey
 // of this session ends the session (the hub ends it with the passkey): the browser signs out. The list is read again
 // when the profile is (a passkey was added) and after a removal.
+import '../../../../core/i18n/lazy/names';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadPasskeys, type PasskeyRow, removePasskey } from '../../../../core/account/passkeys';
-import { exactTime, relativeTime } from '../../../../core/calm/time';
+import { exactTime, relativeTime, zonedLogTime } from '../../../../core/calm/time';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -16,9 +17,11 @@ import { pushSignOut } from '../../../push/start';
 import { Dialog } from '../../../screens/members/Dialog';
 import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { DIALOG_BUTTON, DialogActions } from '../../../responsive/Sheet';
+import { NameWithId } from '../../../calm/NameWithId';
 import { ListFailed } from '../../../calm/ReadState';
 import type { Column } from '../../../calm/ResponsiveTable';
 import { RowMenu } from '../../../calm/RowMenu';
+import type { AskedView } from '../../../calm/useHubView';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
 
@@ -32,11 +35,19 @@ export const passkeyAttributes = (row: PasskeyRow) => ({
   'data-prf': row.prfSeen,
 });
 
-/** The passkeys of the account, `limit` a page; read again when the profile is and when `turn` changes. */
-export function usePasskeyPages(limit: number, turn = 0): PagedList<PasskeyRow> {
+/** The passkeys of the account, `limit` a page, in the view `asked` of the list page; read again when the profile is and
+ *  when `turn` changes. */
+export function usePasskeyPages(limit: number, turn = 0, asked?: AskedView): PagedList<PasskeyRow> {
   const { app } = useAppEnv();
+  const { view, took } = asked ?? {};
   const profile = useStore((state) => state.me.profile, app.store);
-  const read = useCallback((before: string | null) => loadPasskeys(app.client, before, limit), [app, limit]);
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await loadPasskeys(app.client, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, limit, view, took],
+  );
   const version = useMemo(() => ({ profile, turn }), [profile, turn]);
   return usePagedList(read, passkeyKey, version);
 }
@@ -49,13 +60,13 @@ export interface PasskeyRows {
   readonly dialog: ReactNode;
 }
 
-export function usePasskeys(limit: number): PasskeyRows {
+export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const navigate = useNavigate();
   const [turn, setTurn] = useState(0);
   const reload = () => setTurn((value) => value + 1);
-  const list = usePasskeyPages(limit, turn);
+  const list = usePasskeyPages(limit, turn, asked);
   const passkeys = list.rows ?? NONE;
   const [removing, setRemoving] = useState<PasskeyRow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,9 +104,19 @@ export function usePasskeys(limit: number): PasskeyRows {
     reload();
   };
 
-  // the newest passkey has the highest number, the hub's total; only a page of the list is held here
   const total = list.total ?? passkeys.length;
-  const name = (row: PasskeyRow) => t('passkeys.item.name', { n: total - passkeys.indexOf(row) });
+  // a passkey is named by the stored time of its creation, to the second and with the UTC offset: the hub names no
+  // number, and one counted from the rows held here would move with every row left out (KONZEPT E-101)
+  const name = (row: PasskeyRow) =>
+    t('passkeys.item.name', { time: zonedLogTime(row.createdAt, { locale, timeZone, now }) });
+  // two of one second share that name: the controls name the credential ID as well, which is on the page only behind the
+  // copy control (calm pages C9)
+  const named = (row: PasskeyRow) => `${name(row)} · ${t('names.id.value', { id: row.credentialId })}`;
+  const withId = (row: PasskeyRow, testId: string) => (
+    <NameWithId name={named(row)} id={row.credentialId} testId={testId}>
+      {name(row)}
+    </NameWithId>
+  );
   const columns: readonly Column<PasskeyRow>[] = [
     {
       id: 'name',
@@ -103,7 +124,7 @@ export function usePasskeys(limit: number): PasskeyRows {
       kind: 'title',
       cell: (row) => (
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span>{name(row)}</span>
+          {withId(row, 'passkeys.item.name')}
           {row.credentialId === app.credentialId && (
             <span className="text-xs font-normal text-gray-500" data-testid="passkeys.item.current">
               {t('passkeys.item.current')}
@@ -148,7 +169,7 @@ export function usePasskeys(limit: number): PasskeyRows {
       cell: (row) =>
         total > 1 ? (
           <RowMenu
-            name={name(row)}
+            name={named(row)}
             testId="passkeys.row"
             items={[
               {
@@ -189,6 +210,7 @@ export function usePasskeys(limit: number): PasskeyRows {
           busy={busy}
           onClose={() => setRemoving(null)}
         >
+          <p className="font-semibold">{withId(removing, 'passkeys.remove.name')}</p>
           <p>
             {removing.credentialId === app.credentialId ? t('passkeys.remove.body-current') : t('passkeys.remove.body')}
           </p>

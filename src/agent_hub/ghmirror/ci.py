@@ -52,8 +52,20 @@ lists then empty:
   not be read names it, or a GitHub Actions run's workflow run is not held or names no readable file (above);
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
 
-Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
-(E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None without one.
+**The state is a witness, no verdict.** It repeats the pull reader's rollup so that the two can be compared, and that
+rollup knows no App: a newer passed run hides a failed or unfinished one of its name also where another App posted it
+(ADR-2032, amendment of 2026-12-30). So whoever decides about a commit judges `runs`, which names every run of the
+commit whose delivery the mirror stored, the superseded ones too, and leaves out older displays alone. Every consumer
+does, each with a witness beside the rows. For a head, `agent_hub.automerge.mirrored`,
+`agent_hub.automerge.heldchecks` and `agent_hub.ghmirror.sessionchecks` compare the state and the counts with the
+reader's; for GitHub's merge commit `mirrored.Mirrored.merge_of` compares the rows with `hub.core_check` and relies on
+the delivery ledger. Neither the rows nor the state name a run whose delivery was lost, so each of them also asks the
+ledger's gaps for one. A stricter state would only make the two differ and send the consumer to GitHub's lists, where a
+run the rows count may be read as a display and be dropped: a failure the consumer sees today would be lost that way.
+
+Missing or outdated data never counts as green: a gate takes the rows only of a commit that is not `unknown`, and
+`unknown` blocks like `pending` (E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None
+without one.
 
 A failed delivery of S4's events whose payload names a readable commit (`head_sha` of a check run or workflow run,
 `sha` of a status) and a readable repository ID keeps that commit `unknown`: its open reason does until a newer fact of
@@ -214,7 +226,8 @@ class HeadChecks:
     """`success`, `failure`, `pending` or `unknown`."""
     as_of: datetime | None = None
     since: datetime | None = None
-    """GitHub's oldest time among the runs, the counted statuses and the workflow runs."""
+    """GitHub's oldest time among all stored rows of the commit, a status a newer one replaced, one that does not count
+    and a display included: whoever asks for a lost delivery looks back from here. None while `unknown`."""
     counts: dict[str, int] = field(default_factory=dict)
     """The counted runs and statuses per result, as `hub.core_pull.ci_counts` names them; empty while `unknown`."""
     reasons: tuple[str, ...] = ()
@@ -320,7 +333,7 @@ def head_checks(
     return HeadChecks(
         state,
         as_of,
-        min([*times, *(row[7] for row in flows if row[7] is not None)]),
+        min([*(row[7] for row in held), *(row[4] for row in statuses), *(row[7] for row in flows if row[7])]),
         counts,
         (),
         tuple(Run(*row[:7]) for row in held if listed.get(row[3]) == row[0] or not display.shown(*row[1:4])),

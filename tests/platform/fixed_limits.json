@@ -688,7 +688,6 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
-   "LINKS_TOTAL_MAX": "page",
    "PEOPLE_MAX": "page",
    "max_object_bytes": "size"
   },
@@ -1804,6 +1803,12 @@
   "src/agent_runner/model/uncounted.py": {
    "MAX_ITEMS": "page"
   },
+  "src/agent_hub/operations/child_refusal.py": {
+   "MAX_MODELS": "answer"
+  },
+  "src/agent_runner/operations/child_refusal.py": {
+   "MAX_MODELS": "answer"
+  },
   "src/agent_runner/operations/checks.py": {
    "ISSUE_TITLE_MAX": "size",
    "JOB_FILTER_MAX": "size",
@@ -2346,7 +2351,6 @@
   },
   "src/agent_runner/ci/controller.py": {
    "AUDIT_UNSENT_MAX": "answer",
-   "KEPT_ARCHIVES_MAX": "size",
    "LEFTOVER_MAX": "answer",
    "ORDERS_SEEN_MAX": "answer"
   },
@@ -2805,7 +2809,6 @@
    "LOGIN_MAX": "size",
    "NAME_MAX": "size",
    "NUMBER_MAX": "integer",
-   "PUSHED_MAX": "integer",
    "TITLE_MAX": "size"
   },
   "src/agent_hub/pulls/read.py": {
@@ -2929,6 +2932,13 @@
    "SCAN_LIMIT": "size",
    "UNLINKED_ASKED_LIMIT": "size",
    "WAITING_MAX": "size"
+  },
+  "src/agent_hub/automerge/heads.py": {
+   "ANSWERS_MAX": "size",
+   "BACKOFF_MAX_S": "time",
+   "FOUND_MAX": "size",
+   "MAX_AGE_S": "time",
+   "REST_MAX": "size"
   },
   "src/agent_hub/automerge/owners.py": {
    "CHAIN_MAX": "size",
@@ -4008,7 +4018,8 @@
    "/oneOf/0/properties/todo/anyOf/2/properties/open_todos/maximum": "open",
    "/oneOf/0/properties/todo/anyOf/3/properties/next_after/anyOf/0/maximum": "integer",
    "/oneOf/0/properties/todo/anyOf/3/properties/open_todos/maximum": "open",
-   "/oneOf/0/properties/todo/anyOf/3/properties/todos/maxItems": "page"
+   "/oneOf/0/properties/todo/anyOf/3/properties/todos/maxItems": "page",
+   "/oneOf/2/properties/child_refused/properties/models/maxItems": "answer"
   },
   "contracts/api/workgroup-mac-booking-end.response.json": {
    "/properties/booking/properties/holders/maxItems": "answer",
@@ -5033,7 +5044,6 @@
   "contracts/api/workgroup-pr-links.response.json": {
    "/properties/items/maxItems": "answer",
    "/properties/titles/maxProperties": "page",
-   "/properties/total/maximum": "page",
    "/properties/stale_people/maxItems": "answer",
    "/properties/open_people/maxItems": "answer"
   },
@@ -6303,6 +6313,7 @@
    "/oneOf/1/properties/changes/maxItems": "page"
   },
   "contracts/api/measuring-runs.response.json": {
+   "/properties/nights/maxItems": "page",
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
    "/properties/runs/maxItems": "page",

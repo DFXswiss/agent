@@ -1403,44 +1403,67 @@ def _github_id(value: object) -> int | None:
     return value if type(value) is int and 0 < value < 2**63 else None
 
 
-async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them;
-    None when they read only in part or not at all (`automerge._lists`)."""
-    try:
-        found_runs = await read.items(
-            f"/repos/{repo}/commits/{sha}/check-runs", key="check_runs", max_pages=CHECK_PAGES
-        )
-        combined = _obj(await read.get(f"/repos/{repo}/commits/{sha}/status", {"per_page": PAGE}))
-        found_statuses = combined.get("statuses")
-        if not isinstance(found_statuses, list):
+def _runs_in(found: Iterable[Any]) -> list[dict[str, Any]]:
+    """The check runs of a list in GitHub's form as `check_lists` names them; `GitHubAppError` for one out of form."""
+    runs: list[dict[str, Any]] = []
+    for raw in found:
+        run = _obj(raw) if isinstance(raw, dict) else None
+        if run is None:
             raise GitHubAppError("invalid_answer")
-        runs: list[dict[str, Any]] = []
-        for raw in found_runs:
-            run = _obj(raw) if isinstance(raw, dict) else None
-            if run is None:
-                raise GitHubAppError("invalid_answer")
-            suite = _obj(run.get("check_suite")).get("id") if isinstance(run.get("check_suite"), dict) else None
-            runs.append(
-                {
-                    "name": _name(run.get("name"), "check"),
-                    "status": _word(run.get("status")),
-                    "conclusion": None if run.get("conclusion") is None else _word(run.get("conclusion")),
-                    "suite": suite if type(suite) is int else None,
-                    "id": _github_id(run.get("id")),
-                    **checks.marked(run),
-                }
-            )
-        statuses = []
-        for raw in found_statuses:
-            if not isinstance(raw, dict):
-                raise GitHubAppError("invalid_answer")
-            statuses.append(
-                {
-                    "context": _name(raw.get("context"), "default"),
-                    "state": _word(raw.get("state")),
-                    "id": _github_id(raw.get("id")),
-                }
-            )
+        suite = _obj(run.get("check_suite")).get("id") if isinstance(run.get("check_suite"), dict) else None
+        runs.append(
+            {
+                "name": _name(run.get("name"), "check"),
+                "status": _word(run.get("status")),
+                "conclusion": None if run.get("conclusion") is None else _word(run.get("conclusion")),
+                "suite": suite if type(suite) is int else None,
+                "id": _github_id(run.get("id")),
+                **checks.marked(run),
+            }
+        )
+    return runs
+
+
+def _statuses_in(combined: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The statuses of a combined status in GitHub's form, as `_runs_in`."""
+    found = combined.get("statuses")
+    if not isinstance(found, list):
+        raise GitHubAppError("invalid_answer")
+    statuses = []
+    for raw in found:
+        if not isinstance(raw, dict):
+            raise GitHubAppError("invalid_answer")
+        statuses.append(
+            {
+                "context": _name(raw.get("context"), "default"),
+                "state": _word(raw.get("state")),
+                "id": _github_id(raw.get("id")),
+            }
+        )
+    return statuses
+
+
+def _rows_beside(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The check runs and statuses the hub's own rows name for the commit at `path` where it is the head and a delivery
+    of its checks was lost (`mirrored.Mirrored.beside`), none otherwise. `check_lists` adds them to GitHub's: these
+    show what was lost, and no row that holds the head is lost to them, since every rule judges both alike."""
+    held = HELD.get()
+    if not isinstance(held, mirrored.Mirrored):
+        return [], []
+    runs, combined = held.beside(f"{path}/check-runs", ()), held.beside(f"{path}/status", _query({"per_page": PAGE}))
+    return _runs_in(runs or []), [] if combined is None else _statuses_in(combined)
+
+
+async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The check runs (with their check suite) and statuses of a commit as `merge.checks_of(suites=True)` reads them,
+    with the hub's own rows beside them after a loss (`_rows_beside`); None when they read only in part or not at all
+    (`automerge._lists`)."""
+    path = f"/repos/{repo}/commits/{sha}"
+    try:
+        runs = _runs_in(await read.items(f"{path}/check-runs", key="check_runs", max_pages=CHECK_PAGES))
+        combined = _obj(await read.get(f"{path}/status", {"per_page": PAGE}))
+        statuses = _statuses_in(combined)
+        own = _rows_beside(path)
     except GitHubAppError as error:
         _swallow(error)
         return None
@@ -1448,7 +1471,10 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
     unseen = isinstance(total, int) and not isinstance(total, bool) and total > len(statuses)
     if len(runs) > CHECK_PAGES * PAGE or len(statuses) > CHECK_PAGES * PAGE or unseen:
         return None
-    return runs, statuses
+    return (
+        [*runs, *(run for run in own[0] if run not in runs)],
+        [*statuses, *(status for status in own[1] if status not in statuses)],
+    )
 
 
 async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dict[str, Any]]:
@@ -3844,9 +3870,19 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
     return _mergeable(pull, lists), merge
 
 
+def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:
+    """`mirrored.doubtful` of the facts of a draft; the build that follows then asks GitHub for the checks of the head,
+    also where the mirror was loaded before the ledger found the loss (`Mirrored.doubt`)."""
+    lost = mirrored.doubtful(connection, job.pull.repo_id, job.pull.number, drafted.built_at)
+    if lost and isinstance(job.held, mirrored.Mirrored):
+        job.held.doubt()
+    return lost
+
+
 async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     """Keep the facts of a draft after its Ready, with one read of the pull request and of its merge commits' checks in
-    place of a build (`readied`); False when it must be built."""
+    place of a build (`readied`); False when it must be built, as after a lost delivery of the head's checks: only a
+    build asks GitHub for them (`_doubtful`)."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
@@ -3857,7 +3893,8 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:
-        kept = readied.kept(connection, key, times, drafted, aged)
+        lost = _doubtful(connection, job, drafted)
+        kept = None if lost else readied.kept(connection, key, times, drafted, aged)
     unread = (LIGHT_UNREAD, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_UNREAD)
     apart = (GITHUB_MERGE, FORK_APPROVAL, release_hold.KEY)
     if kept is None or not readied.carriable(kept, unread, apart):
@@ -3876,11 +3913,14 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     facts = readied.readied(kept, mergeable=found[0])
     with transaction(context.pool) as connection:
         # the grounds once more, at the time of now: a rule may have changed or its answer or the facts may have grown
-        # too old while GitHub was asked (Review 2 of #3676 and of #3700)
+        # too old while GitHub was asked (Review 2 of #3676 and of #3700), and the ledger may have found a loss
         now = context.clock()
         aged = now - timedelta(seconds=REBUILD_S)
-        if not _grounds(context, job, drafted, now) or not readied.carry(
-            connection, key, times, drafted, aged=aged, facts=facts, merge=found[1]
+        lost = _doubtful(connection, job, drafted)
+        if (
+            lost
+            or not _grounds(context, job, drafted, now)
+            or not readied.carry(connection, key, times, drafted, aged=aged, facts=facts, merge=found[1])
         ):
             return False
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)

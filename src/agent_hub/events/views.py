@@ -38,9 +38,9 @@ from datetime import datetime
 from typing import Any
 
 import psycopg
-from pydantic import Field
+from pydantic import Field, field_validator
 
-from agent_hub.auth.fields import Strict
+from agent_hub.auth.fields import Strict, not_null
 from agent_hub.crypto.encoding import canonical
 from agent_hub.errors import HubError
 from agent_hub.events import paging, tally, totals
@@ -60,17 +60,23 @@ _MARK = "|"
 PINNED = f"{totals.PINNED}; SET LOCAL enable_incremental_sort = off"
 RELEASED = f"{totals.RELEASED}; SET LOCAL enable_incremental_sort TO DEFAULT"
 """Around the statement of a page, as `agent_hub.audit.walk.PINNED`: it is read from the index that holds its whole
-order. An index of the time alone would look as cheap, and its rows of one moment, however many, be sorted. A `tied`
-source has no such index and takes the settings of `agent_hub.events.totals`."""
+order. An index of the time alone would look as cheap, and its rows of one moment, however many, be sorted."""
 
 
 class Search(Strict):
-    """The body of a search, `POST <list>/search` (module docstring); a list with a filter adds its name."""
+    """The body of a search, `POST <list>/search` (module docstring); a list with a filter adds its name.
+    A field that may be left out is refused as `null`: read as left out, it would start the pages again or drop the
+    filter without a word."""
 
     q: str
     sort: str = NEWEST
     before: str | None = None
     limit: int = Field(default=paging.LIST_DEFAULT, ge=1, le=paging.LIST_MAX)
+
+    @field_validator("before", mode="before")
+    @classmethod
+    def _before_not_null(cls, value: object) -> object:
+        return not_null(value)
 
 
 @dataclass(frozen=True)
@@ -157,8 +163,7 @@ def window(
 class Source:
     """The rows of a list: the columns the caller reads, the condition of the rows this reader may read with named
     parameters, the time and the unique `keys` that order them, both descending, and the text columns a search looks
-    through. `at` and `keys` are among the columns; `collate` orders the keys (` COLLATE "C"`). `tied`: the index of the
-    list lacks its last key, and only a few rows are alike in all the others; these are sorted as they are read."""
+    through. `at` and `keys` are among the columns; `collate` orders the keys (` COLLATE "C"`)."""
 
     table: str
     columns: str
@@ -167,7 +172,6 @@ class Source:
     keys: tuple[str, ...]
     searched: tuple[str, ...] = ()
     collate: str = ""
-    tied: bool = False
 
     def names(self) -> list[str]:
         return [name.strip() for name in self.columns.split(",")]
@@ -230,9 +234,9 @@ def read(
     """One answer of the list (module docstring) for the `page` of `window` and the same view."""
     # in a transaction or savepoint of its own, so the settings end with the statement (`agent_hub.events.totals.read`)
     with connection.transaction():
-        connection.execute(totals.PINNED if source.tied else PINNED)
+        connection.execute(PINNED)
         found = _read(connection, source, params, page, asked)
-        connection.execute(totals.RELEASED if source.tied else RELEASED)
+        connection.execute(RELEASED)
     return found
 
 

@@ -27,6 +27,7 @@ from agent_hub.pulls.github_app import KeptAnswers
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
 from tests.platform.hub.automerge.test_hubfacts_requests import (
     BASE,
+    CONFIG,
     HEAD,
     NUMBER,
     OWNER,
@@ -80,6 +81,8 @@ class State:
     flows: list[dict[str, Any]] = field(
         default_factory=lambda: [flow(1, "completed", 4, conclusion="success", suite=500)]
     )
+    ignored: tuple[str, ...] = ()
+    """The workflows the trusted lifecycle ignores."""
 
     def item(self) -> dict[str, Any]:
         head = {"sha": HEAD, "ref": "feature-x", "repo": {"id": checks.REPO_ID, "full_name": REPO}}
@@ -90,6 +93,9 @@ class State:
         """GitHub's answers."""
         found = world(*self.runs, flows=tuple(self.flows))
         found.answers[PULL] = self.item()
+        if self.ignored:
+            lifecycle = {**CONFIG["lifecycle"], "ignored_workflows": list(self.ignored)}
+            found.files[(".github/pr-guard.json", "main")] = json.dumps({**CONFIG, "lifecycle": lifecycle})
         newest: dict[str, dict[str, Any]] = {}
         listed = []
         for item in reversed(self.statuses):
@@ -409,7 +415,6 @@ def unproven(scene: Scene) -> bool:
     found = scene.held()
     answers = [found.answer(f"/repos/{STORED}/{path}", ()) for path in LISTS]
     assert len({answer is None for answer in answers}) == 1
-    assert found.head is not None  # the reader counted the checks itself
     return answers[0] is None
 
 
@@ -448,6 +453,8 @@ def test_a_delivery_lost_since_the_opening_leaves_the_lists_to_github(
     assert not unproven(scene)
     LOST[name](scene)
     assert unproven(scene)
+    # the reader counted the head's checks itself; only a lost delivery that may be of a check leaves them to GitHub
+    assert (scene.held().head is None) is (name == "a delivery without a name")
     # and the merge commit's checks, which the reader does not count
     assert scene.held().merge_of(MERGE) is None
 
@@ -600,8 +607,9 @@ def test_a_lost_workflow_run_still_reaches_the_facts(
     else:
         gap(scene, "workflow_run", closed_by=closed_by)
     held = scene.held()
-    assert held.head is not None
     assert held.whole is (closed_by is None)
+    # rows that let the head pass are GitHub's to confirm where a delivery of its checks was lost
+    assert (held.head is None) is (closed_by is not None)
     (asked, _, _), (told, counted, _) = scene.built(None), scene.built(held)
     assert json.dumps(told.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
     assert told.facts["checks"] == state
@@ -773,7 +781,7 @@ def test_what_a_head_lacks_is_an_answer_only_where_the_ledger_proves_it(
     scene.healthy()
     # a branch pushed and checked before its pull request was opened
     gap(scene, "workflow_run", closed_by="expired", minute=-60)
-    assert told(scene) == unproven_lists
+    assert told(scene) == [False] * 4
     assert scene.held().timeline  # nothing of the pull request itself was lost
 
 
@@ -785,19 +793,17 @@ def test_a_lost_entry_of_the_light_checks_still_reaches_the_rule_that_asks_for_i
     scene = Scene(stored, monkeypatch, State(runs=GREEN))
     gap(scene, "check_run", closed_by="expired")
     held = scene.held()
-    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is None
-    # the reads that look for a verdict by its name ask for no display
-    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", (("filter", "all"),)) is not None
+    for query in ((), (("filter", "all"),)):
+        assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", query) is None
 
 
 def test_a_lost_red_status_is_never_read_as_no_status(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The entry of the light checks proves no status: its delivery is another event."""
     scene = Scene(stored, monkeypatch, State(runs=[*GREEN, ENTRY]))
+    scene.healthy(ahead=mirrored.PROVEN_S - 1)
+    assert told(scene) == [True, False, False, False]
     gap(scene, "status", closed_by="expired")
-    held = scene.held()
-    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is not None
-    for path, query in HEAD_LISTS[1:3]:
-        assert held.answer(f"/repos/{STORED}/{path}", query) is None
+    assert told(scene) == [False] * 4
 
 
 def test_the_checks_of_a_head_are_proven_from_before_its_pull_request(
@@ -868,6 +874,277 @@ def test_a_merge_commit_the_mirror_is_unsure_of_is_asked_at_github(
     unknown = failed("integration", 9, sha=MERGE, suite=777, app=(15368, ci.ACTIONS_SLUG))
     found = Scene(stored, monkeypatch, State(merged=[unknown])).held()
     assert found.merge_of(MERGE) is None
+
+
+WHO: dict[str, tuple[dict[str, Any], dict[str, Any] | None]] = {
+    "another App": ({"id": 778, "slug": "other-ci"}, None),
+    "a workflow": ({"id": checks.ACTIONS[0], "slug": checks.ACTIONS[1]}, None),
+    "a slug of the hub's without an ID": ({"slug": "dfx-agent"}, None),
+    "a slug of the hub's in another App's suite": ({"slug": "dfx-agent"}, {"id": 777, "slug": "other-ci"}),
+}
+"""Who posted the older run: the App it names, and the App its suite names."""
+
+
+@pytest.mark.parametrize("conclusion", ["failure", None])
+@pytest.mark.parametrize("where", [(HEAD, True), (HEAD, False), (MERGE, True), (MERGE, False)])
+@pytest.mark.parametrize("who", WHO)
+def test_a_failed_or_unfinished_run_reaches_the_facts_whoever_posted_it_and_whatever_passed_later(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, who: str, where: tuple[str, bool], conclusion: str | None
+) -> None:
+    """The mirror's state is the reader's rollup, in which a newer pass of any App hides the run; the build judges the
+    rows (`ghmirror.ci`, "The state is a witness"). Two of the cases are Review 2 of #4451 at `7c909cd1`: GitHub's own
+    list reads those runs as displays of the hub, so a build sent there would lose the failure."""
+    sha, newer = where  # the commit, and whether another App's newer run of the name passed
+    status = "in_progress" if conclusion is None else "completed"
+    older = checks.run(8, status, 4, conclusion=conclusion, name="integration", sha=sha, suite=700)
+    app, of = WHO[who]
+    older["check_run"]["app"] = app
+    older["check_run"]["check_suite"] |= {} if of is None else {"app": of}
+    passed = checks.run(9, "completed", 4, conclusion="success", name="integration", sha=sha, suite=701)
+    runs = [older, passed] if newer else [older]
+    flows = [flow(1, "completed", 4, conclusion="success", suite=700, run_id=990, sha=sha, path=OTHER_FLOW)]
+    flows = flows if who == "a workflow" else []
+    state = State(runs=[*GREEN, *runs], flows=[DONE, *flows]) if sha == HEAD else State(merged=runs, merged_flows=flows)
+    scene = Scene(stored, monkeypatch, state)
+    with stored.desk.hub.pool.connection() as connection:
+        found = ci.head_checks(connection, checks.REPO_ID, STORED.partition("/")[0], sha, scene.clock(), enabled=True)
+    assert found.state == ("success" if newer else "failure" if conclusion else "pending")
+    if sha == HEAD:
+        scene.reader(ci=found.state, ci_counts=json.dumps(found.counts))  # the reader's rollup is the same one
+    built, counted, _requests = scene.built(scene.held())
+    assert f"/repos/{REPO}/commits/{sha}/check-runs" not in counted
+    assert built.facts["checks"] != "success"
+    assert conclusion is None or built.facts["checks"] == "failure"
+    assert built.facts["red_checks"] is (conclusion is not None)
+
+
+CANCELLER = ".github/workflows/ci-cancel.yml"
+
+
+def cancelled(conclusion: str = "skipped", minute: int = 1) -> dict[str, Any]:
+    """The check run the canceller leaves on every head of a branch, in a check suite of its own."""
+    name = "cancel older runs / cancel / nothing to run"
+    return checks.run(30, "completed", minute, conclusion=conclusion, name=name, suite=730, app=checks.ACTIONS)
+
+
+CANCELLED = flow(1, "completed", 1, conclusion="success", suite=730, run_id=930, path=CANCELLER)
+HIDDEN = checks.run(21, "completed", 4, conclusion="failure", name="integration", suite=700, app=(778, "other-ci"))
+"""A failed run of another App, which `PASSED` of the same name hides in the reader's state."""
+PASSED = checks.run(22, "completed", 4, conclusion="success", name="integration", suite=701)
+
+
+def ordinary(*runs: dict[str, Any], **more: Any) -> State:
+    """A head as it looks in this repository: green, with the entry of the light checks, a display of the hub and the
+    skipped run of the canceller, whose workflow the lifecycle ignores."""
+    shown = [*more.pop("displays", [ENTRY, SHOWN]), more.pop("canceller", cancelled())]
+    return State(runs=[*GREEN, *runs, *shown], flows=[DONE, CANCELLED], ignored=(CANCELLER,), **more)
+
+
+GIVEN_UP: dict[str, dict[str, Any]] = {
+    "expired": {"closed_by": "expired"},
+    "replaced by an import": {"closed_by": "import"},
+    "refused": {"closed_by": "settled", "reason": "request"},
+    "of no named event": {"closed_by": "expired", "event": None},
+    "of no named repository": {"closed_by": "expired", "repository": None},
+    "older than every row": {"closed_by": "expired", "minute": -60},
+}
+
+
+def hidden(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Scene:
+    """An ordinary head whose failed run was never delivered; GitHub lists it."""
+    scene = Scene(stored, monkeypatch, ordinary(PASSED))
+    scene.state = ordinary(HIDDEN, PASSED)
+    return scene
+
+
+@pytest.mark.parametrize("name", GIVEN_UP)
+def test_a_lost_failed_run_a_newer_pass_hides_still_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Review 1 of #4451 at `05dd3cab`: the reader's state and counts are the mirror's with and without the lost run,
+    so only the ledger shows that the rows lack it. At `727f7a1d`: the canceller's skipped run changes nothing."""
+    scene = hidden(stored, monkeypatch)
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    gap(scene, **{"event": "check_run", **GIVEN_UP[name]})
+    held = scene.held()
+    assert held.head is None
+    assert not held.whole
+    (asked, _, _), (told_, _, _) = scene.built(None), scene.built(held)
+    assert (told_.facts["checks"], told_.facts["red_checks"]) == ("failure", True)
+    assert json.dumps(told_.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
+
+
+@pytest.mark.parametrize("ahead", [mirrored.PROVEN_S - 1, mirrored.PROVEN_S])
+def test_a_loss_on_a_branch_checked_long_before_its_opening_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, ahead: float
+) -> None:
+    """Review 1 of #4451 at `727f7a1d`: from `PROVEN_S` on the ledger proves what the head does not have, but only from
+    `BEFORE_S` before the opening; the loss counts from the oldest row on all the same."""
+    early = -5 * 24 * 60
+    old = {**HIDDEN, "check_run": {**HIDDEN["check_run"], "started_at": at(early - 1), "completed_at": at(early)}}
+    first = checks.run(20, "completed", early, conclusion="success", name="test", suite=701)
+    scene = Scene(stored, monkeypatch, ordinary(first, PASSED, canceller=cancelled(minute=early)))
+    scene.state = ordinary(first, old, PASSED, canceller=cancelled(minute=early))
+    scene.healthy(ahead=ahead)
+    assert scene.held().head is not None
+    gap(scene, "check_run", closed_by="expired", minute=early)
+    held = scene.held()
+    assert held.head is None
+    assert not held.whole
+    assert held.timeline is (ahead == mirrored.PROVEN_S)
+    facts = scene.built(held)[0].facts
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
+
+
+def test_a_loss_as_old_as_a_status_a_newer_one_replaced_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The security finding of the reviews of #4451: the only early row of the head is a status replaced at the opening.
+    Red before: the loss was looked for from the oldest row that still counts, so it lay before the bound."""
+    early = -5 * 24 * 60
+    old = {**HIDDEN, "check_run": {**HIDDEN["check_run"], "started_at": at(early - 1), "completed_at": at(early)}}
+    statuses = [checks.status(1, "pending", early, context="other"), checks.status(2, "success", 0, context="other")]
+    scene = Scene(stored, monkeypatch, ordinary(PASSED, statuses=statuses))
+    scene.state = ordinary(old, PASSED, statuses=statuses)
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    gap(scene, "check_run", closed_by="expired", minute=early)
+    held = scene.held()
+    assert (held.head, held.doubted is None) == (None, False)
+    facts = scene.built(held)[0].facts
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
+
+
+AFTER_A_LOSS = {
+    "before the opening, proven": (mirrored.PROVEN_S, -60, 5),
+    "since the opening, proven": (mirrored.PROVEN_S, 3, 11),
+    "not proven": (mirrored.PROVEN_S - 1, 3, 2),
+}
+"""How far the ledger looked, the minute of the loss, and how many requests more than before the loss a build of an
+ordinary head costs."""
+
+
+@pytest.mark.parametrize("name", AFTER_A_LOSS)
+def test_the_requests_of_a_build_after_a_loss(stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """The figures of `docs/platform/github-request-inventory/hub.md` note 7: a head whose workflow runs the ledger
+    proved is asked for them too, one it did not prove asked for them before the loss already. A loss since the opening
+    also takes the proof of the lists of the pull request and of its merge commit (`_broken`), as before #4451."""
+    ahead, minute, more = AFTER_A_LOSS[name]
+    scene = Scene(stored, monkeypatch, ordinary(PASSED))
+    scene.healthy(ahead=ahead)
+    before = scene.built(scene.held())[1]
+    gap(scene, "check_run", closed_by="expired", minute=minute)
+    after = scene.built(scene.held())[1]
+    print("requests after a loss", name, len(before), len(after), sorted(set(after) - set(before)))
+    assert len(after) - len(before) == more
+
+
+def test_a_loss_counts_from_the_ledger_s_look_and_costs_an_ordinary_head_nothing(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The older gap that stays (`mirrored`, "Check runs and statuses of the head"): the ledger proves a commit only
+    `PROVEN_S` after its newest delivery, so the build of a head whose checks just ended would always ask GitHub."""
+    scene = hidden(stored, monkeypatch)
+    scene.healthy(ahead=mirrored.PROVEN_S - 1)
+    held = scene.held()
+    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is not None
+    assert scene.built(held)[0].facts["checks"] == "success"
+    gap(scene, "check_run")  # the ledger found it: nothing of the pull request is proven while it is open
+    assert scene.load() is None
+    scene.execute("UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'expired'")
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = 0")
+    held = scene.held()
+    assert held.head is None
+    assert scene.built(held)[0].facts["checks"] == "failure"
+
+
+# what another repository lost, or what tells of no check
+NO_LOSS: dict[str, dict[str, Any]] = {
+    "stored later": {"event": "check_run", "closed_by": "stored"},
+    "of another repository": {"event": "check_run", "closed_by": "expired", "repository": checks.REPO_ID + 1},
+    "a review": {"event": "pull_request_review", "closed_by": "expired"},
+    "a push too large": {"event": "push", "closed_by": "settled"},
+    "long before": {"event": "check_run", "closed_by": "expired", "minute": -mirrored.BEFORE_S // 60 - 1},
+}
+
+
+@pytest.mark.parametrize("name", NO_LOSS)
+def test_a_loss_of_no_check_of_the_head_leaves_its_runs_to_the_mirror(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    scene = Scene(stored, monkeypatch, ordinary(PASSED))
+    scene.healthy(ahead=mirrored.PROVEN_S - 1)
+    gap(scene, **NO_LOSS[name])
+    held = scene.held()
+    assert held.head is not None
+    assert held.doubted is None
+
+
+# (the App the held run names, its conclusion): GitHub's own list reads a run without an ID as a display of the hub
+HELD_BACK = [
+    ((778, "other-ci"), "failure"),
+    ((778, "other-ci"), None),
+    ((778, "other-ci"), "neutral"),  # the state counts it as good, the merge does not
+    ((778, "other-ci"), "skipped"),
+    ((None, "dfx-agent"), "failure"),
+    ((None, "dfx-agent"), None),
+    ((None, "dfx-agent"), "neutral"),
+]
+
+
+@pytest.mark.parametrize("listed_too", [True, False])
+@pytest.mark.parametrize(("app", "conclusion"), HELD_BACK)
+def test_a_loss_never_drops_a_row_that_holds_the_head(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, app: tuple[int | None, str], conclusion: str | None, listed_too: bool
+) -> None:
+    """GitHub's lists are read by other rules (Review 2 of #4451 at `7c909cd1`) and may name a row no more, so the
+    build judges the rows beside them (`hubfacts.check_lists`)."""
+    action = "completed" if conclusion else "in_progress"
+    older = checks.run(21, action, 4, conclusion=conclusion, name="integration", suite=700)
+    older["check_run"]["app"] = {"slug": app[1], **({} if app[0] is None else {"id": app[0]})}
+    scene = Scene(stored, monkeypatch, ordinary(older, PASSED))
+    scene.reader(ci="success", ci_counts='{"success": 2, "skipped": 1}')
+    held = scene.held()
+    assert held.head is not None
+    before = scene.built(held)[0].facts
+    assert before["checks"] != "success"
+    gap(scene, "check_run", closed_by="expired")
+    if not listed_too:
+        scene.state = ordinary(PASSED)
+    held = scene.held()
+    assert held.head is None
+    after = scene.built(held)[0].facts
+    assert (after["checks"], after["red_checks"]) == (before["checks"], before["red_checks"])
+
+
+def test_a_loss_never_drops_a_status_that_holds_the_head(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    red = checks.status(1, "failure", 1, context="other")
+    scene = Scene(stored, monkeypatch, ordinary(statuses=[red]))
+    gap(scene, "check_run", closed_by="expired")
+    scene.state = ordinary()
+    built = scene.built(scene.held())[0].facts
+    assert (built["checks"], built["red_checks"]) == ("failure", True)
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "failure"])
+def test_a_run_of_an_ignored_workflow_holds_no_head_after_a_loss(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, conclusion: str
+) -> None:
+    """The build leaves it out of the rows and of GitHub's lists by the same configuration, whatever it concluded."""
+    scene = Scene(stored, monkeypatch, ordinary(PASSED, canceller=cancelled(conclusion)))
+    before = scene.built(scene.held())[0].facts
+    gap(scene, "check_run", closed_by="expired")
+    after = scene.built(scene.held())[0].facts
+    assert before["checks"] == after["checks"] == "success"
+
+
+def test_a_two_attempts_row_stays_github_s_to_tell_after_a_loss(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two runs of one name in one suite are two attempts, of which the rows never answered: GitHub names the latest."""
+    first = checks.run(21, "completed", 3, conclusion="failure", name="integration", suite=701)
+    scene = Scene(stored, monkeypatch, ordinary(first, PASSED))
+    scene.reader(ci="success", ci_counts='{"success": 2, "skipped": 1}')
+    gap(scene, "check_run", closed_by="expired")
+    scene.state = ordinary(PASSED)  # GitHub's list of the latest runs
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
 
 
 def test_a_list_is_read_in_pages_and_never_past_a_change_or_the_bound(

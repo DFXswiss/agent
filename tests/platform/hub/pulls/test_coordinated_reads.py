@@ -26,6 +26,9 @@ READER = {
     "pulls/held.py": "the one rule of which named pull request the reader holds current (ADR-1316 D-2), shared by"
     " `pulls/linked.py`, which leaves those to the reader, and the open list of `contexts/watch.py`: every listed"
     " repository, also an overview-only one, as `pulls/linked.py` takes it",
+    "contexts/linkstates.py": "the stored state of a linked pull request: the row of every listed repository the reader"
+    " can read says whether it is open, also of an overview-only one, as `pulls/linked.py` takes it; whether the hub"
+    " merges there asks `coordinated` itself (`_facts_sql`, `_going_sql`)",
     "github_access.py": "the organization's list half of the installation's scope: every repository the reader reads"
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
     "records/outside.py": "the review records outside the core list: every listed repository, also an overview-only"

@@ -115,7 +115,7 @@ describe('the list', () => {
       return (await listStarts(context(client), WG, 'dfxswiss/agent', 42, 5)).starts[0]!.waiting;
     };
     for (const code of START_WAITS) expect(await waits({ waiting: code })).toBe(code);
-    expect(await waits({ waiting: 'archive_not_synced', state: 'taken' })).toBeNull();
+    expect(await waits({ waiting: 'head_not_synced', state: 'taken' })).toBeNull();
     for (const waiting of [undefined, null, 7, 'other']) expect(await waits({ waiting })).toBeNull();
   });
 

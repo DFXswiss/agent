@@ -206,6 +206,21 @@ describe('production logs of a workgroup', () => {
     expect(screen.queryByTestId('wg-settings.logs.toggle')).toBeNull();
   });
 
+  it('shows an outcome it does not know as the hub names it', async () => {
+    const t = await taskWorld();
+    serveSettings(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => ({
+      released: true,
+      set_by: null,
+      set_at: null,
+      configured: true,
+      queries: [{ ...QUERY, outcome: 'rate_limited' }],
+      next_before: null,
+    }));
+    open(t);
+    expect(await screen.findByTestId('wg-settings.logs.query')).toHaveTextContent('rate_limited · 3 entries');
+  });
+
   it('says when nothing was queried and when changing fails', async () => {
     const t = await taskWorld();
     serveSettings(t);

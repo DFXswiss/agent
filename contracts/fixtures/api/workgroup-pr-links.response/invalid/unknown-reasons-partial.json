@@ -1,0 +1,16 @@
+{
+  "items": [],
+  "next_cursor": null,
+  "counts": {
+    "open": 0,
+    "conflict": 0,
+    "untold": 0,
+    "waiting": 0,
+    "stale": 0,
+    "unknown": 1,
+    "unknown_reasons": {
+      "not_core": 1
+    },
+    "obligation": 0
+  }
+}

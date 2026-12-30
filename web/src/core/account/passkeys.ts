@@ -11,7 +11,8 @@ import { fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
 import { isUnsetRecoverySlot } from '../crypto/recovery';
 import type { SignedClient } from '../net/signedFetch';
-import { type ListPage, pageTotal, readHubPage } from '../org/pages';
+import { type HubView, readViewed, readViewPage } from '../lists/view';
+import { type ListPage, pageTotal } from '../org/pages';
 import { creationOptions } from '../passkey/options';
 import { attestationJson } from '../passkey/response';
 import { isRecord } from '../registry';
@@ -59,20 +60,25 @@ export function passkeysOf(profile: Readonly<Record<string, unknown>> | null): P
   return items.map(row).filter((item): item is PasskeyRow => item !== null);
 }
 
-/** One page of the account's passkeys, newest first, with the hub's number of them (`GET /v1/me/passkeys`). */
-export async function loadPasskeys(
+const PASSKEYS = '/v1/me/passkeys';
+
+/** One page of the account's passkeys with the hub's number of them (`GET /v1/me/passkeys`), newest first or in the
+ *  `view` asked for. */
+export const loadPasskeys = (
   client: Pick<SignedClient, 'request'>,
   before: string | null,
   limit: number,
-): Promise<ListPage<PasskeyRow>> {
-  const page = await readHubPage(client, '/v1/me/passkeys', 'passkeys', before, limit);
-  return {
-    rows: page.items.map(row).filter((item): item is PasskeyRow => item !== null),
-    nextBefore: page.nextBefore,
-    truncated: page.truncated,
-    ...pageTotal(page.body),
-  };
-}
+  view?: HubView,
+): Promise<ListPage<PasskeyRow>> =>
+  readViewed(client, PASSKEYS, view, before, async (asked) => {
+    const page = await readViewPage(client, PASSKEYS, 'passkeys', asked, before, limit);
+    return {
+      rows: page.items.map(row).filter((item): item is PasskeyRow => item !== null),
+      nextBefore: page.nextBefore,
+      truncated: page.truncated,
+      ...pageTotal(page.body),
+    };
+  });
 
 /** Where `create()` should look for the new passkey. */
 export type PasskeyPlace = 'this-device' | 'other-device';

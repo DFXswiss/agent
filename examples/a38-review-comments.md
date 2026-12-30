@@ -15,7 +15,7 @@ A blank line separates the languages.
 The title of a pass run names the model its review session ran with, the same text in both languages: `First review with <model>` / `Erster Review mit <model>`, and `Second review with <model>` / `Zweiter Review mit <model>`.
 `<model>` is the model's label (`Claude Opus 5.5`).
 That text is the `Model` line of every pass lane in the comment; `Provider` is the model's provider (`Anthropic`) and `Model number` is the model's ID (`claude-opus-5-5`).
-On agent.dfx.swiss the platform checks the three against the model it recorded for a subagent session of the task (start the review subagent with an explicit model) and refuses a session ID, a placeholder or any other model; these are the only model names the platform lets through to GitHub, and only in the title and lane fields (KONZEPT E-80, an exception of ADR-657).
+On agent.dfx.swiss the platform checks the three against the model it recorded for a subagent session of the task and refuses a session ID, a placeholder or any other model; these are the only model names the platform lets through to GitHub, and only in the title and lane fields (KONZEPT E-80, an exception of ADR-657).
 The guard requires the slot on the comment Ready reads and does not judge the name, so older comments that name a review session stay readable.
 An `n_a` run names no model.
 Two review comments are required before Ready.

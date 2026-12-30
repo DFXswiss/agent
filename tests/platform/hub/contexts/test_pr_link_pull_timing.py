@@ -17,7 +17,7 @@ task's link). Each case prints its median, p95, slowest call and slowest stateme
 - a `pull_request` delivery's hand-off (`handoff.hand_off`) of a named pull request;
 - `POST /v1/device/pr-involvement` naming a pull request in the clear (a new link and its naming row);
 - with every closed task's link unread past the bound: the open list with its figures (`GET /v1/workgroups/{wg}/
-  pr-links?state=open`), the single link read and the involvement read of such a link, and the bound's pass
+  pr-links?state=unknown`), the single link read and the involvement read of such a link, and the bound's pass
   (`contexts.pr_watch_untold`: its scan, and one link's transaction once its reason is audited).
 
 Every call must stay within the bound, the warm-up calls too; there is one round and no repetition. Last, every writer
@@ -50,7 +50,7 @@ from agent_hub.pulls.github_app import GitHubApp, RateGuard
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, link_pass
 from tests.platform.hub.contexts.test_pr_involvement import done, sealed
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
@@ -545,8 +545,10 @@ def test_the_reads_of_unread_links_within_100_ms(checkpoints: Checkpoints, unrea
     assert len(keys) > linked.UNREAD_MAX
     tag = keys[0][2]
     browser = scene.writer.browser
+    link_pass(checkpoints)
     for name, path in (
         ("the open list with its figures", f"/v1/workgroups/{scene.wg}/pr-links?state=open"),
+        ("the list of the unknown links", f"/v1/workgroups/{scene.wg}/pr-links?state=unknown"),
         ("the single link read", f"/v1/workgroups/{scene.wg}/pr-links/1/{tag}"),
         ("the involvement read", f"/v1/workgroups/{scene.wg}/pr-involvement/1/{tag}"),
     ):
@@ -559,7 +561,7 @@ def test_the_reads_of_unread_links_within_100_ms(checkpoints: Checkpoints, unrea
         report(name, took)
         assert took[-1] <= BUDGET_MS, name
     status = browser.get(f"/v1/workgroups/{scene.wg}/pr-links?state=open", extensions=NOT_CONTRACT).json()
-    assert status["counts"]["untold"] >= len(keys)
+    assert status["counts"]["unknown"] >= len(keys)
 
     def frames() -> None:
         with hub.pool.connection() as connection:

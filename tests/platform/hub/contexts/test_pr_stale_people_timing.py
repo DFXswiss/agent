@@ -25,7 +25,7 @@ from agent_hub.crypto.ids import uuid7
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SWITCHED_OFF, HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, held_open, link_pass
 from tests.platform.hub.quiet import quiet
 
 BODY = "S" * 378 + "Q"
@@ -37,9 +37,11 @@ PERSONS = 6
 """Users who opened tasks besides the scene's two members, whose agents opened some as well."""
 WARMUP, RUNS, ROUNDS = 5, 40, 3
 BUDGET_MS = 100.0
-TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 43)"
-"""The tag of the `i`-th link of `seed`."""
-SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.agent")
+TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
+"""The tag of the `i`-th link of `seed`, of the contract's form."""
+STORED = ("hub.pr_link_pull", "hub.pr_link_state", "hub.pr_link_figure")
+"""The tables of the pull requests read and of the states and figures the lists read."""
+SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.agent", *STORED)
 """The tables `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
@@ -103,6 +105,7 @@ def seed(checkpoints: Checkpoints, tag: str = TAG) -> str:
     )
     for table in ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.agent"):
         desk.execute(f"ANALYZE {table}")
+    held_open(checkpoints)
     return model
 
 
@@ -129,6 +132,7 @@ def seeded(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
     inserts are the test's own SQL, reported with the test, not hub work; the task a session opened."""
     with statement_budget.fixture_setup("seeded"):
         task = seed(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return task
 
@@ -186,7 +190,7 @@ def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(checkpoi
         added.append(tag)
 
     def change() -> None:
-        # a link the writes above added (the seeded tags are not of the routes' form)
+        # a link the writes above added
         response = scene.writer.browser.put(
             f"{path}/1/{added[0]}/assignee", json={"assignee_id": next(persons)}, extensions=NOT_CONTRACT
         )
