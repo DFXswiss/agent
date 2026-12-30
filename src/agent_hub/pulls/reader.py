@@ -447,8 +447,10 @@ class Reader:
                 answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
             )
             if first:
-                answers = await self._ancestry(repo, ask, page, compared=bool(bases))
+                answers, failed = await self._ancestry(repo, ask, page, compared=bool(bases))
                 changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
+                if failed is not None:  # what the page proved is kept first (`_ancestry`)
+                    raise failed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -469,21 +471,25 @@ class Reader:
             self._complete(context, repo, now)
         return changed
 
-    async def _ancestry(self, repo: store.Repo, ask: Any, page: Page, *, compared: bool) -> dict[str, bool | None]:
+    async def _ancestry(
+        self, repo: store.Repo, ask: Any, page: Page, *, compared: bool
+    ) -> tuple[dict[str, bool | None], Exception | None]:
         """GitHub's answers of the default branch's ancestry for `ask` (`heads.Ask`, ADR-695 addendum of 2026-12-30):
         the comparisons of the first page (`compared`: it asked them), and in the same read GitHub's REST compare
         `/repos/{repo}/compare/{tip}...{commit}` for what they left unanswered, the kept tip first when the tip moved,
         then the bases, at most `heads.REST_MAX` requests; a failed one leaves its commit unanswered and the next is
-        asked all the same. When the page shows that GitHub takes no commit as `headRef` (the kept tip's comparison is
-        null while it is the tip, or while the REST compare answers it), the first page asks no comparison any more for
-        the life of the process, logged once. The executor never asks."""
+        asked all the same. A hold of GitHub or the guard, or any other error, ends the requests and comes back beside
+        the answers so far: the caller keeps what the page proved (the kept tip outside, another GitHub ID or default
+        branch) before it raises it. When the page shows that GitHub takes no commit as `headRef` (the kept tip's
+        comparison is null while it is the tip, or while the REST compare answers it), the first page asks no comparison
+        any more for the life of the process, logged once. The executor never asks."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         assert self.app is not None
         found: dict[str, bool | None] = dict(page.compared) if compared else {}
         tip = page.default_tip
         if tip is None:
-            return found
+            return found, None
         moved = ask.tip is not None and ask.tip != tip
         wanted = [ask.tip] if moved and found.get(ask.tip) is None else []
         wanted += [base for base in ask.bases if base != tip and found.get(base) is None]
@@ -494,9 +500,11 @@ class Reader:
                 )
             except GitHubAppError as error:
                 if error.code in HOLDING:
-                    raise
+                    return found, error
                 found[commit] = None  # no answer; it is asked again later (`heads.answered`), the others now
                 continue
+            except Exception as error:  # raised by the caller once the page is kept
+                return found, error
             found[commit] = compared_rest(answer.data, tip, commit)
         unanswered = compared and ask.tip is not None and page.compared.get(ask.tip) is None
         if unanswered and not self.compare_rest and (not moved or found.get(ask.tip) is not None):
@@ -507,7 +515,7 @@ class Reader:
                 repo.id,
                 heads.REST_MAX,
             )
-        return found
+        return found, None
 
     def _write_first(
         self,
@@ -526,8 +534,9 @@ class Reader:
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         with transaction(context.pool) as connection:
-            # first, before the rows of the repository's branches, as the hand-off of a push takes them
-            # (`heads.doubted`, then `hub.core_branch`), so neither waits for the other in a circle
+            # in a transaction of its own, before the rows of the repository and its branches: what the read proved of
+            # the kept tip, the GitHub ID and the branch stays whatever fails after it, and a stale `github_id` beside a
+            # newer `ancestry_github_id` counts no answer (`hub.core_default_since`)
             began = heads.answered(
                 connection,
                 repo.id,
@@ -539,6 +548,7 @@ class Reader:
                 began=now,
                 now=context.clock(),
             )
+        with transaction(context.pool) as connection:
             changed = store.write_repo(
                 connection,
                 repo,

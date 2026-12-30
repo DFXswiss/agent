@@ -292,8 +292,8 @@ def heads_of(
     head in a transaction that is rolled back."""
     [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
     keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
-    assert isinstance(owners.holds(connection, **keys), bool)
-    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys))
+    assert isinstance(owners.holds(connection, **keys, now=now), bool)
+    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys, now=now))
     wg = UUID(str(scene_.wg))
     measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
     [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
@@ -753,6 +753,75 @@ def test_the_walk_of_heads_with_four_boundaries_is_measured(
         walk = "heads.wanted, 5 open pull requests with ways back of 200 heads of four boundaries each"
         report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
     print("bases the walk of four boundaries named", len(ask.found))
+
+
+SAME_HEAD = 1000
+"""The writes of one head (`ONE_HEAD`, Review 2 of #4457, point 7)."""
+ONE_HEAD = f"""{walked(1, 0).replace("'dfxswiss/walked-0'", "'dfxswiss/one-head'")};
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
+  boundaries, base_sha, at)
+SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-1', md5(%(key)s::text || '-1-1') || repeat('0', 8), NULL, false,
+  '{{}}', md5(%(key)s::text || '-again-' || g) || repeat('0', 8), %(now)s - make_interval(secs => {WALK_DEPTH} + g)
+FROM generate_series(1, {SAME_HEAD}) g;
+UPDATE hub.core_repo SET ancestry_read_at = %(now)s, ancestry_github_id = github_id, ancestry_branch = default_branch
+WHERE id = %(repo)s
+"""
+"""`walked` with one open pull request, whose present head has `SAME_HEAD` more writes of the owner's task, each
+measured against another base, none of them answered, and a kept read, so `hub.core_head_chain` asks every row."""
+SHARED = f"""{walked(heads.PULLS_PER_READ, 0).replace("'dfxswiss/walked-0'", "'dfxswiss/shared'")};
+UPDATE hub.core_head_write SET boundaries = boundaries || ARRAY(SELECT md5(%(key)s::text || '-' || split_part(branch,
+  '-', 2) || '-shared-' || k) || repeat('0', 8) FROM generate_series(1, 3) k) WHERE repo_id = %(repo)s;
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
+  boundaries, base_sha, at)
+SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-' || n, md5(%(key)s::text || '-' || n || '-shared-' || k)
+  || repeat('0', 8), NULL, false, '{{}}', md5(%(key)s::text || '-' || n || '-shared-base-' || k) || repeat('0', 8),
+  %(now)s - make_interval(secs => {WALK_DEPTH} + k)
+FROM generate_series(1, {heads.PULLS_PER_READ}) n CROSS JOIN generate_series(1, 3) k;
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+SELECT DISTINCT %(org)s::uuid, %(repo)s::uuid, base_sha, %(now)s::timestamptz, %(now)s - interval '1 minute',
+  %(now)s - interval '1 minute' FROM hub.core_head_write WHERE repo_id = %(repo)s;
+UPDATE hub.core_repo SET ancestry_read_at = %(now)s, ancestry_github_id = github_id, ancestry_branch = default_branch
+WHERE id = %(repo)s
+"""
+"""`walked` with one slice of open pull requests whose every head names, besides the next one, the same three boundaries
+of its pull request, each with a row of its own, and every base answered contained: every row probes them again
+(`UNION` drops what it found before, the probe is made all the same), the most probes the walk takes where boundaries
+are shared; the proof reaches them on every way and ends at its bound (`owners.CHAIN_MAX`)."""
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("seed", ["one head written 1,000 times", "three boundaries shared by every head"])
+def test_many_writes_of_one_head_and_shared_boundaries_are_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, seed: str
+) -> None:
+    """Review 2 of #4457, point 7 (MEDIUM): no bound holds the rows of one head, which `hub.core_head_chain` and the
+    walk of `heads.wanted` read in full for every head they probe (the newest by `at`, and `core_head_write_head` has no
+    `at`), nor the probes of boundaries that several rows share. The true cost is stated where the statements are
+    (`heads._WALK`, ADR-695 addendum of 2026-12-30, "Cost"); measured here: the proof and the walk of a head written
+    `SAME_HEAD` times (`ONE_HEAD`), and of one slice whose heads share three boundaries (`SHARED`)."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
+    for statement in (ONE_HEAD if seed.startswith("one head") else SHARED).split(";"):
+        owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
+    chain = "SELECT hub.core_head_chain(%s, 'walk-1', md5(%s::text || '-1-1') || repeat('0', 8))"
+    with hub.pool.connection() as connection:
+        [(rows,)] = connection.execute(
+            "SELECT count(*) FROM hub.core_head_write WHERE repo_id = %s AND head_sha = md5(%s::text || '-1-1')"
+            " || repeat('0', 8)",
+            (repo, str(repo)),
+        ).fetchall()
+        assert connection.execute(chain, (repo, str(repo))).fetchone() == (None,)
+        ask = heads.wanted(connection, UUID(str(repo)))
+        assert len(ask.found) <= heads.FOUND_MAX
+        print("rows of the present head", rows, "bases the walk named", len(ask.found))
+        report(
+            {
+                f"hub.core_head_chain, {seed}": every_call(lambda: connection.execute(chain, (repo, str(repo)))),
+                f"heads.wanted, {seed}": every_call(lambda: heads.wanted(connection, UUID(str(repo)))),
+            }
+        )
 
 
 def report(measured: dict[str, list[float]]) -> None:
