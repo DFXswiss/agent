@@ -27,7 +27,9 @@ This file is the index: the entries and the routes are files of the directory [h
 - A state is `not measured`, `violation Vn`, `holds Mn` or `partly measured Pn`, the last three linking to the entry's file (`[V23](../V23.md)`).
 - A pull request that repairs a violation, or measures a call, changes the call's route file and entry in the same pull request, with its figures and their source.
 - The volume test (`tests/platform/hub/volume/test_hub_calls_at_volume.py`, marker `volume`) names each of its calls and each of its known violations (`KNOWN_OVER`) by an entry of this inventory; `tests/platform/test_volume_known_over.py` fails when one names an entry this inventory does not have.
-- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) lists its known violations per call and state in `KNOWN_OVER` as well (V7 and V33); `tests/platform/test_access_candidates_known_over.py` fails when a row names an entry this inventory does not have or evidence that entry does not hold word for word.
+  Its `KNOWN_OVER` is empty since 2026-12-30.
+- The timing test of the access decision at 1,000 candidates (`tests/platform/hub/models/test_access_candidates_timing.py`, marker `timing`) has such a list per call and state (`KNOWN_OVER`), empty since 2026-12-30: neither of its calls (entries V7 and V33) is a known violation in the states it measures.
+  `tests/platform/test_access_candidates_known_over.py` fails when a row names an entry this inventory does not have, evidence that entry does not hold word for word, or a slowest figure within the maximum of the call.
 - Every reader of the inventory reads its files through `tests/platform/hub_call_inventory.py`, and no other code parses them.
 
 ## Coverage
@@ -118,7 +120,7 @@ Each answer reads the addresses of all its rows together: the shared rows of `GE
 How many statements each of them takes at most, when it takes fewer and which index a statement uses stands in one place: "Reads" in the docstring of `agent_hub.subscriptions.addresses`.
 The write is one insert, a login one insert of cleared rows.
 `PUT /v1/device/credentials/{owner}/{kind}` (a login with `request_id` of a subscription kind) is changed by #2312 the same way: a login one insert of cleared rows.
-`tests/platform/hub/subscriptions/test_subscription_address.py` asserts 100 ms per single request at the hub for both lists and the write, and per single call for the statements the session's answer (1000 served entries, `SERVED_MAX`, of 200 records) and the login add; the time at the client is reported only.
+`tests/platform/hub/subscriptions/test_subscription_address.py` asserts the default maximum (500 ms) per single request at the hub for both lists and the write, and per single call for the statements the session's answer (1000 served entries, `SERVED_MAX`, of 200 records) and the login add; the time at the client is reported only.
 #2312 ran no measurement of its own: `test.run` refuses this public repository, and the person running the task does not allow test runs in a work VM.
 So the figures come from the timing job of `platform-runner`, which a person starts, and the new route stays `not measured` until then.
 #2355 changes `PUT /v1/subscriptions/{id}/addresses`, `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/me/credentials/{kind}` (ADR-1892 section 6c, findings 1 and 3 of the second review of #2312).
