@@ -159,7 +159,8 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   one is over for every later push (where no row proves the older one after it; rows that interleave show no order), and a newer one not known opened counts for no push before the older one's last
   proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in.
   A closing without an ID or a branch counts against every pull request of its number that may be open then (Review 2
-  of #4461, addendum below), since no link is better than a wrong one.
+  of #4461, addendum below), since no link is better than a wrong one, and a reopening or a read that says open
+  without them counts for the same ones.
   That a repository known replaced (another ID of its own head repository) also ends its older pull requests of other
   numbers does not follow from this rule and is not part of it.
 - Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
@@ -186,11 +187,19 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   the push waits for, and takes, the pull request opened next, else it is skipped.
   Interleaved groups without a closing (#544: a fork's adoption between reads of the upstream head) stay one after the
   other as before: neither ends the other.
+  A reopening of the device, or a read that says open, without an ID or a branch reaches exactly the pull requests a
+  closing at that moment would (Review 1 of #4532): otherwise a closing reached both groups and the reopening only the
+  one begun last, and the open one took no push.
+  It never opens one again that is known merged (a merge stays final) or over (one a newer one ended by then is not
+  among them).
 - The rows of a number are read bounded, without changing the answer: up to `store.ENOUGH` closings, reads and merge
   preparations of a number as they are; a number with more as its classes (type, branch, state, ID of the head's
   repository, task), the first and the last row of each class in each stretch of time between the moments the rule
-  compares with (creations, the push, and for rows without an ID of the head's repository every time a pull request
-  begins, ends or is last proven).
+  compares with: the creations and the push, and for rows that name no branch or no ID of the head's repository also
+  the moment each pull request of the number begins (when the one before it ends) and its last proof.
+  The first and the last row of each class between the creations already tell these moments, so the second read cuts
+  only there, never at the time of every row found, whose count grows with the classes (Review 1 of #4532: the steps
+  of the index grew with the square of the classes).
   A row in the middle of such a stretch is placed like the first and the last of its class there and tells nothing they
   do not.
   Runner migration `20261230131500_operation_pull_seen` adds the indexes `operation_pull_named` and

@@ -27,9 +27,10 @@ What the device got to know of a world is drawn anew for each write: its creatio
 without the head's ID and the pull request's own ID, also one that found the pull request open already) and their
 outcome `merged` or `closed` (`runner.pr_outcome`), reads (with and without the head's ID and the state, some answered
 from the cache with the state of minutes before), merge preparations (which prove it open), the closings and reopenings
-it made itself, each by the task that works the pull request or another one - and of all that only what it stored
-before the write was registered (at once, after seconds, minutes or long after). Each write gets a task, a branch and
-pull request numbers of its own in one store.
+it made itself (in the shapes of Review 2 of #4461 always the closing, and the reopening where the new #1 was opened
+again, Review 1 of #4532), each by the task that works the pull request or another one - and of all that only what it
+stored before the write was registered (at once, after seconds, minutes or long after). Each write gets a task, a
+branch and pull request numbers of its own in one store.
 
 True for a write (`truth`): the pull request of the branch whose head is the written repository and which was open at
 the write, else the first one of that head opened (or reopened) after it, else none. The rule's answer is the pull
@@ -189,7 +190,8 @@ class World:
     shape: str = ""
     """Review 2 of #4461 (`_adoption_world`, `_shaped`): `stale`, a read of the old #1 from the cache between two reads
     of the new one; `split`, the adoption of the new #1 stored without an ID of its head's repository between two reads
-    that name one; either followed by the device's closing of the new #1."""
+    that name one; either followed by the device's closing of the new #1 and, in half of them, by its reopening
+    (Review 1 of #4532)."""
 
 
 def _upstream_at(world: World, at: float) -> Repository | None:
@@ -269,8 +271,14 @@ def _adoption_world(rng: random.Random) -> World:
     if rng.random() < 0.3:  # the shapes of Review 2 of #4461: the new #1 of the branch, closed, then #2
         first.other_branch = True
         shut = rng.uniform(opened + 30, opened + 150)
-        later = rng.uniform(shut + 20, END - 20)
-        second = Pull(1, new, new, [(opened, shut)], [shut], uid=100201)
+        spans, shut_by_hand = [(opened, shut)], [shut]
+        if shut < END - 300 and rng.random() < 0.5:  # Review 1 of #4532: opened again by the device, closed before #2
+            again = rng.uniform(shut + 5, shut + 60)
+            over = rng.uniform(again + 10, again + 150)
+            spans.append((again, over))
+            shut_by_hand.append(over)
+        later = rng.uniform(spans[-1][1] + 20, END - 20)
+        second = Pull(1, new, new, spans, shut_by_hand, uid=100201)
         third = Pull(2, new, new, [(later, math.inf)], uid=100202)
         shape = rng.choice(("stale", "split"))
         return World([old, new], [first, second, third], (shut + 1, later - 1), adopted=True, shape=shape)
@@ -468,7 +476,7 @@ def _shaped(rng: random.Random, write: Write, workers: dict[int, str]) -> list[R
     """The rows of a world's shape (`World.shape`) around the new #1 of the branch, before its closing: a read of it
     that names its head's ID, then a read of the old #1 from the cache (`stale`, of the old #1's branch and ID, open) or
     its adoption without an ID of its head's repository (`split`), then a read of it again; then the device closes
-    it."""
+    it, and where it was opened again (half of these worlds, Review 1 of #4532) the device reopens it then."""
     old, new = write.world.pulls[0], write.world.pulls[1]
     shut = new.spans[0][1]
     early, middle, late = sorted(rng.uniform(new.opened + 1, shut - 1) for _ in range(3))
@@ -489,6 +497,8 @@ def _shaped(rng: random.Random, write: Write, workers: dict[int, str]) -> list[R
         adoption.name = REPO.lower()
         rows.append(adoption)
     rows.append(Row("github.update_issue", new, shut, task, {**named, "state": "closed"}, {}, "closed"))
+    if len(new.spans) > 1:  # Review 1 of #4532: the device opens it again after the closing
+        rows.append(Row("github.update_issue", new, new.spans[1][0], task, {**named, "state": "open"}, {}, "open"))
     return rows
 
 
@@ -950,6 +960,14 @@ def _reaches(write: Write) -> list[str]:
         for row in write.rows
     ):
         found.append(write.world.shape)  # the closing after the interleaved rows came before the write
+    if shaped and any(
+        row.kind == "github.update_issue"
+        and row.state == "open"
+        and row.pull is write.world.pulls[1]
+        and row.at <= write.at
+        for row in write.rows
+    ):
+        found.append("shape_reopened")  # and the device's reopening after it (Review 1 of #4532)
     return found
 
 
@@ -1112,9 +1130,146 @@ def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apar
         assert set(tally.seen) <= set(CATEGORIES), stats
         assert tally.reached["reopened"] >= 5, stats
         assert tally.reached["adopted"] >= 5, stats
-        for reached in ("second", "reused_opening", "closed_after_adoption", "stale", "split"):
+        for reached in ("second", "reused_opening", "closed_after_adoption", "stale", "split", "shape_reopened"):
             assert tally.reached[reached] >= 5, stats
         assert tally.unexplained == [], tally.unexplained[:3]
+
+    run(rig, body)
+
+
+CREATE = "github.create_pull_request"
+FULL = 10**9
+"""`store.ENOUGH` for the full read: every row of a number as it is."""
+RANDOM_WORLDS = 300
+"""The worlds of random rows of `test_the_reduced_read_answers_as_the_full_read`, each one repository."""
+ASKS = 8
+"""The writes asked of each world of random rows."""
+
+
+def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """One repository with the rows of many classes (Review 1 of #4532): two numbers, two branches, two IDs of a head's
+    repository and three tasks, creations (opening and adopting, with and without IDs, some merged or closed), reads
+    with and without branch, ID and state, `github.get_issue`, closings, reopenings and merge preparations, on a grid of
+    whole seconds so that many rows share a moment. The operations to insert and the outcomes of creations."""
+    repo = f"owner/same-{index}"
+    tasks = [TASK, *(str(uuid.uuid5(uuid.UUID(TASK), f"same/{index}/{who}")) for who in range(2))]
+    rows: list[tuple[Any, ...]] = []
+    outcomes: list[tuple[Any, ...]] = []
+    for _row in range(rng.randint(40, 160)):
+        at, number, task = rng.randint(0, 80), rng.choice((1, 1, 2)), rng.choice(tasks)
+        head = rng.choice((5, 7, None))
+        branch = rng.choice(("a", "b", "a", None))
+        state = rng.choice(("open", "closed", None))
+        kind = rng.choices(
+            ("github.get_pull_request", "github.get_issue", "github.update_issue", "github.merge_base", CREATE),
+            (0.35, 0.15, 0.25, 0.1, 0.15),
+        )[0]
+        params: dict[str, Any] = {"repo": repo, "number": number}
+        result: dict[str, Any] = {} if head is None else {"head_repo_id": head}
+        if kind == "github.get_pull_request":
+            if branch is not None:
+                result["head"] = {"ref": branch}
+            if state is not None:
+                result["state"] = state
+        elif kind == "github.get_issue":
+            result = {"pull_request": rng.random() < 0.9, "state": state or "open"}
+        elif kind == "github.update_issue":
+            params["state"] = state or "closed"
+            result = {}
+        elif kind == "github.merge_base":
+            if branch is not None:
+                result["branch"] = branch
+        else:
+            params = {"repo": repo, "head": branch or "a", "base": "develop"}
+            result |= {"number": number, "id": rng.choice((1001, 2001, None)), "existing": rng.random() < 0.5}
+            result = {key: value for key, value in result.items() if value is not None}
+        made = str(uuid.uuid4())
+        rows.append((made, task, kind, params, result, at))
+        if kind == CREATE and rng.random() < 0.25:
+            outcomes.append((made, rng.choice(("merged", "closed")), at + rng.randint(0, 20)))
+    return repo, rows, outcomes
+
+
+async def _both(conn: AsyncConnection[Any], asked: dict[str, Any]) -> tuple[int | None, int | None]:
+    """The answer of `store.pull_of_branch` by the reduced read (every number with a row read as its classes,
+    `store._reduced`) and by the full read."""
+    answers: list[int | None] = []
+    kept = store.ENOUGH
+    try:
+        for enough in (0, FULL):
+            store.ENOUGH = enough
+            answers.append(await store.pull_of_branch(conn, **asked))
+    finally:
+        store.ENOUGH = kept
+    return answers[0], answers[1]
+
+
+def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
+    """Review 1 of #4532: the read of a number as its classes (`store._reduced`, the stretches cut at the creations, the
+    write and the moments `store._pulls` compares with) answers as the read of every row, for every simulated write and
+    for writes into worlds of random rows with many classes, by the task's rows and by those of other tasks."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        writes = _writes()
+        await _stored(ck, writes, start)
+        rng = random.Random(4532)
+        worlds = [_random_world(rng, index) for index in range(RANDOM_WORLDS)]
+        inserts = [
+            (made, session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), start + timedelta(seconds=at))
+            for _repo, rows, _outcomes in worlds
+            for made, task, kind, params, result, at in rows
+        ]
+        shut = [
+            (made, outcome, *[start + timedelta(seconds=at)] * 2)
+            for _repo, _rows, outcomes in worlds
+            for made, outcome, at in outcomes
+        ]
+        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+            await cur.executemany(INSERT, inserts)
+            await cur.executemany(OUTCOME, shut)
+        compared, linked = 0, 0
+        differ: list[str] = []
+        async with ck.contexts.sessions.transaction() as conn:
+            asks: list[dict[str, Any]] = []
+            for write in writes:
+                for others in (False, True):
+                    asks.append(
+                        {
+                            "task_id": write.task,
+                            "repo": REPO,
+                            "branch": write.branch,
+                            "at": start + timedelta(seconds=write.at),
+                            "others": others,
+                            "head_repo": write.moved,
+                            "head_repo_id": write.write_id,
+                            "head_repo_kept": write.kept,
+                        }
+                    )
+            for repo, _rows, _outcomes in worlds:
+                for _ask in range(ASKS):
+                    asks.append(
+                        {
+                            "task_id": TASK,
+                            "repo": repo,
+                            "branch": rng.choice(("a", "b")),
+                            "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
+                            "others": rng.random() < 0.3,
+                            "head_repo": rng.choice((repo, FORK)),
+                            "head_repo_id": rng.choice((5, 7, None)),
+                            "head_repo_kept": rng.random() < 0.3,
+                        }
+                    )
+            for asked in asks:
+                reduced, full = await _both(conn, asked)
+                compared += 1
+                linked += full is not None
+                if reduced != full:
+                    differ.append(f"{asked['repo']} {asked['branch']} at {asked['at']}: {reduced} != {full}")
+        print(f"reduced read: {compared} writes compared, {linked} linked, {len(differ)} differ")
+        assert differ == [], differ[:5]
+        assert linked >= compared // 10, (compared, linked)
 
     run(rig, body)
 

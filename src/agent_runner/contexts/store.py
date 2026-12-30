@@ -962,23 +962,20 @@ def _facts(row: _Known) -> tuple[str | None, str | None, str | None]:
 _NOTHING = (None, None, None)
 
 
-def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
-    """The rows of one number, split by pull request, each with the moment it was over (None: not known over) and,
-    for a newer one not known opened, the last proof of the one before it, after which it began (else None). A
-    repository made anew numbers its pull requests from 1 again, so the pull requests of one number follow each other in
-    time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
-    are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
-    the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
-    row that proves the newer one, the older one is over, where no row proves the older one after it (else they do not
-    follow each other and neither ends the other); a row that names no ID and no branch, or a branch both name, belongs
-    to the one whose time it lies in (if that one names its branch). A closing counts against every one that may be open
-    then: each begun by then that no newer one ended before it (rows that interleave tell no order, Review 2 of #4461),
-    and a newer one not known opened after the older one's last proof."""
+_Span = tuple[datetime, bool, datetime, list[_Known] | None]
+"""A pull request of one number (`_spans`): when it began, whether a creation opened it then, its last proof, and its
+rows (None where its facts contradict each other)."""
+
+
+def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
+    """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
+    places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
+    by its facts."""
     opening = [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    spans: list[tuple[datetime, bool, datetime, list[_Known] | None]] = []  # begun, opened then, last proof, rows
+    spans: list[_Span] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -989,6 +986,30 @@ def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, date
             opened = any(row.at == begun and row in opening for row in proving)
             spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
     spans.sort(key=lambda span: span[0])
+    return spans, bare
+
+
+def _moments(rows: list[_Known]) -> list[datetime]:
+    """The moments `_pulls` compares the time of a row placed by time with: when each pull request of the rows began
+    (which is also when the one before it ended) and its last proof (`_spans`)."""
+    spans, _bare = _spans(rows)
+    return [moment for begun, _opened, last, _rows in spans for moment in (begun, last)]
+
+
+def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
+    """The rows of one number, split by pull request, each with the moment it was over (None: not known over) and,
+    for a newer one not known opened, the last proof of the one before it, after which it began (else None). A
+    repository made anew numbers its pull requests from 1 again, so the pull requests of one number follow each other in
+    time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
+    are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
+    the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
+    row that proves the newer one, the older one is over, where no row proves the older one after it (else they do not
+    follow each other and neither ends the other); a row that names no ID and no branch, or a branch both name, belongs
+    to the one whose time it lies in (if that one names its branch). A row of that kind that states a state - a closing,
+    a reopening, a read - counts for every one that may be open then: each begun by then that no newer one ended before
+    it (rows that interleave tell no order, Review 2 of #4461), and a newer one not known opened after the older one's
+    last proof; a reopening thus reaches exactly the pull requests a closing then would (Review 1 of #4532)."""
+    spans, bare = _spans(rows)
     follows = [place > 0 and spans[place - 1][2] < spans[place][0] for place in range(len(spans))]
     ends = [
         spans[place + 1][0] if place + 1 < len(spans) and follows[place + 1] else None for place in range(len(spans))
@@ -996,9 +1017,10 @@ def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, date
     for row in bare:
         index = max((place for place, span in enumerate(spans) if span[0] <= row.at), default=0)
         holders = [index]
-        if row.state == "closed":
+        if row.state in ("open", "closed"):
             # every one that may be open then: begun by then and not ended by a newer one before it; rows that
-            # interleave tell no order, and no link is better than a wrong one (Review 2 of #4461)
+            # interleave tell no order, and no link is better than a wrong one (Review 2 of #4461); a reopening or a
+            # read that says open reaches the same ones as a closing then (Review 1 of #4532)
             holders = [
                 place for place, span in enumerate(spans) if span[0] <= row.at < (ends[place] or _LATEST)
             ] or holders
@@ -1176,20 +1198,24 @@ async def _reduced(
     """The rows of `_SEEN` of the numbers `heavy` (more than `ENOUGH` each) the rule decides by, however many there are
     (Review 2 of #4461). Of each class (type, branch, state, ID of the head's repository, task, `_CLASSES`) the first
     and the last row in each stretch between the creations of its number and `at`: its first and last of each part of
-    `_pulls`, its newest at or before `at` and its first after it. Then, of each class without an ID of the head's
-    repository (the rows `_pulls` may place by time), the first and the last in each stretch between these moments and
-    the time of every row found, which holds every moment a pull request begins, ends or is last proven. A row in the
-    middle of a stretch is placed like the first and the last of its class there and tells nothing they do not."""
+    `_pulls`, its newest at or before `at` and its first after it. These tell every pull request of the number, when it
+    began and its last proof (`_spans`: by the first and the last row of each class in each part), so `_moments` of
+    them are those of all rows. Then, of each class that names no branch or no ID of the head's repository (the rows
+    `_pulls` may place by time), the first and the last in each stretch between the creations, `at` and these moments
+    (Review 1 of #4532: not the time of every row found, whose count grows with the classes, so the steps grew with
+    their square). A row in the middle of a stretch is placed like the first and the last of its class there and tells
+    nothing they do not."""
     cur = await conn.execute(_CLASSES, {**values, "numbers": heavy})
     classes = [tuple(str(part) for part in row) for row in await cur.fetchall()]
     cuts = {number: [at, *(row.at for row in rows if row.number == number)] for number in heavy}
     found = await _picked(conn, values, [(one, stretch) for one in classes for stretch in _stretches(cuts[one[0]])])
-    for row in found:
-        cuts[row.number].append(row.at)
-    loose = [one for one in classes if one[4] == ""]
+    loose = [one for one in classes if one[2] == "" or one[4] == ""]
+    if loose:
+        for number in heavy:
+            cuts[number] += _moments([row for row in (*rows, *found) if row.number == number])
     placed = await _picked(conn, values, [(one, stretch) for one in loose for stretch in _stretches(cuts[one[0]])])
-    kept = {row.id: row for row in found if row.head_id is not None} | {row.id: row for row in placed}
-    return list(kept.values())
+    kept = {row.id: row for row in found if row.branch is not None and row.head_id is not None}
+    return list((kept | {row.id: row for row in placed}).values())
 
 
 async def pull_of_branch(
@@ -1232,7 +1258,8 @@ async def pull_of_branch(
     | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in |
     | closing | a closing without an ID or a branch counts against every one that may be open then: each begun by |
     | | then that no newer one ended before it (rows that interleave tell no order), and a newer one not known |
-    | | opened, after the older one's last proof |
+    | | opened, after the older one's last proof; a reopening, or a read that states a state, without an ID or |
+    | | a branch counts for the same ones |
     | over | over at or before `at`: never; nor a newer one not known opened whose older one was still proven at or |
     | | after `at` (it did not exist then) |
     | merged | merged at or before `at`: never, also after a later read that says open |

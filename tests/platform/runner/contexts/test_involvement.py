@@ -1065,9 +1065,15 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
     opened. F: the old #1 of `a` in 5, a read of the new #1 of `b` in 7, its adoption stored without an ID of its head's
     repository, a read of `b` in 7 again, a closing, a push to `b` in 7, #2 of `b` opened: the adoption and the reads
     are two groups of one pull request. A closing counts against every pull request of its number that may be open
-    then, each begun by then that no newer one ended before it; #544 (interleaved, no closing) is unchanged. Each case
-    again with every read and closing repeated so that the number has more than `store.ENOUGH` such rows: the
-    reduction in SQL (`store._reduced`) answers as the full rows do. #2 takes each push."""
+    then, each begun by then that no newer one ended before it; #544 (interleaved, no closing) is unchanged. #2 takes
+    each push. Red at 3ec90a0b (Review 1 of #4532, MERGE BLOCKER): a reopening reached only the group begun last.
+    G (the review's case): as E, then the device reopens #1 and pushes to `a` in 7 before any #2: develop at 042cda88
+    links the open #1, and so does the rule, since a reopening reaches every pull request a closing then would. A
+    reopening never makes one open again that is known merged (H: #1 of `a` in 5 opened and merged, interleaved with a
+    read of `b` in 7, closed and reopened) or over (I: #1 of `a` in 5, then the new #1 of `b` in 7 read, closed and
+    reopened): neither takes the push to `a` in 5. Each case again with every read, closing and reopening repeated so
+    that the number has more than `store.ENOUGH` such rows: the reduction in SQL (`store._reduced`) answers as the full
+    rows do."""
     times = store.ENOUGH // 2 + 1
 
     async def body(env: Any) -> None:
@@ -1098,9 +1104,21 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
                 )
             return op_id
 
+        async def merged(made: str) -> None:
+            async with ck.contexts.sessions.transaction() as conn:
+                at = start + timedelta(seconds=next(moments))
+                await conn.execute(
+                    "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+                    " VALUES (%s, 'merged', %s, %s)",
+                    (made, at, at),
+                )
+
         async def answer(repo: str, branch: str, head_id: int, steps: list[Any], repeat: int) -> int | None:
-            pushed = ""
+            pushed = made = ""
             for step in steps:
+                if step[0] == "merged":
+                    await merged(made)
+                    continue
                 for _copy in range(repeat if step[0] in REPEATED else 1):
                     made = await put(repo, step)
                     pushed = made if step[0] == "github.push" else pushed
@@ -1129,6 +1147,25 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
             ("github.push", {"branch": "b"}, {"sha": "f" * 40}, 7),
             (CREATE, {"head": "b"}, {"number": 2, "id": 2002}, 7),
         ]
+        closed = ("github.update_issue", {"number": 1, "state": "closed"}, {}, None)
+        reopened = ("github.update_issue", {"number": 1, "state": "open"}, {}, None)
+        g = [*e[:4], reopened, e[4]]
+        h = [
+            (CREATE, {"head": "a"}, {"number": 1, "id": 1001}, 5),
+            ("merged", {}, {}, None),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 7),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 5),
+            closed,
+            reopened,
+            ("github.push", {"branch": "a"}, {"sha": "a" * 40}, 5),
+        ]
+        i = [
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 5),
+            ("github.get_pull_request", {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 7),
+            closed,
+            reopened,
+            ("github.push", {"branch": "a"}, {"sha": "c" * 40}, 5),
+        ]
         found = (
             await answer("owner/case-e", "a", 7, e, 1),
             await answer("owner/case-f", "b", 7, f, 1),
@@ -1136,6 +1173,15 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
             await answer("owner/case-f-long", "b", 7, f, times),
         )
         assert found == (2, 2, 2, 2)
+        reopenings = (
+            await answer("owner/case-g", "a", 7, g, 1),
+            await answer("owner/case-g-long", "a", 7, g, times),
+            await answer("owner/case-h", "a", 5, h, 1),
+            await answer("owner/case-h-long", "a", 5, h, times),
+            await answer("owner/case-i", "a", 5, i, 1),
+            await answer("owner/case-i-long", "a", 5, i, times),
+        )
+        assert reopenings == (1, 1, None, None, None, None)
 
     run(rig, body)
 
