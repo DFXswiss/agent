@@ -10,6 +10,7 @@
 // another account's credentials and sessions; `registered_at`: the registration of an account this organization did not
 // invite): the page shows it as private, never as a zero. A malformed answer is `unavailable`. Twin of
 // `agent-platform member access`.
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';

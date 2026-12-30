@@ -19,7 +19,6 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.events import views
 from agent_hub.push import webpush
 
 PER_USER = 20
@@ -96,14 +95,15 @@ def rows_for(connection: Any, user: UUID) -> list[dict[str, Any]]:
 
 
 def short_for(
-    connection: Any, user: UUID, limit: int, endpoint_sha256: str | None, sort: str = views.NEWEST
+    connection: Any, user: UUID, limit: int, endpoint_sha256: str | None, *, oldest: bool = False
 ) -> dict[str, Any]:
-    """`GET /v1/me/push-subscriptions` with `limit`: the first `limit` rows of the user in the order `sort`, the total
-    of the user's subscriptions and `own`, the row of the browser whose endpoint has the digest `endpoint_sha256` (null
-    without it or without such a row): the caller's own row may lie behind the shown ones. A user holds at most
-    `PER_USER` rows, so they are read once and the digest is compared here, as `rows_for` makes it."""
+    """`GET /v1/me/push-subscriptions` with `limit`: the newest `limit` rows of the user, newest first, or with `oldest`
+    the oldest ones, oldest first; the total of the user's subscriptions and `own`, the row of the browser whose
+    endpoint has the digest `endpoint_sha256` (null without it or without such a row): the caller's own row may lie
+    behind the shown ones. A user holds at most `PER_USER` rows, so they are read once and the digest is compared here,
+    as `rows_for` makes it."""
     rows = rows_for(connection, user)
-    if sort == views.NEWEST:
+    if not oldest:
         rows.reverse()
     own = next((row for row in rows if row["endpoint_sha256"] == endpoint_sha256), None)
     return {"subscriptions": rows[:limit], "total": len(rows), "own": own}

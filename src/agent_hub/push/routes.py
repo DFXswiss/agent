@@ -92,7 +92,8 @@ async def get_subscriptions(
             # before the conversion, which does not convert a text of thousands of digits
             raise HubError("request_invalid")
         count = parse_count(limit, store.PER_USER, 1, store.PER_USER)
-        return await _in_transaction(context, lambda c: store.short_for(c, user, count, endpoint_sha256, order))
+        oldest = order == views.OLDEST
+        return await _in_transaction(context, lambda c: store.short_for(c, user, count, endpoint_sha256, oldest=oldest))
     return {"subscriptions": await _in_transaction(context, lambda c: store.rows_for(c, user))}
 
 

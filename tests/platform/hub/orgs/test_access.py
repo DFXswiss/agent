@@ -735,9 +735,7 @@ def test_both_orders_of_every_list_are_the_same_rows(world: World) -> None:
         add_agent(world, admin, "active", now - timedelta(days=number))
     path = entries_path(draft.id, admin)
     for kind in access_entries.KINDS:
-        own, other = (
-            (views.NEWEST, views.OLDEST) if kind == access_entries.SESSION else (views.OLDEST, views.NEWEST)
-        )
+        own, other = (views.NEWEST, views.OLDEST) if kind == access_entries.SESSION else (views.OLDEST, views.NEWEST)
         listed, totals = walk(admin.browser, path, "entries", limit=50, kind=kind)
         started = "started_at" if kind == access_entries.SESSION else "created_at"
         times = [row[started] for row in listed]

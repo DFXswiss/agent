@@ -4211,7 +4211,8 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Right: user
   - Request → Response: `?limit=&endpoint_sha256=&sort=` (all optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
     With a parameter the newest `limit` of them (1-20, default 20), newest first, `total` (every subscription of the caller, at most 20) and `own`: the row whose endpoint has the SHA-256 `endpoint_sha256`, also when it is not among the shown ones, else null (`contracts/changes/LISTS-ACCOUNT.md`)
-  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the creation; `oldest` gives the oldest `limit` ones, oldest first. It asks for the answer with `total` and `own`.
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the creation; `oldest` gives the oldest `limit` ones, oldest first.
+    It asks for the answer with `total` and `own`.
 - Endpoint: `POST /v1/me/push-subscriptions`
   - Right: user
   - Request → Response: `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way
