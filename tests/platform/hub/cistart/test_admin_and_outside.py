@@ -11,7 +11,8 @@ outside the core repositories, through the routes on a real PostgreSQL:
   another one refused `other_workgroup`; where the hub knows no creation, in the workgroup of the row's task;
 - a pull request the hub keeps is never `404`: the refusal names what is wrong;
 - the device reads a start the hub refused before ADR-4463 in `past_review` or `poll_only` alone, a start that waits for
-  the controller's regular poll says for what, and one whose pull request the controller saw leave has ended for good;
+  the controller to follow its head says so, and one whose pull request the controller saw leave has ended for good;
+- such a start holds up no start the hub took before, neither a member's nor the hub's own;
 - a duplicate names the workgroup of the open start to its readers alone;
 - a CI controller that does not serve the repository says so, and the start stays open for another one;
 - the hub before this change starts, reads and ends beside these rows (`BEFORE`, its own statements).
@@ -126,14 +127,65 @@ def test_a_review_1_that_is_there_is_not_passed_over(checkpoints: Checkpoints) -
 
 def test_a_start_that_waits_for_the_review_does_not_hold_the_admins_one_up(checkpoints: Checkpoints) -> None:
     """The review of the head was withdrawn after a writer's start: that one waits at the controller, so the admin's is
-    no duplicate of it; a writer's start is a duplicate of the admin's."""
+    no duplicate of it."""
     admin, writer = checkpoints.scene.admin, checkpoints.scene.writer
     reviewed(checkpoints, 47)
     assert ask(checkpoints, writer, 47)[0] == 200
     set_pull(checkpoints, 47, review1_result="defects")
     assert ask(checkpoints, admin, 47, past_review=True)[0] == 200
-    set_pull(checkpoints, 47, review1_result="no_defect")
-    assert ask(checkpoints, writer, 47) == _duplicate(checkpoints)
+
+
+@pytest.mark.parametrize("kind", ["past review", "by admin", "a rerun by admin"])
+def test_a_start_the_hub_refused_before_holds_up_no_member(checkpoints: Checkpoints, kind: str) -> None:
+    """It may wait for an hour until the controller follows its head, and the member's start is one the hub took before
+    ADR-4463: both are stored, both reach the device, each with its own audit, and the hub orders its own light checks
+    beside it. A second one of either kind is a duplicate as before. Red at `c7e3b180`: `duplicate` for the member."""
+    desk, admin, writer = checkpoints.outbox.desk, checkpoints.scene.admin, checkpoints.scene.writer
+    asked: dict[str, Any] = {"checks": ["e2e"]} | ({"rerun": True} if "rerun" in kind else {})
+    if kind == "past review":
+        pull(checkpoints, 47)
+        first = ask(checkpoints, admin, 47, past_review=True, **asked)
+        set_pull(checkpoints, 47, review1_result="no_defect", review1_head_sha=HEAD)
+        review_row(checkpoints, 47)
+    else:
+        reviewed(checkpoints, 47)
+        first = ask(checkpoints, admin, 47, **asked)
+        desk.execute("UPDATE hub.ci_start SET by_admin = true")
+    assert first[0] == 200, first
+    assert device_end(checkpoints, first[1]["id"], "refused", store.WAITING[0])[0] == 200
+    second = ask(checkpoints, writer, 47, **asked)
+    assert second[0] == 200, second
+    assert ask(checkpoints, writer, 47, **asked) == _duplicate(checkpoints)
+    found = device_open(checkpoints)[1]
+    added = found["past_review"] or found["poll_only"]
+    usual = found["reruns"] or found["starts"]
+    assert ([item["id"] for item in added], [item["id"] for item in usual]) == ([first[1]["id"]], [second[1]["id"]])
+    rows = [row for row in audit_rows(desk, store.AUDIT) if row[3]["event"] == "requested"]
+    assert [row[3].get("passed_over") for row in rows] == ["review1_missing" if kind == "past review" else None, None]
+    for made in (second, first):
+        assert device_end(checkpoints, made[1]["id"], "taken") == (200, TAKEN)
+
+
+def test_the_starts_that_may_wait_keep_nobody_from_the_page(checkpoints: Checkpoints) -> None:
+    """More of them wait than the page holds: the members' starts come first, the hub's own keep a half of the rest, and
+    one no controller has seen stands before those that wait."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    made = []
+    for number in range(80, 80 + store.DEVICE_SHOWN + 8):
+        reviewed(checkpoints, number)
+        made.append(ask(checkpoints, writer, number)[1]["id"])
+        checkpoints.outbox.hub.clock.advance(1)
+    member, own, added = made[-2:], made[-8:-2], made[:-8]
+    desk.execute("UPDATE hub.ci_start SET by_admin = true WHERE id = ANY(%s::uuid[])", added)
+    desk.execute("UPDATE hub.ci_start SET waiting = %s WHERE id = ANY(%s::uuid[])", store.WAITING[0], added[:-1])
+    desk.execute("UPDATE hub.ci_start SET actor_id = NULL WHERE id = ANY(%s::uuid[])", own)
+    page = device_open(checkpoints)[1]
+    automatic = [item["id"] for item in page["automatic"]]
+    left = store.DEVICE_SHOWN - len(member)
+    assert [item["id"] for item in page["starts"]] == member + automatic
+    assert (len(automatic), set(automatic) <= set(own), page["cut"]) == (left // 4, True, True)
+    polled = [item["id"] for item in page["poll_only"]]
+    assert polled == [added[-1], *added[: left - 2 * len(automatic) - 1]]
 
 
 def _elsewhere(checkpoints: Checkpoints) -> str:
@@ -417,18 +469,19 @@ def test_a_controller_that_does_not_serve_the_repository_says_so(checkpoints: Ch
 
 
 def test_a_start_that_waits_for_the_poll_says_for_what(checkpoints: Checkpoints) -> None:
-    """The controller reads nothing at GitHub for the start (KONZEPT E-93): it reports what it waits for, the start
+    """The controller follows no head for the start (KONZEPT E-93): it reports what it waits for, the start
     stays open and reads so, the same report again changes nothing, and taking the start clears it."""
     scene = checkpoints.scene
     pull(checkpoints, 74)
     made = ask(checkpoints, scene.admin, 74, past_review=True)[1]
     assert made["waiting"] is None
     opened = {"state": "open", "automatic": False}
-    for reason in (store.WAITING[0], store.WAITING[0], store.WAITING[1]):
+    [reason] = store.WAITING
+    for _ in range(2):  # the second one repeats a lost answer
         assert device_end(checkpoints, made["id"], "refused", reason) == (200, opened)
         [shown] = listed(checkpoints, scene.writer, 74)[1]["starts"]
         assert (shown["state"], shown["waiting"], shown["reason"], shown["device_id"]) == ("open", reason, None, None)
-    assert _audited(checkpoints)[1:] == [("refused", reason, None) for reason in store.WAITING]
+    assert _audited(checkpoints)[1:] == [("refused", reason, None)]
     assert [item["id"] for item in device_open(checkpoints)[1]["past_review"]] == [made["id"]]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     [shown] = listed(checkpoints, scene.writer, 74)[1]["starts"]
