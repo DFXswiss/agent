@@ -53,8 +53,10 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await page.getByTestId('login.submit').click();
   const all = page.getByTestId('audit.rows');
   await expect(rows.first()).toBeVisible();
+  // the end mark stands only while older rows wait (`WindowedList`): once every row is read it is gone
+  const end = page.getByTestId('audit.rows.older');
   await expect(async () => {
-    await page.getByTestId('audit.rows.older').scrollIntoViewIfNeeded({ timeout: 1000 });
+    if ((await end.count()) > 0) await end.scrollIntoViewIfNeeded({ timeout: 1000 });
     expect(Number(await all.getAttribute('data-total'))).toBeGreaterThan(110);
   }).toPass();
 });
