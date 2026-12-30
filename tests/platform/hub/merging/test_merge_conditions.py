@@ -25,6 +25,7 @@ from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
+from tests.platform.hub.automerge.support import creation, pull_release, task_release
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, open_order, pull, repo_id, set_pull, switch_on
 from tests.platform.hub.sessions.test_question_rule import _registry
@@ -278,6 +279,31 @@ def test_the_tree_shows_the_stored_outcomes_the_records_and_the_checks_of_the_he
     assert entry(found, "check", "report")["found"]["code"] == "not_started_sent"
     assert "cancel older runs" not in {node["name"] for node in entries(found["points"])}
     assert entry(found, "switch")["state"] == "met"
+
+
+def test_the_tree_names_the_admins_release_live(checkpoints: Checkpoints) -> None:
+    """ADR-1153, amendment of 2026-12-30: who released the pull request, or its task, and when; taken back, the entry
+    names the release no more, before the next decision."""
+    task = pull(checkpoints, NUMBER)
+    desk, admin = checkpoints.outbox.desk, str(checkpoints.scene.admin.id)
+    facts(checkpoints)
+    decided(checkpoints, rules(review2=("not_applicable", "missing")))
+    review(checkpoints, 1)
+
+    def given() -> tuple[str, str | None]:
+        found = entry(read(checkpoints), "review2_given")["found"]
+        return found["code"], found["values"].get("by")
+
+    assert given() == ("review_follows", None)
+    task_release(desk, task, admin)
+    assert given() == ("review_follows", None)  # the task is linked by the title alone, a guess
+    creation(checkpoints, repo_id(checkpoints), task, number=NUMBER)
+    assert given() == ("review_released_task", admin)
+    pull_release(desk, repo_id(checkpoints), NUMBER, admin)
+    assert given() == ("review_released_pull", admin)
+    pull_release(desk, repo_id(checkpoints), NUMBER, admin, released=False)
+    task_release(desk, task, admin, released=False)
+    assert given() == ("review_follows", None)
 
 
 def test_the_tree_names_a_test_run_the_change_may_not_ignore(checkpoints: Checkpoints) -> None:

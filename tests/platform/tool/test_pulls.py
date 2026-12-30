@@ -310,7 +310,10 @@ def test_list_and_show_read_the_state_from_the_hub(tool: Tool, hub: HubFake, acc
     assert [(link["task_id"], link["repo"], link["title"]) for link in shown["links"]] == [
         (task, "Octo/Repo", "Fix the login bug")
     ]
-    assert core_paths(hub)[-1] == f"/v1/orgs/{org}/pulls/Octo/Repo/5"
+    # its row, and whether it merges after Review 1 (ADR-1153), which this hub does not know
+    one = f"/v1/orgs/{org}/pulls"
+    assert core_paths(hub)[-2:] == [f"{one}/Octo/Repo/5", f"{one}/octo/repo/5/merge-release"]
+    assert (shown["merge_release"], shown["merge_release_error"]) == (None, None)
     assert tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]["fresh"] == pullstate.FRESH_NOTE
     assert "pull" not in tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
     # a pull request nobody linked: the hub's row in the organizations of the user

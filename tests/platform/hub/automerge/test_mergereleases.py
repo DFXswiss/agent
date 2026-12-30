@@ -1,0 +1,526 @@
+"""U-HUB-automerge (ADR-1153, amendment of 2026-12-30; `agent_hub.automerge.mergereleases`): an admin releases one pull
+request, or one task with every pull request of it, to merge after a clean Review 1 - the pull request's release, then
+its task's, then the organization's setting -, every decision reads it live, it lifts nothing but a Review 2 that is not
+there yet, and nobody else sets it.
+
+Red on the old state: only the setting of a whole repository and base let Review 2 follow the merge."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.automerge import hubdecide, mergereleases, mergerules, unlinked
+from agent_hub.automerge.conditions import first_missing
+from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import engine
+from agent_hub.merging.policy import Pinned
+from agent_hub.operations import releases
+from agent_hub.stream import publish
+from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule, sha_of
+from tests.platform.hub.automerge.test_decision import HEAD, facts, hosted_agent, setting
+from tests.platform.hub.automerge.test_executor_handover import request_of
+from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
+from tests.platform.hub.automerge.test_merge_orders import admin_session_agent
+from tests.platform.hub.automerge.test_merge_owners import creator, named, owner_role, unlink
+from tests.platform.hub.automerge.test_mergerules import waiting_for_review_2
+from tests.platform.hub.automerge.test_selfmerge import (
+    AGENT,
+    OTHER,
+    UNCLASSED,
+    fresh_memory,
+    members,
+    other_task,
+    pull_of,
+    recorded,
+    unreviewed,
+)
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
+from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.pulls.routes.support import Seed
+
+__all__ = ["fresh_memory", "owner_role", "recorded"]  # the fixtures this module takes from its neighbours
+
+
+@pytest.fixture(autouse=True)
+def fresh_unlinked() -> Iterator[None]:
+    unlinked.TOLD.clear()
+    unlinked.LEFT.clear()
+    yield
+    unlinked.TOLD.clear()
+    unlinked.LEFT.clear()
+
+
+def pull_path(checkpoints: Checkpoints, repo: str = OTHER, number: int = NUMBER) -> str:
+    return f"/v1/orgs/{checkpoints.scene.org}/pulls/{repo}/{number}/merge-release"
+
+
+def task_path(task: str) -> str:
+    return f"/v1/tasks/{task}/merge-release"
+
+
+def save(checkpoints: Checkpoints, path: str, wanted: str = "review1", actor: Any = None) -> tuple[int, Any]:
+    """The admin's (or `actor`'s) save of the release at `path`."""
+    client = (actor or checkpoints.scene.admin).browser
+    return error(client.put(path, json={"merge_after": wanted}))
+
+
+def read(checkpoints: Checkpoints, path: str) -> Any:
+    status, body = error(checkpoints.scene.reader.browser.get(path))
+    assert status == 200, body
+    return body
+
+
+def task_of(checkpoints: Checkpoints) -> str:
+    """The task that created the scene's pull request."""
+    [(task,)] = checkpoints.outbox.desk.rows(
+        "SELECT task_id::text FROM hub.core_pull_task WHERE number = %s AND role = 'created'", NUMBER
+    )
+    return str(task)
+
+
+def path_of(checkpoints: Checkpoints, level: str) -> str:
+    return pull_path(checkpoints) if level == "pull" else task_path(task_of(checkpoints))
+
+
+def audited(checkpoints: Checkpoints, action: str) -> list[tuple[Any, ...]]:
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT actor_kind, actor_id::text, target_kind, target_id::text, task_id::text, detail FROM hub.audit"
+        " WHERE action = %s ORDER BY seq",
+        action,
+    )
+    return [tuple(row) for row in rows]
+
+
+def again(checkpoints: Checkpoints) -> int:
+    """The next pass of a process that kept nothing in memory."""
+    hubdecide.WAITING.clear()
+    unlinked.TOLD.clear()
+    unlinked.LEFT.clear()
+    return hub_pass(checkpoints)
+
+
+# --------------------------------------------------------------------------------------------- the routes
+
+
+def test_an_admin_releases_one_pull_request_everybody_reads_it_and_it_is_audited_and_kept(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    waiting_for_review_2(checkpoints)
+    admin, desk, path = str(checkpoints.scene.admin.id), checkpoints.outbox.desk, pull_path(checkpoints)
+    nothing = {
+        "repo": OTHER, "number": NUMBER, "base": "develop", "merge_after": "inherit", "set_by": None, "set_at": None,
+        "task": None, "level": None, "releasable": True,
+    }  # fmt: skip
+    assert read(checkpoints, path) == nothing
+    assert save(checkpoints, path, "inherit") == (200, nothing)  # the default without a row writes nothing
+    assert (audited(checkpoints, mergereleases.PULL_AUDIT), len(published.items())) == ([], 0)
+    status, answer = save(checkpoints, pull_path(checkpoints, "DFXswiss/API"))  # GitHub's names ignore the case
+    assert status == 200, answer
+    assert (answer["merge_after"], answer["set_by"], answer["level"]) == ("review1", admin, "pull")
+    assert answer["set_at"] is not None
+    for actor in (checkpoints.scene.reader, checkpoints.scene.writer, checkpoints.scene.admin):
+        assert error(actor.browser.get(path)) == (200, answer)
+    assert [item.frame for item in published.items()].count("pulls") == 1
+    assert save(checkpoints, path) == (200, answer)  # unchanged: nothing written, no audit row
+    status, back = save(checkpoints, path, "inherit")
+    assert (status, back["merge_after"], back["set_by"], back["level"]) == (200, "inherit", admin, None)
+    [(ident,)] = desk.rows("SELECT id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    named_ = {"repository": OTHER, "number": NUMBER, "base": "develop"}
+    assert audited(checkpoints, mergereleases.PULL_AUDIT) == [
+        ("user", admin, "pull", ident, None, {**named_, "before_merge_after": before, "merge_after": after})
+        for before, after in (("inherit", "review1"), ("review1", "inherit"))
+    ]
+    history = "SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull_merge_release'"
+    assert desk.rows(history) == [(1,)]
+
+
+def test_an_admin_releases_one_task_and_its_audit_is_the_tasks(checkpoints: Checkpoints) -> None:
+    waiting_for_review_2(checkpoints)
+    admin, task = str(checkpoints.scene.admin.id), task_of(checkpoints)
+    path = task_path(task)
+    nothing = {"task_id": task, "merge_after": "inherit", "set_by": None, "set_at": None}
+    assert read(checkpoints, path) == nothing
+    assert save(checkpoints, path, "inherit") == (200, nothing)
+    status, answer = save(checkpoints, path)
+    assert (status, answer["merge_after"], answer["set_by"]) == (200, "review1", admin)
+    assert read(checkpoints, path) == answer
+    assert save(checkpoints, path) == (200, answer)
+    shown = read(checkpoints, pull_path(checkpoints))  # the page of its pull request names it
+    assert (shown["merge_after"], shown["level"]) == ("inherit", "task")
+    assert shown["task"] == {"task_id": task, "set_by": admin, "set_at": answer["set_at"]}
+    assert save(checkpoints, path, "inherit")[1]["merge_after"] == "inherit"
+    assert audited(checkpoints, mergereleases.TASK_AUDIT) == [
+        ("user", admin, "task", task, task, {"before_merge_after": before, "merge_after": after})
+        for before, after in (("inherit", "review1"), ("review1", "inherit"))
+    ]
+    history = "SELECT count(*) FROM hub.row_history WHERE table_name = 'task_merge_release'"
+    assert checkpoints.outbox.desk.rows(history) == [(1,)]
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_only_an_admin_releases_and_a_session_of_a_task_never(checkpoints: Checkpoints, level: str) -> None:
+    """A session of an admin's task is no admin, also for its own task and pull request; the admin's hosted
+    orchestrator acts for its person as everywhere (ADR-1528)."""
+    waiting_for_review_2(checkpoints)
+    who, path = checkpoints.scene, path_of(checkpoints, level)
+    for actor in (who.writer, who.reader):
+        assert save(checkpoints, path, actor=actor)[0] == 403
+    assert save(checkpoints, path, actor=who.stranger)[0] in (403, 404)
+    assert error(who.stranger.browser.get(path, extensions=NOT_CONTRACT))[0] == 404
+    [(session,)] = checkpoints.outbox.desk.rows(
+        "SELECT id::text FROM hub.session WHERE task_id = %s ORDER BY id LIMIT 1", task_of(checkpoints)
+    )
+    agent = admin_session_agent(checkpoints, session)
+    assert error(agent.get(path))[0] == 200
+    refused = (403, {"error": "mode_needs_instruction"})
+    for wanted in ("review1", "inherit"):
+        assert error(agent.put(path, json={"merge_after": wanted})) == refused
+    table = {"pull": "core_pull_merge_release", "task": "task_merge_release"}[level]
+    assert checkpoints.outbox.desk.rows(f"SELECT count(*) FROM hub.{table}") == [(0,)]
+    assert hub_pass(checkpoints) == 0
+    hosted = hosted_agent(checkpoints, session, agent)
+    assert error(hosted.put(path, json={"merge_after": "review1"}))[0] == 200
+
+
+@pytest.mark.parametrize("body", [{}, {"merge_after": "both"}, {"merge_after": None}, {"merge_after": "review1", "x": 1}])
+def test_a_body_out_of_form_is_refused(checkpoints: Checkpoints, body: dict[str, Any]) -> None:
+    """No level asks for both reviews against a rule of `review1`."""
+    waiting_for_review_2(checkpoints)
+    for level in ("pull", "task"):
+        client = checkpoints.scene.admin.browser
+        status, answer = error(client.put(path_of(checkpoints, level), json=body, extensions=NOT_CONTRACT))
+        assert (status, answer["error"]) == (400, "request_invalid")
+
+
+def test_what_takes_no_release_is_refused_with_its_reason(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    repo = seed.repo(OTHER)
+    seed.pull(repo, 1, base="staging")
+    seed.pull(repo, 2, base="main")
+    seed.pull(repo, 3, base="Main")
+    seed.pull(repo, 4, base="develop", release=True)
+    seed.pull(repo, 5, base="next", state="merged")
+    overview = seed.repo("example-org/overview-only", coordinated=False)
+    seed.pull(overview, 1)
+    gone = seed.repo("example-org/gone", unlisted_at=seed.now)
+    seed.pull(gone, 1)
+    elsewhere = seed.repo("example-org/elsewhere", org=seed.id())
+    seed.pull(elsewhere, 1)
+
+    def asked(name: str, number: int, wanted: str = "review1") -> tuple[int, Any]:
+        status, body = save(checkpoints, pull_path(checkpoints, name, number), wanted)
+        return status, body.get("detail", {}).get("reason") or body.get("error") or body["level"]
+
+    assert [asked(OTHER, number) for number in (1, 2, 3)] == [(409, "release_base")] * 3
+    assert asked(OTHER, 4) == (409, "release_pull")
+    for name in ("example-org/overview-only", "example-org/gone", "example-org/elsewhere", "example-org/unknown"):
+        assert asked(name, 1) == (409, "not_core")
+    assert asked(OTHER, 99) == (404, "not_found")
+    assert desk.rows("SELECT count(*) FROM hub.core_pull_merge_release") == [(0,)]
+    assert asked(OTHER, 1, "inherit")[0] == 200  # taking back is refused for none the hub keeps
+    assert read(checkpoints, pull_path(checkpoints, number=1))["releasable"] is False
+    for path in (f"{OTHER}/0", f"{OTHER}/x", f"{OTHER}/99999999999", "dfxswiss/%20/1"):
+        full = f"/v1/orgs/{checkpoints.scene.org}/pulls/{path}/merge-release"
+        assert error(checkpoints.scene.reader.browser.get(full, extensions=NOT_CONTRACT))[0] == 404, path
+    unknown = task_path(str(uuid7()))
+    assert error(checkpoints.scene.admin.browser.get(unknown))[0] == 404
+    assert save(checkpoints, unknown)[0] == 404
+
+
+def test_a_reader_without_the_workgroup_learns_no_task(checkpoints: Checkpoints) -> None:
+    """The released task of a workgroup the member does not read: who released it and when, without its ID."""
+    waiting_for_review_2(checkpoints)
+    desk, task = checkpoints.outbox.desk, task_of(checkpoints)
+    assert save(checkpoints, task_path(task))[0] == 200
+    desk.execute("DELETE FROM hub.wg_member WHERE wg_id = %s AND principal_id = %s", desk.wg, checkpoints.scene.reader.id)
+    shown = read(checkpoints, pull_path(checkpoints))
+    assert (shown["level"], shown["task"]["task_id"]) == ("task", None)
+    assert shown["task"]["set_by"] == str(checkpoints.scene.admin.id)
+    assert error(checkpoints.scene.reader.browser.get(task_path(task), extensions=NOT_CONTRACT))[0] in (403, 404)
+
+
+def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_its_place(
+    checkpoints: Checkpoints,
+) -> None:
+    waiting_for_review_2(checkpoints)
+    desk = checkpoints.outbox.desk
+    waiting = "SELECT action FROM hub.audit_read_wait WHERE action LIKE '%%merge_release' AND chained_seq IS NULL"
+    actions = [mergereleases.PULL_AUDIT, mergereleases.TASK_AUDIT]
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        for level in ("pull", "task"):
+            assert save(checkpoints, path_of(checkpoints, level))[0] == 200
+        assert sorted(row[0] for row in desk.rows(waiting) if not row[0].startswith("read.")) == actions
+    readwait.chain_all(desk.hub.pool)
+    assert [len(audited(checkpoints, action)) for action in actions] == [1, 1]
+
+
+# --------------------------------------------------------------------------------------------- the decision
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_release_merges_after_review_1_and_taken_back_before_the_merge_waits_again(
+    checkpoints: Checkpoints, level: str
+) -> None:
+    waiting_for_review_2(checkpoints)
+    path = path_of(checkpoints, level)
+    assert again(checkpoints) == 0
+    assert save(checkpoints, path)[0] == 200
+    assert save(checkpoints, path, "inherit")[0] == 200
+    assert hub_pass(checkpoints) == 0
+    assert save(checkpoints, path)[0] == 200
+    assert hub_pass(checkpoints) == 1  # the very next pass, without a new build of the facts
+    assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_release_holds_for_that_pull_request_alone(checkpoints: Checkpoints, level: str) -> None:
+    """The release of another pull request, or of a task that did not write to this one, is none for it."""
+    waiting_for_review_2(checkpoints)
+    desk = checkpoints.outbox.desk
+    repo, _number = pull_of(checkpoints)
+    if level == "pull":
+        Seed(desk.hub.pool, desk.org, desk.hub.clock()).pull(str(repo), NUMBER + 1)
+        assert save(checkpoints, pull_path(checkpoints, number=NUMBER + 1))[0] == 200
+    else:
+        assert save(checkpoints, task_path(other_task(checkpoints, admin=True)))[0] == 200
+    assert again(checkpoints) == 0
+    assert read(checkpoints, pull_path(checkpoints))["level"] is None
+
+
+def test_the_order_of_the_levels_names_the_reason(checkpoints: Checkpoints) -> None:
+    """The pull request's release, then its task's, then the setting; each taken back leaves the word to the next."""
+    waiting_for_review_2(checkpoints)
+    merge_rule(checkpoints.outbox.desk, OTHER)
+    of_pull, of_task = path_of(checkpoints, "pull"), path_of(checkpoints, "task")
+
+    def level() -> str | None:
+        return str(read(checkpoints, of_pull)["level"])
+
+    assert level() == "org"
+    assert save(checkpoints, of_task)[0] == 200
+    assert level() == "task"
+    assert save(checkpoints, of_pull)[1]["level"] == "pull"
+    assert save(checkpoints, of_pull, "inherit")[1]["level"] == "task"
+    assert save(checkpoints, of_task, "inherit")[0] == 200
+    assert level() == "org"  # `inherit` asks for no Review 2 against a rule of `review1`
+    assert again(checkpoints) == 1
+
+
+def test_a_pull_request_linked_later_is_covered_while_the_release_of_the_task_stands(checkpoints: Checkpoints) -> None:
+    waiting_for_review_2(checkpoints)
+    repo, _number = pull_of(checkpoints)
+    later = other_task(checkpoints, admin=True)
+    assert save(checkpoints, task_path(later))[0] == 200
+    assert again(checkpoints) == 0
+    creation(checkpoints, str(repo), later, role="pushed")
+    assert again(checkpoints) == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "role"),
+    [("title", None), ("operation", "read"), ("operation", "reviewed"), ("operation", "commented")],
+)
+def test_an_unverified_link_or_one_that_wrote_nothing_is_no_release(
+    checkpoints: Checkpoints, source: str, role: str | None
+) -> None:
+    waiting_for_review_2(checkpoints)
+    desk, task, ident = checkpoints.outbox.desk, other_task(checkpoints, admin=True), str(uuid7())
+    repo, _number = pull_of(checkpoints)
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, now())",
+        ident,
+        desk.org,
+        str(repo),
+        NUMBER,
+        task,
+        ident if source == "operation" else None,
+        role,
+        source,
+    )
+    assert save(checkpoints, task_path(task))[0] == 200
+    assert again(checkpoints) == 0
+    assert read(checkpoints, pull_path(checkpoints))["level"] is None
+
+
+@pytest.mark.parametrize("change", ["staging", "main", "release", "uncoordinated", "unlisted"])
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_the_limits_are_judged_at_the_decision_too(checkpoints: Checkpoints, level: str, change: str) -> None:
+    """A released pull request that is retargeted at a release base, becomes a release or leaves the core repositories
+    waits for both reviews again."""
+    waiting_for_review_2(checkpoints)
+    desk = checkpoints.outbox.desk
+    assert save(checkpoints, path_of(checkpoints, level))[0] == 200
+    changes = {
+        "staging": "UPDATE hub.core_pull SET base = 'staging' WHERE number = %s",
+        "main": "UPDATE hub.core_pull SET base = 'main' WHERE number = %s",
+        "release": "UPDATE hub.core_pull SET release = true WHERE number = %s",
+        "uncoordinated": "UPDATE hub.core_repo SET coordinated = false WHERE id = (SELECT repo_id FROM hub.core_pull"
+        " WHERE number = %s)",
+        "unlisted": "UPDATE hub.core_repo SET unlisted_at = now() WHERE id = (SELECT repo_id FROM hub.core_pull"
+        " WHERE number = %s)",
+    }
+    desk.execute(changes[change], NUMBER)
+    fact = f"SELECT {mergerules.FACT}, {mergereleases.STANDING} IS NULL FROM hub.core_pull p WHERE p.number = %s"
+    assert desk.rows(fact, NUMBER)[0][0] is None
+    if change in ("staging", "main", "release"):
+        assert desk.rows(fact, NUMBER) == [(None, True)]
+    assert again(checkpoints) == 0
+    assert requests(checkpoints) == 0
+
+
+@pytest.mark.parametrize(
+    "held", ["off", "conflict", "checks", "changes_requested", "review1", "review1_missing", "review2", "protected"]
+)
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_release_lifts_nothing_but_a_review_2_that_is_not_there_yet(
+    checkpoints: Checkpoints, level: str, held: str
+) -> None:
+    changes: dict[str, dict[str, Any]] = {
+        "conflict": {"mergeable": False},
+        "checks": {"checks": "failure"},
+        "changes_requested": {"changes_requested": True},
+        "review1": {"review1": "defects"},
+        "review1_missing": {"review1": "missing"},
+        "review2": {"review2": "defects"},  # a merge blocker a Review 2 recorded at the head
+        "protected": {"protected": True},
+    }
+    waiting_for_review_2(checkpoints, **changes.get(held, {}))
+    if held == "review2":
+        unreviewed(checkpoints, "defects")
+    assert save(checkpoints, path_of(checkpoints, level))[0] == 200
+    if held == "off":
+        assert setting(checkpoints, "off")[0] == 200
+    assert again(checkpoints) == 0
+    assert requests(checkpoints) == 0
+
+
+def test_a_members_released_pull_request_still_waits_for_an_admins_word_on_it(checkpoints: Checkpoints) -> None:
+    """Whose pull requests the hub merges stays its own condition (`not_admin`), as under the setting."""
+    waiting_for_review_2(checkpoints)
+    members(checkpoints)
+    repo, _number = pull_of(checkpoints)
+    desk, admin = checkpoints.outbox.desk, str(checkpoints.scene.admin.id)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        found = mergereleases.put_pull(
+            connection, UUID(str(desk.org)), UUID(admin), (OTHER, NUMBER), "review1", desk.hub.clock()
+        )
+    assert found is True
+    assert (again(checkpoints), requests(checkpoints)) == (0, 0)
+    assert desk.rows("SELECT released FROM hub.core_pull_merge_release WHERE repo_id = %s", str(repo)) == [(True,)]
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_released_draft_is_taken_out_of_draft_after_review_1(
+    checkpoints: Checkpoints, recorded: list[str], level: str
+) -> None:
+    """The Ready flow of the hub follows the release (ADR-1905)."""
+    waiting_for_review_2(checkpoints, draft=True)
+    again(checkpoints)
+    assert recorded == []
+    assert save(checkpoints, path_of(checkpoints, level))[0] == 200
+    again(checkpoints)
+    assert (len(recorded), requests(checkpoints)) == (1, 0)
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_released_pull_request_without_a_link_is_merged_too(checkpoints: Checkpoints, level: str) -> None:
+    """The path of a person whose pull requests the hub merges at once (`agent_hub.automerge.unlinked`)."""
+    waiting_for_review_2(checkpoints)
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    assert again(checkpoints) == 0
+    assert save(checkpoints, path_of(checkpoints, level))[0] == 200  # a closed task takes one too
+    assert again(checkpoints) == 1
+    assert request_of(checkpoints)[1] == "owner"
+
+
+def assessed(checkpoints: Checkpoints) -> str | None:
+    """The first condition the executor's own last check of the one request misses (`engine._ROW`, live)."""
+    desk = checkpoints.outbox.desk
+    ident = request_of(checkpoints)[0]
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute(engine._ROW, (ident,)).fetchone()
+    assert row is not None
+    pinned = Pinned(str(ident), OTHER, NUMBER, "develop", sha_of(HEAD), engine.VERSION, 0)
+    inputs, _origin = engine.inputs_of(tuple(row), pinned, desk.hub.clock())
+    assert inputs.facts is not None
+    return first_missing(inputs.facts, inputs.conditions, desk.hub.clock(), enabled=True, account=True)
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_release_taken_back_after_the_hand_over_holds_the_write(checkpoints: Checkpoints, level: str) -> None:
+    waiting_for_review_2(checkpoints)
+    path = path_of(checkpoints, level)
+    assert save(checkpoints, path)[0] == 200
+    assert hub_pass(checkpoints) == 1
+    assert assessed(checkpoints) is None
+    assert save(checkpoints, path, "inherit")[0] == 200
+    assert assessed(checkpoints) == "review2"
+
+
+def test_a_release_taken_back_after_the_merge_leaves_the_merge_and_the_tasks_release(checkpoints: Checkpoints) -> None:
+    waiting_for_review_2(checkpoints)
+    desk, path = checkpoints.outbox.desk, path_of(checkpoints, "pull")
+    assert save(checkpoints, path)[0] == 200
+    assert hub_pass(checkpoints) == 1
+    desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE number = %s", NUMBER)
+    status, answer = save(checkpoints, path, "inherit")
+    assert (status, answer["merge_after"], answer["level"]) == (200, "inherit", None)
+    assert desk.rows("SELECT state FROM hub.core_pull WHERE number = %s", NUMBER) == [("merged",)]
+    assert requests(checkpoints) == 1  # nothing ordered twice, nothing undone
+    assert len(audited(checkpoints, mergereleases.PULL_AUDIT)) == 2
+
+
+def test_the_switch_that_lets_the_hub_merge_by_itself_is_asked_as_for_the_setting(checkpoints: Checkpoints) -> None:
+    waiting_for_review_2(checkpoints)
+    assert save(checkpoints, path_of(checkpoints, "pull"))[0] == 200
+    hubdecide.selfmerge._BOUND[0] = False
+    assert again(checkpoints) == 0
+    assert read(checkpoints, pull_path(checkpoints))["level"] is None
+
+
+def test_the_reader_and_the_decision_agree(checkpoints: Checkpoints) -> None:
+    """`STANDING` names a release exactly when `RELEASED` holds, and the refused bases are the release bases."""
+    waiting_for_review_2(checkpoints)
+    both = f"SELECT {mergerules.RELEASED}, {mergereleases.STANDING} FROM hub.core_pull p WHERE p.number = %s"
+    desk = checkpoints.outbox.desk
+    for level in (None, "task", "pull"):
+        if level is not None:
+            assert save(checkpoints, path_of(checkpoints, level))[0] == 200
+        [(released, standing)] = desk.rows(both, NUMBER)
+        assert (released, None if standing is None else standing["level"]) == (level is not None, level)
+    assert all(f"'{base}'" in mergerules.RELEASABLE for base in releases.RELEASE_BASES)
+
+
+@pytest.mark.parametrize("table", ["core_pull_merge_release", "task_merge_release"])
+def test_the_hub_deletes_no_release(checkpoints: Checkpoints, table: str) -> None:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        checkpoints.outbox.desk.execute(f"DELETE FROM hub.{table}")
+
+
+def test_a_release_in_the_repository_of_the_setting_changes_nothing(checkpoints: Checkpoints) -> None:
+    """Beside a rule of `review1` the facts still name the base once, and a new build finishes the merge."""
+    waiting_for_review_2(checkpoints)
+    desk = checkpoints.outbox.desk
+    merge_rule(desk, AGENT)
+    merge_rule(desk, OTHER)
+    assert save(checkpoints, path_of(checkpoints, "pull"))[0] == 200
+    finished(checkpoints, facts(**UNCLASSED, review2="missing"))
+    unreviewed(checkpoints, "missing")
+    assert again(checkpoints) == 1
+
+
+def test_a_session_reads_the_release_of_its_own_task(checkpoints: Checkpoints) -> None:
+    task, session = scene(checkpoints)
+    agent = admin_session_agent(checkpoints, session)
+    assert error(agent.get(task_path(task)))[1]["merge_after"] == "inherit"

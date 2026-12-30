@@ -563,6 +563,9 @@ CORE_SETTINGS = {
         "verified_rows",
         "database_notice",
     ),
+    # ADR-1153, amendment of 2026-12-30 (migration `20261230180001_merge_release`): one pull request an admin released
+    # to merge after Review 1, by its number, with who set it and when; no state of the pull request itself
+    "core_pull_merge_release": ("repo_id", "number", "org_id", "released", "set_by", "set_at"),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
 and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""

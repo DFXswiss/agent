@@ -183,6 +183,21 @@ def test_a_missing_review_2_holds_nothing_where_it_follows_the_merge(owner: Conn
     assert counted == {7: [(0, 1)], 8: [(1, 1)], 9: [], 10: [(1, 0)], 11: []}
 
 
+def test_a_missing_review_2_holds_nothing_for_a_released_pull_request(owner: Connection, writer: Connection) -> None:
+    """ADR-1153, amendment of 2026-12-30: an admin's release counts as the setting does, for its pull request alone."""
+    repo = _repo(owner)
+    for number in (7, 8):
+        _pull(owner, repo, number, state="merged")
+        _decide(owner, repo, number, (A, A, "wait", ["review2"]), ENDED)
+        _record(owner, repo, number, 1)
+    owner.execute(
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at)"
+        " VALUES (%s, 7, %s, true, %s, now())",
+        (repo, ORG, uuid7()),
+    )
+    assert _report(writer).counts == {"pulls": 2, "merged_same_head": 1, "merged_unfinished": 1}
+
+
 def test_a_finished_head_a_newer_one_replaced(owner: Connection, writer: Connection) -> None:
     repo = _repo(owner)
     _pull(owner, repo, 7, head=B)
