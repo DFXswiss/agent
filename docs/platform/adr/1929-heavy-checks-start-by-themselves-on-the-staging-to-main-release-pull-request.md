@@ -101,7 +101,8 @@ Decision:
    A check whose time ran out meanwhile is asked once, as long as its VM is still there: a job that ended in time keeps its result, one that still runs is `timed_out`.
    After an outage longer than the life of the VM the VM may be deleted before that, and the check ends `runner_restarted`.
    A check its controller cancelled ends `cancelled` in every one of these cases, so nothing runs it again.
-   A check handed to the hub whose placement was not kept is looked up there with the same ticket before it runs again.
+   A check handed to the hub whose placement was not kept has its ticket settled there before it runs again.
+   It runs here only when the hub answers that no device claimed it; a refusal or the time that passed proves nothing.
    A record that cannot be written changes nothing for the check; it then ends with its runner as before.
 5. The hub's schedule runs such a check again by itself, light or heavy, each time.
    `uncounted` of `ci_retry` names the reasons that use up no run, so a restart never takes a run from a check that has a real fault, and no number of restarts leaves a check in a final `error`.

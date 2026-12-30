@@ -19,8 +19,10 @@ deadline of its own for a request (E-76, Review 2 defect 1): the hub ends one it
 or at once while the switch is off, `gone` with `unplaced`. A check the hub refused to take, or that went back before it
 ran (`gone` with `no_room`, `refused`, `lost` or `unplaced`: `BACK`), runs on the controller's device as before, from
 the archive the controller already holds - only on that answer of the hub. A request whose answer was lost (the hub not
-reached, or a server error) is asked again with the same ticket, which the hub answers idempotently, until a definite
-answer: the check never runs here while a placement of it may exist at the hub.
+reached, or a server error) is asked again with the same ticket, which the hub answers idempotently. A refusal after a
+lost answer proves nothing (the switch went off meanwhile): then, after a cancel, and after a restart of the runner that
+kept no placement, the area settles the ticket at the hub (`withdraw`), served whatever the switch says. The check runs
+here only once the hub answers that no device claimed it and none will; one a device claimed is followed.
 
 **The ticket** (Review 2 defect 2): the digest of the check's key and the run nonce of the area's record of the check
 (`Check.nonce`), made when the check starts and reused only for the repeats of a request whose answer was lost. A
@@ -205,7 +207,8 @@ class Unsure(Exception):
 @dataclass
 class Placer:
     """The source's requests at the hub (module docstring, **The source**). A request the hub refused answers as the
-    hub had said no; one whose answer was lost answers so too, except `place`, which says it does not know (None)."""
+    hub had said no; one whose answer was lost answers so too, except `place` and `withdraw`, which say they do not
+    know (None)."""
 
     hub: Hub
     keys: Keys
@@ -256,6 +259,18 @@ class Placer:
         except Unsure:
             return None
         return {"state": NO_ROOM} if answer is None else answer
+
+    async def withdraw(self, session_id: str, key: str, nonce: str, cpus: int, reason: str) -> dict[str, Any] | None:
+        """Settle the check of the ticket at the hub, whatever became of its request: its row as it stands afterwards
+        (`agent_hub.ciplace.store.withdraw`). `ended` without a result proves that nothing ran and nothing will; a
+        check a device claimed is left untouched. None when the answer was lost, an empty one when the hub refused the
+        question (one before `contracts/changes/PR-4544.md`): neither says anything about the check."""
+        body = {"ticket": ticket_of(key, nonce), "session_id": session_id, "cpus": cpus, "reason": reason}
+        try:
+            answer = await self._send(CANCEL, body)
+        except Unsure:
+            return None
+        return {} if answer is None else answer
 
     async def poll(self, ident: str) -> dict[str, Any] | None:
         """The placement's state at the hub, None when the hub was not reached."""

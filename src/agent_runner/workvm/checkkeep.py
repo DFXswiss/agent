@@ -26,12 +26,15 @@ def moment(text: str) -> datetime:
 
 def _spared(record: dict[str, Any] | None, task_id: str, check_id: str) -> tuple[str, datetime] | None:
     """The VM of the kept check `check_id` of the task whose job had begun and had not ended, with the end of the VM's
-    time; else None, also for a record that names another check or task than its file."""
+    time; else None, also for a record that names another check or task than its file, or another VM for the check than
+    for its job: no area takes such a record up (`agent_runner.ci.keep.check_of`)."""
     begun = None if record is None or record.get("ended") is not None else record.get("begun")
     if record is None or not isinstance(begun, dict):
         return None
     try:
         if (record["owner"]["task_id"], record["check_id"]) != (task_id, check_id):
+            return None
+        if record["workvm_id"] != begun["workvm_id"]:
             return None
         return str(begun["workvm_id"]), moment(begun["until"])
     except (KeyError, TypeError, ValueError):

@@ -19,7 +19,7 @@ import pytest
 
 from agent_runner.admission import CI
 from agent_runner.ci import keep, placed
-from agent_runner.ci.area import Area, Spec, owner_of
+from agent_runner.ci.area import Area, Check, Spec, owner_of
 from agent_runner.ci.link import LinkRefused
 from agent_runner.workvm import checkkeep, lifetime, records, runkeep
 from agent_runner.workvm.jobs import ShellResult
@@ -33,9 +33,11 @@ from .test_placed_area import (
     PLACED,
     REQUESTED,
     RESULT,
+    RUNNING,
     SEALED,
     URL,
     WAITING,
+    WITHDRAWN,
     Hub,
     Placer,
     _keys,
@@ -561,10 +563,12 @@ def test_a_spared_vm_whose_deletion_failed_is_deleted_again(world: World, spool:
 
 def test_only_a_check_whose_job_began_and_did_not_end_spares_a_vm() -> None:
     begun = {"workvm_id": "wvm-1", "until": "2026-12-30T12:00:00+00:00"}
-    whole = {"check_id": "ck-1", "owner": {"task_id": "t"}, "begun": begun, "ended": None}
+    whole = {"check_id": "ck-1", "owner": {"task_id": "t"}, "workvm_id": "wvm-1", "begun": begun, "ended": None}
     assert checkkeep._spared(whole, "t", "ck-1") is not None
     for record in (
         None,
+        {**whole, "workvm_id": "wvm-2"},  # another VM for the check than for its job: no area takes it up
+        {**whole, "workvm_id": None},
         {**whole, "begun": None},
         {**whole, "ended": {"state": "passed"}},
         {**whole, "begun": {"workvm_id": "wvm-1"}},
@@ -633,6 +637,57 @@ def test_two_records_never_follow_the_same_vm(world: World, spool: Path, renamed
     assert taken == [copy if renamed else check_id]
     assert len(world.started) == 1
     assert any(line.startswith("runner.ci check_unreadable") for line in world.logs)
+
+
+@pytest.mark.parametrize(
+    ("changes", "wins"),
+    [
+        # the same VM in another queue: the first record by name follows it
+        ({"order": "p9", "nonce": "0f" * 16}, "copy"),
+        ({"order": keep.QUEUED + "p9", "nonce": "0f" * 16}, "copy"),
+        # the same run, of which this copy says that nothing ran yet: the record with the job goes on
+        ({"begun": None, "workvm_id": None}, "check"),
+        ({"order": "p9", "begun": None, "workvm_id": None}, "check"),
+        ({"order": keep.QUEUED + "p9", "begun": None, "workvm_id": None}, "check"),
+    ],
+)
+def test_two_records_of_one_run_or_vm_are_never_both_taken_up_whatever_their_queues(
+    world: World, spool: Path, changes: dict[str, Any], wins: str
+) -> None:
+    """The areas share the files and take up their checks one after the other."""
+    copy = "ck-000000000000"
+
+    async def body(vms: WorkVms) -> tuple[list[str], str, int]:
+        old = _runner(world, vms.deps.db, spool)
+        check_id = await _running(world, old)
+        await old.close()
+        assert old.keep is not None
+        record = await old.keep.get(runkeep.CHECK, PR_TASK, check_id)
+        assert record is not None
+        assert await old.keep.put(runkeep.CHECK, PR_TASK, copy, {**record, "check_id": copy, **changes})
+        new = _runner(world, vms.deps.db, spool)
+        taken = [*await new.take_up(), *await new.take_up(placed=True), *await new.take_up(queued=True)]
+        left = len(await _records(new))
+        _ends(world)
+        for found in taken:
+            assert (await _ended(new, found.check_id))["state"] == "passed"
+        return [found.check_id for found in taken], check_id, left
+
+    taken, check_id, left = world.run(body)
+    assert taken == [copy if wins == "copy" else check_id]
+    assert left == 1
+    assert len(world.started) == 1
+
+
+def test_the_source_and_the_target_of_a_placement_may_be_the_same_device() -> None:
+    """The hub places a check on its source's own device as on every other: both records name the placement, and the
+    source's names the VM once it took the result."""
+    owner, spec = owner_of(request()["owner"]), Spec("checks", PASSING, ".", 1, 600)
+    source = Check("ck-1", "k", owner, spec, None, placement="p1", workvm_id="wvm-1")
+    target = Check("ck-2", "k", owner, spec, None, order="p1", workvm_id="wvm-1")
+    assert keep.holds(source) & keep.holds(target) == set()
+    again = Check("ck-3", "k", owner, spec, None, order=keep.QUEUED + "p1")
+    assert keep.holds(target) & keep.holds(again) == {"order p1"}
 
 
 def test_the_vm_of_another_task_is_neither_spared_nor_followed_nor_deleted(
@@ -827,28 +882,27 @@ def test_a_check_on_another_device_is_followed_at_the_hub_again(world: World, sp
     assert not any(URL in line for line in world.logs)
 
 
-RUNNING = {**PLACED, "state": "running"}
 ENDED = {"state": "ended", "result_sealed": SEALED}
+REFUSED = {"state": "gone", "reason": "refused"}
 
 
 @pytest.mark.parametrize(
     ("answer", "poll", "changes", "end", "cancels", "ran"),
     [
-        # the hub had placed it: followed, never run a second time
+        # a device claimed it, or it ended there: followed without a cancel, never run a second time
         (RUNNING, ENDED, {}, ("passed", None), [], 0),
-        (RUNNING, {"state": "gone", "reason": "refused"}, {}, ("passed", None), [], 1),
+        ({**PLACED, **ENDED}, ENDED, {}, ("passed", None), [], 0),
+        (RUNNING, REFUSED, {}, ("passed", None), [], 1),
         # it ran there and was ended there: that is its end
         (RUNNING, {"state": "ended", "result_sealed": "credit"}, {}, ("cancelled", "credit_exhausted"), [], 0),
-        # the row may be the one of this question, without a link to the head: withdrawn, then run here
-        (REQUESTED, {"state": "ended"}, {}, ("passed", None), [("p1", "stopped")], 1),
-        (REQUESTED, {"state": "ended"}, {"archive": None}, LOST, [("p1", "stopped")], 0),
-        # it was placed before the withdrawal, and its target found no link
-        (REQUESTED, {"state": "ended", "result_sealed": "unlinked"}, {}, ("passed", None), [("p1", "stopped")], 1),
-        # refused until a run elsewhere would be over
-        ({"state": placed.NO_ROOM}, None, {}, ("passed", None), [], 1),
+        # its target got no head: nothing ran
+        (RUNNING, {"state": "ended", "result_sealed": "unlinked"}, {}, ("passed", None), [], 1),
+        # no device claimed it, and none will: run here
+        (WITHDRAWN, None, {}, ("passed", None), [], 1),
+        (WITHDRAWN, None, {"archive": None}, LOST, [], 0),
         # cancelled: its placement is cancelled too, and nothing runs again
         (RUNNING, {"state": "ended"}, {"cancel": "closed"}, ("cancelled", "closed"), [("p1", "closed")], 0),
-        ({"state": placed.NO_ROOM}, None, {"cancel": "closed"}, ("cancelled", "closed"), [], 0),
+        (WITHDRAWN, None, {"cancel": "closed"}, ("cancelled", "closed"), [], 0),
     ],
 )
 def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
@@ -862,8 +916,8 @@ def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
     cancels: list[tuple[str, str]],
     ran: int,
 ) -> None:
-    """The runner stopped after the hub took the check and before its placement was kept: the next one asks with the
-    same ticket, so no second attempt starts while the first may still run on the other device."""
+    """The runner stopped after the hub took the check and before its placement was kept: the next one settles the
+    ticket at the hub, so no second attempt starts while the first may still run on the other device."""
     placer = Placer(places=(None,), polls=(poll,))
     credit = {**RESULT, "state": "cancelled", "reason": "credit_exhausted", "exit_code": None}
     placer.results = {SEALED: RESULT, "unlinked": placed.ERROR_RESULT, "credit": credit}
@@ -878,19 +932,15 @@ def test_a_check_whose_acceptance_was_lost_is_looked_up_before_it_runs_again(
         await old.close()
         if changes:
             await _changed(old, check_id, **changes)
-        placer.places, asked = [answer], len(placer.placed)
-        new = await _next(world, old, **settings)
-        await _until(lambda: len(placer.placed) > asked)
-        if ran and "id" not in answer:
-            await _until(lambda: len(placer.placed) > asked + 2)  # a refusal alone starts nothing
-            assert world.started == []
-            new.clock = lambda: time.monotonic() + new.checks[check_id].spec.timeout_seconds + new.lost_s
-        return await _ended(new, check_id)
+        placer.withdraws, asked = [answer], len(placer.placed)
+        found = await _ended(await _next(world, old, **settings), check_id)
+        assert len(placer.placed) == asked  # no new request of a placement
+        return found
 
     found = world.run(body)
     assert (found["state"], found["reason"]) == end
     assert placer.cancels == cancels
-    assert len({order["nonce"] for order in placer.placed}) == 1  # the same ticket
+    assert placer.withdrawn == [(placer.placed[0]["nonce"], changes.get("cancel", "stopped"))]  # the same ticket
     assert len(world.started) == ran
 
 
@@ -906,10 +956,12 @@ async def _unsure(world: World, db: Any, spool: Path, placer: Placer, settings: 
 
 
 def test_neither_a_refusal_nor_a_silent_store_proves_that_no_placement_exists(world: World, spool: Path) -> None:
-    """The switch is off for a moment, or the store does not give the workgroup key: asked again, never a second run."""
+    """The hub is not reached; it does not know the question by the ticket and refuses a new placement; the store does
+    not give the workgroup key: asked again, never a second run."""
     placer = Placer(places=(None,), polls=(ENDED,))
     placer.results[SEALED] = RESULT
-    place, answers = placer.place, [psycopg.OperationalError("away"), {"state": placed.NO_ROOM}, RUNNING]
+    placer.withdraws = [None, {}, {}, RUNNING]
+    place, answers = placer.place, [psycopg.OperationalError("away"), {"state": placed.NO_ROOM}]
 
     async def answered(*args: Any) -> Any:
         await place(*args)
@@ -928,21 +980,62 @@ def test_neither_a_refusal_nor_a_silent_store_proves_that_no_placement_exists(wo
     assert (answers, placer.cancels, world.started) == ([], [], [])
 
 
-def test_a_second_restart_while_a_placement_is_withdrawn_runs_the_check_once(world: World, spool: Path) -> None:
-    placer = Placer(places=(None,), polls=({"state": "requested"},))
+@pytest.mark.parametrize(
+    ("row", "poll", "end", "ran"),
+    [
+        (RUNNING, ENDED, ("passed", None), 0),
+        # the row this question made, whose order has no link to the head: its target runs nothing
+        (REQUESTED, {"state": "ended", "result_sealed": "unlinked"}, ("passed", None), 1),
+        ({"state": placed.NO_ROOM}, None, ("error", "vm_lost"), 0),
+    ],
+)
+def test_an_older_hub_is_asked_with_the_order_and_no_time_that_passed_starts_a_second_run(
+    world: World,
+    spool: Path,
+    *,
+    row: dict[str, Any],
+    poll: dict[str, Any] | None,
+    end: tuple[str, str | None],
+    ran: int,
+) -> None:
+    """A hub that does not know the question by the ticket answers its row to the same order; the row is never
+    cancelled, since a device may claim it meanwhile. One that refuses all the time leaves the check without a run."""
+    placer = Placer(places=(None,), polls=(poll,))
+    placer.results = {SEALED: RESULT, "unlinked": placed.ERROR_RESULT}
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         settings = _source(world, vms.deps.db, spool, placer)
         old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
-        placer.places = [REQUESTED]
+        placer.withdraws, placer.places = [{}], [row]
+        new = await _next(world, old, **settings)
+        if "id" not in row:
+            await _until(lambda: len(placer.withdrawn) > 2)
+            new.clock = lambda: time.monotonic() + new.checks[check_id].spec.timeout_seconds + new.lost_s
+        return await _ended(new, check_id)
+
+    found = world.run(body)
+    assert (found["state"], found["reason"]) == end
+    assert placer.cancels == []
+    assert len({order["nonce"] for order in placer.placed}) == 1  # the same ticket
+    assert len(world.started) == ran
+
+
+def test_a_second_restart_while_a_found_placement_is_followed_runs_the_check_once(world: World, spool: Path) -> None:
+    placer = Placer(places=(None,), polls=({"state": "running"},))
+    placer.results[SEALED] = RESULT
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        settings = _source(world, vms.deps.db, spool, placer)
+        old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
+        placer.withdraws = [RUNNING]
         second = await _next(world, old, **settings)
-        await _until(lambda: placer.cancels and placer.polled)
-        placer.places, placer.polls = [{**PLACED, "state": "ended"}], [{"state": "ended"}]
+        await _until(lambda: placer.polled)
+        await second.close()
+        placer.polls = [ENDED]
         return await _ended(await _next(world, second, **settings), check_id)
 
     assert world.run(body)["state"] == "passed"
-    assert placer.cancels == [("p1", "stopped")]
-    assert len(world.started) == 1
+    assert (placer.cancels, world.started) == ([], [])
 
 
 def test_a_cancel_while_a_found_placement_is_followed_reaches_it(world: World, spool: Path) -> None:
@@ -951,7 +1044,7 @@ def test_a_cancel_while_a_found_placement_is_followed_reaches_it(world: World, s
     async def body(vms: WorkVms) -> dict[str, Any]:
         settings = _source(world, vms.deps.db, spool, placer)
         old, check_id = await _unsure(world, vms.deps.db, spool, placer, settings)
-        placer.places = [RUNNING]
+        placer.withdraws = [RUNNING]
         new = await _next(world, old, **settings)
         await _until(lambda: placer.polled)
         await new.handle("cancel", {"check_id": check_id, "reason": "closed"})
