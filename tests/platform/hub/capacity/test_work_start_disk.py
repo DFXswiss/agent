@@ -55,8 +55,14 @@ def m6(scene: Moves, *devices: Actor) -> None:
     scene.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = ANY(%s::uuid[])", [d.id for d in devices])
 
 
-def sized(session: str, ticket: int, cpus: int, action: str = "poll", kind: str = "work") -> dict[str, Any]:
-    return {**request(session, ticket, action), "cpus": cpus, "kind": kind}
+def sized(
+    session: str, ticket: int, cpus: int, action: str = "poll", kind: str = "work", *, scope: str | None = "task"
+) -> dict[str, Any]:
+    """A request of the session's start; a work start names `scope` as a runner of `KEPT_DISK_VERSION` does (None: it
+    names none, as an older runner or one that holds the device state of another hub version, which is never placed,
+    `agent_hub.capacity.starts.dispatch`)."""
+    named = {"scope": scope} if kind == "work" and scope is not None else {}
+    return {**request(session, ticket, action), "cpus": cpus, "kind": kind, **named}
 
 
 def ticket(scene: Moves, session: str) -> list[tuple[Any, ...]]:

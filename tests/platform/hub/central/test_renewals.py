@@ -2104,6 +2104,30 @@ def test_a_copy_without_a_generation_stays_open_once_its_id_was_removed(
 
 
 @EVERY_KIND
+@pytest.mark.parametrize("former_first", [True, False], ids=["former-first", "present-first"])
+def test_a_confirmation_without_a_generation_ends_only_its_own_copy_once_the_id_was_removed(
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, former_first: bool
+) -> None:
+    """Both copies are stored before either ends: the one that waits may be the only copy of the other login."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    former = further(desk, writer, kind)
+    name(desk, executor)
+    second = another_executor(desk)
+    old = (executor, newly_handed(desk, runner, executor, former, legacy=True), "superseded")
+    removed(desk, writer, former)
+    present = further(desk, writer, kind, former["header"]["id"])
+    new = (second, newly_handed(desk, runner, second, present, legacy=True), "written")
+    first, last = (old, new) if former_first else (new, old)
+    confirmed_by(desk, *first)
+    assert rows_listed(desk, first[0]) == []
+    assert rows_listed(desk, last[0]) == [last[1]]
+    assert sorted(row[4] for row in stored(desk)) == ["", first[2]]
+    confirmed_by(desk, *last)
+    assert sorted(row[4] for row in stored(desk)) == ["superseded", "written"]
+
+
+@EVERY_KIND
 @LEGACY
 def test_two_confirmations_beside_a_new_copy_never_wait_in_a_circle(
     desk: Desk, pair: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch, kind: str, legacy: bool

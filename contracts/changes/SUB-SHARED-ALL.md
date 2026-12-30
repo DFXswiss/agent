@@ -19,3 +19,9 @@ owners the caller's sessions may use is never cut - what a session may be placed
   as well, so its subscriptions, parts and ranks hold at most 6200 items (200 own records, 1000 token files, 5000 of
   other owners - the bound of `shared`, about 1.1 KB an item, so the answer stays below 8 MiB; before: 1300 with 100
   of other owners, SUB-SUMMARY).
+
+## Amendment of 2026-12-29: the bound says what the hub answers
+
+- `api/device-state.response.json` `subscriptions.shared`: `maxItems` 100000 instead of 10000.
+  The hub cuts the list nowhere, because a subscription left out silently would be missing for its sessions, and no reader refuses a longer one.
+  So the bound is only the size no installation reaches; an older runner reads the list as before.

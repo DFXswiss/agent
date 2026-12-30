@@ -72,7 +72,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import need, outcome, program_account, unopened
+from agent_runner.quota import ahead, need, outcome, program_account, unopened
 from agent_runner.quota import reading as read_of
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
@@ -366,7 +366,7 @@ class ProgramQuotaPoller:
         if self._another(item, state):  # a new record or a new login: read at once, but never within a wait
             if now < state.limited_until:
                 return
-        elif now < state.next_at:
+        elif now < state.next_at or ahead.only_new(self.context):  # read already: a new login goes first
             return
         await self.poll(item, state, now)
 

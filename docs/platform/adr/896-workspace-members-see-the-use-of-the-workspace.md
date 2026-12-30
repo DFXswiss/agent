@@ -110,7 +110,7 @@ Asked which way to go, the owner decided on
       (hub migration `20261212095519_token_usage`, `agent_hub.subscriptions.tokens`): the slot and the person of
       `subscription_usage` (`triggered_by` when that person wrote a prompt of the task, else the session's owner), the
        session's organization, and the access kind - `pool` (the operator's pool records; until 2026-12-27 also token files),
-      `own_subscription` (the primary record of the session's owner), `shared` (a record released to the session's
+      `own_subscription` (a record of the session's owner whose use is the own sessions), `shared` (a record released to the session's
       organization), else by the runner's `access_origin` and the session's `model_access`: `platform`, `own_key`,
       `own_subscription`, `unknown` for an older runner that names nothing.
       Corrected on 2026-12-29: a named record that may not serve the session, for example because its release ended before the usage arrived, counts as `unknown` and no longer by `access_origin`, which says only what the session ran on when the runner handled the usage.

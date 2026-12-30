@@ -579,6 +579,12 @@ RULES: tuple[TableRule, ...] = (
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
+    # the line of each core repository's default branch the rows above are counted against (ADR-695, addendum of
+    # 2026-12-29, 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Carried
+    # with the rows above so a restored hub keeps its proofs: a push the backup missed makes the next delivery begin a
+    # new line, which ends them, as a lost delivery does on the live hub; without these rows no proof would count
+    # (`hub.core_head_chain`: no current line, no base), so leaving them out would only fail closed
+    TableRule("core_default_head", "org_id = %(org)s", append_only=True),
     # the org's release branches (ADR-3800, amendment of 2026-12-29)
     TableRule("org_release_branches", "org_id = %(org)s"),
     # who a pull request waits for (`agent_hub.personwaits`)

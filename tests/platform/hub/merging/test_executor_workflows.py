@@ -12,14 +12,26 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, WriterError
 from agent_hub.merging.policy import Pinned, Written
-from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, merged_in_facts, pull, repo_id
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.merging.support import (
+    HEAD,
+    Engine,
+    Writer,
+    ask,
+    grant,
+    merged_in_facts,
+    pull,
+    repo_id,
+    requests_path,
+)
+from tests.platform.hub.tasks.support import audit_rows
 
 
 @dataclass
@@ -327,9 +339,10 @@ def test_without_the_facts_of_a_merge_the_request_ends_failed_after_the_wait(che
     assert writer.reads == []
 
 
-def test_a_cancel_ends_a_request_that_waits_for_the_facts(checkpoints: Checkpoints) -> None:
-    """A request that waits after a refusal that may hide a merge is cancelled at the next pass once asked, with no
-    read and no write."""
+def test_a_cancel_ends_a_request_that_waits_for_the_facts_at_the_end_of_the_wait(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445: a request that waits after a refusal that may hide a merge keeps waiting for the hub's facts
+    once a cancel marked it, and ends `cancelled` instead of `failed` once `CONFIRM_SECONDS` passed, with no read and no
+    write. Red at b489e9dc: it ended `cancelled` at the next pass, before late facts of a merge could arrive."""
     engine = Engine()
     writer = Counted(written=Written("refused", code="queue_refused"))
     ident = queued(checkpoints, 81, engine)
@@ -337,6 +350,9 @@ def test_a_cancel_ends_a_request_that_waits_for_the_facts(checkpoints: Checkpoin
     checkpoints.outbox.desk.execute(
         "UPDATE hub.merge_request SET cancel_requested = true, looked_at = NULL WHERE id = %s", ident
     )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("cancelled", "cancelled", 0)
     assert (writer.reads, len(writer.calls)) == ([], 1)
@@ -514,17 +530,15 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
     """Review 2 of #4332 at ac68ad7f, finding 2, and the scope end of the same class (the table of ADR-1660 section 4,
     first row): the write timed out, GitHub merged it, and the synchronizer recorded the merge before the retry, whose
     read of GitHub still says open. The check right before the write finds the pull request `not_open` - its own
-    merge -, and the request waits for the hub's facts and ends `merged` with their commit, without a second write. A
-    retry whose read is refused outside the known scope (`not_found`) waits the same way and ends `failed` after the
-    wait, never `refused`. Red at ac68ad7f: both ended `refused` (`not_open`, `not_found`)."""
+    merge -, and the hub's facts already prove it: the request ends `merged` with their commit at once, without a
+    second write and without a wait a cancel could end (Review 2 of #4418 at fb803c50, finding 1). A retry whose read is
+    refused outside the known scope (`not_found`) waits for the facts and ends `failed` after the wait, never `refused`.
+    Red at ac68ad7f: both ended `refused` (`not_open`, `not_found`)."""
     engine, writer = Engine(), Counted(answer="unclear")
     ident = queued(checkpoints, 121, engine)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident) == ("queued", "unclear", 1)
     merged_in_facts(checkpoints, 121, commit="e" * 40)  # the synchronizer's facts; GitHub's read says not yet
-    run(checkpoints, engine, writer)
-    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1)
-    later(checkpoints, DUE_AGAIN)
     run(checkpoints, engine, writer)
     assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 1), "e" * 40)
     assert (writer.reads, len(writer.calls)) == ([ident], 1)  # the retry's read alone, one write
@@ -545,6 +559,32 @@ def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoi
     run(checkpoints, engine, outside)
     assert state(checkpoints, scoped_out) == ("failed", executor.MERGE_UNCONFIRMED, 1)
     assert len(outside.calls) == 1
+
+
+def test_a_merge_the_facts_prove_before_queue_refused_ends_merged_despite_a_cancel(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4418 at fb803c50, finding 1: GitHub merged the pinned head out of its merge queue, the hub's facts
+    (the reader's row and the mirror's merge commit) are both there and a cancel arrives, all before the writer answers
+    `queue_refused`. The one rule (`_unsettled_end`) reads the facts first: the request ends `merged` with their commit,
+    never `cancelled`, and without the cancel it never goes back to the queue, where a cancel would end it at once
+    (`requests.cancel`). Red at fb803c50: `cancelled` without a merge commit, and `merge_unconfirmed` without the
+    cancel."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    ident = queued(checkpoints, 124, engine)
+
+    def published() -> None:  # while the writer still waits for GitHub's answer
+        merged_in_facts(checkpoints, 124, commit="e" * 40)
+        desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+
+    writer = Counted(written=Written("refused", code="queue_refused"), during=published)
+    run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (writer.reads, len(writer.calls)) == ([], 1)  # no read of GitHub, one write
+    other = queued(checkpoints, 125, engine)
+    quiet = Counted(
+        written=Written("refused", code="queue_refused"), during=lambda: merged_in_facts(checkpoints, 125, "f" * 40)
+    )
+    run(checkpoints, engine, quiet)
+    assert (state(checkpoints, other), merge_sha(checkpoints, other)) == (("merged", None, 0), "f" * 40)
 
 
 def test_facts_gone_between_the_claim_and_its_read_keep_the_wait(checkpoints: Checkpoints) -> None:
@@ -573,3 +613,225 @@ def test_facts_gone_between_the_claim_and_its_read_keep_the_wait(checkpoints: Ch
     run(checkpoints, Engine(), writer)
     assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
     assert (writer.reads, writer.calls) == ([], [])
+
+
+def details(checkpoints: Checkpoints, ident: str) -> list[dict[str, Any]]:
+    """The audit details of request `ident`, each checked against the contract (`audit_rows`)."""
+    return [row[3] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT) if str(row[2]) == ident]
+
+
+def test_facts_gone_after_a_proven_merge_begin_the_wait_with_its_reason(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4428 at 02b3ad7a, finding 2: the hub's facts prove the merge when GitHub's refusal comes
+    (`PROVEN`), and the repository's coordination ends before `_confirmed` reads them again. The request waits `queued`
+    with its waiting reason - `merge_unconfirmed`, or `merge_unconfirmed_workflows` for the refusal for `workflows` -,
+    audited `requeued` with what GitHub said, and ends `merged` by the facts later, with no further read and no second
+    write at GitHub. Red at 02b3ad7a: `PROVEN` wrote nothing, so the request went back with its old reason (none),
+    unaudited."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    original = executor._confirmed
+
+    def gone(pool: Any, clock: Any, row: tuple[Any, ...], **kwargs: Any) -> str:  # coordination ends right before
+        desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints))
+        return original(pool, clock, row, **kwargs)
+
+    monkeypatch.setattr(executor, "_confirmed", gone)
+    ident = queued(checkpoints, 126, engine)
+    writer = Counted(
+        written=Written("refused", code="queue_refused", status=422, cause="queue"),
+        during=lambda: merged_in_facts(checkpoints, 126, commit="e" * 40),
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    last = details(checkpoints, ident)[-1]
+    told = ("requeued", executor.MERGE_UNCONFIRMED, 422, "queue")
+    assert (last["event"], last["reason"], last["github_status"], last["github_cause"]) == told
+    # the refusal for `workflows` after an earlier write keeps its own waiting reason
+    desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo_id(checkpoints))
+    lacking = Counted(
+        written=Written("refused", code=policy.WORKFLOWS_REFUSED, status=403, cause="workflows"),
+        during=lambda: merged_in_facts(checkpoints, 127, commit="f" * 40),
+    )
+    other = queued(checkpoints, 127, engine)
+    desk.execute("UPDATE hub.merge_request SET attempts = 1 WHERE id = %s", other)
+    run(checkpoints, engine, lacking)
+    assert state(checkpoints, other) == ("queued", executor.UNCONFIRMED[policy.WORKFLOWS_REFUSED], 1)
+    assert details(checkpoints, other)[-1]["github_cause"] == "workflows"
+    monkeypatch.setattr(executor, "_confirmed", original)
+    desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo_id(checkpoints))
+    for _ in range(2):  # one request of the base per pass
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (state(checkpoints, other), merge_sha(checkpoints, other)) == (("merged", None, 1), "f" * 40)
+    # only the read before the further write of 127 (`executor._retried`), one write each
+    assert (writer.reads, len(writer.calls), lacking.reads, len(lacking.calls)) == ([], 1, [other], 1)
+
+
+def test_a_lease_that_runs_out_after_a_proven_merge_keeps_the_wait(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4428 at 02b3ad7a, finding 2: the hub stops between `PROVEN` and `_confirmed`, still holding the
+    claim. The expiry of the lease keeps the waiting reason written with `PROVEN` and adds no attempt (`_EXPIRED`,
+    audited `lease_expired` with `merge_unconfirmed`), so the next claim ends the request `merged` by the facts, with
+    no read and no second write at GitHub. What GitHub said lives in memory only and is lost with the stop. Red at
+    02b3ad7a: the expiry set `lease_expired` with an attempt, and the next pass read GitHub (`_retried`)."""
+    engine = Engine()
+    original = executor._confirmed
+
+    def stopped(pool: Any, clock: Any, row: tuple[Any, ...], **kwargs: Any) -> str:  # the hub stops right before
+        return "lost"
+
+    monkeypatch.setattr(executor, "_confirmed", stopped)
+    ident = queued(checkpoints, 128, engine)
+    writer = Counted(
+        written=Written("refused", code="queue_refused"), during=lambda: merged_in_facts(checkpoints, 128, "e" * 40)
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("running", executor.MERGE_UNCONFIRMED, 0)
+    monkeypatch.setattr(executor, "_confirmed", original)
+    later(checkpoints, executor.LEASE_SECONDS + 1)
+    for _ in range(2):  # the expiry, then the claim on the facts
+        run(checkpoints, Engine(), writer)
+        later(checkpoints, DUE_AGAIN)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (writer.reads, len(writer.calls)) == ([], 1)
+    expired = [row for row in details(checkpoints, ident) if row["event"] == "lease_expired"]
+    assert [row["reason"] for row in expired] == [executor.MERGE_UNCONFIRMED]
+
+
+def test_a_merge_the_facts_prove_at_githubs_refusal_keeps_what_github_said(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4428 (Review 2, `executor._confirmed`): GitHub refuses (`queue_refused`) while the hub's facts
+    already prove the merge; the request ends `merged` at once, and its `merged` row keeps GitHub's status and class.
+    Red before: the row of `_merged` carried neither."""
+    engine = Engine()
+    ident = queued(checkpoints, 131, engine)
+    writer = Counted(
+        written=Written("refused", code="queue_refused", status=200, cause="queue"),
+        during=lambda: merged_in_facts(checkpoints, 131, commit="e" * 40),
+    )
+    run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    last = details(checkpoints, ident)[-1]
+    assert (last["event"], last["github_status"], last["github_cause"]) == ("merged", 200, "queue")
+
+
+def test_an_enqueue_github_refused_after_it_was_sent_keeps_its_status_and_class(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4428 (Review 2, `github_writer._send`): the enqueue mutation was answered `403` (no rate limit),
+    which the writer keeps unclear (`enqueued`, code `unclear`): the request waits in the merge queue as before, without
+    an attempt, and its `requeued` row keeps GitHub's status and class. Red before: the row carried neither."""
+    engine = Engine()
+    ident = queued(checkpoints, 132, engine)
+    writer = Counted(written=Written("enqueued", code="unclear", status=403, cause="forbidden"))
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", "enqueued", 0)
+    last = details(checkpoints, ident)[-1]
+    assert (last["event"], last["github_status"], last["github_cause"]) == ("requeued", 403, "forbidden")
+
+
+def cancelled_by_api(checkpoints: Checkpoints, *idents: str) -> None:
+    """The scene's writer cancels each request of `idents` that waits for the hub's facts: only marked, answered
+    `queued` with its waiting reason and the mark (`requests.cancel`)."""
+    browser = checkpoints.scene.writer.browser
+    for ident in idents:
+        status, body = error(browser.post(f"{requests_path(checkpoints)}/{ident}/cancel", json={}))
+        marked = (status, body["state"], body["reason"], body["cancel_requested"])
+        assert marked == (200, "queued", executor.MERGE_UNCONFIRMED, True)
+
+
+def test_a_cancel_of_a_request_that_waits_for_the_facts_lets_the_facts_decide_first(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4428 (Review 1, `requests.cancel`) and Review 1 of #4445: a request that waits after a refusal
+    that may hide a merge is only marked `cancel_requested` by a cancel, answered `queued` with the mark; a repeated
+    cancel writes nothing. It keeps waiting for the hub's facts: where they arrive after the first pass (a delivery 30
+    seconds late) it ends `merged` with their commit; without them it ends `cancelled` once `CONFIRM_SECONDS` passed,
+    not one pass earlier - never a read or a write at GitHub. Meanwhile a new request for its pull request is refused
+    `duplicate`, and accepted once it ended. Red at b489e9dc: the next pass ended both `cancelled`."""
+    engine = Engine()
+    merging, _answered = waiting(checkpoints, 129, engine)
+    stopped, _answered = waiting(checkpoints, 130, engine)
+    cancelled_by_api(checkpoints, merging, stopped)
+    browser = checkpoints.scene.writer.browser
+    rows = len(details(checkpoints, merging))
+    status, again = error(browser.post(f"{requests_path(checkpoints)}/{merging}/cancel", json={}))
+    assert (status, again["state"], again["cancel_requested"]) == (200, "queued", True)
+    assert len(details(checkpoints, merging)) == rows  # settled: no write, no row (`requests._settled`)
+    writer = Counted()
+    for _ in range(3):  # the facts lag: every pass looks, none ends either request
+        run(checkpoints, engine, writer)
+        later(checkpoints, 10)
+    assert state(checkpoints, merging) == state(checkpoints, stopped) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    status, body = ask(checkpoints, checkpoints.scene.writer, 130)
+    assert (status, "duplicate" in str(body)) == (409, True)  # the stopped request still holds its pull request
+    merged_in_facts(checkpoints, 129, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, writer)
+    assert (state(checkpoints, merging), merge_sha(checkpoints, merging)) == (("merged", None, 0), "e" * 40)
+    later(checkpoints, executor.CONFIRM_SECONDS - 30 - 2 * DUE_AGAIN)  # just before the end of its wait
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, stopped) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    later(checkpoints, 2 * DUE_AGAIN)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, stopped) == ("cancelled", "cancelled", 0)
+    assert (writer.reads, writer.calls) == ([], [])
+    assert ask(checkpoints, checkpoints.scene.writer, 130)[0] == 200
+
+
+def test_a_stopped_request_is_settled_behind_a_freeze_and_without_a_writer(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445: a request a cancel stopped while it waits for the hub's facts never writes to GitHub, so
+    neither a freeze of its organization nor a missing writer holds it (`executor.STOPPED`, `_settle_stopped`): it ends
+    `merged` by the facts or `cancelled` at the end of its wait, and a new request for its pull request is accepted
+    afterwards. The freeze and the missing writer still hold every other request: no claim, no write, no change. Red at
+    b489e9dc: both kept the stopped request live, refusing a new request `duplicate`."""
+    engine = Engine()
+    desk = checkpoints.outbox.desk
+    merging, _answered = waiting(checkpoints, 134, engine)
+    stopped, _answered = waiting(checkpoints, 135, engine)
+    other = queued(checkpoints, 133, engine)  # an ordinary request of the same base, never written while held
+    cancelled_by_api(checkpoints, merging, stopped)
+    held = state(checkpoints, other)
+    assert held[0] == "queued"
+    # without a writer: the facts of 134 end it `merged`, the ordinary request stays as it is
+    off = Counted(on=False)
+    merged_in_facts(checkpoints, 134, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    assert run(checkpoints, engine, off) == 1
+    assert (state(checkpoints, merging), merge_sha(checkpoints, merging)) == (("merged", None, 0), "e" * 40)
+    # behind a freeze, with a writer: 135 ends `cancelled` at the end of its wait, nothing else moves
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    writer = Counted()
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, stopped) == ("cancelled", "cancelled", 0)
+    assert state(checkpoints, other) == held
+    assert (off.reads, off.calls, writer.reads, writer.calls) == ([], [], [], [])
+    desk.execute("UPDATE hub.merge_freeze SET frozen = false WHERE org_id = %s", desk.org)
+    assert ask(checkpoints, checkpoints.scene.writer, 135)[0] == 200
+
+
+def test_a_stopped_request_the_hub_stopped_holding_is_settled_without_a_writer(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4445 at ef785eed: the hub stops during `_confirmed` of a request a cancel stopped while the writer
+    is off, so it stays `running` with a lease that runs out. Without a writer the pass still returns it to the queue
+    with its waiting reason and no attempt (`_EXPIRED_WAITING`, audited `lease_expired`) and settles it and the other
+    stopped request of its base by the hub's facts (`_settle_stopped`). Red at ef785eed: it stayed `running` and held
+    its base."""
+    engine = Engine()
+    held, _answered = waiting(checkpoints, 136, engine)
+    other, _answered = waiting(checkpoints, 137, engine)
+    cancelled_by_api(checkpoints, held, other)
+    crashed(checkpoints, held)
+    merged_in_facts(checkpoints, 136, commit="e" * 40)
+    merged_in_facts(checkpoints, 137, commit="f" * 40)
+    off = Counted(on=False)
+    for _ in range(2):  # the expiry and the first claim of the base, then its other stopped request
+        later(checkpoints, DUE_AGAIN)
+        run(checkpoints, engine, off)
+    assert (state(checkpoints, held), merge_sha(checkpoints, held)) == (("merged", None, 0), "e" * 40)
+    assert (state(checkpoints, other), merge_sha(checkpoints, other)) == (("merged", None, 0), "f" * 40)
+    expired = [row for row in details(checkpoints, held) if row["event"] == "lease_expired"]
+    assert [row["reason"] for row in expired] == [executor.MERGE_UNCONFIRMED]
+    assert (off.reads, off.calls) == ([], [])

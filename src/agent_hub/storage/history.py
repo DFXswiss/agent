@@ -9,7 +9,7 @@ unusable. The hub reads `hub.row_history` for four things, the first three throu
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
-- the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.is_own`);
+- the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -427,9 +427,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_platform",
             ),
         ),
-        # no bump column: a repeated `vm_state` moves `state_at` (outbox/handlers_vm.py), and its version keeps the time
-        # the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c)
-        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        # `state_at` is no bump column: a repeated `vm_state` moves it (outbox/handlers_vm.py), and its version keeps
+        # the time the VM entered its state, which no other place holds once a later update replaces the row (task
+        # 01a2699c); `upgrade_shown` follows from `upgrade` and never changes without it
+        # (20261229181000_vm_upgrade_shown)
+        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",), bumped=("upgrade_shown",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
         # kept; the trigger fires only for a change of what it watches (`changed`), so a poll that only renews the lease
@@ -1655,6 +1657,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
             " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
+        ),
+        "core_default_head": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
+            " repository's default branch with the head it left and its line (ADR-695 addendum of 2026-12-29,"
+            " 20261229160000_core_default_head, automerge/heads.py)",
         ),
         "audit_read_wait": (
             "kept",

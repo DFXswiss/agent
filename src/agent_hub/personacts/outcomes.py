@@ -15,6 +15,9 @@ FAILURES = (
 """Why the central executor reports no act (`hub.person_act.outcome`); `act_unclear`: GitHub's answer was lost, so only
 the hub's own facts tell what came of it."""
 OUTCOMES = frozenset({DONE, *FAILURES})
+WROTE_NOTHING = frozenset(FAILURES) - {"act_unclear"}
+"""The failures whose answer says that nothing was written: they end the merge request at once, unless the request took
+the place of one that may have merged (`merge_request.unconfirmed_at`, `agent_hub.personacts.settle`)."""
 UNANSWERED = "act_unanswered"
 """The request ended without an outcome (`store.unanswered`)."""
 UNCONFIRMED = "act_unconfirmed"

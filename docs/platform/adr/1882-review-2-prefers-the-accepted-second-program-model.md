@@ -261,6 +261,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
    Such a task is one whose organization holds no record of the program family's subscription and whose owner holds no own record of the family: the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`).
    An organization that holds further records alone counts as one without a record while none of its devices opens them (amendment of 2026-12-24 below, `review2_fallback._unstartable`).
+   An owner who holds no marked record but uses a further one for the own sessions counts as one with a record once a device of the organization takes it (amendment of 2026-12-28 below).
    It is read live from the records (`agent_hub.agents.review2_fallback.NO_ACCESS`) and kept nowhere: the moment the organization or the owner holds such a record, the preferred model applies again without a change of code.
 2. **Every gate counts it.**
    `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
@@ -966,7 +967,9 @@ Two people with one subscription each could therefore not lend it, while a secon
    Only this write of the owner ends the mark, with a use the owner sealed in the record: the hub still cannot make a subscription serve anybody its owner did not choose.
 2. From then on it is a record like every other one: it serves the sessions its use releases it for, the owner's own ones there included, and is measured, limited and renewed by its ID.
    These are the sessions of the organizations the use names, with the pool of an operator those of the organizations the pool serves, and those of an admin's private organization while [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) is switched on.
-   A session of the owner anywhere else no longer runs on it; the web says so before the owner chooses.
+   A person's hosted orchestrator is served there as well: its main session in the person's private organization runs on the subscriptions of the first organization by ID in which the person is an active member, its device acts and a verified record can be opened ([ADR-320](320-hosted-orchestrator.md), `agent_hub.models.access.pool_org`).
+   It needs neither an admin role nor ADR-1907, and it uses the person's own access only where no organization serves it.
+   A session of the owner anywhere else no longer runs on it, unless the use names the own sessions as well (section "Built: the own sessions as a use").
    A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
    The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
    The empty use ("only measure") serves nobody.
@@ -1018,6 +1021,7 @@ A person with several subscriptions could not say that a second one serves the o
 1. The own sessions are a use like an organization: the sealed `use.orgs` of a person's record names the person itself, exactly as the use of an organization's record names that organization, and the hub's mirror (`hub.subscription_use`) does the same.
    Any number of a person's records of either program can have it, beside organizations and the pool; no migration and no new form of the record is needed.
 2. Such a record serves every session of its owner, in whatever organization, and nobody else's: no reading of the rule for organizations asks for a person's ID, and `agent_hub.subscriptions.shared.own_used` reads the owner's records alone.
+   The hosted orchestrator is the exception it is for the marked record: while an organization serves it, it runs on that organization's subscriptions, and only without one on the person's own (`agent_hub.models.access.pooled`).
    The check for a doubled account takes the person's ID for no organization (`agent_hub.subscriptions.accounts`).
 3. `PUT /v1/subscriptions/{id}` takes `use.own` true with the write that adds this use.
    `400 request_invalid` at `/use/own` answers it without the owner in `orgs` or for a record of an organization.
@@ -1033,17 +1037,31 @@ A person with several subscriptions could not say that a second one serves the o
    A session served by the central relay needs the announcement of every central executor that may serve it.
    The runner checks what it checks for an organization: the row names the owner, and the sealed use of a record of exactly that person does (`agent_runner.model.operator.own`).
    A record without a sealed use never serves the own sessions.
-7. The web says `use.own` true with the write that gives the use again to a record that lost it, and on no other one.
-   What the clients show and keep, and what ends with a move to an organization, the section above says.
+7. The web and the agent tool name such a use the own sessions and never list the person among the organizations.
+   The form "Use" offers it as a place of every own subscription, and the tool as `use --own`; for the marked record both start from the own sessions as chosen, so its owner adds an organization without losing them.
+   A write of the use gives them to the marked record before what the person changed is written onto it, as such a write ends the mark.
+   A marked record that leaves its owner out (point 9) serves no own session, so both start from the use it holds, and only the owner's choice gives them.
+   Only the person's own choice ends it: in the web the box or "Only measure", in the tool `--no-own` or `--measure`.
+   In the tool only `use --own` gives it: the person's own ID as an organization of `use`, `add` or `add-many` stays refused.
+   What ends with a move to an organization, the section above says.
 8. The placement counts these records as own ones on the devices that open them (`agent_hub.scheduler.reach`), and on every other device judges the session as before.
    They bar the organizations' subscriptions there also where the marked record gives way to one of its account, and the paid DFX access like the marked one, also one its owner logged out of.
 9. The marked record and the others ask one thing of the sealed use: it names the owner.
    The runner checks it of the marked one with `operator.serves_owner` (section "The primary record of the first program is one like the second's (2026-12-29)") and of every other one as in point 6.
    The use a client seals with the first name or note of the marked record is no choice of the owner: the mirror does not name it, and the record keeps its mark.
 10. The use of such a record in its owner's sessions is free like that of the marked one (12-billing.md section 4), also when its use names organizations or the pool besides.
-    The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.is_own`), whatever origin the runner reports.
+    The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.own_times`), whatever origin the runner reports.
     The use at the time of the request decides, also when its owner changed it before the report arrived.
     For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
+11. The choice of a program takes any of these records, not only the marked one, for both programs by the same code.
+   A record counts only for the devices whose kind it verifies on, for the choice and for the reviewer alike.
+   - A new task and a subagent (`agent_hub.agents.choice`): each verified record is an own subscription of its program, judged by its limits, its reading and its need of a login and counted by its placements.
+     It counts only while a device of the workgroup takes such records, and a subagent that needs one goes only to such a device.
+     Such a device is judged like the order judges it (`shared.TAKES_OWN`), so none goes to a device behind a relay with an older executor, and on every other device the choice is the one without these records.
+   - The Review 2 reviewer (`agent_hub.agents.review_child`): they are asked after the marked record and before the organization's, and serve on the devices of the organization that take them.
+     One that is there keeps the organization's away from those devices without the crossing, as the marked one does, and a dead one bars nothing.
+   - What the hub names before a reviewer is asked for (`agent_hub.agents.review2_fallback`): a task whose owner uses such a record can start the preferred model once a device of the organization takes it.
+   - The hosted orchestrator's choice (`agent_hub.agents.hosted_choice`) compares subscriptions of organizations alone while an organization serves it (point 2); without one these records decide with the marked one.
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
 An older hub refuses `use.own` and changes nothing.
@@ -1051,8 +1069,6 @@ An older client never sends the field, and a write of it that carries the use al
 Only a client older than those of the section above shows the person as an organization without a name, and a new use with such a tool ends this use.
 
 This closes "the own sessions as a use of any number of records", which the section "Built: every subscription of a person takes a use (2026-12-28)" names as still open.
-
-Still open here: the choice in the web form "Use" and in the agent tool; the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
 
 ### Built: one list and one shape
 
@@ -1400,6 +1416,7 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    Without this check the hub could give the own sessions a subscription its owner only measures or released to an organization.
    The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
    The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
+   *Amended 2026-12-29:* taking the last name and note from such a record of the first program gives no permission either: the agent tool and the web then seal that it serves nobody, which only the owner's choice of a use changes.
    A token of either program entered by hand keeps the use of the record it replaces and never widens it; where a name or a note stands without a use and the own sessions run on the record, it seals the use that names the owner ("Built: a token entered by hand seals whom it serves" below).
    A choice of the use ends that permission together with the mark.
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
@@ -1556,7 +1573,8 @@ The answer also named the subscription, its use and the command that changes it 
    A primary record without an address gets none from the local file with the token it holds already either.
    What is not told apart is an address that stands in a record already:
    - A record that got the local file's address before #4419, and a primary record that a new login stored with it and that its owner released later, look like every other one: neither the sealed body nor the list of the hub says where an address comes from.
-   - The harm needs all of this: the keychain and the local file of one computer named different accounts when the record was written, the provider named no address for that token, and a verified login of the other account is stored on that computer while the person has no primary record.
+   - The harm needs all of this: the keychain and the local file of one computer named different accounts when the record was written, the provider named no address for that token, and a verified login of the other account is stored while the person has no primary record.
+   - That login may come from any computer of the person, also as a setup token typed with its address (`--email`): own records are read for the whole account and found by the address alone.
    - Then that person's own other login takes the place of the first one in that record, and whom the record serves runs on it; no login of anybody else is reached.
    - A login of the subscription by its ID (`agent-platform subscriptions login --id <id>`) stores the address of its account and ends the state.
    *Amended 2026-12-29 (Review 2 of #4350):* several records of the address with a login token and the same use all get the new one, from `claude sync`, `claude watch` and `claude connect`.
@@ -1579,6 +1597,9 @@ The answer also named the subscription, its use and the command that changes it 
    The answer has `own_sessions` false beside the `use`, and `next` names `claude login` and `program login` before the command that releases the record to an organization.
    That command cannot name the own sessions, and "My subscriptions" offers them only for a record whose use names them already.
    A login without an ID finds no primary record then and stores one, which serves them.
+   *Amended 2026-12-29:* since the own sessions are a use, the command gives them with `--own`, so `next` names that instead of another login.
+   It names every release to keep beside it, because a use is stored as a whole.
+   For the same reason `subscriptions list` and the overview of the web show a primary record as `own_sessions` only when it serves them and nobody else, or names no use; every other one shows whom its use names.
 
 What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
 So a single released record of the address takes the first program's token while every own account is known, and the second program's only when it names the same account ID, or when neither side names one and every own account is known.

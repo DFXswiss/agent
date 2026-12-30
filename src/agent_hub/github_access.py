@@ -950,9 +950,10 @@ class InstallationTokens(_AppHttp):
     after that the next ask exchanges anew, and GitHub refuses the exchange of a permission the installation no longer
     grants (`422`, `not_granted`) and every exchange of a suspended or removed one (`scope_refused`), and keeps nothing.
     So no token is handed out later than 300 seconds after its exchange, whatever was withdrawn meanwhile; a request it
-    was handed to before runs to its end. That bound is looked at again when the exchange answers (Review 2 of #4390,
-    finding 1): a token whose exchange took `KEPT_SECONDS` or longer is dropped and never handed out, then exchanged
-    once more, and a second late answer is `unreachable`, never a loop. The age runs on the monotonic clock, so a step
+    was handed to before runs to its end. A new token is published by one rule, under the lock (`_published`, Review 2
+    of #4390 and of #4420): the scope must still cover the repository, else `repository_refused`, and a token past its
+    age or expiry bound at that moment is dropped and never handed out, then exchanged once more, and a second late
+    answer is `unreachable`, never a loop. The age runs on the monotonic clock, so a step
     of the wall clock neither lengthens nor shortens it; the expiry GitHub names is judged on the wall clock. In the
     normal case it costs one exchange per repository and permission set per `KEPT_SECONDS` while the executor writes,
     and none while it writes nothing; inventory H-02 names what costs more."""
@@ -999,20 +1000,30 @@ class InstallationTokens(_AppHttp):
             self._tokens.pop(key, None)
         for _late in range(2):  # one more exchange after a late answer, never a loop
             began = self._monotonic()
-            token, until = self._exchange(repo, permissions)
-            if self._monotonic() - began < KEPT_SECONDS:
-                break
-            # the exchange took the whole bound: the permission may have been withdrawn meanwhile, so its token is
-            # dropped here and never handed out or kept (Review 2 of #4390, finding 1)
-        else:
-            raise TokenUnavailable("unreachable")
-        if permissions.get("workflows") == "write":
-            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 s. 3)
-        with self._lock:
-            # kept at most `KEPT_SECONDS` after the exchange began, and exchanged again once less than
-            # `TOKEN_EXPIRY_MARGIN` remain
-            self._tokens[key] = _Kept(token, began, until - TOKEN_EXPIRY_MARGIN)
-        return token
+            token, until = self._exchange(repo, permissions)  # without the lock
+            with self._lock:
+                if self._published(key, repo, permissions, _Kept(token, began, until - TOKEN_EXPIRY_MARGIN)):
+                    return token
+        raise TokenUnavailable("unreachable")
+
+    def _published(
+        self, key: tuple[str, tuple[tuple[str, str], ...]], repo: str, permissions: Mapping[str, str], fresh: _Kept
+    ) -> bool:
+        """Under the lock, the one rule where a new token is published (Review 2 of #4420): it is handed out, and kept
+        unless it carries `workflows: write`, only while the scope still covers `repo` (else `repository_refused`, no
+        further exchange), less than `KEPT_SECONDS` after its exchange began and before its expiry margin (`_current`).
+        A token past either deadline is dropped here, never kept or handed out (False); the caller then exchanges once
+        more, without the lock. Whatever happened during the exchange - a scope change, a withdrawn permission, a wait
+        for this lock, a step of the wall clock - is judged here, at the moment of publishing."""
+        from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
+
+        if not self._scope.covers(repo):
+            raise TokenUnavailable("repository_refused")
+        if not self._current(fresh):
+            return False
+        if permissions.get("workflows") != "write":  # never kept: GitHub judges the present grant (ADR-1759 s. 3)
+            self._tokens[key] = fresh
+        return True
 
     def _current(self, kept: _Kept) -> bool:
         """Whether a kept token may still be handed out: less than `KEPT_SECONDS` after its exchange began, on the

@@ -17,7 +17,7 @@ from agent_runner.credentials.hints import HANDLERS
 from agent_runner.credentials.reconcile import step
 from agent_runner.login.program_login import KIND
 from agent_runner.model import gateways
-from agent_runner.quota import after_limit, after_login, program_quota
+from agent_runner.quota import after_limit, after_login, ahead, program_quota
 
 from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE, WALL, Env, kit_env
@@ -155,7 +155,7 @@ def test_a_notice_during_the_state_read_waits_for_the_next_one(monkeypatch: pyte
         reads: list[list[str]] = []
 
         async def begin() -> None:
-            reads.append(sorted(after_login._pass(context).waiting))
+            reads.append(sorted(ahead.of(context).waiting))
             if len(reads) == 1:
                 after_login.soon(context, ALICE)  # its owner is not named by the state this read brings
                 context.service.env.desired = STATE
@@ -166,7 +166,7 @@ def test_a_notice_during_the_state_read_waits_for_the_next_one(monkeypatch: pyte
         after_login.soon(context, ORG_A)
         await after_limit.settle(context)
         assert (len(reads), rounds.ran) == (2, 2)  # the round of the first owner, then one for the later notice
-        assert not after_login._pass(context).waiting
+        assert not ahead.of(context).waiting
 
     asyncio.run(main())
 
@@ -186,7 +186,7 @@ def test_a_round_that_fails_is_never_tried_in_a_circle(monkeypatch: pytest.Monke
         setattr(context, after_limit.ROUND, SimpleNamespace(run=fails))
         after_login.soon(context, ORG_A)
         await after_limit.settle(context)
-        assert (tried, after_login._pass(context)) == (["run"], after_login.Pass())
+        assert (tried, ahead.of(context)) == (["run"], ahead.Pass())
         assert context.log == ["runner.quota read_after_login_failed error=ValueError\n"]
 
     asyncio.run(main())
@@ -204,7 +204,7 @@ def test_an_owner_named_no_more_when_the_round_begins_is_asked_for_again(monkeyp
         setattr(context, after_limit.ROUND, SimpleNamespace(run=later))
         after_login.soon(context, ORG_A)
         await after_limit.settle(context)
-        assert (rounds.ran, begun, after_login._pass(context).waiting) == (1, ["begin"], set())
+        assert (rounds.ran, begun, ahead.of(context).waiting) == (1, ["begin"], set())
 
     asyncio.run(main())
 

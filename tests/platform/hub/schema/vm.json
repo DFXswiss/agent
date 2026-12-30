@@ -14,16 +14,25 @@
     ["replaced_by", "text"],
     ["switch_requested_at", "timestamp with time zone"],
     ["switch_requested_by", "uuid"],
-    ["taken_at", "timestamp with time zone"]
+    ["taken_at", "timestamp with time zone"],
+    ["upgrade_shown", "jsonb"]
   ],
   "closed": [
     ["state", ["pool", "assigning", "running", "stopping", "stopped", "deleted"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["vm_upgrade_shown", "O", ["row", "before", "insert", "update"], "vm_upgrade_shown"]
+  ],
   "notes": {
     "columns": [
       "0035 (KOR-70, ADR-093): the switch to the newest golden",
-      "20261220024000_vm_taken_at (#1855): when the VM got its workgroup"
+      "20261220024000_vm_taken_at (#1855): when the VM got its workgroup",
+      "20261229181000_vm_upgrade_shown (KONZEPT E-101): what the hub derives from the reported switch status"
+    ],
+    "triggers": [
+      "what the pages show of the reported switch status, derived when it is written, for every writer (migration",
+      "20261229181000_vm_upgrade_shown; 1 = row, 2 = before, 4 = insert, 16 = update of the report or the derived fields)"
     ]
   }
 }

@@ -58,7 +58,9 @@ holds a key; it checks the signature with the sender's public key.
   `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the
   executor at the hub's platform-log head: its sender is decertified, the signature or the seal fails, or the sealed
   records are not the ones the fields name). `written`, `gone` and `superseded` confirm every open hand-over of the
-  same sender, record, replaced version and generation, so no other executor writes it again; `refused` confirms only
+  same sender, record, replaced version and generation, so no other executor writes it again. Without a generation they
+  confirm only the executor's own copy once a record of the ID was removed: another copy may be of the next login
+  (`_SAME_LOGIN`). `refused` confirms only
   the executor's own copy, so one executor whose copy does not open never closes a copy another one can still write. The
   sender is told to reconcile. Audit `renewal_handover.confirm {subscription,
   base_version, sender, outcome}`; a confirmation again changes nothing.
@@ -149,6 +151,13 @@ _LOCKED = (
 )
 """The copies of one hand-over a statement changes, locked by their ID; `free` ` SKIP LOCKED` leaves out those another
 transaction holds."""
+_SAME_LOGIN = (
+    "(generation IS NOT NULL OR id = %s OR NOT EXISTS (SELECT 1 FROM hub.row_history d"
+    " WHERE d.table_name = 'credential' AND d.op = 'delete' AND d.row_key ->> 'id' = %s))"
+)
+"""The copies a confirmation may end with its own: without a generation none once a record of the ID was removed, the
+exception of the trigger `renewal_handover_settled`. It stands in the statement that finds the copies: one that sees a
+copy of the next login sees the removal before it as well."""
 _SETTLING = "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(%s, 1))"
 """The confirmations that end one renewal, one after the other: two of them, each with a copy the other did not see,
 would wait for each other's rows. It is no lock of the triggers (`20261229170000_renewal_settled`, seed 0), which a
@@ -467,10 +476,13 @@ def confirm(
     else:
         connection.execute(_SETTLING, (f"renewal_handover:{sender}:{subscription}:{base_version}",))
         changed = connection.execute(
-            _LOCKED.format(rows=f"generation IS NOT DISTINCT FROM %s AND {_OPEN}", free="")
+            _LOCKED.format(rows=f"generation IS NOT DISTINCT FROM %s AND {_OPEN} AND {_SAME_LOGIN}", free="")
             + "UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
             " confirmed_generation = %s, reopened = false FROM own WHERE h.id = own.id",
-            (sender, subscription, base_version, generation, now, executor, outcome, generation),
+            (
+                *(sender, subscription, base_version, generation, handover, str(subscription)),
+                *(now, executor, outcome, generation),
+            ),
         ).rowcount
     if changed:
         _audit(
