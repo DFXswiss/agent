@@ -5,12 +5,14 @@
 // - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
 //   started for, the setting, without which no run starts, and the newest nights without a run.
-// - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason.
+// - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason,
+//   the newest or the oldest first.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
 // - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
 //
 // The writes are for the administrators of the organization; the hub refuses everyone else.
 import { isUuid7 } from '../encoding/ids';
+import { type HubView, readViewed } from '../lists/view';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { isDay } from '../work/days';
@@ -57,6 +59,8 @@ export interface NightPage {
   readonly nights: readonly Night[];
   readonly next: string | null;
   readonly repositories: readonly Measured[];
+  /** Whether the hub took the order asked for; absent when none was. */
+  readonly viewed?: boolean;
 }
 
 export interface Setting {
@@ -173,10 +177,21 @@ export async function loadRuns(context: TasksContext, org: string, before?: stri
   };
 }
 
-/** One page of the nights without a run, the newest first; `before` is the `next` of the page before. */
-export async function loadNights(context: TasksContext, org: string, before: string | null): Promise<NightPage> {
-  const query = before === null ? '' : `?${new URLSearchParams({ nights_before: before }).toString()}`;
-  return nightsOf(record(await context.client.request('GET', `${path(org)}${query}`)));
+/** One page of the nights without a run in the order of `view`, without one the newest first; `before` is the `next` of
+ *  the page before in the same order. A hub from before the orders is read without one (`readViewed`). */
+export function loadNights(
+  context: TasksContext,
+  org: string,
+  before: string | null,
+  view?: HubView,
+): Promise<NightPage> {
+  return readViewed(context.client, path(org), view, before, async (asked) => {
+    const params = new URLSearchParams({
+      ...(before !== null && { nights_before: before }),
+      ...(asked !== null && { nights_sort: asked.sort }),
+    }).toString();
+    return nightsOf(record(await context.client.request('GET', `${path(org)}${params === '' ? '' : `?${params}`}`)));
+  });
 }
 
 /** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:

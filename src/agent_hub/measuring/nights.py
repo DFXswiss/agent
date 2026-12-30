@@ -4,10 +4,14 @@ a silent night is seen.
 
 - The row of the coming night is open. Whoever finds it open after its window knows that the repository was measured, so
   a night in which the hub never ran is named afterwards, as is every night between.
-- One pass adds `PER_PASS` nights of such a gap at most. While nights are missing, the newest one it added stays open
-  beside the coming night: there the next pass goes on, until every night of the gap has its row.
+- One pass adds `PER_PASS` nights of such a gap at most, the oldest first, and only ones without a row. While more are
+  missing, the newest one it added stays open as the marker: the next pass goes on after it, over the nights that have
+  their row already, until every night of the gap has one.
 - A night closes once its window has passed: without a reason when it had a run, whatever became of that run, else with
   what the last pass within the window found (`note`), or `NO_PASS` when there was no pass.
+- A closed night never changes: no statement opens it again, and the marker is always a row of the same pass.
+- The coming night of a repository that is not measured any more stays open until its window has passed, so one that is
+  back before finds it as it was.
 - A night begins with the row the hub opened for it: the nights before a repository was measured have none.
 """
 
@@ -39,45 +43,54 @@ PER_PASS = 30
 """The most missed nights of a repository one pass adds after the hub was down; the next pass adds the ones after."""
 _DAY = timedelta(days=1)
 
+_MISSING = (
+    "SELECT g.repo_id, m.night FROM unnest(%(repos)s::uuid[], %(oldest)s::date[]) AS g(repo_id, oldest),"
+    " LATERAL (SELECT g.oldest + s.n AS night FROM generate_series(1, %(over)s::date - g.oldest) AS s(n)"
+    " WHERE NOT EXISTS (SELECT FROM hub.measuring_night n WHERE n.repo_id = g.repo_id AND n.night = g.oldest + s.n)"
+    " ORDER BY s.n LIMIT %(limit)s) m ORDER BY m.night"
+)
+"""The nights without a row after the oldest open one of a repository, the oldest first."""
 _OPEN = (
     "INSERT INTO hub.measuring_night (id, org_id, repo_id, night)"
-    " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::date[])"
-    " ON CONFLICT (repo_id, night) DO UPDATE SET reason = NULL, closed_at = NULL"
+    " SELECT * FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::date[]) ON CONFLICT (repo_id, night) DO NOTHING"
 )
-"""A row that is there already belongs to a night before which the repository was not measured for a while, or to one
-that passed while the nights before it were still being added; its `waits` stays."""
+"""A row that is there already stays as it is."""
 _CLOSE = (
     "UPDATE hub.measuring_night n SET closed_at = %(now)s, reason = CASE"
     " WHEN EXISTS (SELECT FROM hub.measuring_run m WHERE m.repo_id = n.repo_id AND m.night = n.night) THEN NULL"
-    " WHEN n.repo_id = ANY(%(measured)s::uuid[]) THEN COALESCE(n.waits, %(no_pass)s) ELSE n.waits END"
-    " WHERE n.closed_at IS NULL AND (n.night <= %(over)s OR NOT n.repo_id = ANY(%(measured)s::uuid[]))"
+    " WHEN n.repo_id = ANY(%(measured)s::uuid[])"
+    " OR EXISTS (SELECT FROM hub.measuring_night l WHERE l.repo_id = n.repo_id AND l.night > n.night)"
+    " THEN COALESCE(n.waits, %(no_pass)s) ELSE n.waits END"
+    " WHERE n.closed_at IS NULL AND n.night <= %(over)s"
     " AND NOT EXISTS (SELECT FROM unnest(%(behind)s::uuid[], %(reached)s::date[]) AS b(repo_id, night)"
     " WHERE b.repo_id = n.repo_id AND b.night = n.night)"
 )
-"""A repository that is not measured any more has no night, unless a pass within the window found why no run began. The
-night a gap is filled up to (`behind`, `reached`) stays open for the next pass."""
+"""The coming night of a repository that is not measured any more has no reason, unless a pass within the window found
+why no run began. A row with a later one is a missed night all the same: the hub added it while the repository was
+measured. The marker of a gap (`behind`, `reached`) stays open for the next pass."""
 
 
 def keep(connection: store.Connection, measured: Sequence[tuple[UUID, UUID]], over: date, now: datetime) -> None:
     """Close the nights up to `over`, the last one whose window has passed, and open the coming one of every measured
-    repository `(organization, repository)`; one read and nothing else while each has that night open and no other."""
+    repository `(organization, repository)`; one read and nothing else while each has that night open and no night waits
+    to be closed."""
     rows = connection.execute("SELECT repo_id, night FROM hub.measuring_night WHERE closed_at IS NULL").fetchall()
     known: dict[UUID, list[date]] = {}
     for repo_id, night in rows:
         known.setdefault(repo_id, []).append(night)
     coming = over + _DAY
-    if known == {repo_id: [coming] for _org, repo_id in measured}:
+    if all(night > over for _repo, night in rows) and all(coming in known.get(repo, []) for _org, repo in measured):
         return
+    # the nights of a repository without an open row begin with the coming one
+    missing = _missing(connection, {repo: min(known[repo]) for _org, repo in measured if repo in known}, over)
     opened: list[tuple[UUID, UUID, date]] = []
     behind: list[tuple[UUID, date]] = []
     for org_id, repo_id in measured:
-        held = known.get(repo_id, [])
-        oldest = min(held, default=over)  # the nights of a repository without an open row begin with the coming one
-        reached = min(oldest + PER_PASS * _DAY, over)
-        missed = _from(oldest + _DAY, reached)
-        opened += [(org_id, repo_id, night) for night in (*missed, coming) if night not in held]
-        if reached < over:
-            behind.append((repo_id, reached))
+        found = missing.get(repo_id, [])
+        added = found[:PER_PASS]
+        if len(found) > PER_PASS:
+            behind.append((repo_id, added[-1]))
+        opened += [(org_id, repo_id, night) for night in (*added, coming)]
     connection.execute(
         _OPEN,
         (
@@ -100,9 +113,16 @@ def keep(connection: store.Connection, measured: Sequence[tuple[UUID, UUID]], ov
     )
 
 
-def _from(first: date, last: date) -> list[date]:
-    """The nights from `first` to `last`, none when `last` is before it."""
-    return [first + n * _DAY for n in range((last - first).days + 1)]
+def _missing(connection: store.Connection, oldest: dict[UUID, date], over: date) -> dict[UUID, list[date]]:
+    """The nights up to `over` without a row, per repository from its `oldest` open night on: at most one more than a
+    pass adds, which says that more are missing. Nothing is read while every open night is a coming one."""
+    behind = {repo_id: night for repo_id, night in oldest.items() if night < over}
+    found: dict[UUID, list[date]] = {}
+    if behind:
+        asked = {"repos": list(behind), "oldest": list(behind.values()), "over": over, "limit": PER_PASS + 1}
+        for repo_id, night in connection.execute(_MISSING, asked).fetchall():
+            found.setdefault(repo_id, []).append(night)
+    return found
 
 
 def note(connection: store.Connection, repo_id: UUID, night: date, reason: str) -> None:

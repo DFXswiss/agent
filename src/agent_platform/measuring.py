@@ -2,10 +2,11 @@
 
 - `measure start --org ORG [--repo <owner/name>|<alias>]`: an org admin starts a run of one repository or of every
   measured one; `joined` true names the run that was under way already.
-- `measure list --org ORG [--before RUN] [--nights-before NIGHT]`: the newest runs with their state and the counts of
-  their VMs and rows, and the repositories a run can be started for; `next_before` is the `--before` of the next page.
-  `nights` are the nights in which a measured repository got no run, the newest first, each with its `reason`;
-  `next_nights_before` is the `--nights-before` of their next page. `note` says that no run starts while the
+- `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest]`: the newest runs with
+  their state and the counts of their VMs and rows, and the repositories a run can be started for; `next_before` is the
+  `--before` of the next page. `nights` are the nights in which a measured repository got no run, the newest first or in
+  the order of `--nights-sort`, each with its `reason`; `next_nights_before` is the `--nights-before` of their next page
+  in the same order. `note` says that no run starts while the
   organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
 - `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
@@ -55,11 +56,15 @@ def start(account: Account, org: str, repo: str | None) -> dict[str, Any]:
     return {"runs": answer["runs"]}
 
 
-def runs(account: Account, org: str, before: str | None, nights_before: str | None) -> dict[str, Any]:
+def runs(
+    account: Account, org: str, before: str | None, nights_before: str | None, nights_sort: str | None
+) -> dict[str, Any]:
     """`measure list` (module docstring). A hub from before the nights answers without them."""
     asked = {"before": before, "nights_before": nights_before}
-    places = {name: _run(name, value) for name, value in asked.items() if value is not None}
-    query = "?" + urlencode(places) if places else ""
+    params = {name: _run(name, value) for name, value in asked.items() if value is not None}
+    if nights_sort is not None:
+        params["nights_sort"] = nights_sort
+    query = "?" + urlencode(params) if params else ""
     org = member_org(account, org)
     answer = {"nights": [], **account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}")}
     _rows(answer, "runs", "nights", "repositories")
@@ -106,7 +111,7 @@ def register(tree: Tree) -> None:
     sub = tree.command(
         group,
         "list",
-        lambda account, args, context: runs(account, args.org, args.before, args.nights_before),
+        lambda account, args, context: runs(account, args.org, args.before, args.nights_before, args.nights_sort),
         "the measuring runs with state and counts, the nights without one, and the repositories that can be measured",
         example="agent-platform measure list --org <org_id>",
         words="messläufe messlauf stand fortschritt ergebnis nacht ohne grund measuring runs progress result night",
@@ -115,6 +120,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--org", required=True)
     sub.add_argument("--before", help="the next_before of the page before")
     sub.add_argument("--nights-before", help="the next_nights_before of the page before")
+    sub.add_argument("--nights-sort", choices=("newest", "oldest"), help="which nights come first (default newest)")
     sub = tree.command(
         group,
         "stop",

@@ -1,8 +1,8 @@
 // Every night of an organization in which a measured repository got no measuring run (ADR-2852):
 // `/o/:org/repos/measuring/nights/all`, the list page of the card "Nights without a run" of `MeasuringScreen.tsx`. The
-// newest first, the further ones come while scrolling: the order and its pages are the hub's, and the page states no
-// number, because the hub names none (KONZEPT E-101). The search and the filters are over the nights read so far. A
-// night that is over changes no more, so nothing is read again.
+// newest or the oldest first, the further ones come while scrolling: both orders and their pages are the hub's
+// (`useHubView`), and the page states no number, because the hub names none (KONZEPT E-101). The search and the filters
+// are over the nights read so far. A night that is over changes no more, so nothing is read again.
 import '../../../core/i18n/lazy/measuring';
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
@@ -10,6 +10,7 @@ import { loadNights, type Night, type NightPage, nameOf } from '../../../core/me
 import { formatDay } from '../../../core/work/days';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
+import { useHubView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import { useHubPages } from '../../merges/pages';
 import { ListState } from '../../merges/parts';
@@ -25,7 +26,10 @@ const keyOf = (item: Night): string => item.id;
 function AllNights({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
-  const read = useHubPages<NightPage>(org, (before) => loadNights(app.tasks, org, before));
+  const { view, took, controls } = useHubView<Night>();
+  const read = useHubPages<NightPage>(`${org}|${view.sort}`, (before) =>
+    loadNights(app.tasks, org, before, view).then(took),
+  );
   const { pages } = read;
   const items = pages.flatMap((page) => page.nights);
   const filters = useMemo<FilterDef[]>(() => {
@@ -60,6 +64,8 @@ function AllNights({ org }: { readonly org: string }) {
       searchPlaceholder={t('measuring.nights.all.search')}
       filters={filters}
       matches={matches}
+      {...(controls.sorts !== undefined && { sorts: controls.sorts })}
+      sortStays
       uncounted
       ready={read.status === 'ready'}
       hasMore={read.hasMore}

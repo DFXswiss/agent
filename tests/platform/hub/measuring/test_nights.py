@@ -134,16 +134,90 @@ def test_every_night_the_hub_was_down_is_named_when_it_is_back(desk: Desk, seed:
     assert kept(desk)[-1] == (date(2027, 1, 17), None, None, True)
 
 
-def every(desk: Desk) -> list[tuple[str, str]]:
+def every(desk: Desk, **order: str) -> list[tuple[str, str]]:
     """Every night of the answer with its reason, page by page."""
     found: list[tuple[str, str]] = []
-    page = listed(desk)
+    page = listed(desk, **order)
     while True:
         assert len(page["nights"]) <= 10
         found += [(row["night"], row["reason"]) for row in page["nights"]]
         if page["next_nights_before"] is None:
             return found
-        page = listed(desk, nights_before=page["next_nights_before"])
+        page = listed(desk, nights_before=page["next_nights_before"], **order)
+
+
+def missed(first: int, last: int) -> list[tuple[str, str]]:
+    """The nights `first` to `last`, counted from `DAY`, as `every` names missed ones: the newest first."""
+    return [((NIGHT.date() + timedelta(days=n)).isoformat(), nights.NO_PASS) for n in range(last, first - 1, -1)]
+
+
+def noon(after: int, minute: int = 0) -> datetime:
+    """The day `after` days after `DAY`, when the window of its night has passed."""
+    return datetime(2027, 1, 14, 12, minute, tzinfo=UTC) + timedelta(days=after)
+
+
+def closed(desk: Desk) -> set[tuple[Any, ...]]:
+    """Every closed row as it stands."""
+    columns = "id, night, waits, reason, closed_at"
+    return set(desk.fleet.rows(f"SELECT {columns} FROM hub.measuring_night WHERE closed_at IS NOT NULL"))
+
+
+def test_a_closed_night_stays_while_the_nights_before_it_are_added(desk: Desk, seed: Seed) -> None:
+    """Two outages: the coming night of the first one closes while its gap is filled, and stays closed."""
+    begun(desk, EVENING)
+    begun(desk, noon(89))
+    assert every(desk) == missed(0, 29)
+    assert [row[0] for row in kept(desk) if row[3]] == [noon(30).date(), noon(90).date()]
+    before = closed(desk)
+    begun(desk, noon(91))
+    assert every(desk) == [*missed(90, 90), *missed(0, 59)]
+    assert [row[0] for row in kept(desk) if row[3]] == [noon(60).date(), noon(92).date()]
+    assert before <= closed(desk)
+    before = closed(desk)
+    for minute in (1, 2):
+        begun(desk, noon(91, minute))
+        assert every(desk) == missed(0, 91)
+        assert before <= closed(desk)
+    assert [row[0] for row in kept(desk) if row[3]] == [noon(92).date()]
+
+
+def test_an_outage_while_a_gap_is_filled_leaves_no_night_out(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    begun(desk, noon(89))
+    before, counts = closed(desk), []
+    for minute in range(5):
+        begun(desk, noon(150, minute))
+        assert before <= closed(desk)
+        before = closed(desk)
+        counts.append(len(before))
+    assert counts == [61, 91, 121, 151, 151]
+    assert every(desk) == missed(0, 150)
+
+
+def test_a_repository_that_leaves_while_a_gap_is_filled(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The nights added so far stay named, also the marker; back again it goes on with its open night."""
+    begun(desk, EVENING)
+    begun(desk, noon(89))
+    before = closed(desk)
+    measure(monkeypatch)
+    begun(desk, noon(89, 1))
+    assert every(desk) == missed(0, 30)
+    assert before <= closed(desk)
+    measure(monkeypatch, CORE)
+    begun(desk, noon(89, 2))
+    begun(desk, noon(90))
+    assert every(desk) == [*missed(90, 90), *missed(0, 30)]
+    assert kept(desk)[-1] == (noon(91).date(), None, None, True)
+
+
+def test_the_nights_come_the_oldest_first_on_demand(desk: Desk, seed: Seed) -> None:
+    begun(desk, EVENING)
+    begun(desk, noon(24))
+    assert every(desk, nights_sort="newest") == every(desk) == missed(0, 24)
+    assert every(desk, nights_sort="oldest") == missed(0, 24)[::-1]
+    assert listed(desk, status=400, nights_sort="reason")["detail"]["pointers"] == ["/nights_sort"]
 
 
 def test_a_long_outage_is_named_whole_over_bounded_passes(desk: Desk, seed: Seed) -> None:
@@ -239,10 +313,22 @@ def test_a_repository_that_is_not_measured_has_no_night(
     begun(desk, EVENING)
     measure(monkeypatch)
     begun(desk, EVENING.replace(hour=20))
+    begun(desk, MORNING)
     assert kept(desk) == [(date(2027, 1, 14), None, None, False)]
-    measure(monkeypatch, CORE)  # back before the night
-    begun(desk, EVENING.replace(hour=21))
+    measure(monkeypatch, CORE)
+    begun(desk, MORNING.replace(minute=1))
+    assert silent(desk) == []
+    assert kept(desk)[1:] == [(date(2027, 1, 15), None, None, True)]
+
+
+def test_a_repository_that_is_back_before_the_night_has_it(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begun(desk, EVENING)
+    measure(monkeypatch)
+    begun(desk, EVENING.replace(hour=20))
     assert kept(desk) == [(date(2027, 1, 14), None, None, True)]
+    measure(monkeypatch, CORE)
     begun(desk, MORNING)
     assert silent(desk) == [(CORE, DAY, nights.NO_PASS)]
 

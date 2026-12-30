@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs.response.json",
   "title": "GET /v1/orgs/{org}/measuring-runs response",
-  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for; the nights in which a measured repository got no run, with the reason, the newest first",
+  "description": "body of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): the measuring runs of the organization, the newest first, with the counts of their VMs and rows, and the repositories a run can be started for; the nights in which a measured repository got no run, with the reason, in the order nights_sort asks for, the newest first without it",
   "type": "object",
   "properties": {
     "runs": {
