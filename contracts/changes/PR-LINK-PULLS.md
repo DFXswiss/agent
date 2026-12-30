@@ -58,6 +58,8 @@ repository the installation only reaches counts as outside the core repositories
   The open list shows one link per pull request (PR-LINK-SAME.md); the job gives a named link's name to the closed
   task's unnamed links the hub holds marked same with it, in either order of the name and the mark, so one run ends
   such a pull request with all its links (`agent_hub.pulls.linked`, "A group marked same").
+  It gives no name against a link of theirs the hub's records tie to another pull request, and settles no link by such a
+  name (PULLS-LINK-STATES.md).
 
 ## Data
 

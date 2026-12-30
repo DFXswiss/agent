@@ -2551,6 +2551,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "findings_limit",
                         "harm_missing",
                         "finding",
+                        "review_model",
                         "visual_facts",
                         "stale_head",
                         "head_not_seen",

@@ -59,7 +59,7 @@ def test_an_epoch_whose_key_does_not_open_is_left_out(rig: Rig, monkeypatch: Any
     async def body(env: Any) -> None:
         ck = await ckit(env)
         await rotated(ck, 2, 3)
-        monkeypatch.setattr("agent_runner.contexts.prlinks.load_scope_key", without_two)
+        monkeypatch.setattr("agent_runner.orgs.pull_tags.load_scope_key", without_two)
         assert await prlinks.aliases(ck.contexts, WG, 3, "owner/repo", 8) == [
             {"epoch": 1, "tag": tag(1, "owner/repo", 8)}
         ]
