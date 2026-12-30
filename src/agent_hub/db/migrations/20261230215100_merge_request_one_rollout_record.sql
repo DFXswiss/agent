@@ -1,5 +1,5 @@
 -- 20261230215100_merge_request_one_rollout_record: the rollout of a release writes no second record of one merge, whichever hub writes it (ADR-1660 section 4, follow-up of #4464)
--- requires: 20261230121000_merge_request_merged_head
+-- requires: 20261230215000_release_request_one_rollout
 --
 -- The rollout of a release merged on GitHub inserts a merge request that is `merged` from the start (origin `release`,
 -- `agent_hub.merging.requests._insert`). This hub locks the live request of the pull request first and reads the record
