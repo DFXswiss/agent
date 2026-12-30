@@ -894,7 +894,9 @@ def test_a_failed_or_unfinished_run_reaches_the_facts_whoever_posted_it_and_what
 ) -> None:
     """The mirror's state is the reader's rollup, in which a newer pass of any App hides the run; the build judges the
     rows (`ghmirror.ci`, "The state is a witness"). Two of the cases are Review 2 of #4451 at `7c909cd1`: GitHub's own
-    list reads those runs as displays of the hub, so a build sent there would lose the failure."""
+    list reads those runs as displays of the hub, so a build sent there would lose the failure. Since Review 2 of #4535
+    the mirror counts a run whose App contradicts itself beside the newer pass; the reader does not see that, so at the
+    head GitHub is asked and the rows are judged beside its list."""
     sha, newer = where  # the commit, and whether another App's newer run of the name passed
     status = "in_progress" if conclusion is None else "completed"
     older = checks.run(8, status, 4, conclusion=conclusion, name="integration", sha=sha, suite=700)
@@ -909,14 +911,41 @@ def test_a_failed_or_unfinished_run_reaches_the_facts_whoever_posted_it_and_what
     scene = Scene(stored, monkeypatch, state)
     with stored.desk.hub.pool.connection() as connection:
         found = ci.head_checks(connection, checks.REPO_ID, STORED.partition("/")[0], sha, scene.clock(), enabled=True)
-    assert found.state == ("success" if newer else "failure" if conclusion else "pending")
-    if sha == HEAD:
-        scene.reader(ci=found.state, ci_counts=json.dumps(found.counts))  # the reader's rollup is the same one
+    apart = newer and who not in {"another App", "a workflow"}
+    assert found.state == ("success" if newer and not apart else "failure" if conclusion else "pending")
+    if sha == HEAD:  # the reader's rollup is the same one, but knows no App
+        read = ("success", {"success": 2}) if apart else (found.state, found.counts)
+        scene.reader(ci=read[0], ci_counts=json.dumps(read[1]))
     built, counted, _requests = scene.built(scene.held())
-    assert f"/repos/{REPO}/commits/{sha}/check-runs" not in counted
+    assert (f"/repos/{REPO}/commits/{sha}/check-runs" in counted) is (apart and sha == HEAD)
     assert built.facts["checks"] != "success"
     assert conclusion is None or built.facts["checks"] == "failure"
     assert built.facts["red_checks"] is (conclusion is not None)
+
+
+@pytest.mark.parametrize("last_first", [False, True], ids=["in order", "the newer one first"])
+def test_a_pass_whose_app_contradicts_itself_makes_the_build_ask_github_and_keep_the_failure(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, last_first: bool
+) -> None:
+    """Review 2 of #4535 through a whole build: another App's build 40 failed and build 41 passed with the hub's ID
+    beside another slug. Red before: the mirror called the head `success` as the reader does, so nothing asked GitHub."""
+    vendor = failed("build", 40, suite=501, app=(778, "vendor"))
+    doubted = checks.run(41, "completed", 4, conclusion="success", name="build", suite=502, app=(6080269, "other-ci"))
+    runs = [doubted, vendor] if last_first else [vendor, doubted]
+    scene = Scene(stored, monkeypatch, State(runs=[*GREEN, *runs]))
+    scene.reader(ci="success", ci_counts=json.dumps({"success": 2}))  # by name alone
+    held = scene.held()
+    assert (held.head, held.whole) == (None, False)
+    assert held.doubted is not None
+    assert (held.doubted.checks.state, held.doubted.checks.counts) == ("failure", {"failure": 1, "success": 2})
+    built, counted, _requests = scene.built(held)
+    assert f"/repos/{REPO}/commits/{HEAD}/check-runs" in counted
+    assert (built.facts["checks"], built.facts["red_checks"]) == ("failure", True)
+    # once the reader's counts are these too, the rows answer again
+    scene.reader(ci="failure", ci_counts=json.dumps({"failure": 1, "success": 2}))
+    built, counted, _requests = scene.built(scene.held())
+    assert f"/repos/{REPO}/commits/{HEAD}/check-runs" not in counted
+    assert built.facts["checks"] == "failure"
 
 
 CANCELLER = ".github/workflows/ci-cancel.yml"

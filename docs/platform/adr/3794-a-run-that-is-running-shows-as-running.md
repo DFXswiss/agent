@@ -67,6 +67,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
 4. **A display is never a verdict.**
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    The ID or the slug alone names the App, but nothing the check run or its check suite names may contradict it: then the check run counts as a check.
+   Since nothing proves who posted such a check run, the hub lets it neither replace another App's run of its name nor be replaced (#4560).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
    Two of them ask GitHub only for the ID of the check suite's App and so cannot see what contradicts it: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).

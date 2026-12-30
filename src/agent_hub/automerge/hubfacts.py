@@ -255,7 +255,7 @@ from agent_hub.ghmirror import ci as mirror_checks
 from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
-from agent_hub.pulls import core_repos
+from agent_hub.pulls import core_repos, derive
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
@@ -3168,31 +3168,33 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
     """The check runs and statuses of GitHub's merge commit as `hub.core_check` rows of its SHA (E-67: kept once, where
-    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name. A row nothing
-    changed on stays as it is, so its `read_at` says since when the check stands so: the tree of the merge conditions
-    asks whether one changed after the decision (`agent_hub.merging.conditions`)."""
+    the head's are; module docstring, "Kept"): one row per kind and name, the newest run of a name, and one of its own
+    for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
+    `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
+    decision (`agent_hub.merging.conditions`)."""
     sha, runs, statuses = merged
-    rows: dict[tuple[str, str], tuple[str, str | None, int]] = {}
+    rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
         if run.get("id") is not None:
-            rows[("check_run", run["name"])] = (run["status"], run["conclusion"], run["id"])
+            workflow = derive.apart(run["id"]) if run.get(checks.APART) else ""
+            rows[("check_run", workflow, run["name"])] = (run["status"], run["conclusion"], run["id"])
     for status in statuses:
-        if status.get("id") is not None and ("status", status["context"]) not in rows:
+        if status.get("id") is not None and ("status", "", status["context"]) not in rows:
             state = status["state"]
-            rows[("status", status["context"])] = (
+            rows[("status", "", status["context"])] = (
                 "pending" if state == "pending" else "completed",
                 None if state == "pending" else state,
                 status["id"],
             )
-    for (kind, name), (state, conclusion, ident) in rows.items():
+    for (kind, workflow, name), (state, conclusion, ident) in rows.items():
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s, %s, %s)"
+            " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
             " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at"
             " WHERE (k.status, k.conclusion, k.github_id)"
             " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
-            (new_id(now), org_id, pull.repo_id, sha, kind, name, state, conclusion, ident, now),
+            (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
         )
 
 
