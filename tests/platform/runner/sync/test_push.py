@@ -86,8 +86,8 @@ def test_batches_of_500_items_at_most_once_per_interval(harness: Harness) -> Non
 
 def test_a_batch_fits_what_the_hub_stored_of_the_last_one(harness: Harness) -> None:
     """2026-12-30: the hub stored a few parts of each push, and a device with a backlog sent its next 500 items with
-    every push again. After a push stored in part the next one holds four times the stored items, and each full one
-    that is stored completely doubles the size."""
+    every push again. After a push stored in part the next one holds four times the stored items; once such a full one
+    is stored completely, the next one holds up to 500 again, so a long run behind short parts costs one more push."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -101,11 +101,11 @@ def test_a_batch_fits_what_the_hub_stored_of_the_last_one(harness: Harness) -> N
             assert [len(p["items"]) for p in posts(env)] == [500, 40, 40]
             env.hub.stores = None
             await pusher.drain()
-            assert [len(p["items"]) for p in posts(env)][3:] == [40, 80, 160, 290]
+            assert [len(p["items"]) for p in posts(env)][3:] == [40, 500, 30]
             assert sorted(env.hub.stored) == list(range(1, 601))
             # nothing was skipped and nothing went twice but what the hub had left over
             firsts = [p["items"][0]["origin_seq"] for p in posts(env)]
-            assert firsts == [1, 11, 21, 31, 71, 151, 311]
+            assert firsts == [1, 11, 21, 31, 71, 571]
 
     run(body)
 
@@ -114,22 +114,21 @@ def test_a_batch_has_a_least_size_and_grows_only_when_it_was_full(harness: Harne
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
-            await enqueue_many(env, "metrics", [METRICS] * 100)
+            await enqueue_many(env, "metrics", [METRICS] * 20)
             pusher = env.sync.pusher
             env.hub.stores = 0  # another push holds the work VM of the first item
             assert (await pusher.push_once()).acked_through == 0
             assert pusher.batch_items == BATCH_LEAST
             env.hub.stores = None
             await pusher.drain()
-            assert [len(p["items"]) for p in posts(env)] == [100, 32, 64, 4]
-            assert pusher.batch_items == 4 * BATCH_LEAST  # the last batch was short: it says nothing about the size
+            assert [len(p["items"]) for p in posts(env)] == [20, 20]
+            assert pusher.batch_items == BATCH_LEAST  # the last batch was short: it says nothing about the size
             env.hub.stores = 300
             await enqueue_many(env, "metrics", [METRICS] * 1000)
             await pusher.push_once()
             await pusher.push_once()
-            await pusher.push_once()
-            # full at 128 and 256, then cut at 300 of 500: four times that is over the limit of a push
-            assert [len(p["items"]) for p in posts(env)][4:] == [128, 256, 500]
+            # full at 32, then cut at 300 of 500: four times that is over the limit of a push
+            assert [len(p["items"]) for p in posts(env)][2:] == [32, 500]
             assert pusher.batch_items == 500
 
     run(body)

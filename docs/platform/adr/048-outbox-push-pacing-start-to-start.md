@@ -104,7 +104,9 @@ So a push of a device with a backlog cost the most and moved the queue the least
 Decision:
 
 1. After a push the hub stored only in part, the runner's next batch holds four times the stored items (`agent_runner.sync.push.BATCH_HEADROOM`), at least 32 (`BATCH_LEAST`).
-2. Each batch of that full size the hub stores completely doubles it, up to the 500 items of decision 1; the limit of 4 MiB stays.
+2. Once the hub stored a batch of that full size completely, the next one holds up to the 500 items of decision 1 again; the limit of 4 MiB stays.
+   The cost: a long run of items the hub would take as one part, behind a push of short parts, needs one push more than before, at least 100 ms.
+   A slower growth, such as doubling, would need up to four pushes for it.
 3. A `reseal` changes nothing, because it says nothing about the size.
    A restarted runner begins with 500 items.
 

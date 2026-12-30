@@ -13,9 +13,10 @@ so every retry sends the same bytes.
 Size of a batch (ADR-048, amendment of 2026-12-30). The hub stores at most a few parts of a push and acknowledges
 those (`agent_hub.outbox.process`, rule 2), but it reads, checks and hashes every item sent. After an answer that left
 items of the batch over, the next batch therefore holds `BATCH_HEADROOM` times what the hub stored, at least
-`BATCH_LEAST` items, and each full batch the hub stores completely doubles that, up to 500 (`_fit`). Before, the whole
-rest went with every push again, so a push of a device with a backlog cost the most and moved the queue the least. A
-reseal says nothing about the size and changes nothing.
+`BATCH_LEAST` items, and once the hub stored such a full batch completely, the next one holds up to 500 again (`_fit`):
+a long run of items behind short parts costs one more push. Before, the whole rest went with every push again, so a
+push of a device with a backlog cost the most and moved the queue the least. A reseal says nothing about the size and
+changes nothing.
 
 One commit per push (HOT-25: each one waits for the disk of the device). The loop (`run`) keeps the position the hub
 acknowledged (`_acked`) and stores it in the transaction that seals the next batch, at the end of the interval at the
@@ -673,7 +674,7 @@ class Pusher:
         if stored < sent:
             self.batch_items = min(self.max_items, max(BATCH_LEAST, BATCH_HEADROOM * stored))
         elif sent >= self.batch_items:
-            self.batch_items = min(self.max_items, 2 * self.batch_items)
+            self.batch_items = self.max_items
 
     def _confirm(self, entry: dict[str, Any], result: dict[str, Any]) -> None:
         """Tell a waiting start how the hub answered its `vm_ready` (`agent_runner.sync.confirm`)."""

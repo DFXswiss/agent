@@ -429,7 +429,7 @@
   `agent_runner.sync.push:Pusher.hedge_after`, `agent_runner.sync.push:BATCH_HEADROOM`, `agent_runner.sync.push:BATCH_LEAST`, `agent_runner.sync.push:Pusher._fit`
 - kind: schedule, measure-decide, threshold
 - decides: batch size (after a push the hub stored in part, four times what it stored), one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
-- inputs: fixed constants, measured answer times.
+- inputs: fixed constants, measured answer times, the hub's `acked_through`.
 - hub knows today: the hub's pacer has the matching rate as its own constant (`src/agent_hub/outbox/pacing.py`); it does not send it.
 - two devices differ: a device with another interval gets `429` from the pacer; no different result.
 - verdict: stays
