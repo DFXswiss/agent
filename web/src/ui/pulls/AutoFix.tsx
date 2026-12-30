@@ -21,6 +21,7 @@ import { type AutoFix, autoFixOn, autoFixShown, setAutoFix, stepUrl } from '../.
 import { parseTime } from '../../core/encoding/time';
 import type { PullRef } from '../../core/pulls/address';
 import { autoFixOf, type PullLink } from '../../core/pulls/state';
+import { endedOf } from '../../core/pulls/view';
 import { sendErrorCode } from '../../core/tasks/send';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -53,7 +54,7 @@ export function AutoFixLine({ autoFix }: { readonly autoFix: AutoFix }) {
   const last = autoFix.lastOrderedAt === null ? null : parseTime(autoFix.lastOrderedAt);
   return (
     <span
-      className="inline-flex min-w-0 flex-wrap items-center gap-x-2"
+      className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2"
       data-testid="pulls.auto-fix"
       data-setting={autoFix.setting}
       data-effective={String(autoFix.effective)}
@@ -64,6 +65,7 @@ export function AutoFixLine({ autoFix }: { readonly autoFix: AutoFix }) {
         tone={autoFix.setting === 'off' ? 'neutral' : TONE[autoFix.state]}
         code={key}
         testId="pulls.auto-fix.state"
+        wrap
       />
       {last !== null && (
         <span className="inline-flex flex-wrap items-center gap-x-1" data-testid="pulls.auto-fix.last">
@@ -154,7 +156,7 @@ export function AutoFixBlock({
   if (autoFix === null || pull === null) return null;
   if (part === 'line') return <AutoFixLine autoFix={autoFix} />;
   const blocked = autoFix.state === 'blocked' && autoFix.reason !== null;
-  const switchable = writer && link.outcome === null;
+  const switchable = writer && endedOf(link) === null;
   if (!blocked && !switchable) return null;
   return (
     <div className="flex flex-col gap-1" data-testid="pulls.auto-fix.details">

@@ -16,8 +16,8 @@
 // The client orders, filters and counts nothing of these lists (CONTRIBUTING "The frontend shows what the database holds").
 import type { Store } from '../store/store';
 
-/** The orders of the open list; the first one is what the pages start with ("Needs action first"). */
-export const LINK_SORTS = ['need', 'newest', 'oldest'] as const;
+/** The orders of the open list; the first one is what the pages start with, as every list of pull requests does. */
+export const LINK_SORTS = ['newest', 'oldest', 'need'] as const;
 export type LinkSort = (typeof LINK_SORTS)[number];
 
 /** The most entries one read of a list page asks for. */
@@ -28,6 +28,9 @@ export interface LinkQuery {
   readonly task?: string;
   /** The merged pull requests with reviews or fixes pending (`state=obligation`) in place of the open ones. */
   readonly obligations?: boolean;
+  /** The ones whose state the hub does not know (`state=unknown`) in place of the open ones, for `reason` alone or,
+   *  with '', for every reason (contracts/changes/PULLS-LINK-STATES.md). */
+  readonly unknown?: { readonly reason: string };
   /** A user ID, null for everyone. */
   readonly person?: string | null;
   readonly age?: string | null;
@@ -48,16 +51,17 @@ export const linkSort = (value: string): LinkSort => LINK_SORTS.find((sort) => s
 export function linkSearch(query: LinkQuery): string {
   if (query.task !== undefined)
     return new URLSearchParams({ task: query.task, limit: String(query.limit), total: 'true' }).toString();
-  const obligations = query.obligations === true;
-  const params = new URLSearchParams({ state: obligations ? 'obligation' : 'open' });
+  const state = query.unknown !== undefined ? 'unknown' : query.obligations === true ? 'obligation' : 'open';
+  const params = new URLSearchParams({ state });
   const set = (name: string, value: string | null | undefined) => {
     if (value !== undefined && value !== null && value !== '') params.set(name, value);
   };
   set('person', query.person);
   set('age', query.age);
-  // the merged ones have the orders by time only
-  if (!obligations || query.sort !== 'need') set('sort', query.sort);
-  if (!obligations) {
+  set('reason', query.unknown?.reason);
+  // only the open ones have the order by need, the filters below and the numbers per person
+  if (state === 'open' || query.sort !== 'need') set('sort', query.sort);
+  if (state === 'open') {
     set('kept', query.kept);
     set('auto', query.auto);
     if (query.people !== undefined) params.set('people', String(query.people));
