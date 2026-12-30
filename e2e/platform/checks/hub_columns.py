@@ -744,7 +744,7 @@ early_stop_event: tasks | id:uuid case_id:uuid org_id:uuid wg_id:uuid task_id:uu
 event_removed: events | scope_id:uuid scope_seq:number id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid
   author_id:uuid kind:code ts:time size:number received_at:time reason:code removed_at:time
 fleet_answer: metrics | id:number seq:number began_at:time wanted:flag built_at:time overview:bytes checks:clear
-  marks:clear form:number pages:bytes pages_of:number
+  marks:clear form:number pages:bytes pages_of:number moved:clear
 gh_a38_review: webhooks | id:number repository_id:number number:number run:number head_sha:code outcome:code
   defects:number model:word blocks_merge:flag author_login:clear at:time ended:flag seq:number as_of:time
   written_at:time source:code owner:code
@@ -857,6 +857,8 @@ log_query: prodlogs | operation_id:uuid attempt:number org_id:uuid wg_id:uuid ta
   owner_id:uuid triggered_by:uuid device_id:uuid logql:clear range_start:time range_end:time row_limit:number
   direction:code outcome:code entries:number started_at:time finished_at:time
 logs_release: prodlogs | wg_id:uuid org_id:uuid enabled:flag set_by:uuid set_at:time
+list_total: logs | list:code scope_id:uuid totals:json
+list_total_due: logs | id:number list:code scope_id:uuid
 mac_booking: operations | id:uuid org_id:uuid wg_id:uuid device_id:uuid operation_id:uuid booked_by:uuid state:code
   minimum_hours:number created_at:time started_at:time minimum_until:time ends_at:time ended_at:time ended_by:uuid
   minimum_charged:flag duration_minutes:number

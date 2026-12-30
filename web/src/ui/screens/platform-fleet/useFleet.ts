@@ -4,11 +4,11 @@
 // until that answer comes (`asked` names the target of the answer shown).
 //
 // The hub keeps its answer ready and builds a new one with every read (`core/platform/fleet.ts`):
-// - While it has no answer stored (before its first one, or when the stored one is gone) it refuses with
-//   `503 unavailable` and `Retry-After`. That is no failure: the page keeps what it shows (before the first answer the
-//   quiet "Loading") and reads again after the given time, at most `BUILDING_READS` such answers in a row; the last one
-//   shows the failure with its code, and the poll goes on. An `unavailable` without `Retry-After` and every other
-//   failure show the failure with its code at once.
+// - While it has no answer stored (before its first one, or when the stored one is gone), or a device the answer shows
+//   changed and the stored one does not have it yet, it refuses with `503 unavailable` and `Retry-After`. That is no
+//   failure: the page keeps what it shows (before the first answer the quiet "Loading") and reads again after the given
+//   time, at most `BUILDING_READS` such answers in a row; the last one shows the failure with its code, and the poll
+//   goes on. An `unavailable` without `Retry-After` and every other failure show the failure with its code at once.
 // - An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but
 //   not as live (`LiveLine.tsx`), and read again after `OUTDATED_RETRY_MS`, at most `OUTDATED_READS` times in a row;
 //   then the poll goes on. The client judges no age of its own. A current answer brings the live line back.
@@ -22,7 +22,7 @@
 // scheduled (it comes within `POLL_MS`) and while a younger read is still out, and a page shown again reads at once
 // in place of the scheduled one; an answer older than the one shown is dropped, and nothing changes after the page is
 // gone.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { HubError } from '../../../core/net/signedFetch';
 import { actionErrorCode } from '../../../core/org/batch';
 import { type Fleet, readFleet, WHOLE_FLEET } from '../../../core/platform/fleet';
@@ -49,6 +49,39 @@ export interface Loaded {
 export function buildingWait(failure: unknown): number | null {
   if (!(failure instanceof HubError) || failure.code !== 'unavailable' || failure.retryAfter === null) return null;
   return Math.min(POLL_MS, Math.max(1, failure.retryAfter) * 1000);
+}
+
+/** The read of a paged list of the stored answer (`usePagedList`: the VMs and the organizations of one device), which
+ *  waits as `useFleet` does: a refusal that names its wait (`buildingWait`) is no failure, the page keeps what it shows
+ *  (before the first answer its loading line) and the same read is sent again after that time, at most `BUILDING_READS`
+ *  in a row; the last one fails with its code, and the list's own poll goes on. A read that a newer one of the first
+ *  page replaced, that of another list, or one of a page that is gone is not sent again. `read` must be stable per
+ *  list. */
+export function useBuiltRead<T>(read: (before: string | null) => Promise<T>): (before: string | null) => Promise<T> {
+  const newest = useRef(0);
+  useEffect(
+    () => () => {
+      newest.current += 1;
+    },
+    [read],
+  );
+  return useCallback(
+    async (before: string | null) => {
+      if (before === null) newest.current += 1;
+      const mine = newest.current;
+      for (let reads = 1; ; reads += 1) {
+        try {
+          return await read(before);
+        } catch (failure) {
+          const wait = buildingWait(failure);
+          if (wait === null || reads === BUILDING_READS) throw failure;
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          if (mine !== newest.current) throw failure;
+        }
+      }
+    },
+    [read],
+  );
 }
 
 /** The shown answer marked as not current (after a pause, a failed read, or while the hub has none stored);

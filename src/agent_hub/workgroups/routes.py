@@ -3,6 +3,8 @@
 lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`), with their `total` on
 every page; the candidates also take `search`, the devices of an organization `retired`. `GET /v1/workgroups/{wg}` takes
 `outdated` (1 to `OUTDATED_MAX`): only the first outdated VMs with their number, and no member (LISTS-ADMIN).
+Each of the three reads its rows and its stored total in one snapshot (`agent_hub.db.snapshot`), so they never
+contradict each other.
 
 While the feature `multi_agent` is on (ADR-1027) `GET /v1/workgroups/{wg}` also answers the workgroup's default
 combination (`agent_default`) and the table of allowed combinations (`agent_combinations`), and
@@ -22,6 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 from agent_hub.agents import defaults
 from agent_hub.auth.fields import ModelId
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.routes import parse_uuid
@@ -56,11 +59,13 @@ def path_id(text: str) -> UUID:
 
 
 def _workgroup(context: HubContext, user: UUID, wg: UUID, outdated: int | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         found = read.workgroup(connection, wg, context.clock(), context.config.device_online_seconds, outdated)
         agents = defaults.view(connection, wg) if context.config.features.enabled(MULTI_AGENT) else {}
         return {**found, **placement.view(connection, wg), **agents}
+
+    return snapshot.read(context.pool, work)
 
 
 def _agent_default(context: HubContext, user: UUID, wg: UUID, body: AgentDefaultRequest) -> dict[str, Any]:
@@ -70,11 +75,13 @@ def _agent_default(context: HubContext, user: UUID, wg: UUID, body: AgentDefault
 
 
 def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window, search: str | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg)
         return read.candidates(
             connection, wg, context.clock(), context.config.device_online_seconds, window, search=search
         )
+
+    return snapshot.read(context.pool, work)
 
 
 def _org_devices(
@@ -87,7 +94,7 @@ def _org_devices(
     kind: str | None,
     device: str | None,
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         return read.org_devices(
             connection,
@@ -100,6 +107,8 @@ def _org_devices(
             kind=kind,
             device=device,
         )
+
+    return snapshot.read(context.pool, work)
 
 
 def _limit(text: str | None) -> str | None:

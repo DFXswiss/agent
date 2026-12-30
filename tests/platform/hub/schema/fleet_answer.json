@@ -10,7 +10,8 @@
     ["marks", "jsonb"],
     ["pages", "bytea"],
     ["pages_of", "bigint"],
-    ["form", "smallint"]
+    ["form", "smallint"],
+    ["moved", "text"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
@@ -18,7 +19,8 @@
     "columns": [
       "the platform overview built outside the request and stored with its time (ADR-1191 section 4, migration 20261226085904_fleet_answer)",
       "pages: the index of that answer for its pages, pages_of: the seq of the answer it belongs to (migration 20261227124027_fleet_answer_pages)",
-      "`form`: the form of its fields, so an answer of another release is never served (migration 20261227182414_fleet_answer_form)"
+      "`form`: the form of its fields, so an answer of another release is never served (migration 20261227182414_fleet_answer_form)",
+      "moved: what an operator changed since the build, with the numbers it moves (migration 20261229201500_fleet_answer_moved)"
     ]
   }
 }
