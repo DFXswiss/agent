@@ -12,7 +12,9 @@
   alone, so a job that came later is listed again. What does not fit one prompt (`texts.TEXT_MAX`) is a further one. No
   job is listed while the early-stop check may still continue the session (ADR-1417 addendum "An early stop no job
   continues"): the device takes a job before a continuation, and a hand-back, an urgent job or one ordered before the
-  person's instruction does not wait for the end of the turn.
+  person's instruction does not wait for the end of the turn. A job for the rows of the heavy runs is listed only while
+  the kept facts of its head still say that the head waits for these rows alone (`store.rows_waited`, ADR-3478): a light
+  check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then.
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);
   `held` and `refused` change nothing - the jobs stay listed. When none of them is a job of the task's newest or of
   another open pull request of it (ADR-1417 addendum "Every open pull request"), of a session the device runs, it is
@@ -44,7 +46,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
-from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated
+from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated, rows_job
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
 from agent_hub.supervision.rules import DELIVERY_BOUND
@@ -68,7 +70,7 @@ _BEGAN = (
 )
 """When the hub received the session's newest `working`, through the index `session_transition_working`."""
 _LISTED = (
-    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}"
+    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}, tm.task_id"
     f" FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
@@ -102,6 +104,7 @@ def listed(
     hub: bool = False,
     records: bool = False,
     continued: datetime | None = None,
+    triage: bool = False,
 ) -> list[dict[str, Any]]:
     """At most `limit` prompts the device is to hand now (module docstring), the one with the oldest job first: the room
     the route's answer leaves (`routes._listed`); none for a `limit` below one. `now` is the time of the request.
@@ -111,18 +114,22 @@ def listed(
     (`texts.HAND_BACK_OUTSIDE_HUB`). `records` is the switch `records_decide`: a review job ordered before it was on is
     left out then, and the next pass of the coordinator orders anew (`machine.outdated`), as is a job `quick_checks` of
     before ADR-3486. `continued` is the time of the request while the switch `work_through` is on: the jobs of a session
-    whose early stop may still be continued then are left out (`earlystop.pending`); None while it is off."""
+    whose early stop may still be continued then are left out (`earlystop.pending`); None while it is off.
+    `triage` is the switch `coordinator_check_triage`, by which the checks of a head are judged."""
     turns = [*store.TURN_ENDED, store.WORKING]
     rows = connection.execute(_LISTED, (store.MODE, device, turns, max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
+    held = [() if row[2] in waiting else _states(row[1]) for row in rows]
+    due = [(row[4], state) for row, states in zip(rows, held, strict=True) for state in states if _undelivered(state)]
+    standing = store.rows_waited(connection, due, now, triage=triage)
     found: list[tuple[datetime, dict[str, Any]]] = []
-    for turn, value, session, began in rows:
+    for (turn, _value, session, began, _task), states in zip(rows, held, strict=True):
         mid = turn == store.WORKING
-        states = () if session in waiting else _states(value)
         jobs = [
             (order, texts.text(order, state.repo, state.number, classes=classes, outside=outside, hub=hub))
             for state in states
             if (order := _due(state, mid=mid, records=records)) is not None
+            and (not rows_job(order) or order.id in standing)
         ]
         jobs.sort(key=lambda job: job[0].at)
         # a finished pull request still counts: its base may move or a check turn red while another job runs
@@ -143,6 +150,10 @@ def listed(
             found.append((orders[0].at, item))
     found.sort(key=lambda pair: pair[0])  # the oldest job first, whichever pull request of its task it is of
     return [item for _at, item in found[: max(limit, 0)]]
+
+
+def _undelivered(state: State) -> bool:
+    return state.order is not None and state.order.delivered_at is None
 
 
 def _due(state: State, *, mid: bool, records: bool) -> Order | None:

@@ -1421,6 +1421,7 @@ def _runs_in(found: Iterable[Any]) -> list[dict[str, Any]]:
                 "suite": suite if type(suite) is int else None,
                 "id": _github_id(run.get("id")),
                 **checks.marked(run),
+                **checks.foreign(run),
             }
         )
     return runs
@@ -2907,10 +2908,11 @@ _UNMARKED = (
 )
 """The kept facts carry another version of the judged evidence, or none where the repository owes it (`evidenced`)."""
 _UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}') OR {_UNMARKED}, false)"
-"""The kept facts are of a build that did not name the state of the rows of the heavy runs yet (`checks.ROWS`), or of
-one whose judged evidence is not of the current version (`_UNMARKED`, `EVIDENCE_CHECK`): no decision takes them
-(`fresh`), so they are due at once, as aged ones and ranked like them - after a deployment that changes the version,
-the facts a hub before it kept are rebuilt in the first passes instead of standing until `REBUILD_S`."""
+"""The kept facts are of a build that did not name the state of the rows of the heavy runs by the current judgement
+(`checks.ROWS`, whose name carries its version), or of one whose judged evidence is not of the current version
+(`_UNMARKED`, `EVIDENCE_CHECK`): no decision takes them (`fresh`), so they are due at once, as aged ones and ranked like
+them - after a deployment that changes the version, the facts a hub before it kept are rebuilt in the first passes
+instead of standing until `REBUILD_S`."""
 _RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
 nothing of its rows (`_UNNAMED`): both, or
@@ -4310,7 +4312,8 @@ compiling took 330 to 365 ms of each call planned with its values (the measuring
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
     """Whether a link's kept facts may be decided on (module docstring, "Decided on"): they are `current`, their
-    build named the state of the rows of the heavy runs (`checks.ROWS`, ADR-3478), and they carry the evidence of the
+    build named the state of the rows of the heavy runs by the current judgement (`checks.ROWS`, whose name carries its
+    version, ADR-3478), and they carry the evidence of the
     current version (`evidenced`, `EVIDENCE_CHECK`; `repo` the pull request's repository, which every deciding reader
     names, the assessor of Ready and the flow too, `agent_hub.prflow.facts`; None only where a caller reads no such
     repository). Facts of a build before either look like facts of rows found complete or of checks judged as the

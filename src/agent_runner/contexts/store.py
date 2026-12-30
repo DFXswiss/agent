@@ -32,9 +32,10 @@ Every function runs in the caller's transaction.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -833,18 +834,87 @@ BRANCH_OF = (
     " WHEN 'github.get_pull_request' THEN result->'head'->>'ref' ELSE result->>'branch' END"
 )
 """The branch a row names with its pull request (`pull_of_branch`): the head of a creation, of a read, of a merge
-preparation - the expression of the index `operation_pull_branch` (runner migration
-`20261230062000_operation_pull_branch`)."""
+preparation - the expression of the indexes `operation_pull_branch` (runner migration
+`20261230062000_operation_pull_branch`) and `operation_pull_named` (`20261230131500_operation_pull_seen`)."""
 _NAMING = ("github.create_pull_request", "github.get_pull_request", "github.merge_base")
-_CANDIDATES = (
-    "SELECT DISTINCT CASE type WHEN 'github.create_pull_request' THEN result->>'number' ELSE params->>'number' END"
-    " FROM runner.operation WHERE state = 'succeeded'"
+NUMBER_OF = "CASE type WHEN 'github.create_pull_request' THEN result->>'number' ELSE params->>'number' END"
+"""The number a row of `_NAMING` names: the expression of the index `operation_pull_named` (runner migration
+`20261230131500_operation_pull_seen`)."""
+_NAMED = (
+    "FROM runner.operation WHERE state = 'succeeded'"
     " AND type IN ('github.create_pull_request', 'github.get_pull_request', 'github.merge_base')"
-    f" AND lower(params->>'repo') = lower(%(repo)s) AND ({BRANCH_OF}) = %(branch)s AND {{scope}}"
     " AND jsonb_typeof(CASE type WHEN 'github.create_pull_request' THEN result->'number' ELSE params->'number' END)"
-    " = 'number'"
+    f" = 'number' AND lower(params->>'repo') = lower(%(repo)s) AND ({BRANCH_OF}) = %(branch)s"
 )
-"""The numbers of the pull requests rows of the scope name with the branch, by the index `operation_pull_branch`."""
+_NEXT_NUMBER = f"SELECT ({NUMBER_OF}) {_NAMED} AND ({NUMBER_OF}) > numbers.number ORDER BY ({NUMBER_OF}) LIMIT 1"
+_CANDIDATES = (
+    f"WITH RECURSIVE numbers(number) AS ((SELECT ({NUMBER_OF}) {_NAMED} ORDER BY ({NUMBER_OF}) LIMIT 1)"
+    f" UNION ALL SELECT ({_NEXT_NUMBER}) FROM numbers WHERE numbers.number IS NOT NULL)"
+    " SELECT number FROM numbers WHERE number IS NOT NULL AND ({scope})"
+)
+"""The numbers of the pull requests rows of the scope name with the branch, by the index `operation_pull_named`: one
+step of the index for each number the branch names and one for each test of the scope, however many rows name it
+(Review 2 of #4461). The test of the scope is a subquery of one row, which the planner never turns into a join that
+reads every row of the branch."""
+_IN_SCOPE = (
+    f"(SELECT 1 {_NAMED} AND ({NUMBER_OF}) = numbers.number AND task_id {{test}} %(task)s::uuid LIMIT 1) IS NOT NULL"
+)
+_OWN_SCOPE = _IN_SCOPE.format(test="=")
+_OTHER_SCOPE = f"{_IN_SCOPE.format(test='<')} OR {_IN_SCOPE.format(test='>')}"
+_SEEN_TYPES = ("github.update_issue", "github.get_pull_request", "github.get_issue", "github.merge_base")
+_SEEN_BRANCH = (
+    "COALESCE(CASE type WHEN 'github.get_pull_request' THEN result->'head'->>'ref'"
+    " WHEN 'github.merge_base' THEN result->>'branch' END, '')"
+)
+_SEEN_STATE = (
+    "COALESCE(CASE type WHEN 'github.update_issue' THEN params->>'state'"
+    " WHEN 'github.get_pull_request' THEN result->>'state'"
+    " WHEN 'github.get_issue' THEN CASE WHEN result->>'pull_request' = 'true' THEN result->>'state' END END, '')"
+)
+_SEEN_HEAD = (
+    "COALESCE(CASE WHEN type IN ('github.get_pull_request', 'github.merge_base') THEN result->>'head_repo_id' END, '')"
+)
+_SEEN = (
+    "FROM runner.operation WHERE state = 'succeeded'"
+    " AND type IN ('github.update_issue', 'github.get_pull_request', 'github.get_issue', 'github.merge_base')"
+    " AND jsonb_typeof(params->'number') = 'number' AND lower(params->>'repo') = lower(%(repo)s)"
+)
+"""The rows that observe a pull request of a number (`github.update_issue`, `github.get_pull_request`,
+`github.get_issue`, `github.merge_base`), by the index `operation_pull_seen`: repository, number, then the class of a
+row - type, branch, state, ID of the head's repository ('' for none) and task -, then its time."""
+_SEEN_COLUMNS = (
+    "type, task_id::text, created_at, params->>'number', NULLIF(" + _SEEN_BRANCH + ", ''),"
+    " CASE WHEN type = 'github.merge_base' THEN 'open' ELSE NULLIF(" + _SEEN_STATE + ", '') END,"
+    " NULLIF(" + _SEEN_HEAD + ", ''), NULL::text, NULL::text, false, NULL::text, NULL::timestamptz, id::text"
+)
+_CLASS = f"type, {_SEEN_BRANCH}, {_SEEN_STATE}, {_SEEN_HEAD}, task_id"
+ENOUGH = 32
+"""Rows of `_SEEN` read of one number at most as they are; a number with more is read as its classes
+(`_CLASSES`, `_PICKED`), which keep every row the rule decides by (`_reduced`)."""
+_CLASSES = (
+    "WITH RECURSIVE classes(number, type, branch, state, head, task) AS ("
+    " SELECT lowest.* FROM unnest(%(numbers)s::text[]) AS asked(number) CROSS JOIN LATERAL"
+    f" (SELECT params->>'number', {_CLASS} {_SEEN} AND params->>'number' = asked.number ORDER BY {_CLASS} LIMIT 1)"
+    " lowest UNION ALL SELECT step.number, step.type, step.branch, step.state, step.head, step.task"
+    " FROM classes CROSS JOIN LATERAL"
+    f" (SELECT params->>'number', {_CLASS} {_SEEN} AND params->>'number' = classes.number AND ({_CLASS})"
+    " > (classes.type, classes.branch, classes.state, classes.head, classes.task) ORDER BY "
+    f"{_CLASS} LIMIT 1) step(number, type, branch, state, head, task))"
+    " SELECT number, type, branch, state, head, task::text FROM classes"
+)
+"""The classes of the rows of `_SEEN` of each number: one step of the index `operation_pull_seen` each."""
+_PICK = (
+    f"SELECT {_SEEN_COLUMNS} {_SEEN} AND params->>'number' = asked.number AND type = asked.type"
+    f" AND {_SEEN_BRANCH} = asked.branch AND {_SEEN_STATE} = asked.state AND {_SEEN_HEAD} = asked.head"
+    " AND task_id = asked.task AND created_at BETWEEN asked.low AND asked.high ORDER BY created_at {way} LIMIT 1"
+)
+_PICKED = (
+    "SELECT picked.* FROM unnest(%(numbers)s::text[], %(types)s::text[], %(branches)s::text[], %(states)s::text[],"
+    " %(heads)s::text[], %(tasks)s::uuid[], %(lows)s::timestamptz[], %(highs)s::timestamptz[])"
+    " AS asked(number, type, branch, state, head, task, low, high) CROSS JOIN LATERAL"
+    f" (({_PICK.format(way='ASC')}) UNION ALL ({_PICK.format(way='DESC')})) picked"
+)
+"""The first and the last row of each class in each stretch of time asked: two steps of the index each."""
 _KNOWN = (
     "SELECT o.type, o.task_id::text, o.created_at, o.result->>'number', o.params->>'head', NULL,"
     " o.result->>'head_repo_id', o.result->>'id', lower(COALESCE(o.result->>'fork', o.params->>'repo')),"
@@ -854,25 +924,13 @@ _KNOWN = (
     " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
     " AND lower(o.params->>'repo') = lower(%(repo)s) AND o.result->>'number' = ANY(%(numbers)s)"
     " AND jsonb_typeof(o.result->'number') = 'number'"
-    " UNION ALL SELECT type, task_id::text, created_at, params->>'number',"
-    " CASE type WHEN 'github.get_pull_request' THEN result->'head'->>'ref' END,"
-    " CASE type WHEN 'github.update_issue' THEN params->>'state' WHEN 'github.get_pull_request' THEN result->>'state'"
-    " ELSE CASE WHEN result->>'pull_request' = 'true' THEN result->>'state' END END,"
-    " CASE type WHEN 'github.get_pull_request' THEN result->>'head_repo_id' END, NULL, NULL, false, NULL, NULL,"
-    " id::text FROM runner.operation"
-    " WHERE type IN ('github.update_issue', 'github.get_pull_request', 'github.get_issue')"
-    " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = ANY(%(numbers)s)"
-    " AND jsonb_typeof(params->'number') = 'number'"
-    " UNION ALL SELECT type, task_id::text, created_at, params->>'number', result->>'branch', 'open',"
-    " result->>'head_repo_id', NULL, NULL, false, NULL, NULL, id::text"
-    " FROM runner.operation WHERE type = 'github.merge_base' AND state = 'succeeded'"
-    " AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = ANY(%(numbers)s)"
-    " AND jsonb_typeof(params->'number') = 'number'"
+    " UNION ALL SELECT seen.* FROM unnest(%(numbers)s::text[]) AS asked(number) CROSS JOIN LATERAL"
+    f" (SELECT {_SEEN_COLUMNS} {_SEEN} AND params->>'number' = asked.number LIMIT %(enough)s) seen"
 )
-"""Every row of this device that names one of the candidate numbers, of any task: its creations (with the outcome
-`merged` or `closed` of `runner.pr_outcome`), the closings and reopenings it made (`github.update_issue`), its reads
-(`github.get_pull_request`, `github.get_issue` of a pull request) and merge preparations - by the indexes
-`operation_pull_created`, `operation_pull_state` and `operation_pull_prepared`, one statement for every candidate."""
+"""The rows of this device that name one of the candidate numbers, of any task: its creations (with the outcome
+`merged` or `closed` of `runner.pr_outcome`, by the index `operation_pull_created`) and, up to one more than `ENOUGH`
+of each number, the closings and reopenings it made (`github.update_issue`), its reads (`github.get_pull_request`,
+`github.get_issue` of a pull request) and merge preparations (`_SEEN`) - one statement for every candidate."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -906,22 +964,20 @@ def _facts(row: _Known) -> tuple[str | None, str | None, str | None]:
 _NOTHING = (None, None, None)
 
 
-def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
-    """The rows of one number, split by pull request, each with the moment it was over (None: not known over) and,
-    for a newer one not known opened, the last proof of the one before it, after which it began (else None). A
-    repository made anew numbers its pull requests from 1 again, so the pull requests of one number follow each other in
-    time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
-    are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
-    the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
-    row that proves the newer one, the older one is over, where no row proves the older one after it (else they do not
-    follow each other and neither ends the other); a row that names no ID and no branch, or a branch both name, belongs
-    to the one whose time it lies in (if that one names its branch); a closing between the older one's last proof and a
-    newer one not known opened counts against both."""
+_Span = tuple[datetime, bool, datetime, list[_Known] | None]
+"""A pull request of one number (`_spans`): when it began, whether a creation opened it then, its last proof, and its
+rows (None where its facts contradict each other)."""
+
+
+def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
+    """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
+    places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
+    by its facts."""
     opening = [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    spans: list[tuple[datetime, bool, datetime, list[_Known] | None]] = []  # begun, opened then, last proof, rows
+    spans: list[_Span] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -932,23 +988,53 @@ def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, date
             opened = any(row.at == begun and row in opening for row in proving)
             spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
     spans.sort(key=lambda span: span[0])
+    return spans, bare
+
+
+def _moments(rows: list[_Known]) -> list[datetime]:
+    """The moments `_pulls` compares the time of a row placed by time with: when each pull request of the rows began
+    (which is also when the one before it ended) and its last proof (`_spans`)."""
+    spans, _bare = _spans(rows)
+    return [moment for begun, _opened, last, _rows in spans for moment in (begun, last)]
+
+
+def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, datetime | None]]:
+    """The rows of one number, split by pull request, each with the moment it was over (None: not known over) and,
+    for a newer one not known opened, the last proof of the one before it, after which it began (else None). A
+    repository made anew numbers its pull requests from 1 again, so the pull requests of one number follow each other in
+    time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
+    are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
+    the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
+    row that proves the newer one, the older one is over, where no row proves the older one after it (else they do not
+    follow each other and neither ends the other); a row that names no ID and no branch, or a branch both name, belongs
+    to the one whose time it lies in (if that one names its branch). A row of that kind that states a state - a closing,
+    a reopening, a read - counts for every one that may be open then: each begun by then that no newer one ended before
+    it (rows that interleave tell no order, Review 2 of #4461), and a newer one not known opened after the older one's
+    last proof; a reopening thus reaches exactly the pull requests a closing then would (Review 1 of #4532)."""
+    spans, bare = _spans(rows)
+    follows = [place > 0 and spans[place - 1][2] < spans[place][0] for place in range(len(spans))]
+    ends = [
+        spans[place + 1][0] if place + 1 < len(spans) and follows[place + 1] else None for place in range(len(spans))
+    ]
     for row in bare:
         index = max((place for place, span in enumerate(spans) if span[0] <= row.at), default=0)
         holders = [index]
-        if row.state == "closed" and index + 1 < len(spans) and not spans[index + 1][1] and row.at > spans[index][2]:
-            holders.append(index + 1)  # the newer one may have begun before it: no link is better than a wrong one
+        if row.state in ("open", "closed"):
+            # every one that may be open then: begun by then and not ended by a newer one before it; rows that
+            # interleave tell no order, and no link is better than a wrong one (Review 2 of #4461); a reopening or a
+            # read that says open reaches the same ones as a closing then (Review 1 of #4532)
+            holders = [
+                place for place, span in enumerate(spans) if span[0] <= row.at < (ends[place] or _LATEST)
+            ] or holders
+            if index + 1 < len(spans) and not spans[index + 1][1] and row.at > spans[index][2]:
+                holders.append(index + 1)  # the newer one may have begun before it
         branch = _facts(row)[1]
         for held in holders:
             pull = spans[held][3]
             if pull is not None and (branch is None or any(_facts(other)[1] == branch for other in pull)):
                 pull.append(row)
-    follows = [place > 0 and spans[place - 1][2] < spans[place][0] for place in range(len(spans))]
     return [
-        (
-            kept,
-            spans[place + 1][0] if place + 1 < len(spans) and follows[place + 1] else None,
-            spans[place - 1][2] if follows[place] and not opened else None,
-        )
+        (kept, ends[place], spans[place - 1][2] if follows[place] and not opened else None)
         for place, (_begun, opened, _last, kept) in enumerate(spans)
         if kept
     ]
@@ -1074,6 +1160,70 @@ def _judged(
     )
 
 
+_EARLIEST = datetime(1, 1, 2, tzinfo=UTC)
+_LATEST = datetime(9999, 12, 30, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+
+
+def _stretches(cuts: list[datetime]) -> list[tuple[datetime, datetime]]:
+    """The stretches of time between the moments `cuts`, each moment a stretch of its own (times are kept to the
+    microsecond): within one, every row compares alike with every moment (`_reduced`)."""
+    bounds: list[tuple[datetime, datetime]] = []
+    low = _EARLIEST
+    for moment in sorted(set(cuts)):
+        if low <= moment - _MICROSECOND:
+            bounds.append((low, moment - _MICROSECOND))
+        bounds.append((moment, moment))
+        low = moment + _MICROSECOND
+    bounds.append((low, _LATEST))
+    return bounds
+
+
+async def _picked(
+    conn: AsyncConnection[Any],
+    values: dict[str, Any],
+    asked: list[tuple[tuple[str, ...], tuple[datetime, datetime]]],
+) -> list[_Known]:
+    """The first and the last row of each class in each of its stretches (`_PICKED`)."""
+    if not asked:
+        return []
+    columns = list(zip(*(found + stretch for found, stretch in asked), strict=True))
+    names = ("numbers", "types", "branches", "states", "heads", "tasks", "lows", "highs")
+    params = {**values, **{name: list(column) for name, column in zip(names, columns, strict=True)}}
+    cur = await conn.execute(_PICKED, params)
+    return [_Known(*row) for row in await cur.fetchall()]
+
+
+async def _reduced(
+    conn: AsyncConnection[Any], values: dict[str, Any], heavy: list[str], rows: list[_Known], at: datetime
+) -> list[_Known]:
+    """The rows of `_SEEN` of the numbers `heavy` (more than `ENOUGH` each) the rule decides by, however many there are
+    (Review 2 of #4461). Of each class (type, branch, state, ID of the head's repository, task, `_CLASSES`) the first
+    and the last row in each stretch between the openings of its number (creations that did not find it open) and
+    `at`: its first and last of each part of `_pulls`, its newest at or before `at` and its first after it. These tell
+    every pull request of the number, when it began and its last proof (`_spans`: by the first and the last row of each
+    class in each part), so `_moments` of them are those of all rows. Then, of each class that names no branch or no ID
+    of the head's repository (the rows `_pulls` may place by time), the first and the last in each stretch between the
+    openings, `at` and these moments (Review 1 of #4532: not the time of every row found, whose count grows with the
+    classes, so the steps grew with their square). An adoption (a creation that found it open) is no cut: no row is
+    compared with its time alone, only through the first and the last proof of its pull request and the newest state at
+    `at`, which these rows keep (Review 1 of #4532 at `ee9eb262`: the steps grew with classes times creations). A row
+    in the middle of a stretch is placed like the first and the last of its class there and tells nothing they do
+    not."""
+    cur = await conn.execute(_CLASSES, {**values, "numbers": heavy})
+    classes = [tuple(str(part) for part in row) for row in await cur.fetchall()]
+    opening = [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
+    cuts = {number: [at, *(row.at for row in opening if row.number == number)] for number in heavy}
+    found = await _picked(conn, values, [(one, stretch) for one in classes for stretch in _stretches(cuts[one[0]])])
+    loose = [one for one in classes if one[2] == "" or one[4] == ""]
+    if loose:
+        for number in heavy:
+            cuts[number] += _moments([row for row in (*rows, *found) if row.number == number])
+    placed = await _picked(conn, values, [(one, stretch) for one in loose for stretch in _stretches(cuts[one[0]])])
+    kept = {row.id: row for row in found if row.branch is not None and row.head_id is not None}
+    return list((kept | {row.id: row for row in placed}).values())
+
+
 async def pull_of_branch(
     conn: AsyncConnection[Any],
     task_id: str,
@@ -1111,8 +1261,11 @@ async def pull_of_branch(
     | | did not find it open, are never one pull request |
     | one after another | from the first row that proves the newer one of a number, the older one is over (where |
     | | no row proves the older one after it); a row |
-    | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in; a closing |
-    | | after the older one's last proof and before a newer one not known opened counts against both |
+    | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in |
+    | closing | a closing without an ID or a branch counts against every one that may be open then: each begun by |
+    | | then that no newer one ended before it (rows that interleave tell no order), and a newer one not known |
+    | | opened, after the older one's last proof; a reopening, or a read that states a state, without an ID or |
+    | | a branch counts for the same ones |
     | over | over at or before `at`: never; nor a newer one not known opened whose older one was still proven at or |
     | | after `at` (it did not exist then) |
     | merged | merged at or before `at`: never, also after a later read that says open |
@@ -1135,7 +1288,8 @@ async def pull_of_branch(
     is opened, with the pull request opened next. Identity only excludes, and a candidate known by nothing is only a
     fallback; no commit decides.
     Without `head_repo` identity decides nothing. Facts the store keeps already, two statements by index
-    (`_CANDIDATES`, `_KNOWN`); no read of GitHub."""
+    (`_CANDIDATES`, `_KNOWN`), three more for a number with more than `ENOUGH` reads, closings and merge preparations
+    (`_reduced`: as many steps of the index as classes and stretches of time, however many rows); no read of GitHub."""
     found = await proof_of_branch(
         conn,
         task_id,
@@ -1165,15 +1319,19 @@ async def proof_of_branch(
     """`pull_of_branch` with its proof: the number and the operations whose rows judged the pull request it names, so a
     test tells which pull request of a number used twice the rule meant."""
     values: dict[str, Any] = {"branch": branch, "repo": repo, "task": task_id}
-    scope = "task_id <> %(task)s::uuid" if others else "task_id = %(task)s::uuid"
-    cur = await conn.execute(_CANDIDATES.format(scope=scope), values)
+    cur = await conn.execute(_CANDIDATES.format(scope=_OTHER_SCOPE if others else _OWN_SCOPE), values)
     numbers = sorted({str(row[0]) for row in await cur.fetchall() if row[0] is not None})
     if not numbers:
         return None
-    cur = await conn.execute(_KNOWN, {**values, "numbers": numbers})
+    cur = await conn.execute(_KNOWN, {**values, "numbers": numbers, "enough": ENOUGH + 1})
+    rows = [_Known(*row) for row in await cur.fetchall()]
+    counted = Counter(row.number for row in rows if row.kind in _SEEN_TYPES)
+    heavy = [number for number in numbers if counted[number] > ENOUGH]
+    if heavy:
+        rows = [row for row in rows if row.kind not in _SEEN_TYPES or row.number not in heavy]
+        rows += await _reduced(conn, values, heavy, rows, at)
     by_number: dict[str, list[_Known]] = {}
-    for row in await cur.fetchall():
-        known = _Known(*row)
+    for known in rows:
         by_number.setdefault(known.number, []).append(known)
     task = str(task_id)
 

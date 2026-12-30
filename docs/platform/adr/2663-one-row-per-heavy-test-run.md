@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-24), on the owner's order of that day.
 It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) points 4 to 9.
 Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a pull request starts the runs it touches after Review 1 and the light checks, so its rows make a new head, which keeps its reviews and needs only the light checks again ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): no row comes from the report of a GitHub run; a suite of the definition names no workflow.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

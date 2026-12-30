@@ -136,25 +136,13 @@ STATES: dict[str, State] = {
     "ci-after-review-1.yml": State(ACTIVE, "2026-12-17"),
     "ci-cancel-nothing.yml": State(ACTIVE, "2026-12-17"),
     "ci-cancel-platform-pr-check.yml": State(UNREAD, None),
-    "ci-cancel-platform-runner.yml": State(UNREAD, None),
     "ci-cancel-platform-static.yml": State(UNREAD, None),
-    "ci-cancel-platform-web-e2e.yml": State(UNREAD, None),
-    "ci-cancel-platform-web.yml": State(UNREAD, None),
-    "ci-cancel-test.yml": State(UNREAD, None),
     "ci-cancel.yml": State(ACTIVE, "2026-12-28T16:19:13Z"),
-    "due-tests.yml": State(UNREAD, None),
-    "heavy-results.yml": State(UNREAD, None),
-    "platform-guest-linux.yml": State(ACTIVE, "2026-12-17"),
     "platform-heavy-results-check.yml": State(UNREAD, None),
-    "platform-hub-volume.yml": State(UNREAD, None),
     "platform-pr-check.yml": State(ACTIVE, "2026-12-28T16:12:28Z"),
     "platform-release-gate.yml": State(ACTIVE, "2026-12-28T16:12:31Z"),
     "platform-release-source.yml": State(ACTIVE, "2026-12-28T16:12:28Z"),
-    "platform-runner.yml": State(ACTIVE, "2026-12-17"),
     "platform-static.yml": State(ACTIVE, "2026-12-28T16:12:28Z"),
-    "platform-web-e2e.yml": State(ACTIVE, "2026-12-17"),
-    "platform-web.yml": State(ACTIVE, "2026-12-17"),
-    "test.yml": State(ACTIVE, "2026-12-17"),
 }
 
 
@@ -210,21 +198,15 @@ DYNAMIC: dict[str, dict[str, str]] = {}
 #   gate, and a second step posts the light result of a head of develop (ADR-943, ADR-957, ADR-1821);
 # - ci-after-review-1.yml, 20 runs 50159819488 to 50167785138: it looks for earlier dispatches, posts commit statuses
 #   and dispatches platform-static for every change (ADR-1921, ADR-2111);
-# - platform-guest-linux.yml, 12 runs 49248113468 to 49448085324: the job linux-root is new;
 # - platform-pr-check.yml, 20 runs 50142602244 to 50164548369: four jobs instead of one, and the static checks run in
 #   it (ADR-1998, ADR-2775);
 # - platform-release-gate.yml, 20 runs 50104689569 to 50164277637: 17 of them started by schedule or workflow_run, which
 #   start it no more, and the 3 of pull_request without its checkout and the two lists it judges (ADR-2559);
 # - platform-release-source.yml, 20 runs 50103106487 to 50168054779: it reads the pull request from GitHub first, and a
 #   dispatched run posts a commit status (ADR-943);
-# - platform-runner.yml, 20 runs 48371783794 to 48389542297: all started by pull_request, which starts it no more
-#   (ADR-863), and the job realhub is new;
 # - platform-static.yml, 20 runs 50147591854 to 50165864488: it only checks its head and ends, without checkout or setup
-#   (ADR-2775);
-# - platform-web.yml, 20 runs 48542964247 to 50103357923: 6 of them started by push or pull_request, which start it no
-#   more (ADR-889), and the jobs vitest and e2e-static are new (ADR-1998);
-# - test.yml, 20 runs 49263535441 to 50163255370: its jobs post commit statuses, and the job cancelled is new
-#   (ADR-2111).
+#   (ADR-2775).
+# The runs of the heavy suites' workflows went with their files (ADR-4554).
 #
 # The windows are those of the last measurement and the older one before it, until a measurement sets its own.
 PRIMARY_FROM = "2026-11-18T00:00:00Z"
@@ -242,25 +224,13 @@ PRIMARY: dict[str, tuple[Run, ...]] = {
     "ci-after-review-1.yml": (),
     "ci-cancel-nothing.yml": (),
     "ci-cancel-platform-pr-check.yml": (),
-    "ci-cancel-platform-runner.yml": (),
     "ci-cancel-platform-static.yml": (),
-    "ci-cancel-platform-web-e2e.yml": (),
-    "ci-cancel-platform-web.yml": (),
-    "ci-cancel-test.yml": (),
     "ci-cancel.yml": (),
-    "due-tests.yml": (),
-    "heavy-results.yml": (),
-    "platform-guest-linux.yml": (),
     "platform-heavy-results-check.yml": (),
-    "platform-hub-volume.yml": (),
     "platform-pr-check.yml": (),
     "platform-release-gate.yml": (),
     "platform-release-source.yml": (),
-    "platform-runner.yml": (),
     "platform-static.yml": (),
-    "platform-web-e2e.yml": (),
-    "platform-web.yml": (),
-    "test.yml": (),
 }
 # every file but the cancellers, which take no runner
 FALLBACK: dict[str, tuple[Run, ...]] = {
@@ -268,19 +238,11 @@ FALLBACK: dict[str, tuple[Run, ...]] = {
     "agent-core-prd.yaml": (),
     "auto-release-pr.yaml": (),
     "ci-after-review-1.yml": (),
-    "due-tests.yml": (),
-    "heavy-results.yml": (),
-    "platform-guest-linux.yml": (),
     "platform-heavy-results-check.yml": (),
-    "platform-hub-volume.yml": (),
     "platform-pr-check.yml": (),
     "platform-release-gate.yml": (),
     "platform-release-source.yml": (),
-    "platform-runner.yml": (),
     "platform-static.yml": (),
-    "platform-web-e2e.yml": (),
-    "platform-web.yml": (),
-    "test.yml": (),
 }
 OBSOLETE: dict[str, Obsolete] = {}
 # The number of counted runs behind the runtime cell of each file that has one.
@@ -306,8 +268,6 @@ def _cells(main: str, staging: str, develop: str) -> Cells:
 
 
 OFF = _cells(NONE, NONE, NONE)
-# the heavy suites start only by hand (ADR-2559): no automatic cell
-SUITE = OFF
 
 # The canonical branch cells and the digest (digest_of) of every workflow file.
 WORKFLOWS: dict[str, dict[str, str]] = {
@@ -320,32 +280,17 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     # the links of the canceller's chain (ADR-957, addendum "One canceller row"): called only, no runner
     "ci-cancel-platform-pr-check.yml": {**OFF, "digest": "f9ac74bbd42cdc6c"},
-    "ci-cancel-platform-runner.yml": {**OFF, "digest": "602aa15e85c7a0ed"},
     "ci-cancel-platform-static.yml": {**OFF, "digest": "0b736fa1b02e9938"},
-    "ci-cancel-platform-web-e2e.yml": {**OFF, "digest": "57dcb8f0616dfeaa"},
-    "ci-cancel-platform-web.yml": {**OFF, "digest": "a8dbcae06856a4d8"},
-    "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
-    "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
-    # the heavy test runs a branch touches, by hand only (ADR-2968)
-    "due-tests.yml": {**OFF, "digest": "064320f5e8d7b3f5"},
-    # every heavy suite on one commit of develop, by hand only
-    "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
-    "platform-guest-linux.yml": {**SUITE, "digest": "da9374c5e69c5b18"},
+    "ci-cancel.yml": {**OFF, "digest": "eb41e013776724fc"},
     # the heavy results check of the release pull request develop -> staging: by hand only (ADR-2559)
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
-    # the volume run of the hub (ADR-1191 section 7): by hand only
-    "platform-hub-volume.yml": {**OFF, "digest": "d8ce750a43efe883"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "718e02cb970d7365"},
     "platform-release-gate.yml": {
         **_cells("release PR", "CI dispatch", NONE),
         "digest": "1cb0e25a439f9a91",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
-    "platform-runner.yml": {**SUITE, "digest": "09411ec1a6e30d62"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},
-    "platform-web-e2e.yml": {**SUITE, "digest": "1947ff1e3026ad83"},
-    "platform-web.yml": {**SUITE, "digest": "bef5403e4d5dc3f9"},
-    "test.yml": {**SUITE, "digest": "d16eacdce406b10b"},
 }
 
 # The checks of the platform CI (.agent/ci.json, run by the CI controller of agent.dfx.swiss) are no GitHub Actions

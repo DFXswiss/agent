@@ -27,9 +27,10 @@ What the device got to know of a world is drawn anew for each write: its creatio
 without the head's ID and the pull request's own ID, also one that found the pull request open already) and their
 outcome `merged` or `closed` (`runner.pr_outcome`), reads (with and without the head's ID and the state, some answered
 from the cache with the state of minutes before), merge preparations (which prove it open), the closings and reopenings
-it made itself, each by the task that works the pull request or another one - and of all that only what it stored
-before the write was registered (at once, after seconds, minutes or long after). Each write gets a task, a branch and
-pull request numbers of its own in one store.
+it made itself (in the shapes of Review 2 of #4461 always the closing, and the reopening where the new #1 was opened
+again, Review 1 of #4532), each by the task that works the pull request or another one - and of all that only what it
+stored before the write was registered (at once, after seconds, minutes or long after). Each write gets a task, a
+branch and pull request numbers of its own in one store.
 
 True for a write (`truth`): the pull request of the branch whose head is the written repository and which was open at
 the write, else the first one of that head opened (or reopened) after it, else none. The rule's answer is the pull
@@ -61,7 +62,12 @@ of its number proven by then):
   the two follow each other, and two histories fit every row the device stored of them and give different answers:
   no stored opening tells when the newer one began, and between the older one's last row that contradicts the newer
   one and the newer one's first row that contradicts the older one (`_conflict`) lies the write, or a row that states
-  a state or names a branch (`_undecided`).
+  a state at or before the write, or the device's own opening again after it (`_undecided`); or the answer's rows
+  hold the right one and rows of the other one that lie between these two rows, which the device cannot place
+  (`_unplaced`).
+
+A wrong answer the device knows merged or closed at the write (`_shut_known`) is excused by `number_reused` alone,
+never by what the device did not see of the right one (Review 2 of #4461).
 
 Liveness: a write whose truth the device created with the head's ID, to a world of that pull request alone, with the
 write's fresh ID, gets it; and most writes whose truth a row of the device names with the branch get it (`FLOOR`).
@@ -181,6 +187,11 @@ class World:
     """Where most writes of a world drawn on purpose fall."""
     adopted: bool = False
     """The device mostly adopts the new repository's pull request (`_adoption_world`)."""
+    shape: str = ""
+    """Review 2 of #4461 (`_adoption_world`, `_shaped`): `stale`, a read of the old #1 from the cache between two reads
+    of the new one; `split`, the adoption of the new #1 stored without an ID of its head's repository between two reads
+    that name one; either followed by the device's closing of the new #1 and, in half of them, by its reopening
+    (Review 1 of #4532)."""
 
 
 def _upstream_at(world: World, at: float) -> Repository | None:
@@ -257,6 +268,20 @@ def _adoption_world(rng: random.Random) -> World:
     first = Pull(1, old, old, [(opened_old, shut_old)], [shut_old] if shut_old < gone else [], uid=100101)
     opened = rng.uniform(gone + 2, gone + 200)
     other = rng.random() < 0.7
+    if rng.random() < 0.3:  # the shapes of Review 2 of #4461: the new #1 of the branch, closed, then #2
+        first.other_branch = True
+        shut = rng.uniform(opened + 30, opened + 150)
+        spans, shut_by_hand = [(opened, shut)], [shut]
+        if shut < END - 300 and rng.random() < 0.5:  # Review 1 of #4532: opened again by the device, closed before #2
+            again = rng.uniform(shut + 5, shut + 60)
+            over = rng.uniform(again + 10, again + 150)
+            spans.append((again, over))
+            shut_by_hand.append(over)
+        later = rng.uniform(spans[-1][1] + 20, END - 20)
+        second = Pull(1, new, new, spans, shut_by_hand, uid=100201)
+        third = Pull(2, new, new, [(later, math.inf)], uid=100202)
+        shape = rng.choice(("stale", "split"))
+        return World([old, new], [first, second, third], (shut + 1, later - 1), adopted=True, shape=shape)
     if rng.random() < 0.5:
         second = Pull(1, new, new, [(opened, math.inf)], other_branch=other, uid=100201)
         return World([old, new], [first, second], (opened + 1, END - 5), adopted=True)
@@ -442,7 +467,39 @@ def knowledge(rng: random.Random, write: Write, workers: dict[int, str]) -> list
         for at, state in changes:
             if rng.random() < 0.4:
                 rows.append(Row("github.update_issue", pull, at, task, {**named, "state": state}, {}, state))
+    if write.world.shape:
+        rows += _shaped(rng, write, workers)
     return [row for row in rows if row.at <= write.registered]
+
+
+def _shaped(rng: random.Random, write: Write, workers: dict[int, str]) -> list[Row]:
+    """The rows of a world's shape (`World.shape`) around the new #1 of the branch, before its closing: a read of it
+    that names its head's ID, then a read of the old #1 from the cache (`stale`, of the old #1's branch and ID, open) or
+    its adoption without an ID of its head's repository (`split`), then a read of it again; then the device closes
+    it, and where it was opened again (half of these worlds, Review 1 of #4532) the device reopens it then."""
+    old, new = write.world.pulls[0], write.world.pulls[1]
+    shut = new.spans[0][1]
+    early, middle, late = sorted(rng.uniform(new.opened + 1, shut - 1) for _ in range(3))
+    number, task = write.number(new), workers[new.uid]
+    named = {"repo": REPO, "number": number}
+
+    def read(at: float, pull: Pull, branch: str, cached: bool) -> Row:
+        answer = {"head": {"ref": branch}, "state": "open", "head_repo_id": pull.head.id}
+        return Row("github.get_pull_request", pull, at, workers[pull.uid], named, answer, "open", cached, pull.head.id)
+
+    rows = [read(early, new, write.branch, False), read(late, new, write.branch, False)]
+    if write.world.shape == "stale":
+        rows.append(read(middle, old, write.branch + "/other", True))
+    else:
+        params = {"repo": REPO, "head": write.branch, "base": "develop"}
+        made = {"number": number, "id": new.uid, "existing": True}
+        adoption = Row("github.create_pull_request", new, middle, task, params, made, "open", False, None)
+        adoption.name = REPO.lower()
+        rows.append(adoption)
+    rows.append(Row("github.update_issue", new, shut, task, {**named, "state": "closed"}, {}, "closed"))
+    if len(new.spans) > 1:  # Review 1 of #4532: the device opens it again after the closing
+        rows.append(Row("github.update_issue", new, new.spans[1][0], task, {**named, "state": "open"}, {}, "open"))
+    return rows
 
 
 def draw_write(rng: random.Random, world: World, index: int) -> Write | None:
@@ -569,14 +626,34 @@ def _born(pull: Pull) -> float:
 def _undecided(write: Write, pull: Pull) -> bool:
     """`number_reused` (module docstring): two histories fit every row the device stored of `pull`'s number and give
     different answers - the newer pull request of the number may have begun before or after the write, or before or
-    after a stored row that states a state or names a branch (`_split`)."""
+    after a stored row that states a state which tells which one was open at the write (`_split`): one at or before the
+    write, or the device's own opening again after it (Review 2 of #4461: a row that tells nothing of the write, such
+    as a read after it or one that states nothing, leaves the answer as it is)."""
     split = _split(write, pull)
     if split is None or split[1] >= split[2]:
         return False
     _older, low, high = split
     return low < write.at < high or any(
-        low < row.at < high and (row.state is not None or row.kind in NAMING)
+        low < row.at < high
+        and row.state is not None
+        and (row.at <= write.at or (row.kind == "github.update_issue" and row.state == "open"))
         for row in _number_rows(write, write.number(pull))
+    )
+
+
+def _shut_known(write: Write, pull: Pull) -> bool:
+    """Whether the device's own rows of `pull` say it was over at the write (Review 2 of #4461): merged by then (its
+    outcome), or its newest state stored by then a closing that came from no cache, and no opening again of the device
+    after it."""
+    rows = _of(write, pull)
+    if any(row.kind == "outcome" and row.params["outcome"] == "merged" and row.at <= write.at for row in rows):
+        return True
+    newest = _newest_state(write, pull)
+    return (
+        newest is not None
+        and newest.state == "closed"
+        and not newest.cached
+        and not any(row.kind == "github.update_issue" and row.state == "open" and row.at > write.at for row in rows)
     )
 
 
@@ -645,19 +722,37 @@ def _meant(proof: list[Row]) -> list[Pull]:
 def excuses(write: Write, proof: list[Row], right: Pull | None) -> set[str]:
     """The named cases (module docstring) that explain a wrong answer, judged by the rows `proof`, from the device's
     knowledge: rows of two pull requests only as `number_reused`, and only where two histories fit the device's rows
-    (`_undecided`); none for a pull request the device knows over at the write (`_over`)."""
+    (`_undecided`), or where the right one is among them and the device's rows leave open which of the two every other
+    row is of (`_unplaced`); none for a pull request the device knows over at the write (`_over`)."""
     meant = _meant(proof)
     if len(meant) > 1:
-        return {"number_reused"} if _undecided(write, meant[0]) else set()
+        return {"number_reused"} if _undecided(write, meant[0]) or _unplaced(write, proof, right) else set()
     return _excused(write, meant[0], right)
 
 
+def _unplaced(write: Write, proof: list[Row], right: Pull | None) -> bool:
+    """Whether the rows `proof` of two pull requests hold the right one, and every row of the other one lies where the
+    device's rows leave open which of the two it is of: after the older one's last row that contradicts the newer one,
+    before the newer one's first row that contradicts the older one, with no stored opening between (`_split`). The
+    answer is the right one; the device cannot tell where these rows belong."""
+    split = None if right is None else _split(write, right)
+    if split is None or not any(row.pull is right for row in proof):
+        return False
+    _older, low, high = split
+    return all(low < row.at < high for row in proof if row.pull is not right)
+
+
 def _excused(write: Write, answer: Pull, right: Pull | None) -> set[str]:
+    """The named cases of a wrong `answer`. None for one the device knows over at the write (`_over`), and for one it
+    knows merged or closed then (`_shut_known`) only `number_reused`: what the device did not see of the right one
+    (an unseen opening, Review 2 of #4461) never excuses taking one it knows shut."""
     found: set[str] = set()
     if _over(write, answer):
         return found
     if _undecided(write, answer):
         found.add("number_reused")
+    if _shut_known(write, answer):
+        return found
     if answer.head is not write.written:
         return found | _other_repository(write, answer, right)
     found |= set() if right is None else _right_missed(write, right)
@@ -859,6 +954,20 @@ def _reaches(write: Write) -> list[str]:
             and any(other is not pull and _operations(write, other) for other in write.pulls(write.number(pull)))
         ):
             found.append("adopted")
+    shaped = write.world.shape and len(write.world.pulls) > 1
+    if shaped and any(
+        row.kind == "github.update_issue" and row.pull is write.world.pulls[1] and row.at <= write.at
+        for row in write.rows
+    ):
+        found.append(write.world.shape)  # the closing after the interleaved rows came before the write
+    if shaped and any(
+        row.kind == "github.update_issue"
+        and row.state == "open"
+        and row.pull is write.world.pulls[1]
+        and row.at <= write.at
+        for row in write.rows
+    ):
+        found.append("shape_reopened")  # and the device's reopening after it (Review 1 of #4532)
     return found
 
 
@@ -1021,9 +1130,177 @@ def test_every_simulated_write_names_its_pull_request_or_one_it_cannot_tell_apar
         assert set(tally.seen) <= set(CATEGORIES), stats
         assert tally.reached["reopened"] >= 5, stats
         assert tally.reached["adopted"] >= 5, stats
-        for reached in ("second", "reused_opening", "closed_after_adoption"):
+        for reached in ("second", "reused_opening", "closed_after_adoption", "stale", "split", "shape_reopened"):
             assert tally.reached[reached] >= 5, stats
         assert tally.unexplained == [], tally.unexplained[:3]
+
+    run(rig, body)
+
+
+CREATE = "github.create_pull_request"
+FULL = 10**9
+"""`store.ENOUGH` for the full read: every row of a number as it is."""
+RANDOM_WORLDS = 100
+"""The worlds of `test_the_reduced_read_answers_as_the_full_read_over_random_rows`, each one repository."""
+ASKS = 8
+"""The writes asked of each world of random rows."""
+
+
+def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """One repository with the rows of many classes (Review 1 of #4532): two numbers, two branches, two IDs of a head's
+    repository and three tasks, creations (opening and adopting, with and without IDs, some merged or closed), reads
+    with and without branch, ID and state, `github.get_issue`, closings, reopenings and merge preparations, on a grid of
+    whole seconds so that many rows share a moment, and of each number two more openings and three more adoptions at
+    random moments. The operations to insert and the outcomes of creations."""
+    repo = f"owner/same-{index}"
+    tasks = [TASK, *(str(uuid.uuid5(uuid.UUID(TASK), f"same/{index}/{who}")) for who in range(2))]
+    rows: list[tuple[Any, ...]] = []
+    outcomes: list[tuple[Any, ...]] = []
+    for _row in range(rng.randint(30, 100)):
+        at, number, task = rng.randint(0, 80), rng.choice((1, 1, 2)), rng.choice(tasks)
+        head = rng.choice((5, 7, None))
+        branch = rng.choice(("a", "b", "a", None))
+        state = rng.choice(("open", "closed", None))
+        kind = rng.choices(
+            ("github.get_pull_request", "github.get_issue", "github.update_issue", "github.merge_base", CREATE),
+            (0.35, 0.15, 0.25, 0.1, 0.15),
+        )[0]
+        params: dict[str, Any] = {"repo": repo, "number": number}
+        result: dict[str, Any] = {} if head is None else {"head_repo_id": head}
+        if kind == "github.get_pull_request":
+            if branch is not None:
+                result["head"] = {"ref": branch}
+            if state is not None:
+                result["state"] = state
+        elif kind == "github.get_issue":
+            result = {"pull_request": rng.random() < 0.9, "state": state or "open"}
+        elif kind == "github.update_issue":
+            params["state"] = state or "closed"
+            result = {}
+        elif kind == "github.merge_base":
+            if branch is not None:
+                result["branch"] = branch
+        else:
+            params = {"repo": repo, "head": branch or "a", "base": "develop"}
+            result |= {"number": number, "id": rng.choice((1001, 2001, None)), "existing": rng.random() < 0.5}
+            result = {key: value for key, value in result.items() if value is not None}
+        made = str(uuid.uuid4())
+        rows.append((made, task, kind, params, result, at))
+        if kind == CREATE and rng.random() < 0.25:
+            outcomes.append((made, rng.choice(("merged", "closed")), at + rng.randint(0, 20)))
+    for number in (1, 2):
+        for existing in (False, False, True, True, True):
+            # several openings and adoptions of each number at random moments, adoptions between openings among them
+            # (Review 1 of #4532 at ee9eb262: an adoption is no cut of the reduced read)
+            made = str(uuid.uuid4())
+            head = rng.choice((5, 7, None))
+            result = {"number": number, "existing": existing, "id": rng.choice((1001, 2001, None))}
+            result = {key: value for key, value in (result | {"head_repo_id": head}).items() if value is not None}
+            params = {"repo": repo, "head": rng.choice(("a", "b")), "base": "develop"}
+            rows.append((made, rng.choice(tasks), CREATE, params, result, rng.randint(0, 80)))
+    return repo, rows, outcomes
+
+
+async def _both(conn: AsyncConnection[Any], asked: dict[str, Any]) -> tuple[int | None, int | None]:
+    """The answer of `store.pull_of_branch` by the reduced read (every number with a row read as its classes,
+    `store._reduced`) and by the full read."""
+    answers: list[int | None] = []
+    kept = store.ENOUGH
+    try:
+        for enough in (0, FULL):
+            store.ENOUGH = enough
+            answers.append(await store.pull_of_branch(conn, **asked))
+    finally:
+        store.ENOUGH = kept
+    return answers[0], answers[1]
+
+
+async def _differ(conn: AsyncConnection[Any], asks: list[dict[str, Any]]) -> tuple[int, list[str]]:
+    """Of the asks, how many the full read links, and those whose reduced answer differs (`_both`)."""
+    linked = 0
+    differ: list[str] = []
+    for asked in asks:
+        reduced, full = await _both(conn, asked)
+        linked += full is not None
+        if reduced != full:
+            differ.append(f"{asked['repo']} {asked['branch']} at {asked['at']}: {reduced} != {full}")
+    return linked, differ
+
+
+def test_the_reduced_read_answers_as_the_full_read(rig: Rig) -> None:
+    """Review 1 of #4532: the read of a number as its classes (`store._reduced`, the stretches cut at the creations, the
+    write and the moments `store._pulls` compares with) answers as the read of every row, for every simulated write, by
+    the task's rows and by those of other tasks."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        writes = _writes()
+        await _stored(ck, writes, start)
+        asks = [
+            {
+                "task_id": write.task,
+                "repo": REPO,
+                "branch": write.branch,
+                "at": start + timedelta(seconds=write.at),
+                "others": others,
+                "head_repo": write.moved,
+                "head_repo_id": write.write_id,
+                "head_repo_kept": write.kept,
+            }
+            for write in writes
+            for others in (False, True)
+        ]
+        async with ck.contexts.sessions.transaction() as conn:
+            linked, differ = await _differ(conn, asks)
+        print(f"reduced read: {len(asks)} simulated writes compared, {linked} linked, {len(differ)} differ")
+        assert differ == [], differ[:5]
+        assert linked >= len(asks) // 10, (len(asks), linked)
+
+    run(rig, body)
+
+
+def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) -> None:
+    """Review 1 of #4532: as `test_the_reduced_read_answers_as_the_full_read`, for writes into worlds of random rows
+    with many classes (`_random_world`), by the task's rows and by those of other tasks."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        rng = random.Random(4532)
+        worlds = [_random_world(rng, index) for index in range(RANDOM_WORLDS)]
+        inserts = [
+            (made, session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), start + timedelta(seconds=at))
+            for _repo, rows, _outcomes in worlds
+            for made, task, kind, params, result, at in rows
+        ]
+        shut = [
+            (made, outcome, *[start + timedelta(seconds=at)] * 2)
+            for _repo, _rows, outcomes in worlds
+            for made, outcome, at in outcomes
+        ]
+        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+            await cur.executemany(INSERT, inserts)
+            await cur.executemany(OUTCOME, shut)
+        asks = [
+            {
+                "task_id": TASK,
+                "repo": repo,
+                "branch": rng.choice(("a", "b")),
+                "at": start + timedelta(seconds=rng.randint(0, 100) + rng.choice((0, 0.5))),
+                "others": rng.random() < 0.3,
+                "head_repo": rng.choice((repo, FORK)),
+                "head_repo_id": rng.choice((5, 7, None)),
+                "head_repo_kept": rng.random() < 0.3,
+            }
+            for repo, _rows, _outcomes in worlds
+            for _ask in range(ASKS)
+        ]
+        async with ck.contexts.sessions.transaction() as conn:
+            linked, differ = await _differ(conn, asks)
+        print(f"reduced read: {len(asks)} writes into random rows compared, {linked} linked, {len(differ)} differ")
+        assert differ == [], differ[:5]
+        assert linked >= len(asks) // 10, (len(asks), linked)
 
     run(rig, body)
 

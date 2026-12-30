@@ -258,7 +258,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
-    "heavy_rows": "success",
+    "heavy_rows_v2": "success",
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
@@ -402,7 +402,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "wording": False,
         "merge_methods": [],
         "red_checks": True,
-        "heavy_rows": "pending",  # nobody knows a verdict without the lists
+        "heavy_rows_v2": "pending",  # nobody knows a verdict without the lists
         "light_unread": True,
         "migrations_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)

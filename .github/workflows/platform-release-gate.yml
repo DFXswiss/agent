@@ -58,7 +58,7 @@
 # staging commit, which the owner refused ("auf dem neusten commit, da verlange ich grüne ci"). The status stays
 # forgeable by a workflow a branch adds, as above.
 #
-# It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
+# It starts nothing, and no other workflow, no schedule and no person starts a heavy suite in the CI (ADR-4554). The
 # gate only reads docs/platform/test-results.csv and docs/platform/measurements/response-times.csv, at exactly the
 # head, so no heavy suite runs on a staging head; what the release needs of them says "What a pull request tests and
 # measures": https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md

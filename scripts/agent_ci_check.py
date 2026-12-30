@@ -2,16 +2,14 @@
 
     python3 -I scripts/agent_ci_check.py platform|legacy|static|web
 
-The CI controller (spec 16 section 18.1) runs it as root in a fresh CI VM, in `/workspace`, which holds the head's
-files from GitHub's archive (no `.git`), with the head it checks as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`,
+The CI controller (spec 16 section 18.1) runs it as root in a fresh CI VM, in `/workspace`, which holds the head's files
+from GitHub's archive (no `.git`), with the head it checks as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`,
 `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` (`agent_runner.ci.area.head_env`). The VM holds no credential, and this
 script needs none: the repository is public. It runs each suite with the steps, options and gates of its GitHub
-workflow, on the merge of the head into its base, as GitHub tests a pull request. The heavy GitHub workflows
-(`test.yml`, `platform-runner.yml`, `platform-web.yml`) run only on a person's order there (ADR-863, ADR-889,
-ADR-2559); this script keeps the
-pull request selection they had: `platform` runs what `scripts/ci_plan.py` selects for the change. Which check
-runs is what `.agent/ci.json` names, and that is `static` alone, a light one: `platform`, `legacy` and `web` are heavy,
-and no heavy check runs in the CI (ADR-4552).
+workflow, on the merge of the head into its base, as GitHub tests a pull request. The workflows of the heavy suites are
+removed (ADR-4554); this script keeps the pull request selection they had: `platform` runs what `scripts/ci_plan.py`
+selects for the change. Which check runs is what `.agent/ci.json` names, and that is `static` alone, a light one:
+`platform`, `legacy` and `web` are heavy, and no heavy check runs in the CI (ADR-4552).
 
 1. **History** (`history`): many tests compare with the target branch (`test_legacy_untouched`, `test_hygiene`,
    `scripts/ci_plan.py`). The script makes `/workspace` a git checkout of the head without touching a file: `git
@@ -28,7 +26,7 @@ and no heavy check runs in the CI (ADR-4552).
 3. **Tools** (`tools`): what GitHub's runner image has and the CI image does not - PostgreSQL 16, Node.js of
    `web/.nvmrc`, Rust (`rustup`, the OPAQUE binding needs 1.85), a virtual environment with the package - and an
    account `ci`: PostgreSQL's `initdb` refuses root, and GitHub runs its jobs as such an account too. Only the guest
-   tests that need root (`-m linux`) run as root, as `platform-guest-linux.yml` runs them with `sudo`.
+   tests that need root (`-m linux`) run as root, with `sudo`.
    A work image that carries them (images/README.md, "Node.js runtimes" and "CI toolchains") saves the installs:
    PostgreSQL 16 without apt (a fresh cluster of this job), the Node.js of `web/.nvmrc`, the Rust of the head's pin
    with this job's own CARGO_HOME, and the hash-checked wheels into this job's own virtual environment; each is used
@@ -114,10 +112,9 @@ WEB_PATHS = (
     "contracts/**",
     "tests/vectors/**",
     "src/agent_platform/guide.md",
-    ".github/workflows/platform-web.yml",
 )
-"""The `paths` `platform-web.yml` had while it ran on pull requests (ADR-854); since ADR-889 it is a heavy suite that
-runs only by hand, and these paths keep the scope of the platform check `web`."""
+"""The scope of the platform check `web`: the `paths` its former workflow had while it ran on pull requests
+(ADR-854)."""
 LEGACY_ALWAYS = (
     "scripts/pytest_shard.py",
     "tests/platform/conftest.py",
@@ -571,7 +568,7 @@ def needed(name: str, files: Sequence[str]) -> str | None:
     if name == "static" and files and not any(matches(path, (*STATIC_PATHS, *MARKDOWN_PATHS)) for path in files):
         return "no file platform-static.yml checks changed"
     if name == "web" and files and not any(matches(path, WEB_PATHS) for path in files):
-        return "no file platform-web.yml checks changed"
+        return "no file the web checks read changed"
     if name == "legacy" and not legacy_needed(files):
         return "only platform areas changed (ADR-001); the legacy suite has nothing to check"
     return None

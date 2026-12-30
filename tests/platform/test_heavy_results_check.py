@@ -21,13 +21,9 @@ from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
-import yaml
-
-from tests.platform import ci_workflows, dispatch_status
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "heavy_results_check.py"
-WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 def load() -> ModuleType:
@@ -68,8 +64,8 @@ FILES = {
 }
 
 
-def suite(name: str, called_by: str | None = None) -> dict[str, Any]:
-    return {"name": name, "workflow": f"{name}.yml", "called_by": called_by, "check": None}
+def suite(name: str) -> dict[str, Any]:
+    return {"name": name, "workflow": None, "called_by": None, "check": None}
 
 
 def kind(name: str, in_suite: str, discovery: str | None, *commands: str, **more: Any) -> dict[str, Any]:
@@ -81,7 +77,7 @@ def definition() -> dict[str, Any]:
     return {
         "schema": "heavy-suites/v2",
         "max_age_hours": 72,
-        "suites": [suite("unit"), suite("web", "unit"), suite("platform-web-e2e")],
+        "suites": [suite("unit"), suite("web"), suite("platform-web-e2e")],
         "kinds": [
             kind("pytest", "unit", "pytest", "pytest -n 4 {paths}", "pytest -m timing {paths}"),
             kind("vitest", "web", "vitest", "npx vitest run {paths}", directory="web"),
@@ -1527,68 +1523,35 @@ def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
     assert [name for name in lost if holds_a_test.search((ROOT / name).read_text(encoding="utf-8"))] == []
 
 
-def workflow(name: str) -> dict[Any, Any]:
-    loaded: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
-    return loaded
+FORMER = ("workflow", "called_by", "check")
 
 
-WITHOUT_A_STATUS = {"platform-hub-volume.yml"}
-"""Heavy suites whose dispatched run posts no commit status (ADR-2111) and that no newer commit cancels."""
+def test_no_workflow_and_no_check_of_the_ci_is_named_for_a_suite() -> None:
+    """No heavy suite runs in the CI (ADR-4554). The keys stand there, empty: the release gate of an older commit
+    reads the definition with its own `scripts/heavy_tests.py`, which asks for them."""
+    suites = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))["suites"]
+    assert {(entry["name"], key): entry[key] for entry in suites for key in FORMER} == {
+        (entry["name"], key): None for entry in suites for key in FORMER
+    }
 
 
-def literal(text: str, name: str) -> Any:
-    """The value of the constant `name` in Python source."""
-    found = re.search(rf"^{name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
-    assert found is not None, name
-    return ast.literal_eval(found.group(1))
+@pytest.mark.parametrize("key", FORMER)
+def test_a_suite_that_names_a_start_in_the_ci_is_refused(repository: Repository, key: str) -> None:
+    repository.definition["suites"][0][key] = "unit.yml"
+    repository.write("tests/platform/heavy-suites.json", json.dumps(repository.definition))
+    with pytest.raises(heavy.DefinitionError, match="no workflow and no check of the CI runs a heavy suite"):
+        heavy.load(repository.root)
 
 
-def test_the_workflows_of_the_definition(committed: Any) -> None:
-    names = {suite.name: suite.workflow for suite in committed.suites}
-    for entry in committed.suites:
-        assert workflow(entry.workflow)["name"] == entry.name
-        if entry.called_by:
-            uses = {job.get("uses") for job in workflow(names[entry.called_by])["jobs"].values()}
-            assert f"./.github/workflows/{entry.workflow}" in uses
-
-
-JOBS: dict[str, dict[str, tuple[str, ...]]] = {
-    "test.yml": {"shard": ("legacy",)},
-    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",)},
-    "platform-guest-linux.yml": {"guest-linux": ("linux as root",), "linux-root": ("linux as root",)},
-    "platform-hub-volume.yml": {"volume": ("volume",)},
-    "platform-web.yml": {
-        "web": ("web checks",),
-        "vitest": ("vitest coverage", "vitest"),
-        "e2e-static": ("e2e static checks",),
-    },
-    "platform-web-e2e.yml": {
-        "shard": ("playwright", "playwright devices", "playwright volume", "playwright performance"),
-    },
+SELECTED: dict[str, set[str]] = {
+    "legacy": set(),
+    "platform": {"not linux and not live"},
+    "linux as root": {"linux"},
+    "volume": {"volume"},
 }
-"""The jobs of the heavy suites that test, each with the kinds of the runs that hold what it tests (ADR-2663, "What each
-job of a suite is now")."""
-
-SKIPPING = ("legacy", "platform")
-"""The kinds whose runs select the tests marked `timing` as well, which every run skips because only a measuring run of
-the response times judges a time (ADR-3753): so the report of a run names each of its tests. The jobs of the suites
-leave them out, so the job `enter` of heavy-results.yml reports their skips there, and a run still passes by its other
-tests alone (`test_a_run_whose_marked_tests_no_job_reports_is_judged_by_its_other_tests` of
-test_last_test_results.py)."""
-
-WITHOUT_A_ROW = {
-    "test.yml": {"pytest", "cancelled"},
-    "platform-runner.yml": {"plan", "guest-linux", "combine", "cancelled"},
-    "platform-guest-linux.yml": set(),
-    "platform-hub-volume.yml": set(),
-    "platform-web.yml": set(),
-    "platform-web-e2e.yml": {"vitest", "merge", "cancelled"},
-}
-"""The other jobs: they prepare others (`plan`), call another suite (`guest-linux`), post a status (`cancelled`), or
-judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`, and `vitest` of
-platform-web-e2e: the coverage gates)."""
-
-
+"""The marker expressions of the kinds that run pytest: together they leave out only the tests against live services.
+None names the marker `timing`: every run skips these tests, and its report names them, because only a measuring run of
+the response times judges a time (ADR-3753)."""
 PROJECTS = {
     "playwright": {"desktop", "mobile", "mobile-iphone"},
     "playwright devices": {"devices", "attention-volume", "mobile-devices", "mobile-iphone-devices"},
@@ -1598,117 +1561,38 @@ PROJECTS = {
 """The projects of the browser suite that open the specs of each kind (`web/playwright.config.ts`)."""
 
 
-def test_every_job_of_a_heavy_suite_is_in_runs_or_needs_no_row(committed: Any) -> None:
-    suites = {suite.name: suite.workflow for suite in committed.suites}
-    for file in suites.values():
-        assert sorted(workflow(file)["jobs"]) == sorted([*JOBS[file], *WITHOUT_A_ROW[file]]), file
-    held = {(file, kind) for file, jobs in JOBS.items() for kinds in jobs.values() for kind in kinds}
-    assert held == {(suites[committed.kinds[run.kind].suite], run.kind) for run in committed.runs}
-
-
-def commands_of(file: str, key: str) -> str:
-    """The commands of a job; a target of the Makefile stands for its recipe as well."""
-    text = "\n".join(step.get("run", "") for step in workflow(file)["jobs"][key]["steps"])
-    recipes = re.split(r"^([\w-]+):.*\n", (ROOT / "Makefile").read_text(encoding="utf-8"), flags=re.MULTILINE)
-    targets = dict(zip(recipes[1::2], recipes[2::2], strict=True))
-    return "\n".join([text, *(recipe for name, recipe in targets.items() if f"make {name}" in text)])
-
-
-def checks_of_job(file: str, key: str) -> list[str]:
-    """The commands of a job that check something: neither the report of its status, nor the question whether
-    its branch has a pull request, nor an installation."""
-    asked = [step for step in workflow(file)["jobs"][key]["steps"] if step.get("name") != dispatch_status.BRANCH_STEP]
-    steps = [step for step in asked if "workflow_dispatch" not in str(step.get("if"))]
-    lines = [line for step in steps for line in step.get("run", "").splitlines()]
-    return [line for line in lines if not re.match(r"npm ci\b|python3 -m pip install\b", line)]
-
-
-def single(commands: list[str]) -> list[str]:
-    """The commands with each target of a `make` as one of its own, without its options and variables."""
-    found = []
-    for command in commands:
-        words = [word for word in command.split() if not word.startswith("-") and "=" not in word]
-        found += [f"make {target}" for target in words[1:]] if words[0] == "make" else [command]
-    return sorted(found)
-
-
 def selections(text: str) -> set[str]:
     """The marker expressions with which pytest is started."""
     return set(re.findall(r'-m "?((?:not )?\w+(?: and (?:not )?\w+)*)"? (?:--junitxml|-s\b)', text))
 
 
-def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
-    """A job and the runs that hold its tests leave out the same markers, start the same checks and open the same
-    projects of the browser suite, so no test of a job is lost between two rows; only the marker `timing` is left out
-    by the jobs alone (`SKIPPING`)."""
-    for file, jobs in JOBS.items():
-        found: dict[str, set[str]] = {}
-        for key, names in jobs.items():
-            text = commands_of(file, key)
-            for name in names:
-                found[name] = found.get(name, set()) | selections(text)
-                kind = committed.kinds[name]
-                if kind.job:
-                    assert kind.job == workflow(file)["jobs"][key].get("name", key)
-                    assert single(kind.commands) == single(checks_of_job(file, key)), name
-        for name, chosen in found.items():
-            started = selections(" ".join(committed.kinds[name].commands))
-            assert all(("not timing" in text) == (name in SKIPPING) for text in chosen), name
-            assert started == {re.sub(r"(?: and )?not timing", "", text) for text in chosen} - {""}, name
-    for name in SKIPPING:
-        assert "timing" not in " ".join(committed.kinds[name].commands), name
-    for name in ("platform", "linux as root", "volume"):
-        assert selections(" ".join(committed.kinds[name].commands)), name
+def test_the_runs_of_all_kinds_select_every_test(committed: Any) -> None:
+    """The kinds leave out only the markers another kind selects, and open every project of the browser suite, so no
+    test is lost between two rows."""
+    started = {name: " ".join(kind.commands) for name, kind in committed.kinds.items()}
+    assert {name: selections(started[name]) for name in started if "pytest" in started[name]} == SELECTED
+    assert not [name for name, text in started.items() if "timing" in text]
     plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
     lists = re.findall(r"projects\(([^)]*)\)|PERFORMANCE = \[([^\]]*)\]", plan)
     planned = set(re.findall(r"'([\w-]+)'", " ".join(part for pair in lists for part in pair)))
     assert planned == set().union(*PROJECTS.values())
     opened = {
-        name: set(re.findall(r"--project=([\w-]+)", " ".join(committed.kinds[name].commands)))
-        for name in JOBS["platform-web-e2e.yml"]["shard"]
+        name: set(re.findall(r"--project=([\w-]+)", text))
+        for name, text in started.items()
+        if "playwright test" in text
     }
     assert opened == PROJECTS
-
-
-def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
-    """The run a person orders calls every suite that no other suite calls, so each required row can get a result."""
-    started = {suite.workflow for suite in committed.suites if not suite.called_by}
-    calls = [job["uses"] for job in workflow("heavy-results.yml")["jobs"].values() if "uses" in job]
-    assert sorted(calls) == sorted(f"./.github/workflows/{file}" for file in started)
-    files = {suite.workflow for suite in committed.suites}
-    tests = ROOT / "tests" / "platform"
-    rule, hold, parity = (
-        (tests / f"test_{name}.py").read_text(encoding="utf-8")
-        for name in ("ci_start_rule", "review_hold", "staging_ci_parity")
-    )
-    assert literal(rule, "HEAVY_SUITES") == started - WITHOUT_A_STATUS
-    assert set(literal(hold, "HEAVY")) == started - WITHOUT_A_STATUS
-    by_hand = re.search(r'"name",\s*(\[[^\]]*\]),?\s*\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
-    assert by_hand is not None
-    assert files <= set(ast.literal_eval(by_hand.group(1)))
-    assert dispatch_status.HEAVY_STEPS.keys() == files - WITHOUT_A_STATUS
-    for file in files:
-        cells = ci_workflows.WORKFLOWS[file]
-        assert {cells[branch] for branch in ci_workflows.BRANCHES} == {ci_workflows.NONE}, file
-    triggers = (ROOT / "src" / "agent_hub" / "prflow" / "triggers.py").read_text(encoding="utf-8")
-    dispatched = re.search(r'"event:workflow_dispatch",.*?for name in (\(.*?\))', triggers, re.DOTALL)
-    assert dispatched is not None
-    assert files | {"due-tests.yml"} < set(ast.literal_eval(dispatched.group(1)))
-    checks = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))["checks"]
-    assert [entry["name"] for entry in checks if entry.get("kind", "heavy") == "heavy"] == []
-    assert {suite.check for suite in committed.suites} == {None}
 
 
 def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None:
     names = sorted(suite.name for suite in committed.suites)
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == names
-    assert "missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`)" in contributing
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
     spec = (ROOT / "docs" / "platform" / "spec" / "07-testing.md").read_text(encoding="utf-8")
     for text, form in (
-        (protocol, r"The repository's heavy suites on GitHub Actions \(([^)]*)\)"),
-        (spec, r"The heavy\s+suites \(([^)]*)\) run only"),
+        (protocol, r"The repository's heavy suites \(([^)]*)\) never run in the CI"),
+        (spec, r"The heavy\s+suites \(([^)]*)\) never run in the CI"),
     ):
         found = re.search(form, text)
         assert found is not None, form

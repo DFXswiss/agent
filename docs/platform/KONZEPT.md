@@ -4434,6 +4434,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
   Den Rest von E-93 schließen die Arbeitspakete von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md); die übrigen Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
   Ergänzt am 2026-12-22: Die Bestandsaufnahme jeder Anfrage an GitHub mit dem Entscheid je Lesung und der Aufteilung in Pakete liegt als Vorschlag vor: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) und [github-request-inventory.md](github-request-inventory.md).
+- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload has to order a comparison with the source, which the central synchronizer must carry out at once in the background (not built yet); every other on-demand read stays excluded.
+  The periodic reassessment of point 5 may only be a safety net beside the prompt one.
 
 <a id="e-94"></a>
 
@@ -4694,6 +4696,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
+- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload has to order a comparison with the source in the background, while the page keeps showing the stored state and shows that the comparison runs (not built yet).
 
 <a id="e-102"></a>
 
@@ -4817,6 +4820,36 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-30: „wenn der implementator codex ist dann muss es auch review 1 sein, implementator und review 1 machen wir immer mit demselben programm“.
 - **Bezug:** Keeps [E-76](#e-76) (the hub decides the program), [E-80](#e-80) (a review comment names the model that really ran) and [E-87](#e-87) (100 ms).
 - **Umsetzung:** built – [ADR-4487](adr/4487-review-1-runs-the-implementers-agent-program.md), pull requests #4487 and #4517.
+
+<a id="e-105"></a>
+
+### E-105 – Every event reaches the user in under one second, event-based
+
+- **Datum:** 2026-12-30
+- **Rule:**
+  1. **Instant.**
+     Anything that alters what the user sees must appear in the open app within one second of the moment the platform is able to know of it.
+  2. **Pushed from end to end.**
+     The source has to announce the event, the hub has to forward it immediately, and the app has to take it from a connection of the Agent API it keeps open.
+  3. **Never by an interval.**
+     No event may arrive in the hub or on a page through a scheduled job, a timer or repeated polling, however short the interval.
+  4. **Reload compares for real.**
+     A user's Reload must start a fresh comparison with the source immediately, and the page has to show that it is in progress until its result has arrived.
+     The hub has to carry it out in the background, for GitHub through the central synchronizer; the request must not wait for it, and the page has to keep the stored state meanwhile.
+  5. **Reconnect and catch up.**
+     A broken connection must come back without any action of the user and deliver immediately what was missed.
+  6. **Periodic comparison only as a safety net.**
+     It is allowed solely as an extra that detects lost events, and each one it detects must be logged as a defect of the event path.
+  7. **No silent exception.**
+     If a source provably provides no events, the pull request has to state the source, the evidence and the fastest way that remains, and the owner decides before the merge.
+  8. **Violations are defects, old and new.**
+     An existing one awaits repair and justifies nothing; an added or changed path that breaks the rule is a merge blocker of every review.
+- **Bezug:** The full text is `CONTRIBUTING.md`, "Hard rule: every event reaches the user in under one second, event-based".
+  Changes [E-93](#e-93) point 3 and [E-101](#e-101) point 3 in one place: the comparison a user orders with Reload is the one read a person's action may cause, and only the hub may make it in the background, for GitHub the central synchronizer; no request, check, release or merge may.
+  Keeps the rest of both rules, the periodic reassessment of E-93 point 5 included, which may only be a safety net beside the prompt one.
+  Keeps [E-87](#e-87): the hub times an open stream to the start of its response, and `GET /v1/stream` stands in the [list of the response times](measurements/response-times.csv).
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md`, `REVIEW.md` ("Hard rule: every event reaches the user in under one second") and `README.md`.
+  What the built state still does by an interval stands under [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5176,6 +5209,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die vollständige Liste steht in [repository-access/inventory.md](repository-access/inventory.md)
   - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md).
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
+- Regel / Stelle: [E-105](#e-105) Events in under one second
+  - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    A Reload reads what the hub stored last and orders no comparison with the source.
+    A periodic comparison does not log an event it finds as a defect of the event path everywhere.
+    [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
+    `AGENTS.md` does not name the rule yet
+  - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
@@ -5241,7 +5281,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Zeigen sie den Merge nach 10 Minuten nicht, endet er `failed` mit `merge_unconfirmed`, nie `refused` (Review 1 von #4332 bei c75779de): Der Hub kennt nur die Zeit, zu der er die Daten schrieb, nicht die, zu der er GitHub fragte, also schliesst kein Lesestand einen Merge aus; Auto-Merge zählt das als unklar gegen den Head und fragt den offenen Head erneut an, höchstens `MAX_REFUSALS`-mal.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
-    `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen.
+    `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen mit dem Verzeichnis, in dem jede steht.
+    Steht der Commit eines Laufs, dessen Pull Request noch fehlt, nach einem abgebrochenen Durchgang schon am Zweig, liest er auch diesen einen Commit.
+    Ist der offene Pull Request in Konflikt oder fehlt sein Text noch, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).

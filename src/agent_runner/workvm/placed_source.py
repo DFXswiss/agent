@@ -101,6 +101,9 @@ It bounds the wait of this caller alone and decides nothing about the VM or wher
 of a resume (300 s) is longer on purpose and ends one nobody waits for. A caller that stops waiting tells the hub
 `stop`, as one that is cancelled does, so no VM boots for nobody; the disk stays, and the next call resumes it again.
 Without a bound a hub that gives no word would hold the call for ever."""
+TRAVEL_SECONDS = 3600.0
+"""The longest one call may take while its input or output moves on (`PlacedShell`): the largest workspace at a modest
+rate, as `agent_hub.runplace.stream.STREAM_SECONDS` for the workspace of a placed run."""
 START_ENDED = "The central VM request ended."
 
 
@@ -168,7 +171,12 @@ class PlacedShell:
     so every caller of `Deps.shell_for` reads both alike; such an answer names in `lost` what is known of the call.
     While a call has no stream it asks `ended` every `QUEUE_POLL` whether the hub ended the placement: nobody answers it
     then, so it ends at once. `spawn` starts a long-lived process over the same stream (`browser_live.spawn_process`
-    takes it for the VM's own)."""
+    takes it for the VM's own).
+
+    **The time of a call** is that of the VM's own shell, where an input or output has no way to travel. So it counts
+    from the last record that brought either of them further than any attempt before (`remote.Sent.moved`), at most
+    `TRAVEL_SECONDS` in all: a workspace of some hundred MB reaches its VM over a slow line too, and a transfer that
+    stands still, or only repeats what it had sent, ends the call after its time as before."""
 
     def __init__(
         self,
@@ -203,9 +211,7 @@ class PlacedShell:
         call, watch = asyncio.ensure_future(answered()), asyncio.ensure_future(self._hopeless(sent))
         both: set[asyncio.Future[Any]] = {call, watch}
         try:
-            # the call's own time and the stream's margin once for all attempts, as one call of the VM's shell
-            async with asyncio.timeout(timeout + remote.MARGIN):
-                await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
+            await _within(both, sent, timeout + remote.MARGIN)
             if not call.done():
                 raise WorkVmError("workvm_unavailable")
             found = call.result()
@@ -289,6 +295,19 @@ def _left() -> float:
     call (`jobs.ANSWER_BY`)."""
     due = jobs.ANSWER_BY.get()
     return QUEUE_POLL if due is None else min(QUEUE_POLL, due - time.monotonic())
+
+
+async def _within(tasks: set[asyncio.Future[Any]], sent: remote.Sent, seconds: float) -> None:
+    """Returns once one of `tasks` is done; `TimeoutError` when `seconds` - the call's own time and the stream's margin
+    - passed for all attempts together since the call began or last moved on (`PlacedShell`, "The time of a call")."""
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    last = began + max(seconds, TRAVEL_SECONDS)
+    while (left := min((sent.moved or began) + seconds, last) - loop.time()) > 0:
+        done, _ = await asyncio.wait(tasks, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        if done:
+            return
+    raise TimeoutError
 
 
 async def _stopped(*tasks: asyncio.Future[Any]) -> None:

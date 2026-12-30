@@ -1,5 +1,5 @@
-"""The outputs of the job `plan` of `.github/workflows/platform-runner.yml`: what this run tests, as `name=value` lines
-for `$GITHUB_OUTPUT`.
+"""What a run of the platform suite tests, as `name=value` lines in the form of `$GITHUB_OUTPUT`. No
+workflow runs it any more (ADR-4554).
 
 A pull request (`EVENT=pull_request`) tests what its change touches: `affected_tests.plan` of the files that differ
 between the merge base with its target branch (`origin/$BASE_REF`) and the checked-out merge. Every other event (a
@@ -13,8 +13,7 @@ and its test files of `tests/platform/tool/realhub`, dealt out by the measured s
 out) and `realhub_count`. On stderr, in the log of `plan`, it names every test file that runs in pieces of its tests in
 separate shards because it alone holds more than `SHARD_SECONDS` (`PYTEST_SHARD_SPLIT`), and a run that needs more than
 `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). It fails, naming them, when a test file of the run has no
-entry in `tests/platform/shard_seconds/` (`affected_tests.unmeasured`). The web client runs by the path filter of
-`platform-web.yml`.
+entry in `tests/platform/shard_seconds/` (`affected_tests.unmeasured`).
 
 `STORAGE_COMPARISON` (the input `storage_comparison` of a manual run) names test files, separated by spaces: then
 `platform` plans only these, each in two parts, one per storage of the test database (`COMPARED`), and no shard or guest

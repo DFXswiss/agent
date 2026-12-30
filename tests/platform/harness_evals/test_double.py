@@ -782,6 +782,8 @@ def test_a_command_runs_in_the_work_vm_and_brings_its_files_back(bench: Bench, m
         call(platform, "workvm_sync", direction="from_vm", path="../private")
     with pytest.raises(ToolError, match="params_invalid"):
         call(platform, "workvm_sync", direction="from_vm")
+    with pytest.raises(ToolError, match="not_found"):  # no run of the double keeps result files
+        call(platform, "workvm_sync", direction="from_run", run_id="tr-0123456789ab", path=f"repos/{REPO}")
 
 
 def test_a_long_command_goes_on_and_is_stopped(bench: Bench, make_case: Make) -> None:

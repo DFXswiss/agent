@@ -13,6 +13,7 @@
 - Your workspace is mirrored to `/workspace` before each command, so your latest edits are there.
   Build output, logs and reports go outside `repos/`, where they would count as a change.
   Files the VM made come back only with `workvm_sync`, direction `from_vm` and a `path`, a directory of the workspace.
+  The files a `test.run` kept (`files`) come with direction `from_run`, its `run_id` and a `path`, without a work VM.
 - `workvm_browse` is the browser for automation and for apps that run in the VM; its screenshots land in your
   workspace.
   For longer flows run a Playwright script; Chromium and Playwright are installed.

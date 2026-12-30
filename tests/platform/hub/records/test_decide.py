@@ -280,7 +280,7 @@ def kept_facts(**changes: Any) -> str:
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
-    data["heavy_rows"] = "success"
+    data["heavy_rows_v2"] = "success"
     data["merge_methods"] = list(facts.merge_methods or ())
     return json.dumps(data)
 
@@ -501,7 +501,7 @@ def pull_of(*bodies: str) -> graphql.Pull:
 
 def read(writer: psycopg.Connection[Any], scene: Scene, pull: graphql.Pull, *, records: bool) -> None:
     repo = pulls.Repo(scene.repo, scene.org, NAME, None, "develop", None, "ok", None, None, ())
-    context = pulls.Context(frozenset(), records_decide=records)
+    context = pulls.Context(records_decide=records)
     with writer.transaction():
         pulls.write_pull(writer, repo, pull, context, cause="read", now=NOW)
 

@@ -1,5 +1,10 @@
 # agent
 
+> **Hard rule: every event must reach the user in under one second, event-based.**
+> News has to be pushed from the source to the open app; nothing the user sees may depend on a timer, and a periodic comparison may only catch what the push lost.
+> The built state does not meet this everywhere yet: every path that still depends on an interval is a defect and justifies no new one.
+> The binding text for every change: [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based).
+
 This repository holds the agent work of DFX: the local session-store client `agent` (below), the legacy hub
 `agent-core` ([further below](#agent-core-legacy-hub)) and the platform of agent.dfx.swiss (hub, web client, runner,
 guest, contracts and tests; entry: [docs/platform/README.md](docs/platform/README.md)). The former repository
@@ -236,6 +241,8 @@ agent watch error-fix   # one scan; find-or-create implement task + isolated wor
 agent supervise --session ID [--repo OWNER/REPO --number N] [--once|--follow]
 # agent knock (daemon, no --once) polls configured usage sources, pending, pr.merged, github pending, mail pending, errors, and error-fix every 60s; each window-usage and rpc-usage account no more often than its configured poll_seconds; token keep-alive (at most every 5 minutes, when `token_keepalive` is set)
 ```
+
+That `agent knock` learns of pending requests of the hub, merged pull requests, mail and errors only by its 60-second poll is a defect under the [hard rule](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based), not the intended design; the session inbox itself wakes it by a database notification.
 
 The token keep-alive and `agent account-login` are described in [docs/ai-accounts.md](docs/ai-accounts.md#token-keep-alive).
 
