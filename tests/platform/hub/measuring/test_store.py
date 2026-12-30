@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -10,7 +12,9 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import migrate
 from agent_hub.measuring import rules, store
+from tests.platform.hub.conftest import HubDatabase
 
 NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
 HEAD, LISTS = "a" * 40, ["d" * 40, "e" * 40]
@@ -469,6 +473,45 @@ def test_the_device_of_a_lost_vm_is_kept_in_the_history(writer: psycopg.Connecti
         (str(jobs["tasks"].job_id),),
     ).fetchall()
     assert kept == [(str(DEVICE),)]
+
+
+def test_the_migration_raises_a_total_below_the_largest_vm(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """MIG-01 for migration 20261230130300_measuring_bounds_hold: it applies on the previous schema with data. A stored
+    `total_cores` below 16 becomes 16 and the history keeps the value it had; one the table takes stays as it is."""
+    migrations = Path(migrate.__file__).with_name("migrations")
+    own = migrations / "20261230130300_measuring_bounds_hold.sql"
+    files = [path for path in sorted(migrations.glob("*.sql")) if path.name < own.name]
+    for path in files:
+        shutil.copy(path, tmp_path / path.name)
+    assert migrate.run_migrate(hub_db.migrate_env(), directory=tmp_path) == (f"applied {len(files)}", 0)
+    task, group = UUID(uuid7()), UUID(uuid7())
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer, writer.transaction():
+        writer.execute(
+            "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+            " VALUES (%s, false, %s, %s, %s, 0, 'h')",
+            (ORG, group, PERSON, NOW),
+        )
+        writer.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+            (task, ORG, group, PERSON, NOW, NOW, NOW),
+        )
+        for org, cores in ((ORG, 15), (OTHER, 17)):
+            writer.execute(
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, total_cores, set_by, set_at)"
+                " VALUES (%s, %s, 30, %s, %s, %s)",
+                (org, task, cores, PERSON, NOW),
+            )
+    shutil.copy(own, tmp_path / own.name)
+    assert migrate.run_migrate(hub_db.migrate_env(), directory=tmp_path) == (f"applied {len(files) + 1}", 0)
+    with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        now = dict(writer.execute("SELECT org_id, total_cores FROM hub.measuring_setting").fetchall())
+        kept = writer.execute(
+            "SELECT op, row_key ->> 'org_id', old_values ->> 'total_cores' FROM hub.row_history"
+            " WHERE table_name = 'measuring_setting'"
+        ).fetchall()
+    assert now == {ORG: 16, OTHER: 17}
+    assert kept == [("update", str(ORG), "15")]
 
 
 def test_a_whole_night_of_one_repository_is_planned_and_stopped(writer: psycopg.Connection[Any], repo: UUID) -> None:

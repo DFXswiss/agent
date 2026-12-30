@@ -296,7 +296,7 @@ def test_the_bounds_have_a_default_and_keep_what_is_not_named(desk: Desk, seed: 
     details = desk.fleet.rows("SELECT detail FROM hub.audit WHERE action = 'measuring_setting.set' ORDER BY seq")
     assert [(detail["free_percent"], detail["total_vms"]) for (detail,) in details] == [(50, 8), (50, 7), (20, 7)]
     limits = {"device_vms": (0, 5), "device_cores": (0, 7), "total_vms": (0, 33), "total_cores": (15, 65)}
-    for name, refused in limits.items():
+    for name, refused in {**limits, "free_percent": (-1, 91)}.items():
         for value in (*refused, None):  # null names no value: only an absent name keeps the one there is
             pointed = setting(desk, task, status=400, **{name: value})
             assert (pointed["error"], pointed["detail"]) == ("request_invalid", {"pointers": [f"/{name}"]})

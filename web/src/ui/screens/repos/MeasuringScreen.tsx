@@ -16,6 +16,7 @@ import {
   FREE_PERCENT_MAX,
   type Measured,
   nameOf,
+  type Numbers,
   type RunPage,
   saveSetting,
   type Setting,
@@ -176,36 +177,43 @@ function within(text: string, min: number, max: number): number | null {
   return value !== null && value >= min && value <= max ? value : null;
 }
 
-function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readonly setting: Setting | null }) {
+/** The numbers the dialog begins with: those of the setting, or the ones the hub gives a first setting by itself. */
+function numbersOf(setting: Setting | null): Numbers {
+  const bounds = BOUND_NAMES.map((name) => [name, setting?.bounds[name] ?? BOUNDS[name].first]);
+  return { free_percent: setting?.freePercent ?? FREE_PERCENT, ...Object.fromEntries(bounds) } as Numbers;
+}
+
+interface SettingDialogProps extends Omit<DialogProps, 'onDone'> {
+  readonly setting: Setting | null;
+  /** Takes the setting as the hub has it after the change. */
+  readonly onDone: (setting: Setting) => void;
+}
+
+function SettingDialog({ org, setting, onClose, onDone }: SettingDialogProps) {
   const { t, error } = useI18n();
   const { app } = useAppEnv();
+  // the numbers of the moment the dialog opened: the page reads the setting again below it, and a number the person did
+  // not touch is no change of theirs
+  const [opened] = useState(() => numbersOf(setting));
   const [task, setTask] = useState(setting?.taskId ?? '');
-  const [free, setFree] = useState(String(setting?.freePercent ?? FREE_PERCENT));
+  const [free, setFree] = useState(String(opened.free_percent));
   const [typed, setTyped] = useState(
-    () =>
-      Object.fromEntries(
-        BOUND_NAMES.map((name) => [name, String(setting?.bounds[name] ?? BOUNDS[name].first)]),
-      ) as Record<Bound, string>,
+    () => Object.fromEntries(BOUND_NAMES.map((name) => [name, String(opened[name])])) as Record<Bound, string>,
   );
   const taskId = taskIn(task);
-  const freePercent = within(free, 0, FREE_PERCENT_MAX);
-  const bounds = Object.fromEntries(
-    BOUND_NAMES.map((name) => [name, within(typed[name], BOUNDS[name].min, BOUNDS[name].max)] as const).filter(
-      ([, value]) => value !== null,
-    ),
-  ) as Partial<Record<Bound, number>>;
-  const chosen =
-    taskId !== null && freePercent !== null && Object.keys(bounds).length === BOUND_NAMES.length
-      ? { taskId, freePercent, bounds: bounds as Record<Bound, number> }
-      : null;
+  const numbers = [
+    ['free_percent', within(free, 0, FREE_PERCENT_MAX)] as const,
+    ...BOUND_NAMES.map((name) => [name, within(typed[name], BOUNDS[name].min, BOUNDS[name].max)] as const),
+  ];
+  const changed = Object.fromEntries(numbers.filter(([name, value]) => value !== opened[name])) as Partial<Numbers>;
   return (
     <ActionDialog
       title={t('measuring.setting.title')}
       testId="measuring.setting.dialog"
       confirmLabel={t('measuring.setting.save')}
-      ready={chosen !== null}
+      ready={taskId !== null && numbers.every(([, value]) => value !== null)}
       // the dialog asks only while it is ready
-      run={() => saveSetting(app.tasks, org, chosen!)}
+      run={() => saveSetting(app.tasks, org, taskId!, changed)}
       onDone={onDone}
       onClose={onClose}
       errorText={(code) => (code === 'not_found' ? t('measuring.setting.no-task') : error(code).title)}
@@ -250,12 +258,17 @@ function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readon
 
 /** The dialog that is open: each change is confirmed once. */
 function Asking(
-  props: DialogProps & { asked: Asked; setting: Setting | null; onStarted: (starts: readonly Start[]) => void },
+  props: DialogProps & {
+    asked: Asked;
+    setting: Setting | null;
+    onStarted: (starts: readonly Start[]) => void;
+    onSet: (setting: Setting) => void;
+  },
 ) {
-  const { org, asked, setting, onStarted, onDone, onClose } = props;
+  const { org, asked, setting, onStarted, onSet, onDone, onClose } = props;
   const { t } = useI18n();
   const { app } = useAppEnv();
-  if (asked.kind === 'setting') return <SettingDialog org={org} setting={setting} onDone={onDone} onClose={onClose} />;
+  if (asked.kind === 'setting') return <SettingDialog org={org} setting={setting} onDone={onSet} onClose={onClose} />;
   const { repo } = asked;
   return (
     <ActionDialog
@@ -366,6 +379,10 @@ function Measuring({ org }: { readonly org: string }) {
           asked={asked}
           setting={page?.setting ?? null}
           onStarted={setStarts}
+          onSet={(setting) => {
+            runs.showSetting(setting);
+            done();
+          }}
           onDone={done}
           onClose={close}
         />

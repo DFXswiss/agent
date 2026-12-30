@@ -239,11 +239,19 @@ export async function stopRun(context: TasksContext, org: string, id: string): P
   await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
 }
 
-/** Names the task the runs' VMs belong to, the share of each device's VM memory they leave free and their bounds. */
-export async function saveSetting(context: TasksContext, org: string, chosen: Setting): Promise<void> {
-  await context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/measuring-setting`, {
-    body: { task_id: chosen.taskId, free_percent: chosen.freePercent, ...chosen.bounds },
-  });
+/** The numbers of the setting by the hub's names: the share of each device's VM memory the VMs leave free, their bounds. */
+export type Numbers = Readonly<Record<'free_percent' | Bound, number>>;
+
+/** Names the task the runs' VMs belong to and the numbers a person changed: the hub keeps every other one as it is by
+ *  then, whoever changed it meanwhile, and answers with the whole setting. */
+export async function saveSetting(
+  context: TasksContext,
+  org: string,
+  taskId: string,
+  changed: Partial<Numbers>,
+): Promise<Setting> {
+  const target = `/v1/orgs/${encodeURIComponent(org)}/measuring-setting`;
+  return setting(await context.client.request('PUT', target, { body: { task_id: taskId, ...changed } }));
 }
 
 /** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none.
