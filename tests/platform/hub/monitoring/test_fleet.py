@@ -13,7 +13,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -25,13 +25,13 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST, LOG_POLICY
 from agent_hub.health import restarts
 from agent_hub.monitoring.read import STALE_SECONDS
-from agent_hub.platform import fleet, fleet_state, fleet_steps, fleet_store, routes
+from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_steps, fleet_store, routes
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
 from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubDatabase, start_hub
-from tests.platform.hub.fleet_beat import builds, built, idle
+from tests.platform.hub.fleet_beat import builds, built, idle, laid
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_overview import ROOMY
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -1140,6 +1140,7 @@ def closed(watch: Watch, reader: Actor, device: str) -> None:
         reader.id,
         device,
     )
+    laid(reader.browser)
 
 
 def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
@@ -1158,31 +1159,190 @@ def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
     assert reader.browser.get(ROUTE).status_code == 503
 
 
-def test_no_request_counts_the_usable_devices(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """KONZEPT E-101, Review 2 of #3811, point 1: `summary.usable` is what a build stored. After an operator's change
-    the request neither counts it anew nor serves the count from before; the next build stores the new one. Nor does it
-    count the usable devices only to drop them (Review 2 of #3854): `usable_of` never runs while no build does."""
+def test_no_request_counts_what_an_operator_changed(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-101: the hub counts the figures and the totals an operator's change moves once, when it lays the change
+    over the stored answer (`fleet_store.lay`); no request counts one, not even to drop it (Review 2 of #3854). The next
+    build stores the same numbers."""
     reader = admin(watch)
     before = read(reader)["summary"]
     settled(reader)
-    counted: list[int] = []
-    usable_of = fleet_state.usable_of
+    counted: list[str] = []
 
-    def counting(devices: Iterable[Mapping[str, Any]]) -> int:
-        counted.append(usable_of(devices))
-        return counted[-1]
+    def counting(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def count(*given: Any, **named: Any) -> Any:
+            counted.append(name)
+            return real(*given, **named)
+
+        return count
 
     with monkeypatch.context() as patch:
         patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
-        patch.setattr(fleet_state, "usable_of", counting)
-        assert reader.browser.get(ROUTE).json()["summary"]["usable"] == before["usable"]
+        for module, name in ((fleet_state, "usable_of"), (fleet, "figures_after"), (fleet_pages, "_totals")):
+            patch.setattr(module, name, counting(name, getattr(module, name)))
+        assert reader.browser.get(ROUTE).json()["summary"] == before
+        assert counted == []
         closed(watch, reader, watch.own.id)
-        for path in (ROUTE, f"{ROUTE}?part=summary", f"{ROUTE}?limit=1", f"{ROUTE}?part=overview&limit=1"):
-            summary = reader.browser.get(path).json()["summary"]
-            assert (summary["paused"], "usable" in summary) == (before["paused"] + 1, False), path
-            assert counted == [], path
+        assert set(counted) == {"usable_of", "figures_after", "_totals"}
+        counted.clear()
+        paths = ("", "?part=summary", "?limit=1", "?part=overview&limit=1", f"?part=devices&device={watch.own.id}")
+        for path in paths:
+            found = reader.browser.get(ROUTE + path).json()
+            if "summary" in found:
+                figures = found["summary"]["paused"], found["summary"]["usable"]
+                assert figures == (before["paused"] + 1, before["usable"] - 1), path
+            else:
+                assert found["total"] == 1, path
+        assert counted == []
     after = read(reader)["summary"]
     assert (after["paused"], after["usable"]) == (before["paused"] + 1, before["usable"] - 1)
+
+
+def test_a_change_during_a_build_is_laid_over_its_answer(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The build's snapshot is from before the change and the change is laid over the answer before it: the store of
+    the build finds the change itself (`fleet_store.store`). Once the change is taken back, nothing is laid over."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    marks = fleet.raw_marks
+
+    def late(connection: Any, devices: Any) -> str:
+        found = marks(connection, devices)
+        closed(watch, reader, watch.own.id)  # committed after the snapshot, before the store
+        return found
+
+    moved = "SELECT moved IS NOT NULL FROM hub.fleet_answer"
+    with monkeypatch.context() as patch:
+        patch.setattr(fleet, "raw_marks", late)
+        built(reader.browser)
+        settled(reader)
+    with watch.hub.pool.connection() as connection:
+        assert connection.execute(moved).fetchone() == (True,)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)
+    own = next(item for item in reader.browser.get(ROUTE).json()["devices"] if item["device_id"] == watch.own.id)
+    assert own["pause"]["reason"] == "maintenance"
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = NULL, placement_paused_by = NULL, placement_pause_reason = NULL"
+        " WHERE id = %s",
+        watch.own.id,
+    )
+    laid(reader.browser)
+    with watch.hub.pool.connection() as connection:
+        assert connection.execute(moved).fetchone() == (False,)
+
+
+def test_another_process_lays_a_change_over_the_answer_it_never_read(watch: Watch) -> None:
+    """`fleet_store.lay` without a copy of the stored answer reads it before it takes the row's lock and keeps it;
+    without a stored answer of this release's form it does nothing."""
+    reader = admin(watch)
+    empty = fleet_store.Copies()
+    fleet_store.lay(watch.hub.pool, empty)  # nothing is stored yet
+    assert empty.copy is None
+    read(reader)
+    settled(reader)
+    closed(watch, reader, watch.own.id)
+    copies = fleet_store.Copies()
+    fleet_store.lay(watch.hub.pool, copies)
+    app: Any = reader.browser.base.app
+    held = fleet_store.copies_of(app.state).copy
+    assert held is not None
+    assert copies.copy is not None
+    assert (copies.copy.seq, copies.copy.answer, copies.copy.pages) == (held.seq, held.answer, held.pages)
+
+
+def test_a_failed_lay_keeps_the_change(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The operator's change is committed when the hub lays it over the stored answer: a failure there is logged and the
+    change stands. No read shows the figures from before it, whole or in parts: each gets `503 unavailable` with
+    `Retry-After: 1` until the next build, which shows the change (Review 2 of #4444)."""
+    reader = admin(watch)
+    before = read(reader)["summary"]["paused"]
+    settled(reader)
+
+    def broken(_pool: Any, _copies: Any) -> None:
+        raise RuntimeError("no database")
+
+    path = f"/v1/platform/devices/{watch.own.id}/pause"
+    with monkeypatch.context() as patch:
+        patch.setattr(fleet_store, "lay", broken)
+        patch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+        assert reader.browser.get(ROUTE).status_code == 200
+        response = reader.browser.put(path, json={"paused": True, "reason": "maintenance"})
+        assert (response.status_code, response.json()["changed"]) == (200, True), response.text
+        assert "a device's change could not be laid over the stored answer" in caplog.text
+        for part in ("", "?part=summary", "?limit=1", f"?part=device&device={watch.own.id}"):
+            refusal = reader.browser.get(ROUTE + part)
+            assert (refusal.status_code, refusal.headers.get("retry-after")) == (503, "1"), part
+    found = read(reader)
+    own = next(item for item in found["devices"] if item["device_id"] == watch.own.id)
+    assert (own["pause"]["reason"], found["summary"]["paused"]) == ("maintenance", before + 1)
+
+
+def test_a_change_after_a_laid_one_is_never_hidden_by_it(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reads compare the devices with what was laid last, not with the build: a laid change is served, a further one
+    nothing laid is not, of the same device or of another one, and the next `lay` makes both served."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+
+    def status() -> int:
+        return int(reader.browser.get(ROUTE).status_code)
+
+    closed(watch, reader, watch.own.id)
+    assert status() == 200
+    change = "UPDATE hub.device SET placement_pause_reason = %s WHERE id = %s"
+    watch.desk.execute(change, "another reason", watch.own.id)
+    assert status() == 503
+    watch.desk.execute(change, "maintenance", watch.own.id)  # as laid
+    assert status() == 200
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", watch.shared.id)
+    assert status() == 503
+    laid(reader.browser)
+    devices = {item["device_id"]: item for item in reader.browser.get(ROUTE).json()["devices"]}
+    assert (devices[watch.own.id]["pause"]["reason"], watch.shared.id in devices) == ("maintenance", False)
+
+
+def test_a_change_nothing_laid_holds_back_only_its_device(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4444: while a change of one device is not laid over the answer, the lists of the VMs and the
+    organizations of every device still answer; those of a device that left do not, those of another one do."""
+    reader = admin(watch)
+    read(reader)
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+    mine, other = watch.own.id, watch.shared.id
+
+    def refused_parts() -> set[str]:
+        asked = ("", "?part=overview", *(f"?part={part}&device={d}" for part in ("orgs", "vms") for d in (mine, other)))
+        found = {part: reader.browser.get(ROUTE + part).status_code for part in asked}
+        assert set(found.values()) <= {200, 503}
+        return {part for part, status in found.items() if status == 503}
+
+    assert refused_parts() == set()
+    watch.desk.execute("UPDATE hub.device SET state = 'decertified' WHERE id = %s", mine)
+    assert refused_parts() == {"", "?part=overview"}
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", mine)
+    assert refused_parts() == {"", "?part=overview", f"?part=orgs&device={mine}", f"?part=vms&device={mine}"}
+    laid(reader.browser)
+    assert refused_parts() == set()
+
+
+def test_a_certification_in_the_platform_log_is_laid_over_the_answer(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4444: the route of the platform log lays a decertification over the stored answer after its commit;
+    the very next read shows it, with the figures it moves."""
+    device, _seq = watch.fleet.platform_device()
+    reader = admin(watch)
+    before = read(reader)["summary"]["devices"]
+    settled(reader)
+    monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)  # no build comes
+    watch.fleet.platform.post({"type": "device_decertify", "device": device.id})
+    response = reader.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    found = response.json()
+    states = {item["device_id"]: item["state"] for item in found["devices"]}
+    assert (states[device.id], found["summary"]["devices"]) == ("decertified", before)
 
 
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:

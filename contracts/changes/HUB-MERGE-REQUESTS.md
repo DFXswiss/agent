@@ -95,6 +95,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
     The workgroup's own criteria refusing exactly the head (ADR-1316 D-7): `branch_protected`, `checks_not_green`, `approvals_missing`.
   - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `owner_changed`, `writer_unavailable` (the credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub gave no answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
     A request waits without a reason while the hub has no writer (ADR-1660 section 7).
+    `superseded`: a cancel stopped the request while it waited with `merge_unconfirmed` or `merge_unconfirmed_workflows`, and the merge a person's own account writes ended it `cancelled` and took its place (ADR-1660 section 4).
     `owner_changed`: a merge owner's exemption its assessment lifted no longer holds, so the request goes back to `queued` and is assessed again (ADR-695, addendum of 2026-12-29).
     `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.
     The request waits up to 10 minutes for the hub's synced facts (KONZEPT E-93), then ends `merged`, or `failed` with `merge_unconfirmed`, never `refused`; after `failed` auto-merge may ask again with a new request.

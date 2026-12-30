@@ -845,6 +845,22 @@ def test_diagnose_judges_an_own_record_that_is_not_the_primary_one(
         assert "agent-platform subscriptions use --id <id> --org <org_id>" in findings[0]["next"]
 
 
+@each_kind()
+def test_diagnose_judges_a_primary_record_by_its_use(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Its mark stands for the own sessions only while its use does not leave them out."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    reasons = []
+    for named in ([], [account.id]):
+        content = {**body_of(subscription_kind), "use": {"pool": False, "orgs": named}}
+        record = sealed(hub, account, content, kind=subscription_kind)
+        hub.credentials[(account.id, subscription_kind)] = {"record": record, "version": 1}
+        reasons.append([str(item["reason"]).endswith("_unused") for item in tool.run("diagnose")[1]["findings"]])
+    assert reasons == [[True], []]
+
+
 def test_diagnose_names_an_unused_login_the_list_leaves_out(tool: Tool, hub: HubFake, account: User) -> None:
     """Review 2 of #4243, finding 6: `subscriptions list` may not show the record, so the finding names its ID; an
     expired one beside it is none of them."""
@@ -1455,7 +1471,10 @@ def test_pair_reports_no_display_name_when_me_fails_later(tool: Tool, hub: HubFa
 def _stored(
     hub: HubFake, account: User, kind: str, body: dict[str, Any], author: tuple[str, Any] | None = None
 ) -> None:
-    """The user's own readable record of `kind`, written by `author` (its ID and signing key), else by the user."""
+    """The user's own readable record of `kind`, written by `author` (its ID and signing key), else by the user. A use
+    `body` names becomes that of the own sessions, which this record serves."""
+    if "use" in body:
+        body = {**body, "use": {"pool": False, "orgs": [account.id]}}
     writer, key = author or (account.id, account.identity.sig)
     header = new_header(
         id=uuid7(),

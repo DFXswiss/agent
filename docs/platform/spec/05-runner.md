@@ -2586,7 +2586,7 @@ The record is bound to the request, never read from what the session runs on whe
 Deltas of different subscriptions are not merged.
 Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
 So the hub judges each one by the use the subscription had then.
-A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.without_parts`).
+A hub that went back to a version from before them gets none: what waits is written without them once the device state says so, and an item it refused for them goes once more, as a new one without them (`sync.resync.as_before`).
 
 ### 6.3 Control, idle, resume, stop
 
@@ -3723,6 +3723,7 @@ For a stream the end is its last `message_delta`, and its `message_stop` has to 
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+Each names the subscription record that served the requests (`subscription_id`) towards a hub that takes it (`subscriptions.run_usage_records`); the run itself is never told it.
 The list price is taken for each request at its end, before the requests of an item are summed (§10.4); an item that could not be written keeps the summed price for the next try.
 Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
 When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
@@ -3755,6 +3756,7 @@ Otherwise the runner provisions the direct form:
   An `openai_subscription` with a name or a note and without a `use` still serves them, because such primary records are in use.
   Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a mailbox changes nothing.
   The clients and the login on the device seal the `use` that names the owner with the first name or note of a primary record of either program.
+  A record that did not serve them for its name or note alone is sealed with a `use` that names nobody when a client takes its last name and note.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
@@ -4218,6 +4220,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   The last two run in tasks of their own, which the supervisor does not know: the task `quota` ends them and waits for them before it ends itself (`after_limit.end`).
   After these 7 s the request is cancelled, and an answer that comes later is lost.
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
+  Until that round ends the pollers of both programs pass over every login they have read already, and no renewal begins that is only due (`quota/ahead.py`), so a new login waits for at most the one read or renewal under way; the regular round after it makes up for the rest.
+  After two rounds in a row that passed something over, the next one passes over nothing, so notices without a pause keep no login from being read or renewed.
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.

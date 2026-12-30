@@ -212,8 +212,8 @@ export interface Subscription extends HeldMailbox {
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
-  /** `null` for the primary record that serves the own sessions and for an unverifiable one; a primary one that
-   *  leaves them out (`leavesOwnOut`) has the use it holds. */
+  /** `null` for the primary record that serves the own sessions alone and for an unverifiable one; a primary one that
+   *  leaves them out (`leavesOwnOut`) or serves the pool or an organization beside them has the use it holds. */
   readonly use: SubscriptionUse | null;
   readonly reading: SubscriptionReading | null;
   /** Why its newest measurement failed, also beside a reading (`failureOf`). */
@@ -484,9 +484,17 @@ export async function entryFrom(
   if (email === null && holdsNone(held, meta.id)) return null;
   // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
   // out: no device then gives it to them, and its use is the one it holds
-  const servesMark = meta.primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
+  // whether it has the mark the record says, which was read after the list: another device may have ended it between
+  // the two; the list counts only where an older hub's record says nothing
+  const primary = (answer as { readonly primary?: unknown }).primary === undefined ? meta.primary : opened.primary;
+  // one that names the pool or an organization beside the owner shows them too, so no save ends them unseen
+  const servesMark =
+    primary &&
+    !leavesOwnOut(kindOfProvider(opened.provider), body, owner) &&
+    (body.use === undefined || isUseOf(body.use, owner));
   const item = {
     ...base,
+    primary,
     // the signed kind of an opened record names its provider
     provider: opened.provider,
     status,
@@ -1234,10 +1242,11 @@ async function changeOnce(
   const login = loginOf(body);
   // a write of the use ends the mark of the own sessions, so the record first gets the use the mark stands for:
   // the edit changes that one, and the own sessions end only by it. One that leaves them out has no such use to keep:
-  // the edit starts from the one it holds, and gives them only when the person chooses them
+  // the edit starts from the one it holds, and gives them only when the person chooses them. One that names the pool or
+  // an organization beside the person keeps that use for the edit, which says what of it the person has seen
   const primaryNow = org === undefined && (answer as Record<string, unknown>).primary === true;
   const servedOwn = primaryNow && !leavesOwnOut(kindOfProvider(provider), opened.body, userId);
-  if (released && servedOwn) body.use = soleUse(userId);
+  if (released && servedOwn && body.use === undefined) body.use = soleUse(userId);
   edit(body, provider, primary);
   // over such a mailbox only its removal is written: any other edit, a new one in its place too, would lose settings
   // nobody saw here
@@ -1249,6 +1258,11 @@ async function changeOnce(
     // in the body alone: a use in the request would end the mark of the own sessions
     body.use = soleUse(userId);
   }
+  // without its last name and note a record that left the own sessions out for them alone would serve them, which nobody
+  // chose: the use it had is sealed with it, nobody. The twin of `agent_platform.subscriptions._last_words`
+  const leftOut = (held: Readonly<Record<string, unknown>>) => leavesOwnOut(kindOfProvider(provider), held, userId);
+  if (org === undefined && primary && body.use === undefined && leftOut(opened.body) && !leftOut(body))
+    body.use = { pool: false, orgs: [] };
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const served = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address

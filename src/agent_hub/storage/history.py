@@ -1322,6 +1322,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the number of links in the list of each task, counted from pr_link and pr_link_state by the job"
             " contexts.link_states and by a member's change of a link (20261229143000_pr_link_state)",
         ),
+        "list_total": (
+            "3c",
+            "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
+            " wg_device and vm by the job workgroups.list_totals (20261229204500_list_totals)",
+        ),
+        "list_total_due": (
+            "3c",
+            "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
+            " changes are in their own tables (20261229204500_list_totals)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"
@@ -1677,8 +1687,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_default_head": (
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
-            " repository's default branch with the head it left and its line (ADR-695 addendum of 2026-12-29,"
-            " 20261229160000_core_default_head, automerge/heads.py)",
+            " repository's default branch or read that added a head or a doubt, with the head and its line (ADR-695"
+            " addendum of 2026-12-29, 20261229160000_core_default_head, 20261229214500_core_default_head_confirmed,"
+            " automerge/heads.py)",
         ),
         "audit_read_wait": (
             "kept",

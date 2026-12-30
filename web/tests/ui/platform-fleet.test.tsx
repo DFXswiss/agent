@@ -2696,6 +2696,53 @@ describe('platform overview: an answer being built or outdated', () => {
     expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
   });
 
+  it.each([
+    ['orgs', 'platform-fleet.org-row', { part: 'orgs', orgs: [{ org_id: TEAM, private: false, owner_id: null }] }],
+    [
+      'vms',
+      'platform-fleet.vm',
+      { part: 'vms', vms: [vmJson('vm-00000001', { org_id: null, wg_id: null })], orgs: [], images: [], ci_pulls: [] },
+    ],
+  ])('waits on the %s of a device while the hub builds, and recovers by itself', async (part, row, page) => {
+    const w = await admin();
+    let ready = false;
+    w.client.on(GET, () => {
+      if (!ready) throw building(1);
+      return { ...page, next_before: null, total: 1 };
+    });
+    mount(w, at, `/platform/fleet/${DEVICE}/${part}`);
+    await run();
+    expect(reads(w)).toBe(1);
+    expect(screen.getByTestId(`platform-fleet.${part}.loading`)).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    ready = true;
+    await run(1000);
+    expect(reads(w)).toBe(2);
+    expect(screen.getAllByTestId(row)).toHaveLength(1);
+    // such refusals without end: the rows stay, the last one in a row names the failure, and the poll ends it
+    ready = false;
+    await run(POLL_MS - 1000);
+    expect(reads(w)).toBe(3);
+    await run((BUILDING_READS - 2) * 1000);
+    expect(reads(w)).toBe(1 + BUILDING_READS);
+    expect(screen.queryByRole('alert')).toBeNull();
+    await run(1000);
+    expect(screen.getByTestId(`platform-fleet.${part}.failed`)).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId(row)).toHaveLength(1);
+    ready = true;
+    await run(POLL_MS);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // a page that is gone sends no waiting read again: the next poll is refused, then the page closes
+    const before = reads(w);
+    ready = false;
+    await run(POLL_MS - BUILDING_READS * 1000 + 1000);
+    const sent = reads(w);
+    expect(sent).toBe(before + 1);
+    cleanup();
+    await run(POLL_MS);
+    expect(reads(w)).toBe(sent);
+  });
+
   it('shows forbidden, a network failure and a 503 without Retry-After at once, with their code', async () => {
     for (const [failure, code] of [
       [new HubError('forbidden', 403), 'forbidden'],

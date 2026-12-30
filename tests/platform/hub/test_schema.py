@@ -265,6 +265,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
             # 20261229120000_owner_head_writes)
+            # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
+            ("core_default_line",),
             ("core_head_chain",),
             ("core_pull_changed",),
             ("core_pull_changed_by",),
@@ -328,6 +330,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_credential_updates",),
             ("keep_in_place",),
             ("keep_row",),
+            # which stored totals a change moves (KONZEPT E-101, migration 20261229204500_list_totals)
+            ("list_total_mark",),
+            ("list_total_mark_member",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
@@ -795,9 +800,12 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
+        "core_default_line",  # migration 20261229214500_core_default_head_confirmed
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
+        "list_total_mark",  # migration 20261229204500_list_totals
+        "list_total_mark_member",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

@@ -16,9 +16,10 @@ from typing import Any, cast
 
 import pytest
 
-from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.scheduler.core import Placement
+from agent_hub.subscriptions import verdict
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.scheduler.test_core import NOW
@@ -127,6 +128,48 @@ def test_a_record_counts_on_the_devices_whose_verdict_verifies_it(
     assert lacking(desk, found) == {other if there else platform}
     # without the platform state every device is judged without it
     assert [item for item, _owner in _found(desk, walk, None).released] == ([] if there else [record])
+
+
+@WALKS
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+def test_a_further_own_record_counts_on_the_devices_whose_verdict_verifies_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, walk: reach.Walk, there: bool
+) -> None:
+    """Review 1 of #4450: both devices take the records of the own sessions, and the record verifies on one kind of
+    device. Red before: the platform state alone judged it for both, so the session could go to the device where it
+    gets no access, or the record counted nowhere."""
+    writer, platform, other = desk.scene.writer.id, desk.scene.device.id, desk.scene.other_device.id
+    own = released(desk, writer, walk.own_kind)
+    features(desk, OWN_RECORDS, platform, other)
+
+    def judged(_connection: Any, records: Any, state: Any, **_kinds: Any) -> dict[Any, str]:
+        found = verdict.VERIFIED if (state is not None) is there else verdict.UNVERIFIABLE
+        return {record: found for record, _owner in records}
+
+    monkeypatch.setattr(verdict, "of_records", judged)
+    state = granting(desk.org)
+    found = _found(desk, walk, state)
+    assert found.released == ((own, writer),)
+    assert found.served == {
+        platform: frozenset({own} if there else ()),
+        other: frozenset(() if there else {own}),
+    }
+    assert lacking(desk, found) == {other if there else platform}
+    # without the platform state every device is judged without it
+    assert [item for item, _owner in _found(desk, walk, None).released] == ([] if there else [own])
+
+    def seen() -> list[str]:
+        with desk.hub.pool.connection() as connection:
+            view = reach.subscriptions(connection, desk.org, writer, walk, now=desk.hub.clock(), platform=state)
+        return [item for item, _owner in view.released]
+
+    assert seen() == [own]  # one device of each kind
+    desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s",
+        OWN_RECORDS,
+        platform if there else other,
+    )
+    assert seen() == []
 
 
 @WALKS

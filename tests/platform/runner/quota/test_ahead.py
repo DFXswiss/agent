@@ -1,0 +1,179 @@
+"""U-RUN-quota: a login that was just stored is read ahead of what the round only repeats (`quota.ahead`), for every
+kind of subscription alike; before, it waited for each slow read of an unrelated subscription in front of it."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any, cast
+
+import httpx
+import pytest
+
+from agent_runner.credentials import subscriptions
+from agent_runner.quota import after_limit, after_login, ahead, tasks
+from agent_runner.quota.subscription import POLL_S
+from agent_runner.sessions.records import time_text
+
+from ..credentials.identity_kit import ORG_A
+from ..credentials.subscription_kit import KIND, PROGRAM_KIND
+from .test_passing_renewal_failures import EVERY_LOGIN, NOW, Provider, Scene, login_of, run
+
+
+def begin(scene: Scene) -> ahead.Pass:
+    """The round of a new login is under way."""
+    found = ahead.of(scene.env.context)
+    found.running = found.reading = True
+    return found
+
+
+@EVERY_LOGIN
+def test_a_login_read_before_waits_and_a_new_one_does_not(store_dsn: str, kind: str, owner: str) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        await scene.tick(NOW)
+        found = begin(scene)
+        await scene.tick(NOW + POLL_S)
+        assert provider.reads == ["access-0"]
+        found.reading = False
+        await scene.tick(NOW + POLL_S + 1)  # made up for at once
+        assert provider.reads == ["access-0", "access-0"]
+        found.reading = True
+        scene.store_login(login_of(kind, "new"), 2)
+        await scene.notice()
+        await scene.tick(NOW + POLL_S + 2)
+        assert provider.reads == ["access-0", "access-0", "access-new"]
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("refused", [False, True], ids=["due", "refused"])
+def test_a_renewal_that_is_only_due_waits(store_dsn: str, kind: str, owner: str, refused: bool) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = {"access-0"} if refused else set()
+        found = begin(scene)
+        await scene.tick(NOW)
+        assert (provider.reads, provider.asked) == (["access-0"], int(refused))
+        found.reading = False
+        await scene.tick(NOW + 1)
+        assert provider.asked == 1
+
+    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW + 60)})
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_slow_read_of_another_subscription_holds_a_new_login_up_once(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Two subscriptions are due and the first one's read is slow when the third one's login is noticed: that one is
+    read next, the second one with the regular round after it."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        context, lock, at = scene.env.context, asyncio.Lock(), [NOW]
+        begun, answers = asyncio.Event(), asyncio.Event()
+        scene.hub.add(login_of(kind, "1"), owner=ORG_A, kind=kind)
+        await scene.tick(at[0])
+        assert sorted(provider.reads) == ["access-0", "access-1"]
+
+        async def slow(request: httpx.Request) -> httpx.Response:
+            found = provider.usage(request)
+            begun.set()
+            await answers.wait()
+            return found
+
+        async def once(starts: Callable[[], None] = lambda: None) -> None:
+            async with lock:
+                starts()
+                await scene.tick(at[0])
+
+        poller = scene.further if kind == KIND else scene.program
+        poller.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(slow))
+        service = SimpleNamespace(env=SimpleNamespace(desired={"quota_poll_owners": [ORG_A]}))
+        monkeypatch.setattr(after_login, "running_service", lambda _context: service)
+        setattr(context, after_limit.ROUND, SimpleNamespace(run=once))
+        at[0] += POLL_S
+        regular = asyncio.create_task(once())
+        await begun.wait()
+        new = scene.hub.add(login_of(kind, "new"), owner=ORG_A, kind=kind)
+        await subscriptions.fetch(context, new, kind)
+        after_login.soon(context, ORG_A)
+        answers.set()
+        await regular
+        await after_limit.settle(context)
+        first, second = provider.reads[2:]
+        assert second == "access-new"
+        assert not ahead.only_new(context)
+        at[0] += 30
+        await once()
+        assert provider.reads[4:] == [{"access-0": "access-1", "access-1": "access-0"}[first]]
+
+    run(store_dsn, kind, ORG_A, body)
+
+
+def test_nothing_waits_for_a_login_nobody_serves() -> None:
+    context = SimpleNamespace()
+    assert not ahead.only_new(context)
+    found = ahead.of(context)
+    found.waiting.add(ORG_A)
+    assert not ahead.only_new(context)  # the task that serves it does not run
+    found.running = True
+    assert ahead.only_new(context)
+    found.waiting.clear()
+    assert not ahead.only_new(context)
+
+
+@EVERY_LOGIN
+def test_notices_without_a_pause_do_not_keep_a_login_unread(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Review 2 of #4450: a new login waits in every round, so the ones read before were never read or renewed again."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        at = [NOW]
+
+        async def tick(*_args: Any) -> None:
+            await scene.tick(at[0])
+
+        monkeypatch.setattr(tasks, "tick", tick)
+        rounds = tasks.Round(scene.env.context, cast(Any, None), None)
+        await rounds.run()
+        found = ahead.of(scene.env.context)
+        found.running = True
+        found.waiting.add("somebody else")
+        read = []
+        for _round in range(7):
+            at[0] += POLL_S
+            before = len(provider.reads)
+            await rounds.run()
+            read.append(len(provider.reads) - before)
+        assert read == [0, 0, 1, 0, 0, 1, 0]
+
+    run(store_dsn, kind, owner, body)
+
+
+def test_a_round_that_fails_makes_up_for_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    context, asked, fails = SimpleNamespace(), list[bool](), [True]
+
+    async def tick(*_args: Any) -> None:
+        if fails[0] and ahead.of(context).whole:
+            raise OSError("the store is away")
+        asked.append(ahead.only_new(context))
+
+    async def main() -> None:
+        monkeypatch.setattr(tasks, "tick", tick)
+        rounds, found = tasks.Round(context, cast(Any, None), None), ahead.of(context)
+        found.running, found.waiting = True, {ORG_A}
+        await rounds.run()
+        await rounds.run()
+        with pytest.raises(OSError, match="store"):
+            await rounds.run()
+        fails[0] = False
+        await rounds.run()
+        await rounds.run()
+        assert asked == [True, True, False, True]
+
+    asyncio.run(main())

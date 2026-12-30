@@ -399,6 +399,62 @@ describe('loadSubscriptions', () => {
     ]);
   });
 
+  it.each([KIND, 'openai_subscription'] as const)(
+    'shows a primary record of %s by the use it names, as its card does',
+    async (kind) => {
+      const t = await credWorld();
+      const uses = [undefined, { pool: false, orgs: [] }, { pool: true, orgs: [] }, { pool: true, orgs: [t.me.id] }];
+      const provider = kind === KIND ? 'claude' : 'openai';
+      const shown = [];
+      for (const use of uses) {
+        t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1, { provider, primary: true })] }));
+        const login = { token: 'a-token-not-real', kind: 'oauth_login', email: 'own@example.com' };
+        const record = await storedRecord(t, kind, { ...login, ...(use && { use }) }, { id: id(1) });
+        serve(t, 1, () => ({ owner_id: t.me.id, primary: true, record }));
+        shown.push((await loadSubscriptions(t.context)).map((row) => row.use));
+      }
+      expect(shown).toEqual([['own'], ...uses.slice(1).map((use) => [use])]);
+    },
+  );
+
+  it.each([KIND, 'openai_subscription'] as const)(
+    'takes the mark of a record of %s from its own answer, read after the list',
+    async (kind) => {
+      const t = await credWorld();
+      const provider = kind === KIND ? 'claude' : 'openai';
+      const shown = [];
+      for (const primary of [true, false]) {
+        t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1, { provider, primary: !primary })] }));
+        const login = { token: 'a-token-not-real', kind: 'oauth_login', email: 'own@example.com' };
+        const record = await storedRecord(t, kind, login, { id: id(1) });
+        serve(t, 1, () => ({ owner_id: t.me.id, primary, record }));
+        shown.push((await loadSubscriptions(t.context)).map((row) => [row.primary, row.use]));
+      }
+      expect(shown).toEqual([[[true, 'own']], [[false, { pool: false, orgs: [] }]]]);
+    },
+  );
+
+  it.each(['unverifiable', 'unloaded'] as const)(
+    'takes the mark of the answer also for a record that is %s here',
+    async (how) => {
+      const t = await credWorld();
+      const shown = [];
+      for (const primary of [true, false]) {
+        t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1, { primary: !primary })] }));
+        const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
+        const sent = how === 'unverifiable' ? { ...record, sig: 'A'.repeat(86) } : record;
+        serve(t, 1, () => ({ owner_id: t.me.id, primary, record: sent }));
+        if (how === 'unloaded') {
+          t.client.on('GET /v1/wraps', () => {
+            throw new HubError('unavailable', 503);
+          });
+        }
+        shown.push((await loadSubscriptions(t.context)).map((row) => [row.primary, row.code !== null]));
+      }
+      expect(shown).toEqual([[[true, true]], [[false, true]]]);
+    },
+  );
+
   it('opens nothing without a session or an unlocked identity', async () => {
     const t = await credWorld();
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [item(1)] }));

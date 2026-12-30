@@ -440,7 +440,7 @@ def test_a_login_says_when_the_kept_use_leaves_the_own_sessions_out(
         code, done = tool.run(*command, "--wait", "5")
         assert (code, done["step"]) == (0, "done"), done
         assert done.get("own_sessions") is (False if left_out else None), use
-        assert ("chooses its use again" in (done.get("next") or "")) is left_out, use
+        assert ("`agent-platform subscriptions use --id <id> --own`" in (done.get("next") or "")) is left_out, use
 
 
 def test_a_program_login_by_hand_never_loses_the_mailbox_of_the_record(tool: Tool, hub: HubFake, account: User) -> None:

@@ -53,7 +53,7 @@ that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creat
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest; outside the core
-repositories while the hub keeps them the newest at or before the push or rebase, else the first after it, and never
+repositories while the hub keeps them the newest at or before the push or rebase, else the first after it; and never
 one the store knows closed by then, `store.OPEN_NOW`, so a branch name used again after its pull request was
 closed waits for the new pull request instead of giving the closed one its head). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
@@ -61,14 +61,12 @@ an operation of another task counts, the one nearest in time to the push (a bran
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
 resolved the same way at once; the waits are counted apart from the failed attempts (`waits`, `attempts`), each
 paces its own backoff. An operation that names no pull request (a malformed parameter, a merge preparation or
-rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head lies in
+rebase that found the branch up to date, a second read) is `skipped` at once. Only a pull request whose head may lie in
 the repository the write moved counts (`store.pull_of_branch` with `head_repo`, the push's `fork` or the rebased fork,
-and `head_repo_id`, the write's plain `result.head_repo_id`): where the write and the candidate both name GitHub's
-immutable ID of the repository of the head, the IDs decide, so a renamed fork keeps its pull request and two different
-IDs never match, whatever the names; where either names none, the names decide as before the IDs were kept (a creation
-by the repository of its head, a read or a merge preparation only for a write to the repository itself). So a branch
-of a fork never names the pull request of the same branch name in the repository the fork belongs to, nor the reverse,
-and no write links less than before the IDs were kept.
+and `head_repo_id`, the write's plain `result.head_repo_id`, kept from the cache where `head_repo_id_kept`), by the
+table of `store.pull_of_branch`: equal IDs, a creation in that repository and a read whose head commit decides it come
+first; a read or a merge preparation that tells nothing counts only for a write to the repository itself; two different
+IDs never match unless the write's came from the cache.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request
@@ -175,19 +173,24 @@ async def _branched(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int
     moved = _text(params.get("repo")) if touch.type == "github.rebase" else _text(result.get("fork")) or repo
     if repo is None or branch is None or moved is None:
         return "params"
-    head: dict[str, Any] = {"head_repo": moved, "head_repo_id": _number(result.get("head_repo_id"))}
+    head: dict[str, Any] = {
+        "head_repo": moved,
+        "head_repo_id": _number(result.get("head_repo_id")),
+        "head_repo_kept": result.get("head_repo_id_kept") is True,  # from the cache: confirms, never excludes
+    }
     # the task's own pull request first; another task's only once the wait is over, the one nearest the push
     others = env.now() - touch.created_at > RESOLVE_WINDOW
     timed = core[2] and not _core_repo(core, touch, repo)
     async with env.sessions.transaction() as conn:
-        # outside, a pull request closed before the push never takes its head (a branch name used again)
+        # a pull request known closed before the write never takes it (a branch name used again, a newer read of a
+        # closed one), in the core repositories too (Review 2 of #4439)
         at = touch.created_at
         number = await store.pull_of_branch(
-            conn, touch.task_id, repo, branch, at=at, others=False, timed=timed, open_only=timed, **head
+            conn, touch.task_id, repo, branch, at=at, others=False, timed=timed, open_only=True, **head
         )
         if number is None and others:
             number = await store.pull_of_branch(
-                conn, touch.task_id, repo, branch, at=at, others=True, open_only=timed, **head
+                conn, touch.task_id, repo, branch, at=at, others=True, open_only=True, **head
             )
     return repo, number, role
 

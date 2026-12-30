@@ -261,6 +261,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
    Such a task is one whose organization holds no record of the program family's subscription and whose owner holds no own record of the family: the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`).
    An organization that holds further records alone counts as one without a record while none of its devices opens them (amendment of 2026-12-24 below, `review2_fallback._unstartable`).
+   An owner who holds no marked record but uses a further one for the own sessions counts as one with a record once a device of the organization takes it (amendment of 2026-12-28 below).
    It is read live from the records (`agent_hub.agents.review2_fallback.NO_ACCESS`) and kept nowhere: the moment the organization or the owner holds such a record, the preferred model applies again without a change of code.
 2. **Every gate counts it.**
    `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
@@ -1052,6 +1053,15 @@ A person with several subscriptions could not say that a second one serves the o
     The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.own_times`), whatever origin the runner reports.
     The use at the time of the request decides, also when its owner changed it before the report arrived.
     For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
+11. The choice of a program takes any of these records, not only the marked one, for both programs by the same code.
+   A record counts only for the devices whose kind it verifies on, for the choice, the placement and the reviewer alike.
+   - A new task and a subagent (`agent_hub.agents.choice`): each verified record is an own subscription of its program, judged by its limits, its reading and its need of a login and counted by its placements.
+     It counts only while a device of the workgroup takes such records, and a subagent that needs one goes only to such a device.
+     Such a device is judged like the order judges it (`shared.TAKES_OWN`), so none goes to a device behind a relay with an older executor, and on every other device the choice is the one without these records.
+   - The Review 2 reviewer (`agent_hub.agents.review_child`): they are asked after the marked record and before the organization's, and serve on the devices of the organization that take them.
+     One that is there keeps the organization's away from those devices without the crossing, as the marked one does, and a dead one bars nothing.
+   - What the hub names before a reviewer is asked for (`agent_hub.agents.review2_fallback`): a task whose owner uses such a record can start the preferred model once a device of the organization takes it.
+   - The hosted orchestrator's choice (`agent_hub.agents.hosted_choice`) compares subscriptions of organizations alone while an organization serves it (point 2); without one these records decide with the marked one.
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
 An older hub refuses `use.own` and changes nothing.
@@ -1059,8 +1069,6 @@ An older client never sends the field, and a write of it that carries the use al
 Only a client older than those of the section above shows the person as an organization without a name, and a new use with such a tool ends this use.
 
 This closes "the own sessions as a use of any number of records", which the section "Built: every subscription of a person takes a use (2026-12-28)" names as still open.
-
-Still open here: the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
 
 ### Built: one list and one shape
 
@@ -1408,6 +1416,7 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    Without this check the hub could give the own sessions a subscription its owner only measures or released to an organization.
    The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
    The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
+   *Amended 2026-12-29:* taking the last name and note from such a record of the first program gives no permission either: the agent tool and the web then seal that it serves nobody, which only the owner's choice of a use changes.
    A token of either program entered by hand keeps the use of the record it replaces and never widens it; where a name or a note stands without a use and the own sessions run on the record, it seals the use that names the owner ("Built: a token entered by hand seals whom it serves" below).
    A choice of the use ends that permission together with the mark.
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
@@ -1588,6 +1597,9 @@ The answer also named the subscription, its use and the command that changes it 
    The answer has `own_sessions` false beside the `use`, and `next` names `claude login` and `program login` before the command that releases the record to an organization.
    That command cannot name the own sessions, and "My subscriptions" offers them only for a record whose use names them already.
    A login without an ID finds no primary record then and stores one, which serves them.
+   *Amended 2026-12-29:* since the own sessions are a use, the command gives them with `--own`, so `next` names that instead of another login.
+   It names every release to keep beside it, because a use is stored as a whole.
+   For the same reason `subscriptions list` and the overview of the web show a primary record as `own_sessions` only when it serves them and nobody else, or names no use; every other one shows whom its use names.
 
 What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
 So a single released record of the address takes the first program's token while every own account is known, and the second program's only when it names the same account ID, or when neither side names one and every own account is known.

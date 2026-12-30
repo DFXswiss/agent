@@ -178,6 +178,29 @@ def test_an_unknown_pull_request_and_a_refusal_of_the_enqueue_for_workflows_keep
     assert (found.outcome, found.code, found.status, found.cause) == ("refused", WORKFLOWS_REFUSED, 200, "workflows")
 
 
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (httpx.Response(403, json={"message": "Resource not accessible by integration"}), (403, "forbidden")),
+        (httpx.Response(422, json={"message": "Something new"}), (422, "other")),
+        (httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={"message": "API rate limit"}), (None, None)),
+        (httpx.Response(403, headers={"retry-after": "60"}, json={"message": "secondary rate limit"}), (None, None)),
+        (httpx.Response(502, json={"message": "Bad Gateway"}), (None, None)),
+    ],
+)
+def test_an_enqueue_call_github_refused_stays_unclear_and_keeps_its_status_and_class(
+    answer: httpx.Response, expected: tuple[int | None, str | None]
+) -> None:
+    """Follow-up of #4428 (Review 2): the enqueue mutation was sent and GitHub refused the call (a `4xx` that is no rate
+    limit): still `enqueued` with `unclear`, as before, now with GitHub's status and class; a rate limit and a `5xx`
+    refuse nothing and keep nothing."""
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json={"message": QUEUE_TEXT}))
+    github.on("POST", "/graphql", httpx.Response(200, json=pull()), answer)
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.code, found.status, found.cause) == ("enqueued", "unclear", *expected)
+
+
 # --- the executor: the audit row shows it, the request ends as before -------------------------------------------
 
 

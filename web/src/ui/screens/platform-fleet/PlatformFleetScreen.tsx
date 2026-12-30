@@ -170,7 +170,7 @@ import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection
 import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
 import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
-import { POLL_MS, useFleet } from './useFleet';
+import { POLL_MS, useBuiltRead, useFleet } from './useFleet';
 
 /** The overview is read again this often while the page is visible (`useFleet.ts`). */
 export { POLL_MS };
@@ -2299,7 +2299,7 @@ export function PlatformFleetVmsScreen() {
     },
     [app, device, group, state],
   );
-  const list = usePagedList(read, vmRowKey, turn, admin === true);
+  const list = usePagedList(useBuiltRead(read), vmRowKey, turn, admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
   const { rows, code } = list;
   const items = useMemo(
@@ -2407,7 +2407,8 @@ export function PlatformFleetOrgsScreen() {
   const { admin, orgs, names } = useFleetAccess();
   const read = useCallback((before: string | null) => readFleetOrgs(app.client, device, before), [app, device]);
   const [turn, setTurn] = useState(0);
-  const list = usePagedList(read, fleetOrgKey, turn, admin === true);
+  const list = usePagedList(useBuiltRead(read), fleetOrgKey, turn, admin === true);
+  useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
   const { rows, code } = list;
   const items = useMemo(() => (rows ?? []).map((org): OrgItem => ({ org, names })), [rows, names]);
   const text = useCallback(

@@ -205,7 +205,7 @@ async def find(client: GitHubClient, repo: str, owner: str) -> dict[str, Any] | 
             if passes_on(error):
                 raise
             raise Unreachable(named, error) from None
-        fork = answer.data
+        fork = ops.confirmed(answer) if isinstance(answer.data, dict) else answer.data  # its `id` marked if kept
         if not isinstance(fork, dict) or not isinstance(fork.get("full_name"), str):
             raise LookupFailed(f"GET /repos/{named}", ops.invalid())
         return fork
@@ -254,8 +254,10 @@ async def route(client: GitHubClient, repo: str, answer: Mapping[str, Any]) -> d
             raise CheckFailed("repo_read_only", message=message)
         html = ops.text(found.get("html_url"), ops.URL_RE)
         routed = {"repo": fork, "owner": account, "create": False, "html_url": html, "rights": granted}
-        # `id`: GitHub's ID of the fork, where the search answered it (`ensure_identified`)
-        return routed if (named := ops.repo_id(found)) is None else {**routed, "id": named}
+        # `id`: GitHub's ID of the fork, where the search answered it (`ensure_identified`), `id_kept` from the cache
+        if (named := ops.repo_id(found)) is None:
+            return routed
+        return {**routed, "id": named, **({ops.KEPT_ID: True} if ops.kept_id(found) else {})}
     if answer.get("allow_forking") is False:
         raise CheckFailed("repo_read_only", message=read_only(client, repo, "no_forks", login=account, rights=granted))
     return {"repo": None, "owner": account, "create": True, "html_url": None, "rights": granted}

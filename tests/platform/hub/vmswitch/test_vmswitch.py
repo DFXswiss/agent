@@ -16,6 +16,8 @@ import pytest
 from agent_hub.outbox.bodies import VmStateBody
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.vmswitch.service import shown as shown_status
+from agent_hub.workgroups import read
+from agent_hub.workgroups import totals as list_totals
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -192,6 +194,12 @@ def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) ->
     # the whole answer names every device of the workgroup, also those without a VM
     [listed] = [device["vms"] for device in whole["devices"] if device["vms"]]
     assert len(listed) == 3
+    assert "outdated_more" not in whole
+    uncounted = reader.browser.get(f"{path}?outdated=1").json()
+    # not stored yet: counted from the VMs the request read, all of them and not the one it names
+    assert (uncounted["outdated_total"], uncounted["outdated_more"]) == (2, True)
+    assert reader.browser.get(f"{path}?outdated=2").json()["outdated_more"] is False
+    list_totals.count(outbox.desk.hub.pool)
     first = reader.browser.get(f"{path}?outdated=1").json()
     [device] = first["devices"]
     [vm] = device["vms"]
@@ -211,8 +219,33 @@ def test_a_row_reads_the_first_outdated_vms_with_their_number(outbox: Outbox) ->
     # no VM is outdated: no device is named
     outbox.ok(outbox.vm(4, held, state="stopped", upgrade=None))
     outbox.ok(outbox.vm(5, moving, state="stopped", upgrade=None))
+    list_totals.count(outbox.desk.hub.pool)
     none = reader.browser.get(f"{path}?outdated=10").json()
-    assert (none["outdated_total"], none["devices"]) == (0, [])
+    assert (none["outdated_total"], none["outdated_more"], none["devices"]) == (0, False, [])
+
+
+def test_the_first_outdated_vms_say_whether_there_are_more() -> None:
+    """`outdated_more` without a database: more on a listed device, on a device the answer no longer reaches, or none;
+    a device whose VMs do not fit is left out."""
+
+    def device(name: str, *vms: str) -> dict[str, Any]:
+        upgrade: dict[str, Any] = {"holds": [], "sessions": [], "without_state": []}
+        return {"device_id": name, "vms": [{"vm_id": vm, "upgrade": upgrade} for vm in vms]}
+
+    devices = [device("a", "1", "2"), device("b"), device("c", "3")]
+
+    def named(most: int) -> tuple[list[list[str]], bool]:
+        answer = read._first_outdated(devices, most)
+        return [[vm["vm_id"] for vm in item["vms"]] for item in answer["devices"]], answer["outdated_more"]
+
+    assert named(1) == ([["1"]], True)
+    assert named(2) == ([["1", "2"]], True)
+    assert named(3) == named(4) == ([["1", "2"], ["3"]], False)
+    assert read._first_outdated([], 1) == {"devices": [], "outdated_more": False}
+    # the number of all of them: the stored one, and while a change waits for its count that of the rows (Review 2 of
+    # #4444: a web client of an earlier release leads to all of them by this number alone)
+    assert [read._outdated_total(stored, devices) for stored in (None, 0, 7)] == [3, 0, 7]
+    assert read._outdated_total(None, []) == 0
 
 
 @pytest.mark.parametrize("outdated", ["0", "51", "07", "x", ""])

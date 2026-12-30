@@ -53,6 +53,7 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db.pool import open_pool, transaction
+from agent_hub.platform import fleet_store
 from agent_hub.release import canary, rollout, trust, update
 from agent_hub.release.text import SHA
 
@@ -139,8 +140,22 @@ def _devices(connection: Any, _args: argparse.Namespace, now: datetime, config: 
     return rollout.devices(connection, now, config.device_online_seconds)
 
 
+def _lay_over_fleet(pool: Any) -> None:
+    """After the commit of a pause or a reopening: the stored answer of the platform overview shows it at once, as an
+    operator's (`agent_hub.platform.fleet_store.lay`). A failure is named on stderr and changes neither the outcome nor
+    the exit code: the reads then serve nothing that shows the device until the hub's next build has the change."""
+    try:
+        fleet_store.lay(pool, fleet_store.Copies())
+    except Exception as error:
+        print(
+            f"agent-hub: the platform overview shows the change only with its next build ({type(error).__name__})",
+            file=sys.stderr,
+        )
+
+
 def command(args: argparse.Namespace) -> int:
-    """Run one command in one transaction (module docstring)."""
+    """Run one command in one transaction (module docstring); what a pause or a reopening changed is then laid over the
+    stored answer of the platform overview."""
     try:
         config = load_config(os.environ)
     except ConfigError as error:
@@ -154,6 +169,8 @@ def command(args: argparse.Namespace) -> int:
         try:
             with transaction(pool) as connection:
                 found = work(connection, args, CLOCK[0](), config)
+            if work in (_pause, _reopen) and isinstance(found, rollout.Outcome) and found.done:
+                _lay_over_fleet(pool)
         finally:
             pool.close()
     except PoolTimeout:

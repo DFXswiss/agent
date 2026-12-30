@@ -482,6 +482,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per task with a link: the links its list holds (20261229143000_pr_link_state)",
         ),
+        "list_total": (
+            "latest",
+            "at most two rows per workgroup and one per organization: the newest totals of their device lists"
+            " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
+        "list_total_due": (
+            "retention",
+            "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
+            " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
@@ -786,8 +796,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
         "core_default_head": (
             "record",
-            "one per delivered push to a listed core repository's default branch, append-only (ADR-695); a second"
-            " copy of the newest push adds none",
+            "one per delivered push to a listed core repository's default branch, and one per read that added a head"
+            " or found the line in doubt, append-only (ADR-695); a second copy of the newest push adds none",
         ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),

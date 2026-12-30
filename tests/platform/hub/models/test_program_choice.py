@@ -93,7 +93,7 @@ from tests.platform.hub.models.test_session_types import _window
 from tests.platform.hub.monitor.test_monitor import _checked
 from tests.platform.hub.operations import test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import insert_platform_entries, new_id
 from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.usage.support import window
 
@@ -1213,6 +1213,27 @@ def test_a_session_whose_only_access_is_the_operators_pool_gets_it_on_a_platform
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+
+
+@both
+def test_the_operators_pool_is_granted_used_and_revoked(keys: Keys, kind: str) -> None:
+    """Review 1 of #3401: the whole way of the pool for either program. While the log grants it, a session of the
+    organization runs on the pooled record; from the revocation on the next one gets what the organization holds."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    _kind(keys, keys.device, "platform")
+    reader = keys.bill.scene.reader.id
+    pooled = _further(keys, reader, 10, fetched=keys.hub.clock(), orgs=[], pool=True, kind=kind)
+    held = _shared(keys, OTHER[kind], 60)
+    log = _grant_operator_subscriptions(keys, reader)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+    log.add("org_operator_subscriptions", org=keys.org, granted=False)
+    insert_platform_entries(keys.hub.pool, log.entries[-1:], keys.hub.clock(), first=len(log.entries) - 1)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    assert _order(keys, session)[:3] == ("subscription", SHARED, held)
 
 
 @both

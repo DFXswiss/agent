@@ -25,7 +25,7 @@ from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_store, routes
 from agent_hub.sessions import work_cap
-from tests.platform.hub.fleet_beat import builds, built, idle
+from tests.platform.hub.fleet_beat import builds, built, idle, laid
 from tests.platform.hub.monitoring import fleet_clients
 from tests.platform.hub.monitoring import test_fleet_timing as fleet_timing
 from tests.platform.hub.monitoring.support import Watch
@@ -589,7 +589,7 @@ def test_the_devices_that_starts_wait_for_come_by_their_oldest_wait() -> None:
     assert index[fleet_pages.WAITING] == [2, 1]
     wanted = fleet_pages.asked(part="overview", before=None, limit="1")
     assert wanted is not None
-    found = json.loads(fleet_pages.cut(fleet_pages.View(index, {}), wanted, set(), {}))
+    found = json.loads(fleet_pages.cut(fleet_pages.View(index, None), wanted, set(), {}))
     assert ([item["device_id"][-1] for item in found["waiting"]], found["waiting_total"]) == (["2"], 2)
 
 
@@ -604,6 +604,7 @@ def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             **{"group_counts": {}, "active": {"sessions": 0, "vms": 0}, "load_use": None},
             **{"status": {"state": fleet_state.STATES[number % 4], "reasons": []}},
             **{"work_starts": since if number % 6 == 0 else None, "owner_org": None, "org_ids": []},
+            **{"capacity": {}, "stale": False, "vm_queue": None},
         }
         for number in range(12)
     ]
@@ -611,7 +612,7 @@ def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         {
             **{"vm_id": f"wvm-{number:08d}", "device_id": devices[number % 5]["device_id"], "kind": "work"},
             **{"group": ("work", "stopped", "ci")[number % 3], "state": ("running", "stopped")[number % 2]},
-            **{"latest": None, "broken": number % 7 == 0, "org_id": None},
+            **{"latest": None, "broken": number % 7 == 0, "org_id": None, "stale": False, "assignment": None},
         }
         for number in range(17)
     ]
@@ -621,13 +622,20 @@ def _estate() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 def test_the_numbers_of_the_pages_are_those_of_their_lists() -> None:
     """KONZEPT E-101: the build stores the number of every list a page shows, for every choice of the filters
     (`fleet_pages.prepared`), and a request reads it. Each is the number of the rows its pages list, also after an
-    operator closed one device and retired another since the build; a retired one names no VM any more."""
+    operator closed one device and retired another since the build (`fleet_pages.moved`); a retired one names no VM any
+    more. Marks of a device the answer does not list change nothing."""
     devices, vms = _estate()
-    body: dict[str, Any] = {"devices": devices, "vms": vms, "orgs": [], "images": []}
+    figures = {
+        "summary": fleet.summary_of(devices, vms),
+        "hardware_total": fleet.hardware_total(devices),
+        "work_state": fleet.work_state_of(devices, vms),
+    }
+    body: dict[str, Any] = {"devices": devices, "vms": vms, "orgs": [], "images": [], **figures}
     answer, places = fleet.encoded(body)
     index = fleet_pages.Index(answer, fleet_pages.prepared(body, places, []))
     closed, retired = devices[1]["device_id"], devices[0]["device_id"]
     marks: fleet.Marks = {closed: ("active", {"reason": "y"}, None), retired: ("removed", None, None)}
+    assert fleet_pages.moved(index, {"0190f000-0000-7000-8000-000000000099": ("active", None, None)}) is None
 
     def listed(view: fleet_pages.View, page: Callable[..., Any], **wanted: Any) -> tuple[int, int]:
         """The number of the rows of all pages, and the total of the first."""
@@ -635,13 +643,14 @@ def test_the_numbers_of_the_pages_are_those_of_their_lists() -> None:
         return len(found.rows), found.total
 
     totals = set()
-    for view in (fleet_pages.View(index, {}), fleet_pages.View(index, marks)):
+    for view in (fleet_pages.View(index, None), fleet_pages.View(index, fleet_pages.moved(index, marks))):
         left = [view.device(number) for number in range(12) if number not in view.dropped]
         ids = {device["device_id"] for device in left}
         own = [vm for vm in vms if vm["device_id"] in ids]
-        assert view.totals == (len(left), len(own))
-        assert view.low_total == sum(1 for device in left if device["capacity_low"])
-        assert view.waiting_total == sum(1 for device in left if device["work_starts"])
+        names = ("devices_total", "vms_total", "low_total", "waiting_total")
+        low, waiting = (sum(1 for device in left if device[name]) for name in ("capacity_low", "work_starts"))
+        assert tuple(view.totals[name] for name in names) == (len(left), len(own), low, waiting)
+        assert view.rest["summary"] == fleet.summary_of(left, own)
         choices = itertools.product(
             (None, *fleet_pages.PRESENCES),
             (None, *fleet_pages.DEVICE_KINDS),
@@ -650,10 +659,11 @@ def test_the_numbers_of_the_pages_are_those_of_their_lists() -> None:
         )
         for presence, kind, attention, state in choices:
             wanted = {"presence": presence, "kind": kind, "attention": attention, "state": state}
-            rows, total = listed(view, fleet_pages._devices, **wanted)
-            assert rows == total, wanted
-            totals.add(total)
-        assert listed(view, fleet_pages._devices, device=closed, presence="paused") == (len(view._changed),) * 2
+            for device in (None, closed, retired, "0190f000-0000-7000-8000-000000000099"):
+                rows, total = listed(view, fleet_pages._devices, device=device, **wanted)
+                assert rows == total, (device, wanted)
+                totals.add(total)
+        assert listed(view, fleet_pages._devices, device=closed, presence="paused") == (len(view._rows),) * 2
         for device in (None, closed, retired, "0190f000-0000-7000-8000-000000000099"):
             for group in (None, "work", "stopped", "pool"):
                 for state in (None, "running", "stopped", "starting"):
@@ -853,6 +863,7 @@ def test_the_organizations_of_a_device_are_read_by_pages(watch: Watch) -> None:
     unknown = reader.get(PATH, params={**path, "device": watch.member.id}).json()
     assert (unknown["orgs"], unknown["next_before"], unknown["total"]) == ([], None, 0)
     watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
+    laid(reader)
     assert reader.get(PATH, params=path).json()["orgs"] == []
 
 
@@ -862,8 +873,8 @@ def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
     """A pause, a class and a removal since the build are in every page and figure as in the whole answer, whose figures
-    are those of the lists it holds then. `usable` alone is no figure of the request (KONZEPT E-101): it is absent until
-    a build after the change has stored it, and never another count than the one of the lists."""
+    are those of the lists it holds then: the hub counted them when it laid the change over the stored answer
+    (`fleet_store.lay`, KONZEPT E-101)."""
     reader = admin(watch).browser
     scene(watch)
     built(reader)
@@ -876,19 +887,13 @@ def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
         '],"vms":[{"vm_id":"x"',
         watch.own.id,
     )
-
-    def counted(answer: dict[str, Any], usable: int) -> dict[str, Any]:
-        """The summary without `usable`; a build may end between two reads, so each may have it or not."""
-        summary = dict(answer["summary"])
-        assert summary.pop("usable", usable) == usable
-        return summary
+    laid(reader)
 
     def check(devices: int) -> None:
         whole = reader.get(PATH).json()
         assert (len(whole["devices"]), whole["summary"]["devices"]) == (devices, devices)
         expected = fleet.summary_of(whole["devices"], whole["vms"])
-        usable = expected.pop("usable")
-        assert counted(whole, usable) == expected
+        assert whole["summary"] == expected
         assert whole["hardware_total"] == fleet.hardware_total(whole["devices"])
         assert whole["work_state"] == fleet.work_state_of(whole["devices"], whole["vms"])
         paused = [device["device_id"] for device in whole["devices"] if device["pause"] is not None]
@@ -913,15 +918,20 @@ def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
         first = reader.get(PATH, params={"limit": "200"}).json()
         for found in (figures, first):
             assert (found["devices_total"], found["vms_total"]) == (devices, len(whole["vms"]))
-            assert counted(found, usable) == expected
-            assert {name: found[name] for name in ("hardware_total", "work_state")} == {
-                name: whole[name] for name in ("hardware_total", "work_state")
+            assert {name: found[name] for name in ("summary", "hardware_total", "work_state")} == {
+                name: whole[name] for name in ("summary", "hardware_total", "work_state")
             }
+        for device in (watch.own.id, watch.shared.id):
+            for presence in (None, "paused"):
+                params = {"part": "devices", "device": device, **({} if presence is None else {"presence": presence})}
+                alone = reader.get(PATH, params=params).json()
+                assert alone["total"] == len(alone["devices"]), params
 
     check(len(before["devices"]))
     own = next(device for device in reader.get(PATH).json()["devices"] if device["device_id"] == watch.own.id)
     assert (own["pause"]["reason"], own["vm_class"]) == ('],"vms":[{"vm_id":"x"', "M5")
     watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", watch.own.id)
+    laid(reader)
     check(len(before["devices"]) - 1)
 
 
@@ -979,8 +989,9 @@ def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None
     assert json.loads(index.pulls({org}, set(range(vms)))) == []  # the entry of no listed VM
     bare = {**body, "devices": [], "vms": [], "orgs": []}
     answer, places = fleet.encoded(bare)
-    view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(bare, places, [])), {})
-    assert (view.totals, view.whole(), json.loads(answer)) == ((0, 0), answer, bare)
+    view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(bare, places, [])), None)
+    assert (view.totals["devices_total"], view.totals["vms_total"]) == (0, 0)
+    assert (view.whole(), json.loads(answer)) == (answer, bare)
 
 
 def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:
@@ -1023,7 +1034,7 @@ def test_a_build_between_two_pages_by_name_moves_no_device(direction: str) -> No
         ]
         body: dict[str, Any] = {"devices": devices, "vms": [], "orgs": [], "images": []}
         answer, places = fleet.encoded(body)
-        view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(body, places, [])), {})
+        view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(body, places, [])), None)
         wanted = fleet_pages.asked(part="devices", before=before, limit=str(limit), sort="name", dir=direction)
         assert wanted is not None
         found = json.loads(fleet_pages.cut(view, wanted, set(), {}))
