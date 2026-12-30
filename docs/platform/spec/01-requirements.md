@@ -1807,7 +1807,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 - ID: E-87
   - Ref: [E-87](../KONZEPT.md#e-87)
-  - Rule (short): Every endpoint of the hub has its own maximum response time, 500 ms by default and more only with a written reason; every single request stays within it, measured at the hub (ADR-1191 section 2), and every database statement within the default or its endpoint's higher maximum; longer work is rebuilt, no call is exempt, and a call over its maximum is a bug fixed in its own pull request.
+  - Rule (short): Every endpoint of the hub has its own maximum response time, 500 ms by default, more only with a written reason; every request stays within it, measured at the hub (ADR-1191 section 2), and every database statement within the default or its endpoint's higher maximum; longer work is rebuilt, no call is exempt, and one over its maximum is a bug with a pull request of its own.
   - Status: offen
   - Where: [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md) (the maximum per endpoint), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (measure, allowed rebuilds, requirements of the enforcement); the contradictions in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-88
