@@ -809,13 +809,17 @@ def put(path: Path, text: str) -> None:
         os.replace(temporary, path)
 
 
+def given(row: Row) -> Row:
+    """The row with the default for a maximum it does not say, as the file holds it."""
+    return row if row.max_ms else row._replace(max_ms=DEFAULT_TEXT)
+
+
 def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
     """Write the file at `path` in the form it has (`apart`, `header_of`), a row without a maximum with the default;
     with `every` each row gets the column `ignored_until`."""
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     header = header_of(text)
-    given = [row if row.max_ms else row._replace(max_ms=DEFAULT_TEXT) for row in rows]
-    put(path, text_of(given, apart(text), OLDER[0] if every and header == OLDER[1] else header))
+    put(path, text_of([given(row) for row in rows], apart(text), OLDER[0] if every and header == OLDER[1] else header))
 
 
 Reads = Callable[[dict[str, Any], Mapping[str, str]], Any]
@@ -1171,8 +1175,9 @@ def as_file(args: argparse.Namespace) -> None:
         rows = file_rows(args.file) if args.column else held_in(args.file)
         if args.new:
             rows = {name: Row(name) for name in rows} | file_rows(args.file)
+        rows = {name: given(row) for name, row in rows.items()}
         if args.fold:
-            before = read(args.fold.read_text(encoding="utf-8"))
+            before = {name: given(row) for name, row in read(args.fold.read_text(encoding="utf-8")).items()}
             rows = file_rows(args.file) | {name: row for name, row in rows.items() if row != before.get(name)}
         listed = sorted(rows.values(), key=order)
         if args.show:

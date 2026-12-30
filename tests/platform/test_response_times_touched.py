@@ -22,6 +22,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
+FULL = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\n"
 OLD, NEW = "2026-12-24T08:00:00.000Z", "2026-12-24T12:00:00.000Z"
 MIDDLE = "2026-12-24T10:00:00.000Z"
 
@@ -213,7 +214,7 @@ def test_the_check_compares_with_the_base_commit(
     assert '  python scripts/measure_response_time.py "GET /four"' in out
     file.write_text(f"{HEADER}GET /four,500.1,{NEW}\nGET /one,1.0,{NEW}\nGET /three,0,0\nGET /two,0,0\n", "utf-8")
     assert touched.main(["--base", "HEAD"], root) == 0
-    assert "- GET /four: measured again, 500.1 ms, over 500 ms" in capsys.readouterr().out
+    assert "- GET /four: measured again, 500.1 ms, over its maximum" in capsys.readouterr().out
 
 
 def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
@@ -265,7 +266,7 @@ def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
     enter(mine, "measured, over its maximum", "650.0")
     capsys.readouterr()
     assert take_in(later) == 0
-    assert "- GET /one: measured again, 650.0 ms, over 500 ms\n" in capsys.readouterr().out
+    assert "- GET /one: measured again, 650.0 ms, over its maximum\n" in capsys.readouterr().out
     git(root, "checkout", "-q", "-b", "copied", "unmeasured")
     enter(NEW, "a row of the base, copied")
     assert take_in(later) == 1
@@ -335,7 +336,7 @@ def test_a_measurement_in_a_folder_of_entries_counts(listed: Listed, capsys: pyt
         capsys.readouterr()
         assert touched.main(["--base", "base"], root) == code
         out = capsys.readouterr().out
-        assert ("- GET /one: measured again, 650.0 ms, over 500 ms\n" in out) == (code == 0)
+        assert ("- GET /one: measured again, 650.0 ms, over its maximum\n" in out) == (code == 0)
 
 
 @pytest.mark.parametrize("committed", [True, False])
@@ -531,7 +532,7 @@ def test_an_ignored_row_is_named_and_holds_nothing_back(
         f"- GET /a: NOT MEASURED AGAIN, ignored until {until}\n",
     )
     assert (
-        f"- GET /a: measured again, 900.0 ms, over 500 ms, ignored until {until}\n"
+        f"- GET /a: measured again, 900.0 ms, over its maximum, ignored until {until}\n"
         in judged(until, row=f"900.0,{NEW}")[1]
     )
     assert judged("")[0] == judged(now - day)[0] == 1
@@ -624,7 +625,8 @@ def no_server() -> Iterator[str]:
 
 
 def request(at: str, route: str, ms: str) -> str:
-    return f"{at} hub.request method=GET route={route} kind=plain status=200 ms={ms} budget=ok statements=1 db_ms=1.0"
+    judged = f"ms={ms} max_ms=500 budget=ok"
+    return f"{at} hub.request method=GET route={route} kind=plain status=200 {judged} statements=1 db_ms=1.0"
 
 
 def marked(line: str) -> str:
@@ -637,7 +639,7 @@ def marked(line: str) -> str:
     "case",
     [
         (0, False, "7.5", ""),
-        (1, False, "620.0", ", over 500 ms"),
+        (1, False, "620.0", ", over its maximum of 500 ms"),
         (0, True, "7.5", ""),  # an earlier test failed before it got an answer
     ],
 )
@@ -712,7 +714,7 @@ def test_the_newest_answer_of_a_test_is_entered_alone(
     monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
     assert measure.main(["GET /a", "--file", str(file)]) == 0
-    assert file.read_text("utf-8") == f"{HEADER}GET /a,7.5,{NEW},\n"
+    assert file.read_text("utf-8") == f"{FULL}GET /a,7.5,{NEW},,500,\n"  # a new file has every column
     assert not file.with_name(measure.times.COUNTS).exists()
     assert capsys.readouterr().out.endswith(request(NEW, "/a", "7.5") + "\n")
 
@@ -745,7 +747,7 @@ def test_work_is_measured_by_its_test_alone_and_its_slowest_figure_is_entered(
     assert ran == ["tests/x.py::test_x"]
     assert file.read_text("utf-8") == f"{HEADER}GET /a,0,0,\nWORK x.y,620.5,{OLD},\n"
     said = capsys.readouterr().out.splitlines()
-    head = f"WORK x.y: 620.5 ms, over 500 ms, measured {OLD} in tests/x.py::test_x"
+    head = f"WORK x.y: 620.5 ms, over its maximum of 500 ms, measured {OLD} in tests/x.py::test_x"
     assert said == [head, figure(OLD, "x.y", "620.5")]
     monkeypatch.setattr(measure, "run_test", lambda test, postgres, log: 0)
     assert measure.main(["WORK x.y", "--file", str(file)]) == 2
@@ -913,9 +915,9 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     rows were entered, a production value over its maximum stays unless the scene was slower, a value over its maximum
     goes into `volume-values.csv`, and a request of no route is left out and named."""
     file = tmp_path / "times.csv"
-    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\nGET /c,300.0,{OLD}\n", "utf-8")
+    file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\nGET /c,800.0,{OLD}\n", "utf-8")
     values = "endpoint,duration_ms,measured_at\n"
-    file.with_name(measure.times.PRODUCTION).write_text(f"{values}GET /c,300.0,{OLD}\n", "utf-8")
+    file.with_name(measure.times.PRODUCTION).write_text(f"{values}GET /c,800.0,{OLD}\n", "utf-8")
     ran: list[tuple[list[str], tuple[str, ...]]] = []
     slow, fast, gone = request(OLD, "/a", "620.0"), request(NEW, "/b", "1.0"), request(NEW, "/gone", "2.0")
 
@@ -930,30 +932,30 @@ def test_the_volume_scenes_enter_the_slowest_request_of_every_route_they_answere
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b", "GET /c"})
     assert measure.main(["--volume", "--file", str(file)]) == code
     assert ran == [([str(measure.VOLUME)], measure.VOLUME_OPTIONS)]
-    assert file.read_text("utf-8") == f"{HEADER}GET /a,120.0,{NEW},\nGET /b,1.0,{NEW},\nGET /c,300.0,{OLD},\n"
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,620.0,{NEW},\nGET /b,1.0,{NEW},\nGET /c,800.0,{OLD},\n"
     said = capsys.readouterr()
-    kept = "production value kept: GET /c: 300.0 ms, test VM 9.0 ms"
+    kept = "production value kept: GET /c: 800.0 ms, test VM 9.0 ms"
     # the slowest request of /a with the time of its newest one, up to which its row was judged
     given = [marked(request(NEW, "/a", "620.0")), marked(fast), marked(request(NEW, "/c", "9.0")), marked(gone)]
     assert said.out == "\n".join([kept, *given]) + "\n"
-    assert "over 500 ms: GET /a: 1 of 3 requests, the slowest 120.0 ms" in said.err
+    assert "over 500 ms: GET /a: 1 of 3 requests, the slowest 620.0 ms" in said.err
     assert "left out, no route of the hub: GET /gone" in said.err
     assert ("the scenes failed (pytest ended with 1)" in said.err) == bool(code)
     volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
-    assert volume == f"{values}GET /a,120.0,{NEW}\n"
+    assert volume == f"{values}GET /a,620.0,{NEW}\n"
 
 
 def test_a_request_the_hub_flags_over_its_maximum_puts_its_row_over_it_also_rounded_to_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The hub writes 100.04 ms as `ms=100.0 budget=over`: the row is over its maximum, in the list, in
-    `volume-values.csv` and fed again from standard output; `ms=100.0 budget=ok` stays within it."""
+    """The hub writes 500.04 ms as `ms=500.0 max_ms=500 budget=over`: the row is over its maximum, in the list, in
+    `volume-values.csv` and fed again from standard output; `ms=500.0 max_ms=500 budget=ok` stays within it."""
     file = tmp_path / "times.csv"
     file.write_text(f"{HEADER}GET /a,0,0\nGET /b,0,0\n", "utf-8")
     values = "endpoint,duration_ms,measured_at\n"
     file.with_name(measure.times.PRODUCTION).write_text(values, "utf-8")
-    flagged = request(NEW, "/a", "100.0").replace("budget=ok", "budget=over")
-    log = [request(OLD, "/a", "100.0"), flagged, request(NEW, "/b", "100.0")]
+    flagged = request(NEW, "/a", "500.0").replace("budget=ok", "budget=over")
+    log = [request(OLD, "/a", "500.0"), flagged, request(NEW, "/b", "500.0")]
 
     def run_test(test: list[str], postgres: str, log_file: Path, options: tuple[str, ...] = ()) -> int:
         log_file.write_text("\n".join(log) + "\n", "utf-8")
@@ -963,13 +965,13 @@ def test_a_request_the_hub_flags_over_its_maximum_puts_its_row_over_it_also_roun
     monkeypatch.setattr(measure, "run_test", run_test)
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a", "GET /b"})
     assert measure.main(["--volume", "--file", str(file)]) == 1
-    rows = f"{HEADER}GET /a,{measure.times.OVER_ROUNDED},{NEW},\nGET /b,100.0,{NEW},\n"
+    rows = f"{HEADER}GET /a,500.01,{NEW},\nGET /b,500.0,{NEW},\n"
     assert file.read_text("utf-8") == rows
     volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
-    assert volume == f"{values}GET /a,100.01,{NEW}\n"
+    assert volume == f"{values}GET /a,500.01,{NEW}\n"
     said = capsys.readouterr()
-    assert said.out == f"{marked(flagged)}\n{marked(request(NEW, '/b', '100.0'))}\n"
-    assert "over 500 ms: GET /a: 1 of 2 requests, the slowest 100.01 ms" in said.err
+    assert said.out == f"{marked(flagged)}\n{marked(request(NEW, '/b', '500.0'))}\n"
+    assert "over 500 ms: GET /a: 1 of 2 requests, the slowest 500.01 ms" in said.err
     assert "GET /b:" not in said.err
     again = tmp_path / "again" / "times.csv"
     again.parent.mkdir()
@@ -994,28 +996,28 @@ def test_the_lines_of_the_volume_scenes_fed_again_give_the_rows_the_run_entered(
         each.with_name(measure.times.PRODUCTION).write_text(values, "utf-8")
 
     def run_test(test: list[str], postgres: str, log: Path, options: tuple[str, ...] = ()) -> int:
-        log.write_text(f"{request(OLD, '/a', '250.0')}\n{request(NEW, '/a', '3.0')}\n", "utf-8")
+        log.write_text(f"{request(OLD, '/a', '650.0')}\n{request(NEW, '/a', '3.0')}\n", "utf-8")
         return 1
 
     monkeypatch.setattr(measure, "server", no_server)
     monkeypatch.setattr(measure, "run_test", run_test)
     monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
     assert measure.main(["--volume", "--file", str(file)]) == 1
-    entered = f"{HEADER}GET /a,250.0,{NEW},\n"
+    entered = f"{HEADER}GET /a,650.0,{NEW},\n"
     assert file.read_text("utf-8") == entered
     out = capsys.readouterr().out
-    assert out == f"{marked(request(NEW, '/a', '250.0'))}\n"
+    assert out == f"{marked(request(NEW, '/a', '650.0'))}\n"
     assert measure.times.main(["--keep-production", "--file", str(again)], io.StringIO(out)) == 0
     assert again.read_text("utf-8") == entered
     # the volume mark carries the value into `volume-values.csv` of the other checkout too, so a later measurement on
     # a small database keeps the row there as it does in the run's own checkout
     volume = file.with_name(measure.times.VOLUME_VALUES).read_text("utf-8")
-    assert volume == f"{values}GET /a,250.0,{NEW}\n"
+    assert volume == f"{values}GET /a,650.0,{NEW}\n"
     assert again.with_name(measure.times.VOLUME_VALUES).read_text("utf-8") == volume
     small = io.StringIO(request("2026-12-24T13:00:00.000Z", "/a", "3.0"))
     assert measure.times.main(["--keep-production", "--file", str(again)], small) == 0
     assert again.read_text("utf-8") == entered
-    assert "volume value kept: GET /a: 250.0 ms, test VM 3.0 ms" in capsys.readouterr().out
+    assert "volume value kept: GET /a: 650.0 ms, test VM 3.0 ms" in capsys.readouterr().out
 
 
 def test_the_slowest_lines_leave_out_a_line_that_does_not_parse() -> None:

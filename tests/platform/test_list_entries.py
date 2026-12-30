@@ -60,6 +60,8 @@ class List:
 
     form: Any
     rows = ("a", "b", LONGEST)
+    fixed: tuple[str, ...] = ()
+    """What a row of the file has after the values of the form."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -138,9 +140,10 @@ class Tests(List):
 
 class Times(List):
     form = TIMES
+    fixed = ("500", "")
 
     def first(self) -> None:
-        rows = [times.Row(name, "5.0", at(0)) for name in sorted(self.rows)]
+        rows = [times.Row(name, "5.0", at(0), "", *self.fixed) for name in sorted(self.rows)]
         self.file.write_text(times.text_of(rows), encoding="utf-8")
 
     def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
@@ -512,8 +515,10 @@ def test_an_overrun_holds_its_own_run_alone_however_its_times_are_written(form: 
 def test_a_time_of_the_list_file_in_another_form_is_written_anew(made: List) -> None:
     """The checks read the form with `Z` alone, so the entry that writes it stays, also after another call."""
     content = made.file.read_text(encoding="utf-8")
-    lines = [line + other_form(UNTIL) if line.startswith("a,") else line for line in content.splitlines()]
-    made.file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    [row] = [line for line in content.splitlines() if line.startswith("a,")]
+    cells = row.split(",")
+    cells[len(made.form.never)] = other_form(UNTIL)
+    made.file.write_text(content.replace(row, ",".join(cells)), encoding="utf-8")
     assert made.held()["a"][-1] == other_form(UNTIL)
     made.ignore("a", UNTIL, 10)
     assert made.held()["a"][-1] == UNTIL
@@ -847,7 +852,7 @@ def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys:
         assert made.file.read_text(encoding="utf-8") == before
         assert call("--new") == 0
         added = set(made.file.read_text(encoding="utf-8").splitlines()) - set(before.splitlines())
-        assert added == {",".join(("new", *made.form.never))}
+        assert added == {",".join(("new", *made.form.never, *made.fixed))}
         with_new = made.file.read_text(encoding="utf-8")
         earlier = tmp_path / "before.csv"
         earlier.write_text(shown, encoding="utf-8")
@@ -881,7 +886,7 @@ def test_a_log_is_entered_as_one_entry(tmp_path: Path, monkeypatch: pytest.Monke
     line = "2026-12-24T09:00:00.000Z hub.request method=GET route=/a status=200 ms=3.0"
     before = made.file.read_bytes()
     counts = {"a": times.Count("a", 1, 0, at(60))}
-    monkeypatch.setattr(times, "fed", lambda _lines: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
+    monkeypatch.setattr(times, "fed", lambda _lines, _limits: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
     assert times.main(["--file", str(made.file)], stdin=io.StringIO(line)) == 0
     assert made.file.read_bytes() == before
     assert [entries.read(TIMES, name, content) for name, content in entries.held(made.file).items()] == [

@@ -535,7 +535,8 @@ def test_a_client_that_leaves_after_its_body_is_recorded_with_the_answer(
     [line] = request_lines(lines)
     assert (fields(line)["status"], fields(line)["ms"], fields(line)["budget"]) == ("200", "600.0", "over")
     [found] = figures.snapshot().routes
-    assert (found.count, found.over, found.seconds) == (1, 1, pytest.approx(0.6))
+    assert (found.count, found.over) == (1, 1)
+    assert found.seconds == pytest.approx(0.6)
 
 
 # --- slow requests and where their time went -------------------------------------------------------------------------

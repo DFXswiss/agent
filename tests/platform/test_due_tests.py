@@ -1064,7 +1064,8 @@ def test_what_a_release_needs(
     del repository.rows[MERGE]
     repository.save()
     at = due.times.times.written(NOW - timedelta(hours=1))
-    text = f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,1.0,{at},,500,\nGET /b,0,0,,500,\n"
+    header = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason"
+    text = f"{header}\nGET /a,1.0,{at},,500,\nGET /b,0,0,,500,\n"
     repository.write("docs/platform/measurements/response-times.csv", text)
     monkeypatch.setattr(due.times.times, "endpoints", lambda root: ["GET /a", "GET /b"])
     assert call(repository, "list", now=NOW) == 0
@@ -1085,7 +1086,7 @@ def test_what_a_release_needs(
         PAGES: "0,0,,,soon",
     }
     repository.save()
-    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0", f"/b,0,0,{until}"))
+    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0,", f"/b,0,0,{until}"))
     assert call(repository, "list", now=NOW) == 0
     assert capfd.readouterr().out.splitlines() == [
         "2 of 5 heavy test runs are due, 2 ignored",

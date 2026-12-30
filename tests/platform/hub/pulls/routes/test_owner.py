@@ -331,19 +331,18 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
     assert json.loads(owner.MAXIMA) == named
 
 
-def test_a_row_is_slow_over_the_maximum_of_its_endpoint(desk: Desk, seed: Seed) -> None:
+@pytest.mark.parametrize(("more", "slow"), [(0.0, False), (0.1, True)])
+def test_a_row_is_slow_over_the_maximum_of_its_endpoint(desk: Desk, seed: Seed, more: float, slow: bool) -> None:
     """One the hub waits in (`POST /v1/me/host/poll`) is slow only over its own maximum, any other over the default."""
     one = repo(seed)
     held(seed, one, lists.TIMES)
     waiting = "POST /v1/me/host/poll"
     ms = maximum.of_ms(waiting)
     assert ms > maximum.DEFAULT_MS
-    for duration, slow in ((ms, False), (ms + 0.1, True)):
-        seed.run("DELETE FROM hub.core_list_row", {})
-        entry(seed, one, waiting, lists.TIMES, duration=duration)
-        entry(seed, one, "GET /other", lists.TIMES, duration=maximum.DEFAULT_MS + 0.1)
-        rows = {row["entry"]: row["slow"] for row in get(desk, "/entries")["entries"]}
-        assert rows == {waiting: slow, "GET /other": True}
+    entry(seed, one, waiting, lists.TIMES, duration=ms + more)
+    entry(seed, one, "GET /other", lists.TIMES, duration=maximum.DEFAULT_MS + 0.1)
+    rows = {row["entry"]: row["slow"] for row in get(desk, "/entries")["entries"]}
+    assert rows == {waiting: slow, "GET /other": True}
 
 
 @pytest.mark.parametrize(
