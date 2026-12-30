@@ -39,6 +39,7 @@ from tests.platform.hub.contexts.support import (
     tied,
 )
 from tests.platform.hub.contexts.test_pr_stale_people import linked, path, put_person
+from tests.platform.hub.pulls.routes.support import Seed
 
 NOW = datetime(2026, 12, 29, 12, tzinfo=UTC)
 HOUR = 3600.0
@@ -519,6 +520,90 @@ def test_a_name_of_another_pull_request_than_the_tied_one_says_nothing(checkpoin
             desk.execute(f"UPDATE hub.pr_link_pull SET {change}")
         link_pass(checkpoints)
         assert state_of(checkpoints, link) == ("open", None)
+
+
+def beside(checkpoints: Checkpoints) -> tuple[str, str]:
+    """Two links marked as one pull request: the first of a closed task, tied by the hub's record to an open pull
+    request, with a kept conflict; the second of an open task, named as another one, which the reader of its repository
+    holds as merged later."""
+    outbox = checkpoints.outbox
+    ended, _session = outbox.session()
+    going, _session = outbox.session()
+    first, second = linked(checkpoints, ended, 1), linked(checkpoints, going, 2)
+    outbox.desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = %s", first, second)
+    tied(checkpoints, first)
+    watched(checkpoints, first, "conflict")
+    close(checkpoints, ended)
+    now = outbox.hub.clock()
+    other, name = str(uuid4()), "example-org/elsewhere"
+    seed = Seed(outbox.hub.pool, str(outbox.scene.org), now)
+    seed.repo(name, id=other, reader="ok", reconcile_seconds=60, read_at=now, reconciled_at=now)
+    seed.pull(other, 2, id=str(uuid4()), state="merged", merged_at=now, closed_at=now)
+    outbox.desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+        " VALUES (%s, 1, %s, %s, %s, 2, 'member', %s, %s)",
+        outbox.scene.wg,
+        second,
+        outbox.scene.org,
+        name,
+        outbox.scene.writer.id,
+        now,
+    )
+    return first, second
+
+
+KEPT = "SELECT state, conflict_key IS NOT NULL, conflict_since IS NOT NULL FROM hub.pr_link_watch WHERE tag = %s"
+
+
+def test_a_member_link_named_as_another_pull_request_leaves_no_merge_on_the_tied_link(checkpoints: Checkpoints) -> None:
+    """The case of the review of ff0cc3f4: the merge of the wrongly named pull request ended both links, and the job
+    stored it on the watch row of the tied one, where it stayed final after the named link was removed."""
+    first, second = beside(checkpoints)
+    wg, now = UUID(checkpoints.scene.wg), checkpoints.outbox.hub.clock()
+    for _pass in range(2):
+        link_pass(checkpoints)
+        assert [state_of(checkpoints, link) for link in (first, second)] == [("open", None)] * 2
+        assert agreed(checkpoints) == [second]
+        assert checkpoints.outbox.desk.rows(KEPT, first) == [("conflict", True, True)]
+    # the same under the locks of the settling, whatever a pass worked out before
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert linkstates.settle(connection, wg, {(1, first): "merged"}, now) == []
+    assert error(checkpoints.scene.writer.browser.delete(f"{path(checkpoints)}/1/{second}")) == (200, {"deleted": True})
+    link_pass(checkpoints)
+    assert state_of(checkpoints, first) == ("open", None)
+    assert agreed(checkpoints) == [first]
+    assert checkpoints.outbox.desk.rows(KEPT, first) == [("conflict", True, True)]
+
+
+def test_an_end_is_stored_only_on_the_links_of_the_pull_request_that_ended(checkpoints: Checkpoints) -> None:
+    """Links that say more than one pull request: the tied one takes the end the hub holds of its own, the one named as
+    another none, and where two ties contradict each other none does."""
+    first, second = beside(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE state <> 'closed'")
+    desk.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = updated_at WHERE number = 1")
+    link_pass(checkpoints)
+    assert [state_of(checkpoints, link) for link in (first, second)] == [("ended", "closed")] * 2
+    assert desk.rows(KEPT, first) == [("closed", False, False)]
+    assert desk.rows(KEPT, second) == []
+    # tied to the merged one now: which of the two the group is, is not known
+    desk.execute("DELETE FROM hub.pr_link_watch")
+    watched(checkpoints, first, "conflict")
+    [(repo,)] = desk.rows("SELECT repo_id FROM hub.core_pull WHERE number = 2")
+    watched(checkpoints, second, "clean")
+    desk.execute("UPDATE hub.pr_link_watch SET repo_id = %s, number = 2 WHERE tag = %s", repo, second)
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, 2, task_id, gen_random_uuid(), 'created', 'operation', now()"
+        " FROM hub.pr_link WHERE tag = %s",
+        checkpoints.scene.org,
+        repo,
+        second,
+    )
+    linkstates.ASKED.add(UUID(checkpoints.scene.wg), [(1, first)])
+    link_pass(checkpoints)
+    assert [state_of(checkpoints, link) for link in (first, second)] == [("ended", "closed")] * 2
+    assert [desk.rows(KEPT, link)[0][0] for link in (first, second)] == ["conflict", "clean"]
 
 
 def test_the_commits_of_the_jobs_wait_for_the_disk_only_where_they_settle(

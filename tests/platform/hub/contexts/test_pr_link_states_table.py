@@ -12,6 +12,8 @@ states `READERS`) and the hub's own read of the named pull request (`name`).
 - Two links, one source: every order of the times and every pair of watched and unwatched links.
 - Two links, both sources: every order of up to four times; of five and six times each case takes `SAMPLE` orders, which
   go round over the cases.
+- Two links that each say for themselves which pull request they are of, by the hub's tie or by a name alone (`CLAIMS`),
+  the same one or another: every pair of these, each with `FEW` orders of its up to six times.
 
 Which of two links the hub's rows are tied to, the obligations and - with both sources - the watched links go round over
 these cases, so each of them meets each fact, but not each order of the times. The functions are called alone, without a
@@ -81,6 +83,19 @@ class Hub(NamedTuple):
     name: str = "none"
     core_at: int | None = None
     name_at: int | None = None
+    by_name: bool = False
+    """The hub's own record does not tie the link: only its name in the clear says the pull request."""
+    pull: str = "R#1"
+    """The pull request all of this is of."""
+
+    @property
+    def tied(self) -> bool:
+        return self.reader is not None and not self.by_name
+
+    @property
+    def says(self) -> str | None:
+        """The pull request the link is of by the hub's record or by its name; None for a link with neither."""
+        return self.pull if self.tied or self.name != "none" else None
 
     @property
     def seen(self) -> list[tuple[str, int]]:
@@ -98,7 +113,7 @@ class Hub(NamedTuple):
         """Why the state is unknown where nothing is seen: what stands in the way of a read."""
         failed = self.name.startswith("failed")
         if self.reader is None:
-            return "read_failed" if failed else "not_tied"
+            return "read_failed" if failed else "not_tied" if self.name == "none" else "not_read_yet"
         if self.reader == "unlisted":
             return "not_core"
         return "read_failed" if failed or self.reader == "read_error" else "not_read_yet"
@@ -119,6 +134,17 @@ PLACES = ((True, True), (True, False), (False, True))
 """Which of two links the hub ties to its row of the pull request."""
 SPLITS = (("both", "both"), ("both", "neither"), ("neither", "both"), ("reader", "name"), ("name", "reader"))
 """Which of the hub's two sources each of two links has."""
+ROWS = ("none", *TIMED)
+CLAIMS = [
+    Hub(),
+    *(Hub(core, "current") for core in ROWS),
+    *(Hub(core, "current", "unread", by_name=True) for core in ROWS),
+    *(Hub(name=name) for name in ("unread", *TIMED)),
+]
+"""What one link of two says of its pull request: nothing; tied by the hub's own record, or only named, each with the
+row of the reader; only named, with the hub's own read (`unread`: none yet)."""
+FEW = 3
+"""The orders of the times a case of two links takes when each of them has what the hub holds for itself."""
 
 
 # --- the oracle ------------------------------------------------------------------------------------------------------
@@ -148,18 +174,61 @@ def holds(hubs: Sequence[Hub]) -> tuple[str, int] | None:
     return ("closed" if ("closed", newest) in seen else "open"), newest
 
 
+def candidates(hubs: Sequence[Hub]) -> list[str]:
+    """5: the pull requests the links can be: those the hub's own records tie them to, and only without a tie those
+    their names say."""
+    tied = {hub.pull for hub in hubs if hub.tied}
+    return sorted(tied or {hub.pull for hub in hubs if hub.says is not None} or {"unknown to the hub"})
+
+
 def expected(links: Sequence[Link], hubs: Sequence[Hub]) -> tuple[list[State], int | None]:
-    """The state of each link, and the place of the counted one while the pull request goes on: `before` with the
-    differences of the contract, each by its number there."""
-    going, counted = before(links)
+    """The state of each link, and the place of the counted one while the pull request goes on. Of several pull requests
+    the links can be, the one that goes on decides, an open one before one the hub knows nothing of; the group has ended
+    only where each of them has, by a merge only where each is merged."""
+    verdicts = [expected_as(links, hubs, pull) for pull in candidates(hubs)]
+    going = [verdict for verdict in verdicts if verdict[1] is not None]
+    for state in (OPEN, *(("unknown", reason) for reason in ("read_failed", "not_read_yet", "not_core", "not_tied"))):
+        for states, counted in going:
+            if state in states:
+                return states, counted
+    return next((verdict for verdict in verdicts if verdict[0][0] == CLOSED), verdicts[0])
+
+
+def expected_as(links: Sequence[Link], hubs: Sequence[Hub], pull: str) -> tuple[list[State], int | None]:
+    """The state of each link if they are the pull request `pull`, and the place of the counted one while it goes on:
+    `before` with the differences of the contract, each by its number there."""
+    # 5: what the hub holds of another pull request, by the name of one of the links, says nothing of this one. That
+    # name can also be where the merge on the link's own watch comes from: it ends this link alone
+    strays = [hub.says not in (None, pull) for hub in hubs]
+    hubs = [Hub() if stray else hub for hub, stray in zip(hubs, strays, strict=True)]
+    alone = [stray and link.told.watch == "merged" for link, stray in zip(links, strays, strict=True)]
+    told = [
+        link._replace(told=Told(link.told.outcome, None)) if own else link
+        for link, own in zip(links, alone, strict=True)
+    ]
     held = holds(hubs)
     # 1: a merge ends every link, whoever says it: before, a link beside a merged one stayed in the list of its task,
     # and a merge only the hub held ended nothing
-    if (held is not None and held[0] == "merged") or any(link.told.merged for link in links):
+    if (held is not None and held[0] == "merged") or any(link.told.merged for link in told):
         return [MERGED] * len(links), None
     # 2: so does a close the hub holds
     if held is not None and held[0] == "closed":
         return [CLOSED] * len(links), None
+    if any(alone):
+        # the other link of two decides, the merged one shows its own end
+        place = 1 - alone.index(True)
+        [state], still = decided([told[place]], [hubs[place]], held)
+        if still is None:
+            return [state] * len(links), None
+        return [MERGED if own else state for own in alone], place
+    return decided(told, hubs, held)
+
+
+def decided(
+    links: Sequence[Link], hubs: Sequence[Hub], held: tuple[str, int] | None
+) -> tuple[list[State], int | None]:
+    """The rest of `expected_as`: the hub holds no end of the pull request, and nobody says it is merged."""
+    going, counted = before(links)
     if not any(going):
         # 3: closed for every link, the pull request is open again once the hub read it as open after every close. All
         # links are open then, and count by the same order. Before, only a kept `closed` of a closed task's link
@@ -198,14 +267,15 @@ def fact(place: int, link: Link, hub: Hub) -> Fact:
     failed = hub.name.startswith("failed")
     return replace(
         FACT,
-        tied=hub.reader is not None,
+        pull=hub.says,
+        tied=hub.tied,
         listed=listed,
         readable=readable,
         core=core,
         core_at=at(hub.core_at),
         opened_at=None if core is None else CORE.opened_at,
         named=hub.name != "none",
-        read=None if hub.name == "none" else hub.name.split()[-1],
+        read=None if hub.name in ("none", "unread") else hub.name.split()[-1],
         read_at=at(9 if failed else hub.name_at),
         read_error="failed" if failed else None,
         tag="ab"[place],
@@ -247,6 +317,24 @@ def timed(
         )
 
 
+def each_timed(told: Sequence[Told], hubs: Sequence[Hub], turn: int) -> Iterator[tuple[list[Link], list[Hub]]]:
+    """`FEW` orders of the times of a case whose links each have what the hub holds for themselves, other ones for each
+    turn, with the watched links and the obligations going round."""
+    present = [value is not None for each in told for value in each]
+    present += [source in TIMED for hub in hubs for source in (hub.core, hub.name)]
+    count = sum(present)
+    for place in range(FEW):
+        now = turn * FEW + place
+        mixed = now * 2654435761 % 2**32  # a rank for each time from the digits of one number, equal ones among them
+        left = iter([mixed // count**at % count for at in range(count)])
+        times = [next(left) if there else None for there in present]
+        watched, owed = PAIRS[now % 4], PAIRS[now // 4 % 4]
+        yield (
+            [Link(each, times[2 * at], times[2 * at + 1], watched[at], owed[at]) for at, each in enumerate(told)],
+            [hub._replace(core_at=times[4 + 2 * at], name_at=times[5 + 2 * at]) for at, hub in enumerate(hubs)],
+        )
+
+
 def wrong(links: Sequence[Link], hubs: Sequence[Hub]) -> str | None:
     """What the rows of a case show otherwise than the oracle, None for nothing."""
     rows = rows_of([fact(place, link, hubs[place]) for place, link in enumerate(links)], {}, NOW)
@@ -263,7 +351,7 @@ def wrong(links: Sequence[Link], hubs: Sequence[Hub]) -> str | None:
         ("the obligation", [row.obligated for row in rows] == [link.obligated for link in links]),
         ("what only the counted open link has", all(_plain(row) for row in rows if not (row.counted and row.stale))),
         # the two sentences the reviews asked for, without the oracle
-        ("a merge is never open", not any(link.told.merged for link in links) or OPEN not in found),
+        ("a merge is never open", OPEN not in [found[at] for at, link in enumerate(links) if link.told.merged]),
         ("an ended link beside one that goes on is not open", not _own_end_is_open(links, found)),
     ]
     broken = [name for name, holds in whole if not holds]
@@ -325,6 +413,58 @@ def test_the_two_sources_of_the_hub_together_for_two_links_of_one_pull_request(f
             ]
             broken.append(wrong(links, [of(hub, sources) for sources in split]))
     assert [found for found in broken if found is not None][:5] == []
+
+
+@pytest.mark.parametrize("pull", ["R#1", "R#2"], ids=["the same", "another"])
+@pytest.mark.parametrize("first", TOLD, ids=lambda told: f"{told.outcome}-{told.watch}")
+def test_two_links_whose_tie_or_name_says_the_same_or_another_pull_request(first: Told, pull: str) -> None:
+    """What each link is tied to or named as, its pull request being the one of the other link or not."""
+    broken = []
+    turn = itertools.count()
+    for second, mine, other in itertools.product(TOLD, CLAIMS, CLAIMS):
+        if pull != "R#1" and None in (mine.says, other.says):
+            continue  # a link that says nothing contradicts nothing: the cases of "the same"
+        for links, hubs in each_timed([first, second], [mine, other._replace(pull=pull)], next(turn)):
+            broken.append(wrong(links, hubs))
+    assert [case for case in broken if case is not None][:5] == []
+
+
+ELSEWHERE = Hub("merged", "current", "unread", 3, by_name=True, pull="R#2")
+"""The reader's row of a merged pull request, found by the name of a link alone."""
+
+
+@pytest.mark.parametrize(
+    ("core", "beside", "state"),
+    [
+        # the case of the review: the other link is named by a member as another, merged pull request
+        ("open", ELSEWHERE, OPEN),
+        # the hub's own read of that name says it
+        ("open", Hub(name="merged", name_at=3, pull="R#2"), OPEN),
+        # a name of the same pull request ends both, as before
+        ("open", ELSEWHERE._replace(pull="R#1"), MERGED),
+        # two ties that contradict each other: the open one goes on, and a merge of each ends the group
+        ("open", ELSEWHERE._replace(by_name=False), OPEN),
+        ("merged", ELSEWHERE._replace(by_name=False), MERGED),
+    ],
+    ids=["another by name", "another by its own read", "the same", "two ties", "two merged ties"],
+)
+def test_a_name_of_another_pull_request_never_ends_a_group(core: str, beside: Hub, state: State) -> None:
+    """A closed task's link nobody watches, tied to an open pull request, whose watch kept a conflict, beside a watched
+    link of an open task."""
+    links = [Link(Told(None, "conflict"), None, 1, False, False), Link(Told(None, None), None, None, True, False)]
+    hubs = [Hub(core, "current", core_at=2), beside]
+    assert wrong(links, hubs) is None
+    rows = rows_of([fact(place, link, hubs[place]) for place, link in enumerate(links)], {}, NOW)
+    assert [(row.state, row.reason, row.counted) for row in rows] == [(*state, False), (*state, True)]
+
+
+def test_a_merge_the_watch_kept_by_a_wrong_name_ends_its_own_link_alone() -> None:
+    """`pulls.linked.settle` stores the end of the named pull request on the watch row of a closed task's link."""
+    links = [Link(Told(None, "clean"), None, 1, False, False), Link(Told(None, "merged"), None, 4, True, False)]
+    hubs = [Hub("open", "current", core_at=2), ELSEWHERE]
+    assert wrong(links, hubs) is None
+    rows = rows_of([fact(place, link, hubs[place]) for place, link in enumerate(links)], {}, NOW)
+    assert [(row.state, row.reason, row.counted) for row in rows] == [(*OPEN, True), (*MERGED, False)]
 
 
 @pytest.mark.parametrize(

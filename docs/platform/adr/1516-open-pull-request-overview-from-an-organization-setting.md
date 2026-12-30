@@ -440,7 +440,9 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
   So a close the own read saw while the reader fails ends the link although the reader's older row says open, and without newer evidence that row counts on.
 - The state is stored per link: of several links of one pull request one that goes on stands for it, and a link reported closed beside it has ended for its own task.
 - A close is not final: a pull request whose links are all closed is open again once the hub read it as open strictly after the newest close, of the outcome and of the conflict watch alike.
-- Everything else follows the rules of before; the contract lists the four differences, and a table test holds every combination of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
+- Which pull request several links marked as one are is decided over all of them first: the one the hub's own records tie any of them to, else the one their names say.
+  A name of another pull request says nothing of them, so a wrong name never ends them, and the hub stores no end on a conflict watch from records that contradict each other.
+- Everything else follows the rules of before; the contract lists the five differences, and a table test holds the combinations of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
 - Every other link is unknown, with one reason of a closed list: the hub does not read the repository, nobody named the pull request to the hub, it is not read yet, or its read failed.
   An unknown link is in no open figure and no open list; it has a figure and a list of its own.
 - "With a conflict", "not told or not read" and "auto-merge waiting" count open links alone, and the last one only those the hub can act on ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-29 on the figure).

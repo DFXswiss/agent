@@ -19,6 +19,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
   An unknown link is in no open figure and in no open list.
 - Several links of one pull request (PR-LINK-SAME.md): it goes on while one of its links does, and a link reported closed beside that one has ended for itself.
   The lists and figures of the workgroup hold the pull request once by the link that goes on, and the list of a task shows each of its links with its own state.
+- The pull request of several links marked as one: the one the hub's own records tie any of them to, and only where none is tied the one their names in the clear say.
 - Age: the time since GitHub opened the pull request, for a link whose opening the hub does not hold the time since the link was made.
 - Age class: the largest bound the pull request is open for longer than, `24h`, `3d` or `7d`; null within the first 24 hours.
   The filter `age=24h` holds the classes `24h`, `3d` and `7d`.
@@ -27,7 +28,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 ## What differs from the rules of before
 
 The lists of before held a link as open while it had no outcome and no kept watch state `merged` or `closed`, and of several links of one pull request the workgroup's list held one that had not ended, the watched one first, then the newest, and none once one of them was merged.
-These rules hold on, for the state of each link and for the counted link, with exactly these differences:
+These rules hold on, for the state of each link and for the counted link, with exactly these five differences:
 
 1. A merge ends every link of its pull request, whoever says it: a link beside a merged one leaves the open list of its task as well, and so does one whose merge only the hub holds.
 2. A pull request the hub holds as closed ends every link of it.
@@ -37,8 +38,12 @@ These rules hold on, for the state of each link and for the counted link, with e
    Each link counts by the newest of its outcome and its kept watch state; a read of the same moment, or one whose time is not known, opens nothing.
    Before, only the kept `closed` of a closed task's link without an outcome went back to `checking`; every other link stayed ended until a device reported it as open.
 4. A link that has not ended is open only while the hub holds its pull request as open, else it is `unknown` with the reason.
+5. What the hub holds of another pull request, found by the name of one of several links marked as one, says nothing of theirs.
+   A `merged` the conflict watch keeps for that link ends the link alone, for the hub may have stored it by that name; what a device reported as the link's outcome holds for all of them as before.
+   Where the hub's own records tie the links to different pull requests, or without a tie their names say different ones, the links have ended only once each of these has, and they are open while one of them is.
+   The hub never stores an end on the conflict watch of a link whose name says another pull request, nor while it is not known which one the links are.
 
-`tests/platform/hub/contexts/test_pr_link_states_table.py` compares every combination of these facts, both sources of the hub together, with the rules of before and these four differences.
+`tests/platform/hub/contexts/test_pr_link_states_table.py` compares the combinations of these facts, both sources of the hub together, with the rules of before and these five differences.
 
 ## Queries of `GET /v1/workgroups/{wg}/pr-links`
 
