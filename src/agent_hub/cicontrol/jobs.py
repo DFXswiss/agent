@@ -1,0 +1,197 @@
+"""The passes of the hub's CI controller (ADR-1316 P11a and P11b). Each runs in every hub process and does nothing while
+a device's CI controller still asks for its starts (`lead`), so the hub takes over by itself once that one is gone.
+
+- `cicontrol.plan` reads the open pull requests from the hub's own records, takes their heads (`store.open_head`), ends
+  those that were pushed over or closed, follows the checks on the devices, carries out the starts and fills the queue.
+  GitHub is asked only for `.agent/ci.json` of a base it has not read yet (`definition`), outside every transaction.
+- `cicontrol.links` fetches the short-lived download link of the head for each placed check. The device downloads the
+  code itself; the hub never holds it.
+- `cicontrol.statuses` writes the commit statuses `agent/<check>` and `agent/ci` (`statuses`).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.cicontrol import definition, lead, statuses, store
+from agent_hub.db.pool import transaction
+from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
+from agent_hub.jobs import Job
+from agent_hub.measuring import sources
+from agent_hub.measuring.writer import NotWritten
+from agent_hub.stream.publish import hint
+
+LOG = logging.getLogger("agent_hub.cicontrol")
+PLAN_SECONDS, LINKS_SECONDS, STATUS_SECONDS = 5.0, 3.0, 5.0
+LINK_FRESH = timedelta(minutes=2)
+"""How old a link may grow before a check that still waits for its device gets a new one; GitHub's end after five
+minutes."""
+Definitions = dict[tuple[str, str], definition.Definition | None]
+
+
+def leads(context: Any) -> bool:
+    """Whether the hub coordinates the checks now: no device's controller does, and the App of DFX Agent is there."""
+    if not context.config.features.enabled(CI_START_ACTION) or not statuses.WRITER[0].available():
+        return False
+    with transaction(context.pool) as connection:
+        return lead.leads(connection, context.clock())
+
+
+def _tell(devices: Iterable[str]) -> None:
+    for device in dict.fromkeys(devices):
+        hint(UUID(device), "reconcile")
+
+
+def _definitions(pulls: Iterable[store.Pull]) -> Definitions:
+    """The definition on the base of each pull request; one GitHub did not give is left out, and its heads wait."""
+    found: Definitions = {}
+    failed: set[tuple[str, str]] = set()
+    for pull in pulls:
+        if pull.base_sha is None:
+            continue
+        key = (pull.repo, pull.base_sha)
+        if key in found or key in failed:
+            continue
+        try:
+            found[key] = definition.READER[0].at(str(pull.org), *key)
+        except (NotWritten, DfxAppError) as error:
+            failed.add(key)
+            LOG.warning("cicontrol.plan repo=%s definition=%s", pull.repo, error.code)
+    return found
+
+
+class Pass:
+    """One pass of `cicontrol.plan`: what it read, and one transaction for each head it changes."""
+
+    def __init__(self, context: Any) -> None:
+        self.context = context
+        self.done = 0
+        records = context.config.features.enabled(RECORDS_DECIDE)
+        with transaction(context.pool) as connection:
+            found = store.pulls(connection, records)
+            self.bearers = store.bearers(connection, found)
+        self.pulls = {pull.key: pull for pull in found}
+        self.definitions = _definitions(found)
+
+    def wanted(self, pull: store.Pull) -> definition.Definition | None:
+        return None if pull.base_sha is None else self.definitions.get((pull.repo, pull.base_sha))
+
+    def known(self, pull: store.Pull) -> bool:
+        """Whether GitHub answered what the base defines."""
+        return pull.base_sha is not None and (pull.repo, pull.base_sha) in self.definitions
+
+    def _over(self, head: store.Head) -> str | None:
+        """Why the head is over, None while it stands."""
+        pull = self.pulls.get(head.key)
+        if pull is None:
+            return "closed"
+        if pull.sha != head.sha:
+            return "superseded"
+        found = self.wanted(pull)
+        if self.known(pull) and (found is None or found.digest != head.digest):
+            return "definition"
+        return None
+
+    def heads(self) -> None:
+        now = self.context.clock()
+        for head in self._standing().values():
+            reason = self._over(head)
+            if reason is not None:
+                self._change(store.end_head, head.id, reason, now)
+            elif self.pulls[head.key].cleared:
+                self._change(store.clear, head.id)
+        taken = self._standing()
+        for key, pull in self.pulls.items():
+            found, bearer = self.wanted(pull), self.bearers.get(key)
+            if key not in taken and found is not None and bearer is not None:
+                self._change(store.open_head, pull, bearer, found, now)
+
+    def starts(self) -> None:
+        now, standing = self.context.clock(), self._standing()
+        with transaction(self.context.pool) as connection:
+            orders = store.open_starts(connection, now)
+        for start in orders:
+            pull, head = self.pulls.get(start.key), standing.get(start.key)
+            if pull is None or pull.sha != start.sha:
+                continue  # over: `cistart.ended` ends it
+            found = self.wanted(pull)
+            if start.key not in self.bearers:
+                self._change(store.refuse, start, "not_from_session", now)
+            elif head is not None and head.sha == start.sha and found is not None and found.digest == head.digest:
+                self._change(store.take, start, head, found, cleared=pull.cleared, now=now)
+
+    def follow(self) -> None:
+        now = self.context.clock()
+        self._change(store.follow, now)
+        self._change(store.queue, now)
+
+    def _standing(self) -> dict[tuple[UUID, int], store.Head]:
+        with transaction(self.context.pool) as connection:
+            return {head.key: head for head in store.open_heads(connection)}
+
+    def _change(self, work: Any, *args: Any, **named: Any) -> None:
+        """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
+        process makes its changes. A failure is logged and never stops the other heads."""
+        try:
+            with transaction(self.context.pool) as connection:
+                if not store.locked(connection):
+                    return
+                told = work(connection, *args, **named)
+        except Exception:
+            LOG.exception("cicontrol.plan %s failed", work.__name__)
+            return
+        if told is not None:
+            self.done += 1
+            _tell(told)
+
+
+def plan(context: Any) -> int:
+    if not leads(context):
+        return 0
+    found = Pass(context)
+    found.heads()
+    found.starts()
+    found.follow()
+    return found.done
+
+
+def links(context: Any) -> int:
+    """Fetch the download link of every placed check that has none or an old one; the number fetched."""
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        waiting = store.without_link(connection, now - LINK_FRESH)
+    known: dict[sources.Commit, str | None] = {}
+    count = 0
+    for check, org, repo, alias, sha, device in waiting:
+        commit = sources.Commit(org, repo, alias, sha)
+        if commit not in known:
+            try:
+                known[commit] = sources.SOURCE[0].link(commit)
+            except (NotWritten, DfxAppError) as error:
+                known[commit] = None
+                LOG.warning("cicontrol.links check=%s not_fetched=%s", check, error.code)
+        url = known[commit]
+        if url is None:
+            continue
+        with transaction(context.pool) as connection:
+            kept = store.keep_link(connection, check, url, now)
+        if kept:
+            count += 1
+            _tell([device])
+    return count
+
+
+def write_statuses(context: Any) -> int:
+    return statuses.write(context) if leads(context) else 0
+
+
+JOBS = (
+    Job("cicontrol.plan", PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS),
+    Job("cicontrol.links", LINKS_SECONDS, links, initial_delay_seconds=LINKS_SECONDS),
+    Job("cicontrol.statuses", STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS),
+)

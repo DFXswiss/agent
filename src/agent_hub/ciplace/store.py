@@ -444,7 +444,7 @@ def _lost(db: Connection, found: Placement, now: datetime, online_seconds: int) 
     return (*found.refused, target), LOST
 
 
-def decide(
+def decide(  # noqa: PLR0911 - one answer per state of the row
     db: Connection,
     ident: str,
     now: datetime,
@@ -496,9 +496,7 @@ def decide(
     else:
         occupancy.tried(db)  # a decision: the placement lock, only tried (module docstring, "Time")
         feature = FEATURE if found.check is None else HUB_FEATURE
-        targets = eligible(
-            db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True, feature=feature
-        )
+        targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True, feature=feature)
     if not targets and found.check is not None:
         # the hub's own check waits in the queue; the devices that refused it are asked again
         if found.state != REQUESTED or refused:
@@ -688,7 +686,8 @@ def waited_with_room(
     placed `bound` after they came. A request the job found no room for ends `gone` with `no_room` (`decide`): it waited
     for room nowhere and does not count. Zero after the release is the acceptance."""
     row = db.execute(
-        "SELECT count(*) FROM hub.ci_placement WHERE created_at >= %s AND check_id IS NULL AND (placed_at - created_at > %s"
+        "SELECT count(*) FROM hub.ci_placement WHERE created_at >= %s AND check_id IS NULL"
+        " AND (placed_at - created_at > %s"
         " OR (state = 'requested' AND created_at < %s))",
         (since, bound, (now or since) - bound),
     ).fetchone()

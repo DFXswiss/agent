@@ -2,8 +2,8 @@
 
 A device's CI controller asks the hub for its starts every few seconds (`GET /v1/device/ci-starts`). While one does, it
 writes the statuses of the heads and the hub stays silent, so the two never run a check twice or write against each
-other. `SILENT` after the last question the hub leads, by itself: also when the device died. A controller that comes back
-silences the hub again."""
+other. `SILENT` after the last question the hub leads, by itself, also when the device died. A controller that comes
+back silences the hub again."""
 
 from __future__ import annotations
 
