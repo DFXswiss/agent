@@ -6284,7 +6284,7 @@ The job `measuring.place` puts the VMs on runner devices, `measuring.source` fet
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
-It is the way an event reaches the pages of the web client, in under one second and never by an interval ([E-105](../KONZEPT.md#e-105)).
+Every event has to reach the pages of the web client over it, in under one second and never by an interval; a page that still depends on an interval today is a defect ([E-105](../KONZEPT.md#e-105)).
 The stream stays open, so it is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).

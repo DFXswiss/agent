@@ -11,7 +11,8 @@ Sentences after it do not remove the task.
 
 ## Hard rule: every event reaches the user in under one second
 
-This is a rule of the owner ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based)), and every review checks it.
+This is a rule of the owner ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based)), and every review has to check it.
+It says what a change must do, not what is built everywhere: many pages and several jobs of the hub still work by an interval today, and a Reload orders no comparison yet.
 Ask of every diff: does it add or change a path by which an event the user sees reaches the system or the user, and is that path a cron job, a timer or a polling loop instead of an event?
 If yes, that is a blocking defect: a finding of the class `merge_blocker` with the harm `rule`.
 Each of these is such a finding as well:

@@ -27,9 +27,9 @@ plaintext of confidential content to the hub.
    cursors (`03-api.md` §5).
    The tabs of one browser profile share one live stream per user and query (§12.5): only
    its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
-   Such a pull follows a frame or a reconnect at once, never an interval ([E-105](../KONZEPT.md#e-105)).
-   Every place of this document that reads again by an interval describes the built state truthfully; where no live frame carries the event, that place is a defect against [E-105](../KONZEPT.md#e-105).
-   Beside a live frame the interval is a safety net only.
+   Such a pull has to follow a frame or a reconnect at once, never an interval ([E-105](../KONZEPT.md#e-105)).
+   Where this document names a read by an interval, it describes the built state; where no live frame carries the event, that place is a defect against [E-105](../KONZEPT.md#e-105).
+   Beside a live frame the interval may only be a safety net.
    "Reload" of a page reads what the hub stored last; that it orders no comparison with the source is a defect against point 4 of that rule.
 4. **Mobile first.**
    Every screen works on a 360 × 640 CSS-pixel viewport (§12).

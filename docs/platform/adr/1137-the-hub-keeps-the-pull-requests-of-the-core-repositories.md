@@ -130,7 +130,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 Reads are coalesced per pull request: at most one read per 3 seconds; a delivery during a read marks it dirty and it is read once more after the read.
 
 **Reconciliation.**
-Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): the webhook deliveries are the way an event arrives, and the reconciliation below is a safety net only.
+Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): the webhook deliveries have to be the way an event arrives, and the reconciliation below may only be a safety net.
 The hub's job `pulls.reconcile` reads every listed repository completely every 60 seconds, the repositories spread evenly over the minute: every open pull request (100 per page) with the state fields, the head's CI rollup, the comment count and the merge state, the heads and CI of the listed branches and the count of open issues.
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.

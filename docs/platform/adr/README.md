@@ -28,5 +28,5 @@ its reason, are listed in [KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen).
 Deletions on a device (VMs, files and
 local stores of runners, guests, browsers and the agent tool) are not the hub's and are not affected.
 
-Rule [E-105](../KONZEPT.md#e-105) (2026-12-30) amends every ADR that lets an event the user sees reach the hub or a page by an interval, a periodic job or a polling loop: the event path is the way, and the interval stays only as a safety net beside it.
+Rule [E-105](../KONZEPT.md#e-105) (2026-12-30) amends every ADR that lets an event the user sees reach the hub or a page by an interval, a periodic job or a polling loop: an event path has to be the way, and the interval may stay only as a safety net beside it.
 Where the built state still depends on such an interval, the ADR describes a defect against that rule and no permission (points 6 and 8).

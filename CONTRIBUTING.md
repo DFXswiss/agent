@@ -32,12 +32,21 @@ It has no silent exceptions.
    A new or changed path that breaks it is a blocking defect in every review.
 
 **What this means in this repository.**
-The Agent frontend receives events only over an open connection of the Agent API (today `GET /v1/stream`, [03-api.md](docs/platform/spec/03-api.md) section 5), never from GitHub, another external service, a local proxy or another data source.
-The hub takes events from its sources, for example GitHub's webhooks, database notifications and its own operations, and passes them on at once.
-External synchronization runs in the hub in the background, and the Agent API serves its results.
-A Reload orders the comparison of point 4 and does not wait for it: the central synchronizer of [E-93](docs/platform/KONZEPT.md#e-93) carries it out at once outside the request, the page keeps the stored state and shows that the comparison runs, and the result arrives over the open connection.
-That order is the only one a user's action gives the synchronizer; it is no read by a request, a check or a merge.
-The rules on response times stay in force: every endpoint keeps the maximum this repository gives it, measured at the hub per [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md).
+The points above say what has to hold; the built state does not meet them everywhere yet, and each gap is a defect under point 8.
+
+- The Agent frontend must receive every event over an open connection of the Agent API, never from GitHub, another external service, a local proxy or another data source ("Priority 1 owner rules" below).
+  That connection exists: `GET /v1/stream` ([03-api.md](docs/platform/spec/03-api.md) section 5).
+  Today many pages still read the hub again by an interval, some of them without any live frame for what they show; that is a defect.
+- The hub has to pass every event on at once.
+  It receives GitHub's webhook deliveries, and its processes learn of stored events by database notifications.
+  Today the job `webhooks.relay` hands the stored deliveries on in a pass every second, the pull reader `pulls.read` works in such passes as well, and other jobs move a state the user sees by longer intervals; that is a defect.
+- For any other source, the pull request that connects it has to verify which events the source offers before it chooses the way; without events, point 7 holds.
+- External synchronization must run in the hub in the background, and the Agent API must serve its results ("Priority 1 owner rules" below).
+- A Reload has to order the comparison of point 4 without making the request wait for it: the hub must compare with the source at once in the background, for GitHub through the central synchronizer of [E-93](docs/platform/KONZEPT.md#e-93), while the page keeps the stored state, shows that the comparison runs and receives the result over the open connection.
+  For GitHub no other action of a user may order such a comparison, and no request, check or merge may read GitHub itself (E-93 point 3).
+  Today the Reload of a page reads what the hub stored last and orders no comparison; that is a defect.
+
+The rules on response times stay in force: every endpoint must keep the maximum this repository gives it, measured at the hub per [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md).
 The hub times an open event stream to the start of its response, and `GET /v1/stream` stands in the [list of the response times](docs/platform/measurements/response-times.csv) like every other endpoint.
 The rules on what the frontend may compute, show and connect to ("Priority 1 owner rules", "The frontend shows what the database holds" below) stay in force as well.
 The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text that names an interval as the way of an event is superseded as far as it contradicts it.
@@ -140,7 +149,7 @@ The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text t
   Only the central, independent background synchronizer reads GitHub; every other service, flow and client takes GitHub facts from the Agent database, and clients (the frontend, the CLI) only through the Agent API.
   No direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, before, during or after a check, a final authorization, an execution, a retry or a verification.
   A missing, stale or inconsistent fact is a synchronization blocker shown in the database, never a reason to read.
-  A user's Reload is none of these reads: it orders the synchronizer itself to compare at once, in the background and outside the request ("Hard rule: every event reaches the user in under one second, event-based" above, point 4).
+  A user's Reload is none of these reads: it has to order the synchronizer itself to compare at once, in the background and outside the request, which is not built yet ("Hard rule: every event reaches the user in under one second, event-based" above, point 4).
   Only the responsible central executors write to GitHub, through the platform's central write operations; the merge executor sends only the approved merge command for the exact checked head and confirms success only through independently synchronized database facts.
   All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
@@ -692,7 +701,7 @@ Where it does not today, that is a bug.
 - The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
   It fetches such data in the background and stores it with the time and the outcome of the fetch.
   A page shows that stored state, also when the last fetch failed or none has run yet; it never waits for a fetch and never starts one to have something to show.
-  Only the user's Reload orders a comparison with the source, which the hub carries out at once in the background; the page keeps the stored state and shows that the comparison runs (hard rule above, point 4).
+  Only the user's Reload may order a comparison with the source, and it has to: the hub must carry it out at once in the background, while the page keeps the stored state and shows that the comparison runs (hard rule above, point 4; not built yet).
 - Only what [E-58](docs/platform/KONZEPT.md#e-58) already leaves there stays in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
 - The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.

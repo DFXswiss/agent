@@ -4430,8 +4430,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
   Den Rest von E-93 schließen die Arbeitspakete von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md); die übrigen Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
   Ergänzt am 2026-12-22: Die Bestandsaufnahme jeder Anfrage an GitHub mit dem Entscheid je Lesung und der Aufteilung in Pakete liegt als Vorschlag vor: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) und [github-request-inventory.md](github-request-inventory.md).
-- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload orders a comparison with the source, which the central synchronizer carries out at once in the background; every other on-demand read stays excluded.
-  The periodic reassessment of point 5 is a safety net beside the prompt one.
+- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload has to order a comparison with the source, which the central synchronizer must carry out at once in the background (not built yet); every other on-demand read stays excluded.
+  The periodic reassessment of point 5 may only be a safety net beside the prompt one.
 
 <a id="e-94"></a>
 
@@ -4692,7 +4692,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   What E-58 leaves in the client stays there: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds") and `REVIEW.md` ("A page shows only what the database holds").
   No complete list of the places that still compute or fetch at request time exists yet, only the partial ones [frontend-logic-inventory.md](frontend-logic-inventory.md) and [github-request-inventory.md](github-request-inventory.md); the complete list comes first, then one pull request per area.
-- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload orders a comparison with the source in the background; the page keeps showing the stored state and shows that the comparison runs.
+- **Geändert durch [E-105](#e-105)** (2026-12-30): A user's Reload has to order a comparison with the source in the background, while the page keeps showing the stored state and shows that the comparison runs (not built yet).
 
 <a id="e-102"></a>
 
@@ -4824,25 +4824,25 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-30
 - **Rule:**
   1. **Instant.**
-     Whatever happens that concerns what the user sees is visible in the open app in less than 1 second after the platform can know of it.
+     Whatever happens that concerns what the user sees must be visible in the open app in less than 1 second after the platform can know of it.
   2. **Event-based from end to end.**
-     The source reports the event, the hub passes it on at once, and the app receives it over an open connection of the Agent API and shows it.
+     The source has to report the event, the hub has to pass it on at once, and the app has to receive it over an open connection of the Agent API and show it.
   3. **Never by an interval.**
-     A cron job, a timer or a polling loop is never the way an event reaches the system or the user, whatever its interval.
+     A cron job, a timer or a polling loop must never be the way an event reaches the system or the user, whatever its interval.
   4. **Reload is a real comparison.**
-     A user's Reload orders a comparison with the source at once and shows that it runs until the result is there.
-     The central synchronizer carries it out in the background; the request does not wait for it, and the page keeps the stored state meanwhile.
+     A user's Reload must order a comparison with the source at once and show that it runs until the result is there.
+     The hub has to carry it out in the background, for GitHub through the central synchronizer; the request must not wait for it, and the page has to keep the stored state meanwhile.
   5. **Reconnect and catch up.**
-     A lost connection reconnects by itself and catches up at once on what was missed.
+     A lost connection must reconnect by itself and catch up at once on what was missed.
   6. **A periodic comparison is only a safety net.**
-     It exists only beside the event path, to find lost events, and every event it finds is logged as a defect of that path.
+     It may exist only beside the event path, to find lost events, and every event it finds must be logged as a defect of that path.
   7. **No silent exception.**
-     For a source that demonstrably offers no events, the pull request names the source, the evidence and the fastest possible way, and the owner decides before the merge.
+     For a source that demonstrably offers no events, the pull request has to name the source, the evidence and the fastest possible way, and the owner decides before the merge.
   8. **What breaks the rule is a defect.**
      An existing path is repaired and is no precedent; a new or changed one is a merge blocker of every review.
 - **Bezug:** The full text is `CONTRIBUTING.md`, "Hard rule: every event reaches the user in under one second, event-based".
-  Changes [E-93](#e-93) point 3 and [E-101](#e-101) point 3 in one place: the comparison a user orders with Reload is the one read a person's action causes, and only the central synchronizer makes it; no request, check, release or merge does.
-  Keeps the rest of both rules, the periodic reassessment of E-93 point 5 included, which is a safety net beside the prompt one.
+  Changes [E-93](#e-93) point 3 and [E-101](#e-101) point 3 in one place: the comparison a user orders with Reload is the one read a person's action may cause, and only the hub may make it in the background, for GitHub the central synchronizer; no request, check, release or merge may.
+  Keeps the rest of both rules, the periodic reassessment of E-93 point 5 included, which may only be a safety net beside the prompt one.
   Keeps [E-87](#e-87): the hub times an open stream to the start of its response, and `GET /v1/stream` stands in the [list of the response times](measurements/response-times.csv).
 - **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md`, `REVIEW.md` ("Hard rule: every event reaches the user in under one second") and `README.md`.
   What the built state still does by an interval stands under [Offene Abweichungen](#d-offen).
@@ -5206,7 +5206,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: die Pakete RA-01 bis RA-12 von [repository-access/specification.md](repository-access/specification.md).
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-105](#e-105) Events in under one second
-  - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval.
+  - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes
