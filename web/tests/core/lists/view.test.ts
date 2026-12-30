@@ -130,7 +130,7 @@ describe('the order of the lists of an account and of the access of a member', (
     expect(await readEntries({ client } as never, list, null, 100, NEWEST)).toMatchObject({ viewed: false });
     client.targets.length = 0;
     await loadPasskeys(client, 'c', 100, OLDEST);
-    expect(client.targets).toEqual(['/v1/me/passkeys?limit=100&before=c']);
+    expect(client.targets).toEqual(['/v1/me/passkeys?before=c&limit=100']);
   });
 });
 
