@@ -19,8 +19,8 @@ type Client = Pick<TasksContext, 'client'>;
  *  pull request it keeps (`not_the_head`, `not_open`) or its age (`expired`). */
 export const START_STATES = ['open', 'taken', 'refused', 'not_the_head', 'not_open', 'expired'] as const;
 export type StartState = (typeof START_STATES)[number];
-/** What an open start waits for of the CI controller's regular poll (ADR-4463): the head, or its archive. */
-export const START_WAITS = ['head_not_synced', 'archive_not_synced'] as const;
+/** What an open start waits for (ADR-4463): the CI controller's poll does not follow the head yet. */
+export const START_WAITS = ['head_not_synced'] as const;
 export type StartWait = (typeof START_WAITS)[number];
 /** The reasons of a refused start: the hub's at once, the controller's on the stored start (`unknown_check`,
  *  `other_workgroup`, `not_from_session`, `pull_request_left`), and what an open one waits for (`START_WAITS`); each

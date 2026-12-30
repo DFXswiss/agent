@@ -262,7 +262,7 @@ enables orders, through lane slot `<first>:check`.
 For an order worker without
 a separate implementer, the implementer and first review roles must name one
 model; with a separate implementer, the first review roles name one model among
-themselves and the implementer may use another.
+themselves and the implementer may use another one of the same agent program ([KONZEPT E-104](platform/KONZEPT.md#e-104)); the coordinator does not check the program.
 Those workflow kinds are
 protocol capabilities used when resolving a lane slot, and drivers are operator
 configuration; neither is a preinstalled user role.

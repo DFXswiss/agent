@@ -158,6 +158,10 @@ describe('loadAgentPage', () => {
     });
     expect(targets).toEqual(['/v1/me/agents?limit=10&state=live', '/v1/me/agents?limit=100&before=c']);
     expect(w.store.getState().agents.status).toBe('idle');
+    // the order of the hub, also of one half (LISTS-VIEWS-ACCOUNT)
+    const oldest = { sort: 'oldest', text: '', filters: {} } as const;
+    expect(await loadAgentPage(w.context, 'ended', 'c', 10, oldest)).toMatchObject({ rows: [], viewed: true });
+    expect(targets.at(-1)).toBe('/v1/me/agents?limit=10&state=ended&sort=oldest&before=c');
     answer = { agents: 'x' };
     await expect(loadAgentPage(w.context, 'ended', null)).rejects.toMatchObject({ code: 'unavailable' });
     setIdentity(w.store, null);

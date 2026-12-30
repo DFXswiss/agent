@@ -134,25 +134,34 @@ BASE = "b" * 40
 
 
 def on_line(checkpoints: Checkpoints, *, number: int = NUMBER, sha: str = BASE, rewritten: bool = False) -> str:
-    """The scene's repository has a default branch (`main` unless it names one) whose line left `sha` on the current
-    line (`hub.core_default_head`) as a head the hub's read counted (`read`, `checked` its own row): a new line when
-    `rewritten` or when there is none yet, else the current one goes on; the row's time is the hub's clock; `sha`."""
+    """The scene's repository has a default branch (`main` unless it names one) and GitHub's answer of the hub's newest
+    read, begun at the hub's clock, named `sha` its tip and contained in it (`hub.core_repo.ancestry_*` and
+    `hub.core_default_answer`, ADR-695 addendum of 2026-12-30), with the heads an answer before named, unless the
+    default branch was `rewritten`; `sha`."""
     desk = checkpoints.outbox.desk
+    repo = "(SELECT repo_id FROM hub.core_pull WHERE number = %s)"
     desk.execute(
-        "UPDATE hub.core_repo SET default_branch = 'main' WHERE default_branch IS NULL"
-        " AND id = (SELECT repo_id FROM hub.core_pull WHERE number = %s)",
+        "UPDATE hub.core_repo SET default_branch = COALESCE(default_branch, 'main'),"
+        f" github_id = COALESCE(github_id, 4242) WHERE id = {repo}",
         number,
     )
     desk.execute(
-        "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, checked, clean, at)"
-        " SELECT n.id, r.org_id, r.id, r.default_branch, %s, k.line, true, n.id, true, %s"
-        " FROM hub.core_repo r CROSS JOIN (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
-        " CROSS JOIN LATERAL (SELECT CASE WHEN %s THEN n.id ELSE COALESCE((SELECT d.line FROM hub.core_default_head d"
-        "   WHERE d.repo_id = r.id AND d.branch = r.default_branch ORDER BY d.id DESC LIMIT 1), n.id) END AS line) k"
-        " WHERE r.id = (SELECT repo_id FROM hub.core_pull WHERE number = %s)",
+        "UPDATE hub.core_repo SET ancestry_read_at = %s, ancestry_github_id = github_id,"
+        f" ancestry_branch = default_branch, ancestry_tip = %s WHERE id = {repo}",
+        desk.hub.clock(),
+        sha,
+        number,
+    )
+    if rewritten:
+        desk.execute(f"DELETE FROM hub.core_default_answer WHERE repo_id = {repo}", number)
+    desk.execute(
+        "INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)"
+        f" SELECT r.org_id, r.id, %s, %s, %s, %s FROM hub.core_repo r WHERE r.id = {repo}"
+        " ON CONFLICT (repo_id, base) DO UPDATE SET asked_at = EXCLUDED.asked_at, contained_at = EXCLUDED.contained_at",
         sha,
         desk.hub.clock(),
-        rewritten,
+        desk.hub.clock(),
+        desk.hub.clock(),
         number,
     )
     return sha

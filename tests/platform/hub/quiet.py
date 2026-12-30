@@ -27,13 +27,16 @@ _WORKERS = (
     "SELECT pid, query FROM pg_catalog.pg_stat_activity"
     " WHERE datname = pg_catalog.current_database() AND backend_type = 'autovacuum worker'"
 )
+FILLED_WITH = {"hub.pr_link": ("hub.pr_link_state",)}
+"""The tables a trigger fills with each row of another one: whoever seeds the one has seeded the others."""
 
 
 def quiet(database: HubDatabase, *tables: str) -> None:
-    """Vacuum and analyze `tables` (qualified names such as `hub.session`), wait until no autovacuum worker runs in the
-    test's database and write a checkpoint, all as the superuser of the test server (`CHECKPOINT` needs it); prints
-    what it did and how long it took."""
+    """Vacuum and analyze `tables` (qualified names such as `hub.session`) and what a trigger filled with them
+    (`FILLED_WITH`), wait until no autovacuum worker runs in the test's database and write a checkpoint, all as the
+    superuser of the test server (`CHECKPOINT` needs it); prints what it did and how long it took."""
     assert tables, "quiet needs the seeded tables"
+    tables = tuple(dict.fromkeys(name for table in tables for name in (table, *FILLED_WITH.get(table, ()))))
     started = time.perf_counter()
     with database.admin() as admin:
         for table in tables:

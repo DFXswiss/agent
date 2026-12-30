@@ -71,21 +71,22 @@ test('a linked pull request takes its state from the hub, which names a reposito
   await expect(page.getByTestId('pulls.link.created')).toBeVisible();
   await page.getByTestId('pulls.link.close').click();
   await expect(page.getByTestId('pulls.link.sheet')).toHaveCount(0);
-  const row = page.getByTestId('pulls.item');
-  await expect(row).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
+  // the hub keeps no core repository of this organization, so it does not know whether the pull request is open: the
+  // list of the open ones leaves it out
+  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
   // the hub holds no repository or number in clear
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = (await api.log(user.org)).state.defaultWg;
-  const listed = JSON.stringify(await api.request('GET', `/v1/workgroups/${wg}/pr-links`));
+  const listed = JSON.stringify(await api.request('GET', `/v1/workgroups/${wg}/pr-links?state=unknown`));
   expect(listed).not.toContain('example-repo');
   expect(listed).toContain(task);
-  // the state comes from the hub alone: no device is asked, and the hub keeps no core repository of this organization
-  await expect(row).toHaveAttribute('data-state', 'failed');
-  // the row names its task by the handle before the title (work management on in the suite's hub; 06-web.md section
-  // 12.3a: the pull-request rows)
-  await expect(row.getByTestId('pulls.task')).toHaveText('Task: #1 Write the release notes');
   const asked = JSON.stringify(await api.request('GET', `/v1/orgs/${user.org}/pulls/summary`));
   expect(asked).not.toContain('example-repo');
+  // the task's own list holds every link: the state comes from the hub alone, no device is asked
+  await navigateInApp(page, `/o/${user.org}/t/${task}/pulls/linked`);
+  const row = page.getByTestId('task.pulls.page').getByTestId('pulls.item');
+  await expect(row).toHaveAttribute('data-pull', `${REF.repo}#${REF.number}`);
+  await expect(row).toHaveAttribute('data-state', 'failed');
   expect(await layoutProblems(page)).toEqual([]);
 });
 

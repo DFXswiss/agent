@@ -22,7 +22,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.kdf import kek_from_recovery_code
 from agent_hub.crypto.keys import ed25519_seed, x25519_private_raw
 from agent_hub.crypto.recovery import generate_recovery_code, recovery_id
-from agent_hub.events import tally
+from agent_hub.events import tally, views
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, point_of, seed_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient, switched_off, uuid7
 from tests.platform.hub.walking import refused, walk
@@ -835,6 +835,16 @@ def test_the_passkeys_are_read_by_pages(browser: FakeBrowser, account: Account, 
     newest = client.get("/v1/me", params={"passkeys": "2"}).json()
     assert (newest["passkeys"], newest["passkeys_total"]) == (listed[:2], 5)
     assert {**newest, "passkeys": 0, "passkeys_total": 0} == {**me, "passkeys": 0, "passkeys_total": 0}
+    # the other way round (LISTS-VIEWS-ACCOUNT), the digest deciding between those of one moment
+    for limit in (1, 2, 5):
+        assert walk(client, path, "passkeys", limit=limit, sort="oldest") == (listed[::-1], {5})
+        assert walk(client, path, "passkeys", limit=limit, sort="newest") == (listed, {5})
+    cursors = {
+        sort: client.get(path, params={"sort": sort, "limit": "1"}).json()["next_before"] for sort in views.SORTS
+    }
+    assert refused(client, path, sort="oldest", before=cursors["newest"]) == ["/before"]
+    assert refused(client, path, before=cursors["oldest"]) == ["/before"]
+    assert refused(client, path, sort="last_used_at") == ["/sort"]
     assert refused(client, path, before="x") == ["/before"]
     assert refused(client, path, limit="201") == []
     assert refused(client, "/v1/me", passkeys="0") == ["/passkeys"]

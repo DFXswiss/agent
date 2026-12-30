@@ -177,6 +177,7 @@ from agent_runner.github import (
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
+    child_refusal,
     ci_rerun,
     contentfree,
     failures,
@@ -353,6 +354,9 @@ class Decision:
     """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
     contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
     (`failures.MAC_REFUSALS`); None without it, the neutral reason."""
+    child_refused: child_refusal.Refused | None = None
+    """A refusal of a `subagent.request` by the hub's check H4b (`child_refused`, contracts/changes/CHILD-REFUSED.md):
+    why, and what is allowed, which the session reads (`child_refusal.message`); None without it."""
 
 
 OUTDATED = "runner_outdated"
@@ -882,6 +886,7 @@ DECISION_FIELDS = frozenset(
         OUTDATED,
         REVIEW_ENDED,
         MAC_REFUSED,
+        child_refusal.FIELD,
     }
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {
@@ -892,6 +897,7 @@ ACCEPTED_FIELDS = DECISION_FIELDS - {
     OUTDATED,
     REVIEW_ENDED,
     MAC_REFUSED,
+    child_refusal.FIELD,
 }
 """The fields of an accepted decision."""
 REFUSED_FIELDS = frozenset(
@@ -909,6 +915,7 @@ REFUSED_FIELDS = frozenset(
         OUTDATED,
         REVIEW_ENDED,
         MAC_REFUSED,
+        child_refusal.FIELD,
     }
 )
 """The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
@@ -1069,6 +1076,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
         review_ended=ended is True,
         mac_refused=None if mac_refused is None else str(mac_refused),
+        child_refused=child_refusal.parse(data, state, code),
     )
 
 

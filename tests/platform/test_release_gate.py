@@ -2687,7 +2687,7 @@ STATUS_JOBS = (
 each job with exactly the rights `dispatch_status` names, its steps pinned by tests/platform/dispatch_status.py; the
 gate `ci-after-review-1.yml` holds the right at the workflow level for the `error` of a dispatch GitHub refused; the
 release source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a
-dispatched run and of a replaced head, and so does the heavy results check of develop -> staging
+dispatched run and of a head it does not judge, and so does the heavy results check of develop -> staging
 (`dispatch_status.RESULTS_CHECK`) for its verdict."""
 
 

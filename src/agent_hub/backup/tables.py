@@ -487,6 +487,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
+    TableRule("measuring_night", ORG_ROWS),
     # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
     TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
@@ -581,12 +582,10 @@ RULES: tuple[TableRule, ...] = (
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
-    # the line of each core repository's default branch the rows above are counted against (ADR-695, addendum of
-    # 2026-12-29, 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Carried
-    # with the rows above so a restored hub keeps its proofs: a push the backup missed puts the line in doubt with the
-    # next delivery until the hub's read confirms the head (20261229214500_core_default_head_confirmed), as a lost
-    # delivery does on the live hub; without these rows no proof would count
-    # (`hub.core_head_chain`: no current line, no base), so leaving them out would only fail closed
+    # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
+    # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
+    # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`
+    # do, which are not carried: a restored hub's reads answer again); carried as the record while the table exists
     TableRule("core_default_head", "org_id = %(org)s", append_only=True),
     # the org's release branches (ADR-3800, amendment of 2026-12-29)
     TableRule("org_release_branches", "org_id = %(org)s"),
@@ -965,6 +964,11 @@ EXCLUDED: Mapping[str, str] = {
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
         " the restored hub builds it again for its first reader"
     ),
+    "core_default_answer": (
+        "GitHub's answers of the default branches' ancestry per base (migration 20261230100000_core_default_ancestry),"
+        " derived: the restored hub's reads ask GitHub again, and until then no merge owner's proof counts (fail"
+        " closed)"
+    ),
     "fleet_platform_step": (
         "the load and the work of the whole platform per step of the fleet's charts (migration"
         " 20261226213000_fleet_steps): no org's data, derived; the restored hub's pass computes it again from the"
@@ -1250,6 +1254,19 @@ EXCLUDED: Mapping[str, str] = {
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
         " the job consumption.task_figures computes them again"
+    ),
+    "pr_link_state": (
+        "the state of each linked pull request (migration 20261229143000_pr_link_state), derived from the links, their"
+        " watch rows and the pull requests the hub reads: a restore's trigger gives every link its row, and the job"
+        " contexts.link_states_fill works them out before a restored hub serves"
+    ),
+    "pr_link_figure": (
+        "the figures of a workgroup's links (migration 20261229143000_pr_link_state), derived from hub.pr_link_state:"
+        " the job contexts.link_states_fill counts them with the rows"
+    ),
+    "pr_link_task_total": (
+        "the number of links in the list of each task (migration 20261229143000_pr_link_state), derived from the links"
+        " and hub.pr_link_state: the job contexts.link_states_fill counts them with the rows"
     ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"

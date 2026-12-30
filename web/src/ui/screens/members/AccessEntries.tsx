@@ -10,6 +10,7 @@ import { Overview } from '../../calm/Overview';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
+import type { AskedView } from '../../calm/useHubView';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { memberAccessPath } from './paths';
@@ -96,13 +97,25 @@ type Session = Extract<AccessEntry, { readonly kind: 'session' }>;
 export const entryKey = (row: AccessEntry): string => row.place;
 export const entryAttributes = (row: AccessEntry) => ({ 'data-testid': `members.accounts.detail.${row.kind}` });
 
-/** One list of a member, page by page of `limit` rows, and its state as `ReadState` shows it. */
-export function useEntries(org: string, user: string, kind: EntryKind, limit: number, active = true) {
+/** One list of a member, page by page of `limit` rows, and its state as `ReadState` shows it; `asked`: the view of the
+ *  list page. */
+export function useEntries(
+  org: string,
+  user: string,
+  kind: EntryKind,
+  limit: number,
+  active = true,
+  asked?: AskedView,
+) {
   const { app } = useAppEnv();
+  const { view, took } = asked ?? {};
   const [turn, setTurn] = useState(0);
   const read = useCallback(
-    (before: string | null) => readEntries(app.tasks, { org, user, kind }, before, limit),
-    [app, org, user, kind, limit],
+    async (before: string | null) => {
+      const page = await readEntries(app.tasks, { org, user, kind }, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, org, user, kind, limit, view, took],
   );
   const list = usePagedList(read, entryKey, turn, active);
   const reload = useCallback(() => setTurn((value) => value + 1), []);

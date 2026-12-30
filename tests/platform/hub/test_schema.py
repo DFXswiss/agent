@@ -267,6 +267,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261229120000_owner_head_writes)
             # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
             ("core_default_line",),
+            # a row in doubt the hub of before writes ends the answer of the default branch's ancestry (migration
+            # 20261230100000_core_default_ancestry)
+            ("core_default_doubted",),
+            # from when an answer of the default branch's ancestry counts (migration
+            # 20261230100000_core_default_ancestry)
+            ("core_default_since",),
             ("core_head_chain",),
             ("core_pull_changed",),
             ("core_pull_changed_by",),
@@ -358,6 +364,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,
             # migration 20261222193551_pr_link_auto_merge_pull)
             ("pr_link_auto_merge_pull",),
+            ("pr_link_state_new",),  # PULLS-LINK-STATES, migration 20261229143000_pr_link_state: the row of a new link
             ("prune_audit_reads",),
             ("prune_browser",),
             ("prune_terminal",),
@@ -800,6 +807,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "session_children_device",
         "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
+        "pr_link_state_new",  # migration 20261229143000_pr_link_state
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
         "deploy_target_ask_total",  # migration 20261228124942_deploy_target_ask_total
         "person_act_passed_over_total",  # migration 20261229050500_condition_totals
@@ -808,6 +816,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "core_default_line",  # migration 20261229214500_core_default_head_confirmed
+        "core_default_doubted",  # migration 20261230100000_core_default_ancestry
+        "core_default_since",
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
         "pull_record_pull_left",  # migration 20261229161742_pull_record_pull_head_read
         "pull_record_pull_observed",

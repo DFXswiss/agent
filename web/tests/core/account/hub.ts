@@ -353,10 +353,12 @@ export class SimHub {
     };
   }
 
-  /** `GET /v1/me/passkeys`: one page of the passkeys of `GET /v1/me`; the cursor is the place of the next one. */
+  /** `GET /v1/me/passkeys`: one page of the passkeys of `GET /v1/me`, turned round for `sort=oldest`; the cursor is the
+   *  place of the next one. */
   #passkeysPage(user: SimUser, target: string): unknown {
     const query = new URL(target, 'https://hub.invalid').searchParams;
-    const all = (this.me(user) as { readonly passkeys: readonly unknown[] }).passkeys;
+    const newest = (this.me(user) as { readonly passkeys: readonly unknown[] }).passkeys;
+    const all = query.get('sort') === 'oldest' ? [...newest].reverse() : newest;
     const from = Number(query.get('before') ?? 0);
     const to = from + Number(query.get('limit') ?? 50);
     return { passkeys: all.slice(from, to), next_before: to < all.length ? String(to) : null, total: all.length };

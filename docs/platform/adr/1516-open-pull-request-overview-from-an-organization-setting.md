@@ -14,6 +14,7 @@ Amended 2026-12-26 by the owner's order of at most ten entries per list (section
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
 Amended 2026-12-29 by the owner's order of a correct overview (section 13): every state, blocker, next actor, age class, count, total and chart figure is stored before a page asks; it replaces what sections 3, 6, 8, 10 and 11 say about counting in the request.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
+Amended 2026-12-29 by the owner's order of a correct overview (section 14): a linked pull request is open only while the hub holds it as open, and its state, age and figures are stored.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -426,6 +427,41 @@ On the pages of this ADR it replaces the visible sentences as follows; the text 
 
 These sentences stay visible, because they are states: the sentence of a setting without a repository, a failed read with its reason, and since when the chart has its figures (sections 4, 8 and 11).
 The pages follow in a pull request of their own.
+
+### 14. The linked pull requests: one definition of open, stored states and figures
+
+Amendment of 2026-12-29 by the owner's order of a correct, tidy overview; the interface is `contracts/changes/PULLS-LINK-STATES.md`.
+On that day the figure "Open, linked to tasks" said 253: the hub held 43 of them as open, had never read 206, and held 4 as merged or closed.
+
+It replaces what sections 9 and 11 say about how the workgroup's links, their figures and their age are read.
+
+- A link is open only while the hub holds its pull request as open; a link whose pull request it holds as merged or closed, or a device reported as ended, is ended.
+- The hub has two sources, the row of its reader and its own read of the named pull request, and the newest successful evidence of the two decides; an end is final against older or equally old evidence, and a failed read is no evidence.
+  So a close the own read saw while the reader fails ends the link although the reader's older row says open, and without newer evidence that row counts on.
+- The state is stored per link: of several links of one pull request one that goes on stands for it, and a link reported closed beside it has ended for its own task.
+- A close is not final: a pull request whose links are all closed is open again once the hub read it as open strictly after the newest close, of the outcome and of the conflict watch alike.
+- Everything else follows the rules of before; the contract lists the four differences, and a table test holds every combination of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
+- Every other link is unknown, with one reason of a closed list: the hub does not read the repository, nobody named the pull request to the hub, it is not read yet, or its read failed.
+  An unknown link is in no open figure and no open list; it has a figure and a list of its own.
+- "With a conflict", "not told or not read" and "auto-merge waiting" count open links alone, and the last one only those the hub can act on ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-29 on the figure).
+- A merge is final: it ends the pull request whatever a newer or better row still says, so no row that says open hides it.
+- The job `contexts.link_states` works out the state, the age class, the responsible person, what a row shows (watch, `untold`, auto-merge, obligation) and every figure in the background and stores them; a request selects and sorts stored rows ([KONZEPT E-101](../KONZEPT.md#e-101)).
+- Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, a member's change of a link and a device's report of an outcome for their own.
+  Nobody waits for that lock under the global audit lock: a change whose transaction writes under the audit lock stores the states in a transaction of its own after its commit.
+  So a list and its figures agree in every snapshot, and no transaction is long.
+  The states and figures are derived, so the commits that store them do not wait for the disk; the one that stores an end on the watch row of a closed task's link does.
+- What a request changed beyond its share, or could not store because another writer was busy, it asks of the pass it wakes by the keys of the links: a link reported as opened again, or as closed beside one that goes on, keeps its state of before until then, and a pass finds only links that go on by itself.
+- A pass works out a pull request only when the snapshot of its facts holds exactly the links the pass planned for it, so two links marked as one meanwhile are never both the counted one.
+- The links of before are worked out by the job `contexts.link_states_fill` and not by the migration, which would hold every writer of a link back for the time of its batches.
+  The job runs before the hub serves its first request, waits for another process instead of skipping, and stops the start when a link stays without a state.
+- A total exists only where a figure with exactly the list's filters is stored, also one for the list of each task; in every other list the field `total` is absent, never null.
+  The list of a task and its total read the same stored watching task, so they change together.
+- The lists by state have the order of the organization's list, newest first by GitHub's opening.
+- There is no new feature switch.
+
+Rejected: marks set by triggers on every input table, as `hub.core_pull.responsible_task` has them.
+The state of a link follows from more than ten tables, among them the watch and the auto-merge state that devices write all the time; a pass over the links that go on reads less and cannot miss an input.
+Rejected: a migration that works the states out: it would hold its locks for as long as the pass runs, so it writes no link's row, and the job `contexts.link_states_fill` makes and fills them.
 
 ## Rejected alternatives
 

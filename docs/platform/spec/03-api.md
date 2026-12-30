@@ -80,12 +80,14 @@ places and their reasons are listed there.
     A hub older than these parameters refuses them with `400 request_invalid`; a client then repeats the request once without them.
 - Topic: Order, search and filters of a list
   - Rule: `GET /v1/workgroups/{wg}/logs`, `GET /v1/me/step-confirmations` and `GET /v1/platform/invites` take `sort` (`newest`, `oldest`), the first one also `outcome`; `GET /v1/me/audit` takes `sort` (`agent_hub.events.views`, contracts/changes/LISTS-VIEWS.md).
+    So do `GET /v1/me/passkeys`, `GET /v1/me/push-subscriptions`, `GET /v1/me/agents` and `GET /v1/orgs/{org}/access/{user}/entries` (contracts/changes/LISTS-VIEWS-ACCOUNT.md).
     A search of one of the first three is `POST <list>/search` with `{q, sort?, before?, limit?}` (the log queries also `outcome?`), under the right of the list.
     It answers a page of the list and stores nothing but the write log's row of its key; its text stands in the signed body, because it may name a person and a hub of before logs the address of a request.
     Each asks for a page; a cursor of another order, search or filter is `400 request_invalid` at `/before`.
     With `sort`, one of the account audit belongs to its `from` and `to` as well, and one issued without `sort` is refused.
     With `q` or `outcome` a page reads at most 250 rows below its cursor, so it may hold fewer rows than `limit`, even none, and `next_before` null alone is the end; no such answer names a `total`, and the hub counts nothing for it (KONZEPT E-101).
     `q` has 1 to 128 characters, not of spaces alone and no control character.
+    An explicit null for `before` or `outcome` is `400 request_invalid` at its name: it is neither a cursor nor an outcome.
     They look only through fields the answer shows this reader, of rows this reader may read.
     No line of the hub's process log names the query of a request.
 - Topic: Rights
@@ -341,7 +343,8 @@ The hub is operated as exactly one process
   - `?passkeys=<1 to 200>` (contracts/changes/LISTS-ADMIN.md): only the newest passkeys, at most that many, with `passkeys_total`, the exact number of the active ones.
 - Endpoint: `GET /v1/me/passkeys`
   - Right: user
-  - Request → Response: `?before=&limit=` → `{passkeys,next_before,total}`: the active passkeys as `GET /v1/me` names them, newest first, `limit` 1 to 200 (default 50); `total` is exact; read log `read.me.passkeys`
+  - Request → Response: `?before=&limit=&sort=` → `{passkeys,next_before,total}`: the active passkeys as `GET /v1/me` names them, newest first, `limit` 1 to 200 (default 50); `total` is exact; read log `read.me.passkeys`
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the creation, `newest` or `oldest` first; a cursor belongs to its order.
 - Endpoint: `GET /v1/me/bundles/recovery`
   - Right: user
   - Request → Response: → `{bundle_ct}`; unlock without PRF (unlocking does not rotate the code; replacing it: `PUT /v1/me/bundles/recovery`)
@@ -645,9 +648,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/orgs/{org}/access/{user}/entries`
   - Right: org:admin
   - Rights check: as `GET /v1/orgs/{org}/access`, in the snapshot of the read; anybody who is no current user member of this organization is `404 not_found`; read log `read.org.access_entries`
-  - Request → Response: `?kind=passkey|agent|session&before=&limit=` (`kind` is required, `limit` 1 to 200, default 50) → `{user_id,kind,restricted,entries,next_before,total}` (contracts/changes/LISTS-ADMIN.md): one of the member's lists page by page, `total` exact.
+  - Request → Response: `?kind=passkey|agent|session&before=&limit=&sort=` (`kind` is required, `limit` 1 to 200, default 50) → `{user_id,kind,restricted,entries,next_before,total}` (contracts/changes/LISTS-ADMIN.md): one of the member's lists page by page, `total` exact.
     Passkeys (`{number,created_at,last_used_at,sessions}`) and agents (`{number,kind,created_at,activated_at,last_used_at}`) come in the order of their number, sessions (`{passkey,started_at,expires_at}`, `passkey` the number of its passkey) newest first.
-  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place alone.
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the beginning of the entry, `newest` or `oldest` first; without it passkeys and agents stand oldest first and sessions newest first.
+    It is the order of the places every admin sees; there is none by a last use or an end, because the order alone would tell of the times that are withheld.
+  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place and at most its order.
 - Endpoint: `GET /v1/orgs/{org}/members/count`
   - Right: org:member
   - Request → Response: → `{total,admins,members}`: the current user members, disabled accounts included; `total` is counted up to 10001, which means that many or more, and then `admins` and `members` are null, else exact; read log `read.org.members_count`
@@ -867,12 +872,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Its checks are borne by the workgroup whose session created it, else by that of the row's task.
     Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate`, each audited `pr.ci_start` with result `denied`.
     `duplicate`: a member's start of the head is open, also in another linked workgroup; `detail.wg_id` names that workgroup to whoever may read it.
+    An open start past the review rule, or by the role org:admin alone, is none for a start or rerun with write rights in the workgroup (ADR-4463).
     `past_review` true starts the checks of a head without its Review 1, only for an admin of the organization, never with `rerun` and never by a session; a local agent and the hosted orchestrator of the admin may give it.
     The start keeps `past_review` true only when the Review 1 was missing, and its audit row then names `passed_over` `review1_missing`; an open ordinary start of the head is no `duplicate` of it.
     `rerun` true (at least one name) runs the named checks that ended on this head again whatever their end was, as "Re-run jobs" does on GitHub (ADR-889, amendment of 2026-12-29).
     It has the same right and is never `review1_missing`; a release pull request no task leads needs no linked task for it, one that only tasks of other workgroups lead is `other_workgroup`, and it is a `duplicate` only of an open rerun of the head by the same workgroup that names one of its checks.
     `state` is `open`, `taken` or `refused` (with the controller's `reason` `unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`).
-    `waiting` names what an open start waits for of the controller's regular poll, which reads nothing at GitHub for it: `head_not_synced` or `archive_not_synced`, else null (ADR-4463).
+    `waiting` names what an open start waits for: `head_not_synced`, the controller's poll does not follow the head and is not made to for the start, else null (ADR-4463).
     `unserved` true: a CI controller of the workgroup does not serve the repository, and the start stays open for another one.
     An open start no controller can take any more reads `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour) at once, from the kept pull request.
     The job `cistart.ended` ends it with that state, every minute for at most 100 starts (`ended_at` set, `device_id` null, audited `ended` with the actor kind `hub`).
@@ -1099,39 +1105,55 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=&state=&sort=&kept=&auto=&total=&people=` **(KOR-48)**
   - Right: wg:read
   - Request → Response: → `{items:[pr_link_row],next_cursor}`: the links of the workgroup, or of one of its tasks, newest first (`created_at`, then epoch and tag descending), `limit` 1–200 (default 100), opaque `cursor` (malformed: `400 request_invalid` at `/cursor`);
-    `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links the hub keeps as open - no `outcome` and no kept `watch` state `merged` or `closed` - from the partial index `pr_link_open`, so a client lists the open pull requests in one page instead of reading every link the workgroup ever had (any other value: `400 request_invalid` at `/state`);
+    `state=open` (contracts/changes/PR-LIST-OPEN.md) lists only the links whose stored state is `open`: the hub holds their pull request as open (**Stored states** below; any other value than the ones named here: `400 request_invalid` at `/state`);
+    `state=unknown` lists those the hub knows no state of, and `reason` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`) with it those of one reason;
     without `task` that list holds only the counted link of each pull request (PR-LINK-SAME below);
-    `state=obligation` (ADR-1153) is a second allowed value: it lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
+    `state=obligation` (ADR-1153) lists only the links whose merge obligation is open ("merged, review pending", "merged, fix pending");
     `titles` per task of the page its newest `task.meta` event exactly as stored or null (PR-LIST-OPEN: a client names the listed tasks without reading every title event of the workgroup; absent from an older hub);
     `pr_link_row` = `{epoch,tag,sealed,task_id,session_id,linked_by,created_at,outcome,outcome_at,watch,untold,auto_merge,watching_task_id?}` (`watch`, `untold` and `auto_merge` as in the row above, ADR-608, ADR-695; `untold` `{since,basis,reason}`, `basis` `conflict`, `read` or `linked` saying what `since` is;
     every row of this list also carries `obligation` (ADR-1153; optional in `pr_link_row`) `{state, opened_at, fix}` or null: what the merge of the link left open, `state` `review`, `fix` or `met`, `fix` the link `{epoch, tag}` or the core pull request `{number}` that fixed it;
-    a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
+    a task's list (`?task=`) also holds the links of closed tasks that the task is the watching task of (ADR-608, adopted links; as the job stored it last, for its `total` too), each with `watching_task_id` = that task; optional: the `link` of the `POST` answer below has none of them; the `link` of `pr-involvement` carries all three); nothing about a pull request is in clear (ADR-084 §1);
     `outcome` (`merged`, `closed`) and `outcome_at` (GitHub's time) are what the device that registered the link reported (`POST /v1/device/pr-outcomes`), both null while it is open or nothing was reported and for a person's link: a client shows such a link as it is and asks no device for its state (contracts/changes/PR-LINKS.md, [KONZEPT E-58](../KONZEPT.md#e-58));
     a link the hub booked from the conflict watch before its device reported it (ADR-608, HOT-53) carries the hub's time of the watch's read as `outcome_at` until the device's report brings GitHub's time;
     every other form of a link (one tag, the device's read, `POST`, the `link` of `pr-involvement`) carries the same two fields;
     no link row carries anything of auto-fix (ADR-1088 §13): a client reads it by the repository and number of the link's opened body (`GET /v1/orgs/{org}/pulls/auto-fix` below);
     every row of this list also carries `assignee_id` (the responsible person a member set for the link by hand, or null: the responsible person of its task) and `stale`;
-    `stale` says whether the link is still open, as the open list, and older than 24 hours by the hub's clock (`created_at`; the hub decides the age, KONZEPT E-58);
+    `stale` says whether the stored state is `open` and an age class is stored, so whether it is open for longer than 24 hours (the hub decides the age, KONZEPT E-58);
     both are optional in `pr_link_row` because the other forms do not carry them (contracts/changes/PR-AGE-RESPONSIBLE.md);
-    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale}` over every open pull request of the workgroup, not only the page's - kept watch state `conflict`, `untold` past the bound of ADR-608, auto-merge state `waiting` (ADR-695) and `stale` -, read with the same functions as the rows;
+    the first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` `{open,conflict,untold,waiting,stale,unknown,unknown_reasons,obligation}` of the whole workgroup, not only the page's: stored figures (**Stored states** below), of the open links alone but for the last three;
     each figure takes only the counted link of a pull request, one per pull request linked under several key epochs (PR-LINK-SAME below);
     while the feature `pulls_stale_by_person` is on (§4.1, contracts/changes/PR-STALE-BY-PERSON.md) every row of this list also carries `person_id`, the link's responsible person by the hub's one rule (`agent_hub.contexts.store.responsible_sql`: `assignee_id`, else the task's `assignee_id`, else its `owner_id`, an agent read as its user, `agent_hub.tasks.people.PERSON_SQL`);
-    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links) older than 24 hours, the most first and then by `person_id`, counted from the same rows and the same line as `counts.stale`, so the numbers add up to it and every link has a person;
-    that first page reads every counted open link in one statement, so its rows, `counts` and `stale_people` are of one moment and `counts.stale` and `stale_people` always agree;
-    a row's `stale` flag is derived with the separately read kept watch state, so a watch state written between the two reads can make a single row differ for that answer, and a later page is read at its own, later moment;
-    while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
-    with `task` or without one of those two states `person` is `400 request_invalid`, like an unknown query;
-    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links), counted from the same rows as `counts`;
+    and that first page adds `stale_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links) older than 24 hours, the most first and then by `person_id`, stored with `counts.stale`, so the numbers add up to it and every link has a person;
+    a page is read in one snapshot, so its rows, `counts` and `stale_people` are of one pass of the job and always agree; a later page is read at its own, later moment;
+    while the feature `pulls_one_page` is on (contracts/changes/PULLS-ONE-PAGE.md) the query `person` (a user ID, malformed: `400 request_invalid` at `/person`) of `state=open`, `state=unknown` and `state=obligation` keeps only the links whose responsible person by that rule is that user, in the rows, `next_cursor`, every figure of `counts` and `stale_people` alike;
+    with `task` or without one of those three states `person` is `400 request_invalid`, like an unknown query;
+    while it is on, the first page with `stale_people` also adds `open_people` `[{person_id,count}]`, per responsible person the number of open pull requests (counted links), stored with `counts`;
     while it is off `person` is no parameter of the route and is refused like any unknown query
   - Order, filters and totals (contracts/changes/LISTS-LINKED-PULLS.md): the open list of a workgroup (`state=open` without `task`, with any other list `400 request_invalid`) takes `sort`, `kept`, `auto` and `people`; every list takes `total`.
-    The list of the open obligations (`state=obligation` without `task`) takes `sort` too, `newest` or `oldest` only.
-    `sort` is `newest` (the order without it), `oldest` or `need`: a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet (none kept, `checking`, or a link without a body), then the clean ones, newest first within each.
+    The lists of the open obligations and of the unknown links (`state=obligation` and `state=unknown` without `task`) take `sort` too, `newest` or `oldest` only.
+    `sort` is `newest` (the order without it: newest first by `opened_at`, as the organization's list), `oldest` or `need`: a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet (none kept, `checking`, or a link without a body), then the clean ones, newest first within each.
     `kept` (`conflict`, `untold`, `checking`, `clean`, `unknown`: no state kept yet) and `auto` (`waiting`, `merging`, `stopped`) keep only the links whose row shows that value, in the rows, `next_cursor` and `total`; `counts`, `stale_people` and `open_people` stay those of every open link of the `person` and `age`.
     A cursor belongs to the order it was answered for (another one: `400 request_invalid` at `/cursor`).
     A link whose state changes between two pages can be in both (`need`) or in none of them (`need`, `kept`, `auto`); a client keeps one row per link.
-    `total=true` adds `total` to the first page: the links of the list with all its filters, at most 10,001, which says more than 10,000.
+    `total=true` adds `total` to the first page: the stored figure with exactly the filters of the list; where none is stored the field is absent (**Stored states** below).
     `people` (1–50) answers only that many persons of `stale_people` and `open_people`, with `stale_people_total` and `open_people_total`, and gives each person of `open_people` its `stale` links.
     A malformed value of one of them is `400 request_invalid` at its name
+  - Stored states (contracts/changes/PULLS-LINK-STATES.md, KONZEPT E-101): every row, also of the read of one link, carries `state`, `state_reason`, `opened_at`, `opened_known`, `age`, `stale`, `watch`, `untold`, `auto_merge` and `obligation` as the job `contexts.link_states` stored them (`hub.pr_link_state`, 02-data-model.md); the request computes none of them.
+    A link no pass has looked at yet carries no `auto_merge` and no `person_id`, and no figure and no list of a workgroup with `state` holds it.
+    `open`: the hub holds the pull request as open; `ended` (`state_reason` `merged` or `closed`): it holds it as ended, or a device reported the end; `unknown` (`not_core`, `not_tied`, `not_read_yet`, `read_failed`): it knows neither, and the link is in no open list and no open figure.
+    What the hub holds is the newest successful evidence of its reader's row and of its own read of the named pull request, of the same moment the end; a failed read is none.
+    A link reported closed beside another link of its pull request that goes on is `ended`: the pull request is open by the other link, and the closed one is in no open list of its task.
+    A pull request whose links are all closed is open again once the hub read it as open after the newest close.
+    `opened_known` says whether `opened_at` is GitHub's opening of the pull request, else it is the time of a link.
+    `age` is the largest of `24h`, `3d` and `7d` the pull request is open for longer than, null before; the filter `age` takes the class and the older ones.
+    In the lists by `state` without `task` the `created_at` of a row equals its `opened_at`.
+    `counts`, `stale_people`, `open_people`, their totals and `total` are rows of `hub.pr_link_figure`, stored for everybody and for each responsible person with each age: `open` alone or with one `kept` or one `auto`, `unknown` alone or with one `reason`, `obligation`.
+    `counts.waiting` holds only the links the hub can act on: a pull request of a coordinated repository it reads, the workgroup's auto-merge on with a usable merge account, and a stored reason other than `not_tied`, `not_core` and `not_read_yet`.
+    `total` of a task's list without `state` is its row of `hub.pr_link_task_total`, read only for a task of the workgroup of the path: another task answers without rows and without `total`, as one that does not exist.
+    `total` is absent for `kept` together with `auto`, for a task's list with `state`, for a task no pass has counted yet and for the list of every link.
+    A change of a link that has not ended shows after the next pass of the job, at most some seconds later, and so does a closed pull request that was opened again; what else changes of an ended link follows with the job's walk (1,000 links a pass).
+    A member's change of a link (made, removed, its person, marked same, named, its auto-merge setting) and the outcomes a device reports store the states they touch and the figures before they are answered, for about 10 links a request and every reported end of a whole pull request, and for about 10 links a report of those reopened or closed beside one that goes on: the next request shows them;
+    the pass such a request wakes works out the links beyond that share, and all of them where another writer of the figures was busy
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` **(PR-AGE-RESPONSIBLE)**
   - Right: task:write
   - Request → Response: `{assignee_id:uuid|null}` → `{assignee_id}`: a member sets the responsible person of one link by hand (`hub.pr_link.assignee_id`), or null for the responsible person of its task.
@@ -1156,8 +1178,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     The hub marks the links of the workgroup among them, and those marked with one of them before, with the oldest of them by `created_at`, epoch and tag (`hub.pr_link.same_epoch`, `same_tag`); `changed` is the number of links it marked, 0 when fewer than two tags have a link.
     Audit `pr.same {epoch, same_epoch, same_tag}` per marked link with its tag as target.
     Only a merged link ends a pull request.
-    A pull request is open while none of its links is merged and at least one of them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once.
-    Its age is that of its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those of its link the conflict watch watches now, else of its newest link that has not ended.
+    A pull request goes on while none of its links is merged and at least one of them has not ended (no outcome, no kept watch state `merged` or `closed`); it is one row and counts once, as open or as unknown by the stored state above.
+    Its age counts from GitHub's opening where the hub holds it, else from its oldest link that has not ended; its facts (watch, untold, auto-merge, obligation) and its person are those of its link the conflict watch watches now, else of its newest link that has not ended.
     The open list of the workgroup (`state=open` without `task`) shows that link with that age as its `created_at`, and its `counts`, `stale_people` and `open_people` count the same rows; nothing is deleted, and a task's list, the list of every link and the single read show each link as before
 - Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` **(KOR-48)**
   - Right: wg:write
@@ -2912,6 +2934,7 @@ names its own in `combination_detail` (below).
   (`subagent.request` naming another program, family or kind is refused `params_invalid`) - runs the task's
   combination.
   A subagent that names no model, of a task whose program the hub chose (`by_hub`), takes part in the hub's choice across both programs and may run the other one with its own combination (ADR-1027 §5, `hub.session_combination`).
+  One with the profile `review` is a Review 1 and takes no part in that choice: it runs the implementer's program (ADR-4487).
   The other exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
   (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
@@ -4204,8 +4227,10 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: → `{public_key}` (b64u of the hub's VAPID P-256 point, RFC 8292; created on first use, used for nothing but push)
 - Endpoint: `GET /v1/me/push-subscriptions`
   - Right: user
-  - Request → Response: `?limit=&endpoint_sha256=` (both optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
+  - Request → Response: `?limit=&endpoint_sha256=&sort=` (all optional) → `{subscriptions:[{subscription_id,service,created_at,last_used_at,endpoint_sha256}]}` oldest first; never the endpoint.
     With a parameter the newest `limit` of them (1-20, default 20), newest first, `total` (every subscription of the caller, at most 20) and `own`: the row whose endpoint has the SHA-256 `endpoint_sha256`, also when it is not among the shown ones, else null (`contracts/changes/LISTS-ACCOUNT.md`)
+  - Order (contracts/changes/LISTS-VIEWS-ACCOUNT.md): `sort` by the creation; `oldest` gives the oldest `limit` ones, oldest first.
+    It asks for the answer with `total` and `own`.
 - Endpoint: `POST /v1/me/push-subscriptions`
   - Right: user
   - Request → Response: `{endpoint,keys:{p256dh,auth},lang}` → `{subscription_id}`; upsert by endpoint (the same browser keeps its ID and moves to the user signed in); `https` on a known push service only, keys a P-256 point and a 16-byte secret, else `400 request_invalid`; at most 20 per user, the one stored least recently gives way
@@ -6227,12 +6252,15 @@ No feature switch: the repositories of `measuring/repositories.json` that the or
 A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
 The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
+It also keeps the nights without one, which the read only shows.
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
-- Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before&nights_before`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
   - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}], setting:{task_id, free_percent}|null}`, ten runs per page, the newest first;
     `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
+    The answer also has `nights:[{id, repo, alias, night, reason}]` and `next_nights_before`: the nights that passed without a run of a measured repository, ten per page, the newest first; `nights_before` is the `next_nights_before` of the page before;
+    `reason` is `no_task`, `run_under_way`, `not_read`, `lists_not_read`, `lists_moved`, `start_failed` or `no_pass` (ADR-2852 point 2)
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`
   - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
@@ -7311,15 +7339,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `past_review` are the starts of an admin past a missing Review 1, in the form of `reruns` and in no other list, so a controller from before that rule takes none and holds none ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun` and `by_admin` and in no other list: those of pull requests outside the core repositories, and those of an admin in a workgroup they hold no grant in.
-    The controller compares the `wg_id` of the former with the bearer and reads nothing at GitHub for any of them; one from before the list takes none.
-    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
+    The controller compares the `wg_id` of the former with the bearer and reads no fact at GitHub for any of them; one from before the list takes none.
+    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     When more of the hub's own wait than fit, they take turns every five minutes.
     None is older than one hour; the list is for the device's CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
   - Request → Response: `{outcome, reason}` (`taken` with reason null, or `refused` with `unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`; another body `400`) → `{state, automatic}`: the one end of an open start of the device's workgroups whose head is still the head of the open pull request.
     `refused` with `repository_not_served` ends nothing: the answer is `open`, the start reads `unserved`, and a repeat changes nothing.
-    `refused` with `head_not_synced` or `archive_not_synced` ends nothing either: the start reads that as `waiting` until it ends.
+    `refused` with `head_not_synced` ends nothing either: the start reads that as `waiting` until it ends.
     `pull_request_left` ends a start past the review rule for good, also when the hub's records show the pull request open at that head again.
     `automatic` says whether the hub ordered the start itself, also on the repeat of an end ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md) point 6).
     It is one conditional update, so a start is taken at most once, also across restarts of the controller and between two controllers; the controller runs a start only after the hub confirmed its `taken`.
@@ -7628,7 +7656,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `before_sha` is the head the branch was at before, null for a write that created the branch; it is kept for the record and proves nothing.
     `boundaries` (only of a push, at most 4 SHAs) are the head's boundary commits: reachable from the head over all parents, not in the repository's default branch, not made by the task, and reached through the task's own commits alone; their absence means the device could not name them, so the head has no proof.
     `base_sha` (only with `boundaries`, which the runner names only with it) is the head of the default branch the walk passed over, the push result's `base`.
-    The hub counts the boundaries only while that head lies on the default branch's line since its last rewrite (`core_default_head`, 02-data-model.md); a row without it proves nothing.
+    The hub counts the boundaries only while a kept answer of GitHub names that head contained in the default branch, the chain of confirmed tips since that answer is unbroken, and no sign of a step back suspends the answers (`core_default_answer`, 02-data-model.md, ADR-695 addendum of 2026-12-30).
+    A push of a merge owner's task has the next read ask GitHub about it; a row without it proves nothing.
     `repo` is the repository the write moved: a push or a creation of a branch routed to a fork, and every rebase (which rewrites a fork), name the fork, so a branch of a fork is never a write to the repository it belongs to; `branch` (1 to 255 characters, as `core_head_write` keeps it) is cut to 255 characters by the runner.
     The runner reads the hub's list of core repositories for it when its own is older than five minutes, waits at most 2 s for it and asks no more for a minute after a failure, and leaves the field out whenever the hub does not answer that read; it never takes an older list (`agent_runner.contexts.involvement.written`)
   - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of such a write a row of `core_head_write` (`agent_hub.automerge.heads`) with the head, its boundaries and their `base_sha`, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
@@ -8376,6 +8405,8 @@ Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
 Such a refusal names its reason `mac_booking_refused` (`elsewhere` or `pending`) to a device that announced `mac.refusal`, not on a repetition (contracts/changes/MAC-BOOKING-REFUSED.md).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
+H4b, the refusal of a subagent (ADR-4487): a `subagent.request` it rejects names `child_refused:{reason,agent_program,access_kind,models}` to a device that announced `child.refusal`, not on a repetition (contracts/changes/CHILD-REFUSED.md).
+`reason` is `outside_combination` (`params_invalid`), `not_offered` (`model_not_allowed`) or `implementer_program` (`combination_unavailable`); `models` are the allowed ones.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
 It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).
 No `dispatch_pull` ⇒ `rejected` with `params_invalid` (fail closed); `workflow` `changed` or `new` ⇒ `rejected` with `rights_denied`; then the hub matches the tags against its own links of the task (`hub.pr_link`, under that epoch): none matches ⇒ `rejected` with `rights_denied`; a match without `workflow` `same` ⇒ `rejected` with `params_invalid`.
@@ -8595,7 +8626,7 @@ it as an executor or role model (ADR-1012 §4), else the owner's default with
 `required: false`; `model_id` `null` when none of them names one.
 The runner starts the
 child on that model, as a required one where the hub says so.
-A child that names no model, of a task whose program the hub chose (`task_combination.by_hub`), takes part in the hub's choice across both programs (ADR-1027 §5) and may run another program than its task.
+A child that names no model, of a task whose program the hub chose (`task_combination.by_hub`), takes part in the hub's choice across both programs (ADR-1027 §5) and may run another program than its task; one with the profile `review` runs the implementer's program instead (ADR-4487).
 `child_program {agent_program, program}` names the program of a child of another program than the first one that stays on its parent's device, in the form of `sessions[].agent_program` and `sessions[].program` (§6.1), only to a device that announced `child.program`; from any other device such a child goes elsewhere.
 Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
@@ -8964,6 +8995,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
   - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` of the model-ID form only (else `params_invalid`), under every `profile`;
     whether the model may run the hub decides alone at the registration (check H4b): it admits the reviewer of ADR-1882 decision 4 and a model of the task's pin, without a pin a model of the catalog of some access kind, else `params_invalid` for a pinned task and `model_not_allowed` for one without a pin (ADR-1882 amendments of 2026-12-21 and 2026-12-22, rule E-76);
+    a refusal of H4b names the refused parameter, the reason and the allowed models (`child_refused`, ADR-4487);
+    a request with `profile` `review` and without `model_id` is a Review 1 and runs the implementer's agent program, or is refused with `combination_unavailable` when that is not the task's program and no device opens an access of it (ADR-4487);
     without it, a subagent of an `orchestrator` task at any depth prefers the organization's `executor_model` - a preference, not required (`session.requested_by_role`, ADR-1012 §4) - and a subagent below one whose request named its own model follows that one, unless a person chose the task's model, which it then runs on; a `model_id` of the request is required -
     the child runs it unless the hub decides another in its place (the base's `review2_model` of ADR-1882 amendment of 2026-12-23, named as `child_model` of the registration answer, which the child runs, required)
   - Dedupe fields: parent session, sha256(purpose‖prompt)

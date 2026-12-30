@@ -62,6 +62,11 @@ SEEN: dict[tuple[str, str], str] = {
         'row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (order_id, wg)).fetchone())'
         "  # never deleted",
     ): "auto_merge_order",
+    # PULLS-LINK-STATES: the rows of links (`linkstates._LOCK`, its table named at run time): `pr_link`, then
+    # `pr_link_pull` and `pr_link_watch` (`linkstates._still_ended`), never a task's or a session's
+    ("contexts/linkstates.py", "' ORDER BY x.wg_id, x.epoch, x.tag COLLATE \"C\" FOR UPDATE OF x SKIP LOCKED'"): (
+        "pr_link"
+    ),
     # ADR-849: a deploy target's row lock for the appends of its mailbox (`load(..., lock=True)`)
     ("deploy/targets.py", _SUFFIX): "deploy_target",
     # ADR-1660: a live merge manager, read again locked before it ends (`found` is a local statement)
@@ -118,8 +123,9 @@ _LOCK = re.compile(r"\bFOR UPDATE\b(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$)"
 _TABLE = re.compile(
     r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
 )
-_CODE = re.compile(r"^\s*(?:f?\"|\+ |.*\bexecute\(|.*= f?\"|.*\(f?\")")
-"""A line that continues an SQL text upwards (a string literal, a concatenation, the call that starts it)."""
+_CODE = re.compile(r"^\s*(?:f?\"|\+ |[A-Za-z_]\w* \+ f?\"|.*\bexecute\(|.*= f?\"|.*\(f?\")")
+"""A line that continues an SQL text upwards (a string literal, a concatenation, also one that starts with a constant
+as in `_KEPT + "..."`, the call that starts it)."""
 
 
 @pytest.fixture
@@ -256,7 +262,11 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    c.execute(f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED", (x,))\n'
         '    read = "SELECT 1 FROM hub.merge_freeze WHERE org_id = %s"\n'
         '    c.execute(f"{read} FOR UPDATE", (x,))\n'
-        '    c.execute(f"{_TASK} FOR UPDATE", (x,))\n',
+        '    c.execute(f"{_TASK} FOR UPDATE", (x,))\n'
+        "_OPEN = (\n"
+        "    _TASK + \" AND state = 'open'\"\n"
+        '    " FOR UPDATE"\n'
+        ")\n",
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
@@ -272,13 +282,19 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '              " WHERE s.id = w.session_id AND s.state = ANY(%s)) FOR UPDATE", (x,))\n'
         '    c.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (x,))\n'
         '    """A docstring that says the rows are held FOR UPDATE of hub.task."""\n'
-        "    # a comment that says hub.task is held FOR UPDATE\n",
+        "    # a comment that says hub.task is held FOR UPDATE\n"
+        "_LINK_OF_A_TASK = (\n"
+        '    _LINK + " AND task_id = (SELECT t.id FROM hub.task t WHERE t.number = 1)"\n'
+        '    " FOR UPDATE"\n'
+        ")\n",
         encoding="utf-8",
     )
     # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
     # table to see), an `OF` name the scan cannot resolve, a strength given at run time, a lock after a local variable
-    # (no table to see, the form of develop's merging package) and after a module constant of a task; good.py also locks
-    # after a module constant of another table (`merging.freeze._ONE`), which the scan reads as that table
+    # (no table to see, the form of develop's merging package) and after a module constant of a task, also on a line of
+    # its own below the one that starts with the constant; good.py also locks after a module constant of another table
+    # (`merging.freeze._ONE`), which the scan reads as that table, also over two lines with a task only in a subquery
+    # (`subscriptions.store._KEPT_FAMILY`)
     assert offenders(tmp_path) == [
         "bad.py:3",
         "bad.py:6",
@@ -289,6 +305,7 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         "bad.py:12",
         "bad.py:14",
         "bad.py:15",
+        "bad.py:18",
     ]
 
 

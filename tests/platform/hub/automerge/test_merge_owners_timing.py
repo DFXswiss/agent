@@ -16,10 +16,10 @@ requests of the hub's own pass on 1,000 heads:
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
 - with `PUSHES` published heads on the branch of every finished pull request, one of them its present head (`HEADS`,
   ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_OWN` in them, and by themselves `owners.holds`,
-  `merging.requests.owner_hold` and `heads.published` (`heads_of`); the line of the default branch,
-  `heads.default_pushed` of a push in doubt and of one that goes on, `heads.newest` and `heads.confirm_default` (Review
-  2 of #4414), in a test of its own over the repositories and their lines alone (`default_line_of`, Review 1 of #4440
-  at 362b5d17), so that neither test comes near pytest's limit of 180 seconds;
+  `merging.requests.owner_hold`, `heads.published` and `heads.wanted` (`heads_of`); GitHub's answer of the default
+  branch's ancestry (ADR-695 addendum of 2026-12-30), `heads.answered`, `heads.doubted`, the old hub's row in doubt and
+  `hub.core_head_chain` before its way back, in a test of its own over the repositories alone (`default_line_of`,
+  Review 1 of #4440 at 362b5d17), so that neither test comes near pytest's limit of 180 seconds;
 - the hub's own selections of finished pull requests that ask `owners.ADMIN_OR_OWNER`, `hubdecide._FINISHED_PULLS` and
   with the switch `hub_self_merge` `_REVIEWED_ONCE` under a rule for admins' pull requests, each statement by itself
   with the parameters of the hub's call `hubdecide._candidates`, also with no creating task, so `owners.HEAD_OWN` is
@@ -104,10 +104,9 @@ WHERE p.repo_id = f.repo_id AND p.number = f.number AND p.org_id = %(org)s AND p
 pull requests would make a range instead of a probe."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
-DEFAULT_PUSHES = 1000
-"""The delivered pushes of each repository's default branch on its current line (`hub.core_default_head`)."""
-STAMP = 1_700_000_000
-"""GitHub's time of the seed's first push of a default branch (`stamp`, epoch seconds); each later one a second on."""
+GAPS = 20
+"""The pushes of each repository the delivery ledger found the hub never stored (`hub.gh_delivery_gap`), all older than
+the answer, so none voids it and each probe of `hub.core_head_chain` looks past them."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
@@ -118,22 +117,81 @@ SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.re
   CASE WHEN a < {PUSHES} THEN ARRAY[md5(p.id::text || '-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
   repeat('b', 40), %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
-UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked, clean, at)
-SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), s.g IN (1, {DEFAULT_PUSHES}),
-  {STAMP} + s.g, CASE WHEN s.g IN (1, {DEFAULT_PUSHES}) THEN s.id ELSE min(s.id) OVER (PARTITION BY s.repo) END, true,
-  %(now)s - interval '1 hour' FROM (
-  SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo, g,
-    CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END AS sha
-  FROM hub.core_repo r CROSS JOIN generate_series(1, {DEFAULT_PUSHES}) g WHERE r.org_id = %(org)s
-) s
+UPDATE hub.core_repo SET default_branch = 'develop',
+  github_id = COALESCE(github_id, 900000 + split_part(full_name, '-', 2)::int),
+  ancestry_read_at = %(now)s - interval '1 minute',
+  ancestry_github_id = COALESCE(github_id, 900000 + split_part(full_name, '-', 2)::int), ancestry_branch = 'develop',
+  ancestry_tip = md5(id::text) || repeat('0', 8),
+  ancestry_doubt_at = %(now)s - interval '1 hour'
+WHERE org_id = %(org)s;
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+SELECT r.org_id, r.id, CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END,
+  %(now)s - make_interval(secs => g), %(now)s - interval '1 minute' - make_interval(secs => g %% 7),
+  CASE WHEN g %% 3 <> 0 THEN %(now)s - interval '1 minute' - make_interval(secs => g %% 7) END
+FROM hub.core_repo r CROSS JOIN generate_series(1, {heads.ANSWERS_MAX}) g WHERE r.org_id = %(org)s;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id)
+SELECT 'app:agent', md5(r.id::text || '-gap-' || g), 'push', 502, 'failed', %(now)s - interval '1 day',
+  %(now)s - interval '1 hour' - make_interval(secs => g), r.github_id
+FROM hub.core_repo r CROSS JOIN generate_series(1, {GAPS}) g WHERE r.org_id = %(org)s
 """
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
 pull request, the first of them created the branch, each further one names the head before it, the last is its present
 head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
-head of its repository's default branch `develop`, whose current line, begun by the hub's read (Review 2 of #4414),
-holds `DEFAULT_PUSHES` delivered pushes, the last of which a read an hour ago counted with all before it (Review 1 of
-#4440)."""
+head of its repository's default branch `develop`, which GitHub's answer of a read a minute ago names contained,
+among `heads.ANSWERS_MAX` answers kept per repository (ADR-695 addendum of 2026-12-30: two thirds contained, a third
+outside or unanswered), after a doubt an hour ago and `GAPS` pushes the ledger found before it."""
+WALK_PULLS = 500
+"""The open pull requests of the repository the walk of `heads.wanted` goes over (`WALKED`)."""
+WALK_DEPTH = 200
+"""The heads of the way back of each of them, each measured against another head of the default branch."""
+
+
+def walked(pulls: int, misses: int) -> str:
+    """A repository of `pulls` open pull requests, each with a way back of `WALK_DEPTH` heads of a merge owner's task,
+    each measured against another head of the default branch, and `misses` boundaries of each head besides the next one
+    that no row names (a commit of somebody else)."""
+    miss = ", md5(%(key)s::text || '-' || n || '-' || a || '-miss-{}') || repeat('0', 8)"
+    others = "".join(miss.format(number) for number in range(misses))
+    return f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+SELECT %(task)s, %(org)s, (SELECT w.id FROM hub.wg w WHERE w.org_id = %(org)s ORDER BY w.id LIMIT 1), %(org)s,
+  'working', %(now)s, %(now)s, %(now)s;
+INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at) VALUES (%(org)s, %(org)s, NULL, %(now)s)
+  ON CONFLICT DO NOTHING;
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues, reader, reconcile_seconds,
+  github_id, default_branch)
+VALUES (%(repo)s, %(org)s, 'dfxswiss/walked-{misses}', %(now)s, %(now)s, 0, 'ok', 60, 990001, 'develop');
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
+  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by)
+SELECT {V7}, %(org)s, %(repo)s, n, 'Pull ' || n, 'author', false, ARRAY['label'], 'open', 'develop', 'walk-' || n,
+  md5(%(key)s::text || '-' || n || '-1') || repeat('0', 8), %(now)s, %(now)s, 'clean',
+  md5(%(key)s::text || '-' || n || '-1') || repeat('0', 8), 'success', 'waiting', true, false, false, %(now)s,
+  'reconcile'
+FROM generate_series(1, {pulls}) n;
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
+  boundaries, base_sha, at)
+SELECT {V7}, %(org)s, %(task)s, %(repo)s, 'walk-' || n,
+  md5(%(key)s::text || '-' || n || '-' || a) || repeat('0', 8), NULL,
+  false, CASE WHEN a < {WALK_DEPTH} THEN ARRAY[md5(%(key)s::text || '-' || n || '-' || (a + 1)) || repeat('0', 8)
+  {others}] ELSE '{{}}' END, md5(%(key)s::text || '-' || n || '-base-' || a) || repeat('0', 8),
+  %(now)s - make_interval(secs => a)
+FROM generate_series(1, {pulls}) n CROSS JOIN generate_series(1, {WALK_DEPTH}) a
+"""
+
+
+WALKED = walked(WALK_PULLS, 0)
+"""`walked`: `WALK_PULLS` open pull requests with one boundary of each head (second analysis of #4457, point 5)."""
+WIDE = walked(heads.PULLS_PER_READ, 3)
+"""`walked`: one slice of open pull requests whose heads each name four boundaries, three of them without a row, the
+most probes the walk takes (third analysis of #4457, point 7)."""
+KEPT = f"""
+INSERT INTO hub.core_default_answer (org_id, repo_id, base, wanted_at, asked_at, contained_at)
+SELECT %(org)s, %(repo)s, md5(%(key)s::text || '-answer-' || g) || repeat('0', 8), %(now)s - make_interval(secs => g),
+  CASE WHEN g %% 2 = 0 THEN %(now)s - interval '1 minute' END,
+  CASE WHEN g %% 4 = 0 THEN %(now)s - interval '1 minute' END
+FROM generate_series(1, {heads.ANSWERS_MAX}) g
+"""
+"""`heads.ANSWERS_MAX` answers kept in the repository of `WALKED`, half never asked, a quarter contained."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -141,8 +199,8 @@ OWNED_TABLES = (
     "hub.gh_pull",
     "hub.merge_request",
     "hub.core_head_write",
-    "hub.core_default_head",
     "hub.core_repo",
+    "hub.gh_delivery_gap",
 )
 WORKS = (
     ("the seed's links", "merge_owners.unlinked_pulls"),
@@ -157,9 +215,12 @@ WORKS = (
     ("owners.holds", "merge_owners.holds"),
     ("requests.owner_hold", "merge_owners.owner_hold"),
     ("heads.published", "merge_owners.heads_published"),
-    ("heads.default_pushed", "merge_owners.default_pushed"),
-    ("heads.newest", "merge_owners.default_pushed"),
-    ("heads.confirm_default", "merge_owners.default_pushed"),
+    ("heads.wanted", "merge_owners.heads_published"),
+    ("heads.pushed", "merge_owners.heads_published"),
+    ("heads.expire", "merge_owners.default_pushed"),
+    ("heads.answered", "merge_owners.default_pushed"),
+    ("heads.doubted", "merge_owners.default_pushed"),
+    ("hub.core_head_chain", "merge_owners.default_pushed"),
     ("hubdecide._FINISHED_PULLS", "merge_owners.finished_pulls"),
     ("hubdecide._REVIEWED_ONCE", "merge_owners.reviewed_once"),
     ("decide.row_statement", "merge_owners.decide_row"),
@@ -245,99 +306,72 @@ def heads_of(
             )
 
     measured["heads.published, a head rolled back"] = every_call(published)
+    # what the reader asks GitHub about, over a slice of the repository's 1,000 open pull requests, the ways back of its
+    # owners' heads and its kept answers (ADR-695 addendum of 2026-12-30)
+    found = heads.wanted(connection, one[0])
+    assert 0 < len(found.bases) <= heads.BASES_PER_READ
+    measured["heads.wanted (reader.reconcile)"] = every_call(lambda: heads.wanted(connection, one[0]))
 
 
 def default_line_of(
     connection: psycopg.Connection[Any], repo: UUID, now: Any, measured: dict[str, list[float]]
 ) -> None:
-    """The statements of the line of the default branch (Review 2 of #4414, Review 1 of #4440): `heads.default_pushed`
-    of a push in doubt and of one that goes on, `heads.newest`, `heads.confirm_default` in each of its decisions, a
-    train through a late copy, and a train after a doubt."""
-    kept = heads.newest(connection, repo)
-    assert kept is not None
-    assert kept.sha is not None  # the seeded line's newest row names a head
-    assert connection.execute("SELECT hub.core_default_line(%s)", (repo,)).fetchone() == (kept.line,)
-    tip, later = kept.sha, STAMP + DEFAULT_PUSHES + 1
+    """The statements of GitHub's answer of the default branch's ancestry (ADR-695 addendum of 2026-12-30): the
+    reader's `heads.answered` of a newer and of an older read, the hand-off's `heads.doubted` of a plain push, a forced
+    push and a push of another repository, the old hub's row in doubt through the trigger `core_default_head_doubt`,
+    and `hub.core_head_chain` of a head no row names past the repository's gaps and of one after a doubt, each in a
+    transaction that is rolled back."""
+    [(github_id, kept)] = connection.execute(
+        "SELECT github_id, count(*) FROM hub.core_repo r JOIN hub.core_default_answer a ON a.repo_id = r.id"
+        " WHERE r.id = %s GROUP BY r.github_id",
+        (repo,),
+    ).fetchall()
+    assert kept == heads.ANSWERS_MAX
+    ask = heads.wanted(connection, repo)
+    assert len(ask.bases) == heads.BASES_PER_READ
+    assert ask.tip is not None
+    measured["heads.wanted, the kept answers of a repository"] = every_call(lambda: heads.wanted(connection, repo))
 
-    def default_pushed(before: str) -> None:
+    def answered(began: Any, stored: bool) -> None:
         with connection.transaction(force_rollback=True):
-            values: dict[str, Any] = {"after": "c" * 40, "forced": False, "pushed": later, "now": now}
-            heads.default_pushed(connection, repo, "develop", before=before, **values)
+            values: dict[str, Any] = {"github_id": github_id, "branch": "develop", "tip": ask.tip}
+            answers = dict.fromkeys(ask.asked, True)
+            found = heads.answered(connection, repo, ask=ask, answers=answers, began=began, now=now, **values)
+            assert found is stored
 
-    measured["heads.default_pushed, a push in doubt rolled back"] = every_call(lambda: default_pushed("b" * 40))
-    measured["heads.default_pushed, a push that goes on rolled back"] = every_call(lambda: default_pushed(tip))
-    measured["heads.newest (reader.reconcile)"] = every_call(lambda: heads.newest(connection, repo))
+    measured["heads.answered, a newer read rolled back"] = every_call(lambda: answered(now, True))
+    older = now - timedelta(hours=2)
+    measured["heads.answered, an older read rolled back"] = every_call(lambda: answered(older, False))
 
-    started = now + timedelta(seconds=heads.STALE_S)
-
-    def confirmed(before: str | None, *, forced: bool, pushed: int, found: str, joins: bool) -> None:
-        """A delivery (none without `before`), then the read that begins `STALE_S` after it and finds `found`."""
+    def doubted(plain: bool, named: int) -> None:
         with connection.transaction(force_rollback=True):
-            if before is not None:
-                values: dict[str, Any] = {"after": "c" * 40, "forced": forced, "pushed": pushed, "now": now}
-                heads.default_pushed(connection, repo, "develop", before=before, **values)
-            mark = heads.newest(connection, repo)
-            assert mark is not None
-            joined = heads.confirm_default(
-                connection, repo, branch="develop", tip=found, mark=mark.id, started=started, pushed=later
+            heads.doubted(connection, repo, branch="develop", plain=plain, github_id=named, now=now)
+
+    measured["heads.doubted, a plain push rolled back"] = every_call(lambda: doubted(True, github_id))
+    measured["heads.doubted, a forced push rolled back"] = every_call(lambda: doubted(False, github_id))
+    measured["heads.doubted, another repository rolled back"] = every_call(lambda: doubted(True, github_id + 1))
+
+    def old_hub() -> None:
+        with connection.transaction(force_rollback=True):
+            connection.execute(
+                "INSERT INTO hub.core_default_head (org_id, repo_id, branch, sha, line, at)"
+                " SELECT org_id, id, 'develop', NULL, NULL, %s FROM hub.core_repo WHERE id = %s",
+                (now, repo),
             )
-            assert joined is joins
 
-    measured["heads.confirm_default, a read of the current line"] = every_call(
-        lambda: confirmed(None, forced=False, pushed=later, found=tip, joins=False)
-    )
-    measured["heads.confirm_default, a forced push and the read that begins a line, rolled back"] = every_call(
-        lambda: confirmed(tip, forced=True, pushed=later, found="c" * 40, joins=True)
-    )
-    measured["heads.confirm_default, a waiting push and the read that counts it, rolled back"] = every_call(
-        lambda: confirmed(tip, forced=False, pushed=later, found="c" * 40, joins=True)
-    )
-    measured["heads.confirm_default, a late delivery and the read that goes on, rolled back"] = every_call(
-        lambda: confirmed("e" * 40, forced=False, pushed=STAMP, found=tip, joins=True)
-    )
-    measured["heads.confirm_default, a read that finds another head, rolled back"] = every_call(
-        lambda: confirmed(None, forced=False, pushed=later, found="f" * 40, joins=False)
-    )
-    measured["heads.default_pushed and confirm_default, a train through a late copy, rolled back"] = every_call(
-        lambda: train(connection, repo, tip, later, now)
-    )
-    measured["heads.default_pushed and confirm_default, a train after a doubt, rolled back"] = every_call(
-        lambda: chained(connection, repo, later, now)
+    measured["heads.doubted, the old hub's row in doubt rolled back"] = every_call(old_hub)
+    chain = "SELECT hub.core_head_chain(%s, 'develop', %s)"
+    assert connection.execute(chain, (repo, "d" * 40)).fetchone() == (None,)
+    measured["hub.core_head_chain, an unknown head past the gaps"] = every_call(
+        lambda: connection.execute(chain, (repo, "d" * 40)).fetchone()
     )
 
+    def after_a_doubt() -> None:
+        with connection.transaction(force_rollback=True):
+            heads.doubted(connection, repo, branch="develop", plain=False, github_id=github_id, now=now)
+            assert connection.execute(chain, (repo, "d" * 40)).fetchone() == (None,)
 
-def chained(connection: psycopg.Connection[Any], repo: UUID, later: int, now: Any) -> None:
-    """A push that starts elsewhere (the doubt), two plain pushes chained from its head, and the read `STALE_S` after
-    the doubt that finds the newest of them (`heads._ANCHOR`), in a transaction that is rolled back (Review 1 of #4440
-    at 362b5d17)."""
-    pushes = (("b" * 40, "c" * 40), ("c" * 40, "d" * 40), ("d" * 40, "e" * 40))
-    with connection.transaction(force_rollback=True):
-        for step, (before, after) in enumerate(pushes):
-            values: dict[str, Any] = {"after": after, "forced": False, "pushed": later + step, "now": now}
-            heads.default_pushed(connection, repo, "develop", before=before, **values)
-        mark = heads.newest(connection, repo)
-        assert mark is not None
-        started = now + timedelta(seconds=heads.STALE_S)
-        assert heads.confirm_default(
-            connection, repo, branch="develop", tip="e" * 40, mark=mark.id, started=started, pushed=later + 2
-        )
-
-
-def train(connection: psycopg.Connection[Any], repo: UUID, tip: str, later: int, now: Any) -> None:
-    """A waiting push from `tip`, a second hook's late copy of an older push, the next push through it
-    (`heads._LINE_ROW`), and the read that push queued, at once, in a transaction that is rolled back (Review 1 of
-    #4440 at 6339649d)."""
-    pushes = ((tip, "c" * 40, later), ("e" * 40, tip, STAMP), ("c" * 40, "d" * 40, later + 1))
-    with connection.transaction(force_rollback=True):
-        for before, after, pushed in pushes:
-            values: dict[str, Any] = {"after": after, "forced": False, "pushed": pushed, "now": now}
-            heads.default_pushed(connection, repo, "develop", before=before, **values)
-        mark = heads.newest(connection, repo)
-        assert mark is not None
-        assert mark.line is not None  # the push went on through the late copy
-        assert heads.confirm_default(
-            connection, repo, branch="develop", tip="d" * 40, mark=mark.id, started=now, pushed=later + 1
-        )
+    measured["hub.core_head_chain, after a doubt rolled back"] = every_call(after_a_doubt)
 
 
 def candidates(
@@ -607,11 +641,13 @@ def test_the_statements_of_the_merge_owners_are_measured(
 def test_the_statements_of_the_default_line_are_measured(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The line of the default branch by itself (`default_line_of`), over the seed's repositories (the first statement
-    of `test_pulls_read_timing.SEED`) and `DEFAULT_PUSHES` rows of each one's line (`HEADS`): its statements read
-    `hub.core_repo`, `hub.core_default_head` and `hub.gh_delivery_gap` only, so the pull requests of the seed of
+    """GitHub's answer of the default branch's ancestry by itself (`default_line_of`, ADR-695 addendum of 2026-12-30),
+    over the seed's repositories (the first statement of `test_pulls_read_timing.SEED`), each with
+    `heads.ANSWERS_MAX` kept answers and `GAPS` gaps (`HEADS`): its statements read and write `hub.core_repo` and
+    `hub.core_default_answer` and read `hub.gh_delivery_gap` only, so the pull requests of the seed of
     `test_the_statements_of_the_merge_owners_are_measured` are left out and each test stays well within pytest's limit
-    (Review 1 of #4440 at 362b5d17)."""
+    (Review 1 of #4440 at 362b5d17); `heads.wanted`, which reads the open pull requests, is measured there
+    (`heads_of`)."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org = str(scene_.org)
     values = {"org": org, "wg": str(scene_.wg), "user": scene_.reader.id, "now": hub.clock()}
@@ -619,7 +655,7 @@ def test_the_statements_of_the_default_line_are_measured(
     _write_heads, *line = HEADS.split(";")
     for statement in (repos, *line):
         owner.execute(statement, values)
-    quiet(migrated_db, "hub.core_repo", "hub.core_default_head")
+    quiet(migrated_db, "hub.core_repo", "hub.gh_delivery_gap")
     [(repo,)] = owner.execute(
         "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY full_name LIMIT 1", (org,)
     ).fetchall()
@@ -627,6 +663,96 @@ def test_the_statements_of_the_default_line_are_measured(
     with hub.pool.connection() as connection:
         default_line_of(connection, repo, hub.clock(), measured)
     report(measured)
+
+
+@pytest.mark.timing
+def test_the_walk_of_the_open_pull_requests_is_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Second analysis of #4457, point 5: `heads.wanted` walked the whole write graph of every open pull request before
+    its limit. Now it walks `heads.PULLS_PER_READ` open pull requests after the cursor, at most `heads.DEPTH` + 1 rows
+    of each, before it gathers the bases (`WALKED`: `WALK_PULLS` open pull requests with ways back of `WALK_DEPTH`
+    heads each, every head measured against another base, and `heads.ANSWERS_MAX` answers kept). Measured: the walk
+    from the start and going round past the last pull request, and the read's `heads.answered` of what that walk found,
+    in a transaction that is rolled back. The first figure is reported before anything of the new form is asked, so the
+    same test measures e237e300's whole walk."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
+    # the repository's ID as the text the seed derives its heads from, apart from the ID itself: one parameter of two
+    # types is refused by PostgreSQL
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
+    for statement in WALKED.split(";"):
+        owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
+    walk = "heads.wanted, 500 open pull requests with ways back of 200 heads"
+    with hub.pool.connection() as connection:
+        report({f"{walk}, no answer kept": every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+    owner.execute(KEPT, values)
+    quiet(migrated_db, "hub.core_default_answer")
+    with hub.pool.connection() as connection:
+        report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+        ask = heads.wanted(connection, UUID(str(repo)))
+        assert len(ask.found) == heads.PULLS_PER_READ * WALK_DEPTH
+        assert len(ask.bases) == heads.BASES_PER_READ
+        assert ask.cursor == heads.PULLS_PER_READ
+        connection.execute("UPDATE hub.core_repo SET ancestry_cursor = %s WHERE id = %s", (WALK_PULLS - 2, repo))
+        round_ = heads.wanted(connection, UUID(str(repo)))
+        assert round_.cursor == heads.PULLS_PER_READ - 2, "the walk did not go round past the last pull request"
+        measured = {f"{walk}, going round": every_call(lambda: heads.wanted(connection, UUID(str(repo))))}
+
+        def answered() -> None:
+            with connection.transaction(force_rollback=True):
+                heads.answered(
+                    connection,
+                    UUID(str(repo)),
+                    ask=ask,
+                    github_id=990001,
+                    branch="develop",
+                    tip="c" * 40,
+                    answers=dict.fromkeys(ask.asked, True),
+                    began=now,
+                    now=now,
+                )
+
+        measured["heads.answered, the walk's 1,000 bases kept and the answers trimmed, rolled back"] = every_call(
+            answered
+        )
+
+        def pushed() -> None:
+            with connection.transaction(force_rollback=True):
+                assert heads.pushed(connection, UUID(str(repo)), base="f" * 40, task=task, now=now)
+
+        measured["heads.pushed, a base named and the answers trimmed, rolled back"] = every_call(pushed)
+
+        def expired() -> None:
+            with connection.transaction(force_rollback=True):
+                heads.expire(connection, now + timedelta(hours=1))
+
+        measured["heads.expire, every repository of the hub, rolled back"] = every_call(expired)
+    report(measured)
+
+
+@pytest.mark.timing
+def test_the_walk_of_heads_with_four_boundaries_is_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """Third analysis of #4457, point 7 (MEDIUM): the stated bound of 1,005 probes was wrong where each head names four
+    boundaries (up to 3,985). Now each head's way stops after `heads.DEPTH` + 1 probes, a probe that finds no row
+    included, so a slice takes at most `heads.FOUND_MAX` probes whatever the boundaries (`WIDE`: three of the four
+    without a row, the case that took the most); measured. A way such a slice cuts short proves nothing anyway: a
+    boundary without a row stops the proof, and a way whose every boundary has a row takes one probe per row."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
+    org, repo, task, now = str(scene_.org), uuid7(), uuid7(), hub.clock()
+    values = {"org": org, "repo": str(repo), "key": str(repo), "task": str(task), "now": now}
+    for statement in WIDE.split(";"):
+        owner.execute(statement, values)
+    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
+    with hub.pool.connection() as connection:
+        ask = heads.wanted(connection, UUID(str(repo)))
+        assert len(ask.found) <= heads.FOUND_MAX
+        walk = "heads.wanted, 5 open pull requests with ways back of 200 heads of four boundaries each"
+        report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+    print("bases the walk of four boundaries named", len(ask.found))
 
 
 def report(measured: dict[str, list[float]]) -> None:

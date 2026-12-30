@@ -286,6 +286,7 @@ The review does not change files.
   The commit that enters the rows changes only CSV files, which are no change: its head keeps its reviews and needs only the light checks again.
 - **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
   Review 1 runs at once; it does not depend on the tests.
+  It always runs on the agent program that implemented the pull request ([ADR-4487](docs/platform/adr/4487-review-1-runs-the-implementers-agent-program.md)).
   Review 2 waits until the light checks of the head are green and, where the change touches a heavy run, its rows are there ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   **CI start rule: no CI before Review 1** ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), superseding the start parts of [ADR-889](docs/platform/adr/889-one-ci-start-rule.md);
   also for the platform checks `agent/<name>` of agent.dfx.swiss): Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository has no guard workflow and no `a38 pr event`:
@@ -382,7 +383,8 @@ The review does not change files.
   gated or skipped, the required job would report success and let such a pull request pass into STG or production.
   Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
   GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
-  a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source branch` as `pending` on its older head and ends without a red result, and only the run of the current head decides.
+  a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source branch` as `pending` on its older head and ends without a red result, and only the run of the current head decides;
+  a run whose pull request is merged at the head it checks judges nothing and ends the same way, with `pending` on that head, while a pull request closed without a merge fails.
   GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
   Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
   A branch created before this rule carries the old workflow files until it takes `develop`.
