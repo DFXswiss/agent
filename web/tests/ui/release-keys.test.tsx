@@ -524,8 +524,8 @@ describe('the page of every key', () => {
 
   it.each([
     ['the release', '/o/x/github/pull/1?tab=2', 'Back to the release', '/o/x/github/pull/1?tab=2'],
-    ['an address of another host', '//evil.example', 'Pull requests', null],
-    ['no address', 7, 'Pull requests', null],
+    ['an address of another host', '//evil.example', 'Pull Requests', null],
+    ['no address', 7, 'Pull Requests', null],
   ])('leads back to where the person came from: %s', async (_, from, label, to) => {
     const t = await taskWorld();
     serve(t, { signIn: await listed('sign-in', 1), dedicated: [] });

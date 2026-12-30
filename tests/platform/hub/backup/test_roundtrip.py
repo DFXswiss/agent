@@ -56,7 +56,9 @@ COUNTED_AUDIT = ("audit_count_open", "audit_count_closed", "audit_prefix_count",
 """The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor.
 The estate's audit covers no whole day, so none of its counts is over (`audit_count_closed` is empty; the move of a
 restore: `test_a_restore_moves_the_days_that_are_over` of `tests/platform/hub/analysis/test_audit_counts.py`)."""
-assert {*SEEDED_EXCLUDED_ROWS, "audit_count_cursor"} == EXCLUDED_SEEDED
+TIMED_EXCLUDED = "ci_controller"
+"""The table no export carries whose one row holds the time of its migration (`20261230133000_hub_ci_controller`)."""
+assert {*SEEDED_EXCLUDED_ROWS, "audit_count_cursor", TIMED_EXCLUDED} == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
@@ -157,6 +159,8 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
         assert open_numbers(target) == expected, table
     elif table in REFILLED_EXCLUDED:
         assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table == TIMED_EXCLUDED:
+        assert len(table_rows(target, table)) == 1, table
     elif table == COMPUTED_EXCLUDED:
         with target.admin() as connection:
             tasks = connection.execute("SELECT id, wg_id FROM hub.task ORDER BY 1").fetchall()

@@ -83,7 +83,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import minted, relay, renewals, runs, store
+from agent_hub.central import build_rules, minted, relay, renewals, runs, store
 from agent_hub.central.transfer import KEEP
 from agent_hub.central.transfers import GONE_AFTER
 from agent_hub.centralbuilds import store as builds
@@ -324,10 +324,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
 
 
 def lists(request: StateRequest) -> tuple[kept.Read, ...]:
-    """The reads of `routed` and `transfers` for a platform device, also for one that did not announce
-    `central.handover` and gets no `transfers`: the lists follow the kind alone (`Section.lists`)."""
+    """The reads of `routed` and `transfers` and of the build rules behind `central_builds` for a platform device, also
+    for one that did not announce `central.handover` and gets no `transfers`: the lists follow the kind alone
+    (`Section.lists`)."""
     row = request.device()
-    return (_routed_read(request), _transfers_read(request)) if row is not None and row.kind == "platform" else ()
+    if row is None or row.kind != "platform":
+        return ()
+    return (_routed_read(request), _transfers_read(request), build_rules.NEWEST_READ)
 
 
 SECTION = Section(

@@ -12,7 +12,8 @@ the few live rows. An agent that ends between two pages leaves the live ones, an
 cursor has not passed its time of creation.
 
 With `sort` the page has the order asked for, the newest or the oldest first (`agent_hub.events.views`), from the same
-two indexes.
+two indexes. A cursor of the oldest first belongs to its `state`: used for another half it would skip agents without a
+word. The cursor of the newest first is the one of before `sort`, which names no `state` (LISTS-VIEWS-ACCOUNT).
 
 `live_held` says on every page whether any live agent of the user holds a copy of the user's identity: the dialog that
 disconnects every agent names it (ADR-082 section 4), whatever the page holds.

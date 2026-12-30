@@ -26,7 +26,8 @@ export function PasskeysScreen() {
     <>
       <FullListPage<Item>
         {...asked.controls}
-        byHub={{ ...asked.controls.byHub, total: list.total }}
+        // the hub counts the passkeys of the account without a bound (contracts/changes/LISTS-ADMIN.md)
+        byHub={{ ...asked.controls.byHub, total: list.total, exact: true }}
         listId="settings.passkeys"
         title={t('passkeys.title')}
         back={{ to: '/settings', label: t('shell.page.account-title') }}

@@ -6,8 +6,8 @@
 
 A credential ID has up to 1,023 bytes, more than a cursor holds, so passkeys of the same moment are ordered by the MD5
 digest of their ID, which the cursor names. The total is counted in the statement of the rows and is exact, without the
-bound of the other lists (`tally.TOTAL_MAX`): the client numbers the passkeys by it, and an account holds as many as its
-person registered one by one, all of which `GET /v1/me` lists as well.
+bound of the other lists (`tally.TOTAL_MAX`): the settings show it as the number of the passkeys, and an account holds
+as many as its person registered one by one, all of which `GET /v1/me` lists as well, so there is no long list to bound.
 """
 
 from __future__ import annotations

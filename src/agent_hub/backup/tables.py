@@ -470,6 +470,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("run_relay_ask", SESSION_ROWS, append_only=True),
     TableRule("run_relay_key", SESSION_ROWS, append_only=True),
     TableRule("run_relay_grant", SESSION_ROWS, append_only=True),
+    # the heads the hub checks and their checks (20261230133000_hub_ci_controller): before the placements that name
+    # them
+    TableRule("ci_head", ORG_ROWS),
+    TableRule("ci_check", ORG_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
@@ -883,6 +887,10 @@ EXCLUDED: Mapping[str, str] = {
     "ci_wait": (
         "runtime state: a CI check without room counts as waiting for 60 s (ADR-2852); its controller asks again and"
         " writes the row again"
+    ),
+    "ci_controller": (
+        "runtime state: when a device's CI controller last asked and whether the hub leads (ADR-1316 P11a); a"
+        " restored hub begins with the row of its migration and waits its 5 minutes of silence anew"
     ),
     "quota_unopened": (
         "runtime state: a record a device could not open for its reading, counted for an hour (ADR-1027 section 2); the"
@@ -1337,6 +1345,7 @@ table they cannot change, so `rebuild` neither locks nor digests them."""
 EXCLUDED_SEEDED: frozenset[str] = frozenset(
     {
         "audit_count_cursor",
+        "ci_controller",
         "github_delivery_relay",
         "gh_position",
         "org_member_span_fill",
@@ -1348,9 +1357,10 @@ EXCLUDED_SEEDED: frozenset[str] = frozenset(
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
 `20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
 of the audit's counts at 0; `20261226213000_fleet_steps`: the cursor of the fleet's steps before its first pass;
-`20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans): a restore target
-holds that row from its migration, so the restore's emptiness check passes them over, and the row stays as seeded but
-for the audit's cursor, which the restore's step `counts` moves to the last restored row - no export carries
+`20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the membership spans;
+`20261230133000_hub_ci_controller`: when a device's CI controller last asked, the time of the migration): a restore
+target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays as seeded
+but for the audit's cursor, which the restore's step `counts` moves to the last restored row - no export carries
 `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty table, and a restored hub's
 backfill of the step tables runs again."""
 

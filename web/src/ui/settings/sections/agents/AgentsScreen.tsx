@@ -138,7 +138,6 @@ export function AgentsScreen() {
           ),
         })}
         filters={filters}
-        filteredByHub
         searchLabel={t('agents.all.search')}
         searchPlaceholder={t('agents.all.search')}
         text={textOf}

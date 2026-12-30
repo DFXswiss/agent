@@ -499,6 +499,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Author: device
   - Right required at `lh` and at receipt: assigned to wg; at the hub also (like E7): the header's session belongs to its task and runs on the author device or registered a pull-request link, and no stored `ci.check` names the run with another author or task (`device_ci_run`).
     A session the hub moved off the author device still counts as running there (`LATE_KINDS`).
+    A run the hub orders itself (`hub.ci_head`) takes the events of every device the hub placed one of its checks on, for the session its row names, and of no other device.
 
 ### 4.4 Credential record **(new)**
 
@@ -2521,6 +2522,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
     acceptance figure of ML-20
 - Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
   - Purpose: no measuring VM takes the room such a check waits for
+- Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,
+  their states, times, counts and exit codes, the texts of the commit statuses, and GitHub's short-lived download link of the head until a device claimed the check.
+  The code of the head and the output of a check never reach the hub
+  - Purpose: running the checks of a pull request on any device and writing their commit statuses
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
   - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person

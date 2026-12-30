@@ -80,6 +80,8 @@ describe('task list window', () => {
     for (let move = 0; move < 8; move += 1) {
       readOn('tasks.list');
       expect(shown().length).toBeLessThanOrEqual(LIST_MAX_ROWS);
+      // the range alone, never the number of the loaded rows (E-101)
+      if (move === 0) expect(screen.getByTestId('tasks.list.status').textContent).toMatch(/^Showing entries \d+–\d+$/);
     }
     expect(shown().at(-1)).toHaveAttribute('data-task', id(499));
     expect(shown()).toHaveLength(LIST_MAX_ROWS);
@@ -113,6 +115,10 @@ describe('task list window', () => {
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(100));
+    expect(screen.getAllByTestId('tasks.board.card')[0]!.closest('[aria-setsize]')).toHaveAttribute(
+      'aria-setsize',
+      '-1',
+    );
     while (screen.queryByTestId('tasks.board.window.older') !== null) {
       expect(screen.getAllByTestId('tasks.board.card').length).toBeLessThanOrEqual(LIST_MAX_ROWS);
       readOn('tasks.board.window');

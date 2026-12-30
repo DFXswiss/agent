@@ -219,6 +219,9 @@ describe('passkeys section', () => {
     expect(named[0]![1]).toMatch(/^Passkey, created .*\d{2}:30:00 GMT(\+0)?$/);
     expect(named[1]![1]).toMatch(/^Passkey, created .*\d{2}:29:30 GMT(\+0)?$/);
     expect(new Set(named.map(([, name]) => name)).size).toBe(12);
+    // on a phone, where the row names no column, each of the two times names itself
+    const row = within(screen.getAllByTestId('passkeys.item')[0]!);
+    for (const label of ['Last used', 'Created']) expect(row.getByText(label)).toHaveClass('md:hidden');
     // the hub turns the list round, and a row left out moves no name, in either order
     unreadable = 'credential-3';
     const left = named.filter(([credential]) => credential !== unreadable);
@@ -242,6 +245,23 @@ describe('passkeys section', () => {
     expect(link).toHaveAttribute('data-total', '12');
     // the short list names them the same way
     expect(names()).toEqual(named.slice(0, 10));
+  });
+
+  it('names the total of the hub, also above the bound of the searched lists', async () => {
+    const { hub, router } = await settingsPage();
+    const passkeys = Array.from({ length: 10 }, (_, at) => ({
+      credential_id: `credential-${at}`,
+      created_at: new Date(Date.parse('2026-12-01T09:30:00.000Z') - at * 60_000).toISOString(),
+      last_used_at: null,
+      prf_seen: true,
+    }));
+    hub.override.set('GET /v1/me/passkeys', () => ({ passkeys, next_before: 'next', total: 10_001 }));
+    await act(async () => router.navigate('/settings/passkeys'));
+    expect(await screen.findByTestId('passkeys.all.count')).toHaveTextContent(/^10,001 entries$/);
+    fireEvent.click(screen.getByTestId('passkeys.all.back'));
+    const link = await screen.findByTestId('passkeys.first.show-all');
+    expect(link).toHaveTextContent(/^Show all 10,001$/);
+    expect(link).toHaveAttribute('data-total', '10001');
   });
 
   it.each<['en' | 'de', string, string]>([

@@ -17,7 +17,7 @@ from agent_hub.platform.invites import state_of
 from tests.platform.hub.auth.authenticator import INVITES, new_invite
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.core.test_read_log_wait import audit_lock_held
-from tests.platform.hub.events.explained import Explained
+from tests.platform.hub.events.explained import Explained, searches
 from tests.platform.hub.platform.conftest import Platform, new_org
 
 
@@ -83,11 +83,14 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     for name, value in refused:
         response = client.get("/v1/platform/invites", params={name: value}, extensions={"contract": False})
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    # a cursor of null is none: it would begin the list again
+    # a cursor of null is none: it would begin the list again. It is refused before any search statement
+    made = searches(monkeypatch)
     for name, given in (("q", " "), ("sort", "state"), ("before", back["next_before"]), ("before", None)):
         body = {"q": "x", name: given}
         response = client.post("/v1/platform/invites/search", json=body, extensions={"contract": False})
-        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+        assert (response.status_code, response.json()["detail"], made) == (400, {"pointers": [f"/{name}"]}, [])
+    assert client.post("/v1/platform/invites/search", json={"q": older}).status_code == 200
+    assert len(made) == 1
 
 
 def test_an_inviter_creates_lists_and_revokes(plat: Platform, hub: HubHarness) -> None:

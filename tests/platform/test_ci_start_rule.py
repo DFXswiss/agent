@@ -171,10 +171,10 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "075c63ef24d07aeedd43554b1f045c1c9239006fd8364173d131f68e0f63a854",
     "scripts/heavy_tests.py": "e177d05e282d6f3a0883ab9b3ad1ab40f0f1c537a702990ffb1b5ed186fb4dcd",
     "scripts/last_test_results.py": "1960f727b85decddc9b6ca15e6231726e023c9b79cc89ece9707462f398f86b4",
-    "scripts/list_entries.py": "26512f3113b5ba3c7129e873885aa490c97a87647035d960338b4ebae027cddb",
+    "scripts/list_entries.py": "d3eabdd05cfaddbea211888ed6f0f0cccb90d8c81ad80fb0897647ef8b981989",
     "scripts/measure_response_time.py": "fa884ae322d6c7e3845caf7577fd2d9857a6ca93adf1f15f6ca8b95d964d0966",
-    "scripts/response_times.py": "41c7709f636d46ae3be7c4e38f2766ac4a6dc75f115cd3d18dc879b37de5555c",
-    "scripts/response_times_check.py": "40a0ee6d56f6627af5c752489d278aaa45c6237db052485b581df4211cabbd68",
+    "scripts/response_times.py": "e375fcd6d3b5498dba32c557b1920acae32e216df5fa91a3f6a42287e2fbff3d",
+    "scripts/response_times_check.py": "fef7290c5e0836a501bac7f302d0aef993904a0c938ef0e89a601d4be661fc37",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
