@@ -24,8 +24,9 @@ before the write was registered (at once, after seconds, minutes or long after).
 pull request numbers of its own in one store.
 
 True for a write (`truth`): the pull request of the branch whose head is the written repository and which was open at
-the write, else the first one of that head opened (or reopened) after it, else none. A number names the pull request
-of the repository alive at the write, else the older one. Judged (`excuses`): the answer is the truth or no pull
+the write, else the first one of that head opened (or reopened) after it, else none. A link names the repository and
+the number alone: a number the truth bears is the truth, another the pull request of the repository alive at the
+write, else the older one. Judged (`excuses`): the answer is the truth or no pull
 request; a wrong one only where the device cannot tell it from its knowledge, each such case named:
 
 - `head_unknown`: nothing the device knows names the wrong pull request's head repository - no name of it, and no ID
@@ -286,9 +287,12 @@ class Write:
         return [pull for pull in self.world.pulls if self.number(pull) == number]
 
     def pull(self, number: int) -> Pull:
-        """The pull request a link of the number names: the one of the repository alive at the write, else the
-        older."""
+        """The pull request a link of the number names: a link names the repository and the number alone, so the
+        right one where it bears the number, else the one of the repository alive at the write, else the older."""
         found = self.pulls(number)
+        right = truth(self.world, self.written, self.at)
+        if right is not None and any(pull is right for pull in found):
+            return right
         alive = [pull for pull in found if pull.base.alive(self.at)]
         return (alive or sorted(found, key=lambda pull: pull.opened))[0]
 
