@@ -356,7 +356,9 @@ Notes:
    Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
    When GitHub made another merge commit at the Ready, those three are asked of both, so 7 requests; the hub's own rows prove them only once the ledger looked about 65 seconds beyond the Ready.
    Only a merge state `unstable` adds the checks of the head.
-   Since #4477 a Ready of a head that may lack a lost delivery of a check is built whole, with the requests of a build after such a loss; every other Ready costs what it did.
+   Since #4477 a Ready of a head that may lack a lost delivery of a check is built whole, with the requests of a build after such a loss.
+   A Ready during a rebuild of the mirror is built whole as well, also without a loss, with the requests of a build that asks GitHub.
+   Every other Ready costs what it did.
    While GitHub names no merge state for a pull that is no draft, every build and every such Ready reads it again after each of `MERGEABLE_WAITS`; before, only `pulls.ready` did.
    Still without one, the pull is built again up to 4 times (`told.AGAIN_S`), and since 2026-12-28 then every 30 s up to 10 times more (`told.STEADY_S`, `told.STEADY_TRIES`), as GitHub sends no event when it has computed the merge state: at most 10 builds more per pull and event, until the ordinary rebuild after 300 s takes over.
    A delivered GitHub review, and while the comments decide an edited or deleted comment, makes the pull due at once (`handoff.OUTDATED`): one build more when the reader's read then changes the row too.

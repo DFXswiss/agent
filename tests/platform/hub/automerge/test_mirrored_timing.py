@@ -5,7 +5,8 @@ deliveries, pull requests, comments and reviews of a large organization.
 The largest pull request read has 200 comments and 200 reviews, each with a text of the size of a review record; the
 ledger has open gaps, refused deliveries and a long past, and the kept facts of a renewal lie among those of many. The
 statements are timed by the hub's own figures (`agent_hub.http.timing`), which name the slowest single execution. A
-module of its own: its seeding is heavy. Marked `timing`: it runs only in a measuring run."""
+module of its own: its seeding is heavy. Marked `timing`: it runs only in a measuring run, but for the plan of
+`mirrored.OLDEST`, which every test run looks at."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, ST
 from tests.platform.hub.automerge.test_mirrored import HOOK, HUMAN, MERGE, PERSON, Scene, State, listed
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_mirror_session_read_timing import OWN, RAW, TABLES, TEXT, VOLUME
+from tests.platform.hub.ghmirror.test_timing import _plan, _uses
 from tests.platform.hub.quiet import quiet
 
 __all__ = ["stored"]
@@ -60,15 +62,21 @@ INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_i
   FROM generate_series(1, 200000) n;
 INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at, source, owner)
   SELECT 50000000 + n, %(github)s, CASE WHEN n <= {MANY} THEN %(sha)s ELSE lpad(to_hex(n / 3), 40, '0') END,
-  'many-' || n, 'success', 'hub[bot]', 1, %(now)s, %(now)s, 'delivery', %(owner)s FROM generate_series(1, 60000) n;
-INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,
-  conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner) SELECT 50000000 + n,
-  %(github)s, CASE WHEN n <= {MANY} THEN %(sha)s ELSE lpad(to_hex(n), 40, '0') END, 1, '.github/workflows/ci.yml',
-  50000000 + n, 'completed', 'success', '{{}}', %(now)s, sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery',
-  %(owner)s FROM generate_series(1, 20000) n
+  'many-' || n, 'success', 'hub[bot]', 1, %(now)s, %(now)s, 'delivery', %(owner)s FROM generate_series(1, 60000) n
 """
-"""The checks of the repository's commits, and of the head far more than any commit has; written only once the reads of
-an ordinary head are timed, for with them the head is `too_many`."""
+"""The check runs and statuses of the repository's commits, and of the head far more than any commit has; written only
+once the reads of an ordinary head are timed, for with them the head is `too_many`."""
+FLOWS, FLOWS_SMALL = 600_000, 12_000
+FLOW_ROWS = f"""
+INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,
+  conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner) SELECT 50000000 + n / 50,
+  %(github)s, CASE WHEN n >= %(flows)s - {MANY} THEN %(sha)s ELSE lpad(to_hex(n / 300), 40, '0') END, n %% 50 + 1,
+  '.github/workflows/ci.yml', 50000000 + n / 50, 'completed', 'success', '{{}}',
+  %(now)s - (%(flows)s - n) * '1 second'::interval, sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery', %(owner)s
+  FROM generate_series(0, %(flows)s - 1) n
+"""
+"""The workflow runs of the repository in the order of their creation: 300 rows per commit, 50 attempts of each run, and
+the head as the newest commit, so whoever walks them from the oldest on meets every other commit's first."""
 LEDGER = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
   closed_at, closed_by) SELECT '{HOOK}', 'stored-' || n, 'pull_request_review', 500, 'failed', now(), now(),
@@ -103,6 +111,26 @@ INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, fa
 repository, those without a repository from before the pull request, large pushes the reader made good, and as many
 open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and the kept facts of many
 pull requests (`unchanged.renew`)."""
+
+
+def test_the_oldest_time_of_a_head_is_read_by_the_index_of_the_commit(
+    stored: object, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a clock, so in every test run. Red before: the least creation time of the head, the newest commit, was
+    looked for from the repository's oldest workflow run on (`gh_workflow_run_newest`)."""
+    scene = Scene(stored, monkeypatch, State())  # type: ignore[arg-type]
+    values = {"repo": scene.stored.repo, "number": NUMBER}
+    with migrated_db.admin() as admin:
+        [[github]] = admin.execute(
+            b"SELECT github_id FROM hub.core_repo WHERE id = %s", (scene.stored.repo,)
+        ).fetchall()
+        named = {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER, "flows": FLOWS_SMALL}
+        admin.execute(FLOW_ROWS.encode(), named)
+        admin.execute(b"ANALYZE hub.gh_workflow_run")
+    with scene.stored.desk.hub.pool.connection() as connection:
+        connection.execute("SET enable_seqscan = off")
+        _uses(connection, mirrored.OLDEST, values, "gh_workflow_run_head", "gh_check_run_head", "gh_status_sha")
+        assert "gh_workflow_run_newest" not in _plan(connection, mirrored.OLDEST, values)
 
 
 @pytest.mark.timing
@@ -186,8 +214,10 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
 def _oldest_of_many(scene: Scene, database: HubDatabase, monkeypatch: pytest.MonkeyPatch, github: int) -> None:
     """`mirrored.OLDEST`, the one statement that reads every row of the head, on a head of `MANY` rows of each kind."""
     with database.admin() as admin:
+        named = {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER}
         for statement in HEAD_ROWS.split(";\n"):
-            admin.execute(statement.encode(), {"github": github, "sha": HEAD, "now": scene.clock(), "owner": OWNER})
+            admin.execute(statement.encode(), named)
+        admin.execute(FLOW_ROWS.encode(), {**named, "flows": FLOWS})
     quiet(database, "hub.gh_check_run", "hub.gh_status", "hub.gh_workflow_run")
     for index in range(WARM + CALLS):
         if index in {0, WARM}:
