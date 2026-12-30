@@ -122,7 +122,7 @@ On 2026-12-29 #4343 added the module line of `src/agent_runner/github/account_ch
 On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_refusal.py` (ADR-4487), which names no item: 605 items, 1068 module lines, of which 548 name no item.
 On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
-On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316) and `src/agent_runner/quota/ahead.py`, neither of which names an item: 605 items, 1074 module lines, of which 554 name no item.
+On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1075 module lines, of which 555 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -6272,6 +6272,8 @@ covers that.
   - Items: none - store session helper
 - Module: `src/agent_runner/orgs/keys.py`
   - Items: CR-50
+- Module: `src/agent_runner/orgs/pull_tags.py`
+  - Items: none - computes the opaque tags of a pull request
 - Module: `src/agent_runner/pings/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/pings/hints.py`

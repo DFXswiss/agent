@@ -128,9 +128,10 @@ class Pass:
                 self._change(store.take, start, head, found, cleared=pull.cleared, now=now)
 
     def follow(self) -> None:
-        now = self.context.clock()
-        self._change(store.follow, now)
-        self._change(store.queue, now)
+        self._change(store.follow, self.context.clock())
+
+    def queue(self) -> None:
+        self._change(store.queue, self.context.clock())
 
     def _standing(self) -> dict[tuple[UUID, int], store.Head]:
         with transaction(self.context.pool) as connection:
@@ -157,8 +158,9 @@ def plan(context: Any) -> int:
         return 0
     found = Pass(context)
     found.heads()
+    found.follow()  # before the starts: a rerun of a check that just ended finds its end
     found.starts()
-    found.follow()
+    found.queue()
     return found.done
 
 

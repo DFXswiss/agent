@@ -206,6 +206,7 @@
       "OFF_S": "transport"
     },
     "agent_runner.contexts.involvement": {
+      "CORE_PAUSE_S": "transport",
       "CORE_WAIT_S": "transport"
     },
     "agent_runner.crypto.centralsecrets.buildrule": {

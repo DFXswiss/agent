@@ -5,7 +5,8 @@ workgroup, key epoch, cores, state, the controller's cancel and the order sealed
 switch `ci_check_anywhere` is on it gets the field always (also empty); while the switch is off only as long as checks
 placed on it have not ended, so a placement made before the switch went off finishes and is reported (`store` "The
 switch", Review 2 defect 3). Every other device gets no field. One indexed read (`ci_placement_target`, only the open
-placements of the device), counted with the other lists of the device state; the feature comes from the request's one read of the device (`StateRequest.device`).
+placements of the device), counted with the other lists of the device state; the feature comes from the request's one
+read of the device (`StateRequest.device`).
 
 `ci_place` comes with `ci_placements` and only with it: true only while the switch is on (Review 1 pass 10, defect
 2). It is the source's own signal: the controller's device asks `room` and hands a check to the hub only while it is

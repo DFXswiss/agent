@@ -153,7 +153,7 @@ def test_a_run_a_restart_of_the_runner_cut_does_not_count(scene: Scene) -> None:
     scene.report(order, "running")
     scene.report(order, "ended", state="error", reason="runner_restarted", exit_code=None)
     scene.turn()
-    assert scene.checks()[name] == ("queued", "runner_restarted", 1)
+    assert scene.checks()[name] == ("queued", "runner_restarted", 2)
     assert scene.github.last(f"agent/{name}") == ("pending", "retry 1/3 after runner_restarted")
 
 
