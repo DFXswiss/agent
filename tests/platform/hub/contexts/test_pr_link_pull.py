@@ -45,7 +45,7 @@ from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.contexts import test_pr_link_same as one_pull
 from tests.platform.hub.contexts import test_pr_watch_pull as reader_side
-from tests.platform.hub.contexts.support import WK, Checkpoints, error
+from tests.platform.hub.contexts.support import WK, Checkpoints, error, link_pass
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
 from tests.platform.hub.contexts.test_pr_links import TAG as LINK_TAG
 from tests.platform.hub.contexts.test_pr_watch import scene as watch_scene
@@ -143,12 +143,36 @@ def job(ops: Ops, github: GitHub | None, scope: github_access.Scope | None) -> i
     return linked.run_job(context)
 
 
-def open_list(ops: Ops) -> tuple[list[int], dict[str, int]]:
-    """The numbers of the workgroup's open list (`state=open`) and its figures."""
-    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
+def page(ops: Ops, state: str = "open") -> dict[str, Any]:
+    """The first page of the workgroup's list, after a pass of the job that stores the states."""
+    link_pass(ops)
+    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state={state}"))
     assert status == 200, body
-    tags = {TAG: 544, OTHER: 614}
-    return sorted(tags[item["tag"]] for item in body["items"]), {key: body["counts"][key] for key in FIGURES}
+    return body
+
+
+def numbers(ops: Ops, state: str) -> list[int]:
+    """The numbers of the pull requests in the list of `state`."""
+    return sorted({TAG: 544, OTHER: 614}[item["tag"]] for item in page(ops, state)["items"])
+
+
+def going(ops: Ops) -> tuple[list[int], dict[str, int]]:
+    """The numbers of the pull requests no end is known of - those of the open list and those of the unknown one, which
+    the hub did not read or could not read (contracts/changes/PULLS-LINK-STATES.md) - and the open list's figures."""
+    counts = page(ops)["counts"]
+    return sorted(numbers(ops, "open") + numbers(ops, "unknown")), {key: counts[key] for key in FIGURES}
+
+
+def causes(ops: Ops) -> dict[int, tuple[str | None, str | None]]:
+    """Per pull request no end is known of: why its state is unknown, and the cause its row names past the bound."""
+    items = page(ops)["items"] + page(ops, "unknown")["items"]
+    return {
+        {TAG: 544, OTHER: 614}[item["tag"]]: (
+            item["state_reason"],
+            None if item["untold"] is None else item["untold"]["read"]["code"],
+        )
+        for item in items
+    }
 
 
 def named(ops: Ops) -> list[tuple[Any, ...]]:
@@ -191,14 +215,14 @@ def test_a_merged_and_a_closed_pull_request_of_a_closed_task_leave_the_open_list
     task = scene(ops, core_org)
     # the device named both pull requests of a repository outside the core list with its involvement rows
     assert named(ops) == [(544, "device", None, None), (614, "device", None, None)]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     close(ops, task)
     github, scope = GitHub(), scope_of(ops.scene.org, NAME)
     github.answers = {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
     assert job(ops, github, scope) == 2
     assert github.asked == [(NAME, [544, 614])]
     assert named(ops) == [(544, "device", "merged", None), (614, "device", "closed", None)]
-    assert open_list(ops) == ([], NONE)
+    assert going(ops) == ([], NONE)
     # the task stays closed and no outcome is booked (ADR-1153): only the watch row holds the end
     assert ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link WHERE outcome IS NOT NULL") == [(0,)]
@@ -217,16 +241,16 @@ def test_a_reopened_pull_request_counts_again_and_a_merge_stays(ops: Ops, core_o
     assert job(ops, github, scope) == 1
     # only the closed one is read again; it is open again, the merged one stays merged
     assert github.asked[-1] == (NAME, [614])
-    assert open_list(ops)[0] == [614]
+    assert going(ops)[0] == [614]
     assert ops.desk.rows("SELECT state FROM hub.pr_link_watch ORDER BY state") == [("checking",), ("merged",)]
     # an older answer never sets a newer state back
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.answers = {614: ("CLOSED", at(ops, -3600))}
     job(ops, github, scope)
-    assert open_list(ops)[0] == [614]
+    assert going(ops)[0] == [614]
 
 
-def test_a_read_error_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
+def test_a_read_error_ends_no_link(ops: Ops, core_org: CoreOrg) -> None:
     close(ops, scene(ops, core_org))
     github, scope = GitHub(), scope_of(ops.scene.org, NAME)
     github.refusal = GitHubAppError("unavailable", 502)
@@ -237,13 +261,14 @@ def test_a_read_error_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
     github.refusal, github.answers = None, {614: ("CLOSED", at(ops))}
     assert job(ops, github, scope) == 1
     assert named(ops) == [(544, "device", None, "not_found"), (614, "device", "closed", None)]
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
     # a hold of the budget reads nothing and records the hold on what is due
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.guard.hold(at(ops, 600).timestamp())
     assert job(ops, github, scope) == 0
     assert named(ops)[0] == (544, "device", None, "rate_limited")
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
+    assert (numbers(ops, "open"), causes(ops)[544][0]) == ([], "read_failed")  # not read, so not open either
 
 
 @pytest.mark.parametrize(
@@ -256,16 +281,14 @@ def test_a_read_error_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
 def test_a_failed_read_keeps_githubs_code(ops: Ops, core_org: CoreOrg, raised: str, recorded: str) -> None:
     """Review 2 (preview) of 41613870, finding 3 (E-88: every read failure with GitHub's error): a failed query
     records the App client's code as the reader records it (`FAILURE_CODES`; another code as `invalid_answer`), never
-    one code for all; the link stays open and the open list shows that code past the bound."""
+    one code for all; the link is unknown, never ended, and its row shows that code past the bound."""
     close(ops, scene(ops, core_org))
     github = GitHub()
     github.refusal = GitHubAppError(raised, 502)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert named(ops) == [(544, "device", None, recorded), (614, "device", None, recorded)]
     ops.hub.clock.advance(watch.BOUND_S + 1)
-    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
-    assert status == 200, body
-    assert [item["untold"]["read"]["code"] for item in body["items"]] == [recorded, recorded]
+    assert causes(ops) == {544: ("read_failed", recorded), 614: ("read_failed", recorded)}
 
 
 def test_an_adopted_link_of_a_closed_task_stays_the_watching_devices(ops: Ops, core_org: CoreOrg) -> None:
@@ -285,7 +308,7 @@ def test_an_adopted_link_of_a_closed_task_stays_the_watching_devices(ops: Ops, c
     assert github.asked == [(NAME, [614])]
     assert named(ops) == [(544, "device", None, None), (614, "device", "closed", None)]
     assert ops.desk.rows("SELECT tag, state FROM hub.pr_link_watch ORDER BY tag") == [(OTHER, "closed")]
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
     # a stored end of the adopted link (a delivery) settles nothing either
     assert delivered(ops, 544, "merged", at(ops), at(ops)) == 1
     assert job(ops, None, None) == 0
@@ -397,17 +420,18 @@ def test_the_renames_of_one_request_read_their_watch_rows_once(
     assert sent[OTHER]["watch"]["state"] == "checking"
 
 
-def test_a_repository_without_an_installation_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
+def test_a_repository_without_an_installation_ends_no_link(ops: Ops, core_org: CoreOrg) -> None:
     close(ops, scene(ops, core_org))
     github = GitHub()
     assert job(ops, github, scope_of(ops.scene.org, "example-org/another")) == 0
     assert github.asked == []
     assert named(ops) == [(544, "device", None, "not_installed"), (614, "device", None, "not_installed")]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
+    assert {number: reason for number, (reason, _code) in causes(ops).items()} == {544: "not_core", 614: "not_core"}
     # without any installation the hub reads nothing at all
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     assert job(ops, None, None) == 0
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
 
 
 def test_an_open_tasks_link_stays_the_watching_devices(ops: Ops, core_org: CoreOrg) -> None:
@@ -416,7 +440,7 @@ def test_an_open_tasks_link_stays_the_watching_devices(ops: Ops, core_org: CoreO
     github.answers = {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert github.asked == []
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
 
 
 def test_a_delivery_carries_the_end(ops: Ops, core_org: CoreOrg) -> None:
@@ -437,7 +461,7 @@ def test_a_delivery_carries_the_end(ops: Ops, core_org: CoreOrg) -> None:
         older = {"pull_request": {**payload["pull_request"], "state": "open", "updated_at": "2020-01-01T00:00:00Z"}}
         assert linked.from_delivery(connection, orgs, REPO, older, at(ops)) == 0
     assert job(ops, None, None) == 1
-    assert open_list(ops)[0] == [614]
+    assert going(ops)[0] == [614]
 
 
 @pytest.mark.parametrize("merged", [False, None, "absent"])
@@ -453,7 +477,7 @@ def test_a_closed_delivery_with_a_merge_time_is_merged(ops: Ops, core_org: CoreO
         assert linked.from_delivery(connection, [ops.scene.org], REPO, {"pull_request": pull}, at(ops)) == 1
     assert named(ops)[0] == (544, "device", "merged", None)
     assert job(ops, None, None) == 1
-    assert open_list(ops)[0] == [614]
+    assert going(ops)[0] == [614]
 
 
 def test_a_time_without_a_utc_value_is_unreadable(ops: Ops, core_org: CoreOrg) -> None:
@@ -480,7 +504,7 @@ def test_the_frames_skip_only_a_workgroup_gone_after_the_settling(ops: Ops, core
 
 
 @pytest.mark.parametrize("refusal", [GitHubAppError("forbidden", 403), GitHubAppError("not_found", 404)])
-def test_a_refused_repository_records_its_code_and_keeps_the_links_open(
+def test_a_refused_repository_records_its_code_and_ends_no_link(
     ops: Ops, core_org: CoreOrg, refusal: GitHubAppError
 ) -> None:
     """`read_repo`: GitHub refusing the repository records that code on every pull request of the query, in two
@@ -491,7 +515,7 @@ def test_a_refused_repository_records_its_code_and_keeps_the_links_open(
     for _ in range(2):
         assert job(ops, github, scope) == 0
         assert named(ops) == [(544, "device", None, refusal.code), (614, "device", None, refusal.code)]
-        assert open_list(ops)[0] == [544, 614]
+        assert going(ops)[0] == [544, 614]
         ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     assert len(github.asked) == 2
 
@@ -592,10 +616,10 @@ def test_the_job_leaves_exactly_what_the_reader_holds_current(ops: Ops, core_org
     job(ops, github, scope_of(ops.scene.org, NAME))
     if holds:
         assert github.asked == [(NAME, [614])]
-        assert open_list(ops)[0] == [544]
+        assert going(ops)[0] == [544]
     else:
         assert github.asked == [(NAME, [544, 614])]
-        assert open_list(ops)[0] == []
+        assert going(ops)[0] == []
 
 
 def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) -> None:
@@ -627,15 +651,16 @@ def test_a_core_repository_takes_the_readers_state(ops: Ops, core_org: CoreOrg) 
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged', merged_at = read_at WHERE repo_id = %s", repo_id)
     github = GitHub()
     github.answers = {544: ("OPEN", at(ops)), 614: ("CLOSED", at(ops))}
-    # the reader's read failed: its `merged` is no end, the hub reads both itself; 614 ended, 544 is open
+    # the reader's read failed: its `merged` settles nothing, the hub reads both itself and settles 614 alone; the lists
+    # show 544 as ended already, for a merge the hub once held is final (`linkstates._state_of`)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
     assert github.asked == [(NAME, [544, 614])]
-    assert open_list(ops)[0] == [544]
-    # the reader is current again: its `merged` settles 544, which is not read again
+    assert going(ops)[0] == []
+    # the reader is current again: 544 is not read again, and the pass of the lists settled it already
     ops.desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
-    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert len(github.asked) == 1
-    assert open_list(ops)[0] == []
+    assert going(ops)[0] == []
 
 
 def test_a_core_repositorys_pull_request_the_reader_holds_no_row_of_is_read_by_the_hub(
@@ -661,7 +686,7 @@ def test_a_core_repositorys_pull_request_the_reader_holds_no_row_of_is_read_by_t
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.refusal, github.answers = None, {544: ("MERGED", at(ops)), 614: ("CLOSED", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 2
-    assert open_list(ops) == ([], NONE)
+    assert going(ops) == ([], NONE)
 
 
 def test_a_failed_read_shows_no_cause_once_the_reader_holds_the_pull_request_again(ops: Ops, core_org: CoreOrg) -> None:
@@ -696,18 +721,11 @@ def test_a_failed_read_shows_no_cause_once_the_reader_holds_the_pull_request_aga
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert named(ops) == [(544, "device", None, "unavailable"), (614, "device", None, "unavailable")]
     ops.hub.clock.advance(watch.BOUND_S + 1)
-    path = f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"
-
-    def causes() -> list[str | None]:
-        status, body = error(ops.scene.writer.browser.get(path))
-        assert status == 200, body
-        found = {item["tag"]: item.get("untold") for item in body["items"]}
-        return [None if found[tag] is None else found[tag]["read"]["code"] for tag in (TAG, OTHER)]
-
-    assert causes() == ["unavailable", "unavailable"]
+    assert causes(ops) == {544: ("read_failed", "unavailable"), 614: ("read_failed", "unavailable")}
     ops.desk.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", repo_id)
-    assert causes() == [None, "unavailable"]  # 544 is the reader's again (open); 614 has no reader row
-    assert open_list(ops)[0] == [544, 614]
+    # 544 is the reader's again (open); 614 has no reader row
+    assert causes(ops) == {544: (None, None), 614: ("read_failed", "unavailable")}
+    assert (numbers(ops, "open"), numbers(ops, "unknown")) == ([544], [614])
 
 
 def test_the_same_pull_request_named_in_two_organizations_ends_only_for_the_installations_own(
@@ -852,7 +870,7 @@ def test_no_answer_of_another_form_ends_a_link(
     github.raw = GraphQLAnswer({"rateLimit": {}, **data}, tuple(GraphQLIssue(kind, path) for kind, path in issues))
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert [(row[2], row[3]) for row in named(ops)] == [(None, code) for code in expected]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
 
 
 def test_a_member_names_a_stored_link(ops: Ops, core_org: CoreOrg) -> None:
@@ -878,7 +896,7 @@ def test_a_member_names_a_stored_link(ops: Ops, core_org: CoreOrg) -> None:
     github = GitHub()
     github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
 
 
 def test_a_second_members_name_is_read_afresh(ops: Ops, core_org: CoreOrg) -> None:
@@ -901,14 +919,14 @@ def test_a_second_members_name_is_read_afresh(ops: Ops, core_org: CoreOrg) -> No
     assert name(615) == {"named": 1, "unchanged": 0, "kept": 0, "no_link": 0}
     assert named(ops)[1] == (615, "member", None, None)
     assert ops.desk.rows("SELECT read_at, tried_at FROM hub.pr_link_pull WHERE number = 615") == [(None, None)]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     github.answers[615] = ("MERGED", at(ops))
     assert job(ops, github, scope) == 1
     assert github.asked[-1] == (NAME, [615])
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
 
 
-def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Ops, core_org: CoreOrg) -> None:
+def test_a_renamed_link_goes_on_until_its_new_pull_request_is_read(ops: Ops, core_org: CoreOrg) -> None:
     """Review 1 of 920c4225: the end the old (wrong) number settled does not outlive a member's other number - the
     watch row is `checking` again, without conflict, reason or told session, before any read of the new pull request,
     and stays so when that read fails; a late read or delivery of the old number settles nothing."""
@@ -923,7 +941,7 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
     github, scope = GitHub(), scope_of(ops.scene.org, NAME)
     github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
     assert job(ops, github, scope) == 1
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
     ops.desk.execute(
         "UPDATE hub.pr_link_watch SET reason = 'quota', told_key = %s, told_at = now(), told_session_id = %s,"
         " conflict_at = now(), text_codes = '{}', text_at = now(), text_mark = %s WHERE tag = %s",
@@ -954,13 +972,13 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
         OTHER,
     )
     assert kept == [("quota", "7")]
-    assert open_list(ops)[0] == [544, 614]
-    # the read of the new number fails: the link stays open
+    assert going(ops)[0] == [544, 614]
+    # the read of the new number fails: the link goes on, unknown
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.answers = {544: ("OPEN", at(ops))}
     assert job(ops, github, scope) == 0
     assert named(ops)[1] == (615, "member", None, "not_found")
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     # a late read or delivery of the old number names no row any more
     with transaction(ops.hub.pool) as connection:
         old = [linked.Read(614, "merged", at(ops))]
@@ -969,7 +987,7 @@ def test_a_renamed_link_is_open_again_until_its_new_pull_request_is_read(ops: Op
         late = {"pull_request": {"number": 614, "state": "closed", "merged": True, "updated_at": stamp}}
         assert linked.from_delivery(connection, [ops.scene.org], REPO, late, at(ops)) == 0
     assert job(ops, github, scope) == 0
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
 
 
 def test_a_settling_leaves_a_naming_row_a_member_holds(ops: Ops, core_org: CoreOrg) -> None:
@@ -1048,19 +1066,19 @@ def test_before_github_named_the_installation_s_repositories_the_cause_is_shown(
     assert job(ops, github, unknown) == 0
     assert github.asked == []
     assert named(ops) == [(544, "device", None, "failed"), (614, "device", "closed", "failed")]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     # a hold of the budget records its own cause on the claimed rows
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.guard.hold(at(ops, 60).timestamp())
     assert job(ops, github, unknown) == 0
     assert [row[3] for row in named(ops)] == ["rate_limited", "rate_limited"]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     # GitHub names the repositories: the next read answers and the cause goes
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
     assert named(ops) == [(544, "device", "open", None), (614, "device", "merged", None)]
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
 
 
 def test_an_unconfigured_job_shows_its_cause(ops: Ops, core_org: CoreOrg) -> None:
@@ -1077,15 +1095,15 @@ def test_an_unconfigured_job_shows_its_cause(ops: Ops, core_org: CoreOrg) -> Non
     )
     assert job(ops, None, None) == 0
     assert named(ops) == [(544, "device", None, "not_installed"), (614, "device", "closed", "not_installed")]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = NULL, tried_at = NULL")
     assert job(ops, None, scope_of(ops.scene.org, NAME)) == 0
     assert [row[3] for row in named(ops)] == ["not_configured", "not_configured"]
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     assert delivered(ops, 614, "closed", at(ops), at(ops)) == 1
     assert named(ops)[1] == (614, "device", "closed", None)
     assert job(ops, None, None) == 1
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
 
 
 def test_a_fresh_link_of_another_organization_shows_not_installed_without_a_request(
@@ -1103,7 +1121,7 @@ def test_a_fresh_link_of_another_organization_shows_not_installed_without_a_requ
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
     assert github.asked == [(NAME, [544])]
     assert named(ops) == [(544, "device", "merged", None), (614, "device", None, "not_installed")]
-    assert open_list(ops)[0] == [614]
+    assert going(ops)[0] == [614]
     shown = {
         item.data["tag"]: (item.data["untold"] or {}).get("read", {}).get("code")
         for item in published.items()
@@ -1261,25 +1279,25 @@ def test_a_stored_end_does_not_settle_after_a_failed_read(ops: Ops, core_org: Co
     scope = scope_of(ops.scene.org, NAME if code != "not_installed" else "example-org/another")
     assert job(ops, github, scope) == 0
     assert named(ops)[1] == (614, "device", "closed", code)
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     # a good read answers it open (reopened meanwhile): the error is gone, the link stays open
     ops.hub.clock.advance(linked.RECHECK_CLOSED_S + 1)
     github.refusal, github.answers = None, {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert named(ops)[1] == (614, "device", "open", None)
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     # it fails again, then a delivery carries its end: the error is gone with it and the link settles
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.refusal = REFUSALS[code] or GitHubAppError("forbidden", 403)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
-    assert open_list(ops)[0] == [544, 614]
+    assert going(ops)[0] == [544, 614]
     stamp = at(ops, 1).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     payload = {"pull_request": {"number": 614, "state": "closed", "merged": False, "updated_at": stamp}}
     with transaction(ops.hub.pool) as connection:
         assert linked.from_delivery(connection, [ops.scene.org], REPO, payload, at(ops)) == 1
     assert named(ops)[1] == (614, "device", "closed", None)
     assert job(ops, None, None) == 1
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
 
 
 @pytest.mark.parametrize("code", [*sorted(REFUSALS), "rate_limited"])
@@ -1287,7 +1305,7 @@ def test_the_cause_of_a_failed_read_is_shown_with_the_link(ops: Ops, core_org: C
     """Review 2 of 0f5745ff, defect 2: the cause of a failed read of a closed task's named pull request, and a hold of
     the budget, is shown with the link as a core link's reader shows it: `untold` with the reason `reader` and its
     cause as `read` (source `hub`, the code, the time of the read; for a hold the time the budget reads again), past
-    the bound, and counted in the figure `untold`."""
+    the bound. The pull request is unknown, not open, so the figure `untold` of the open ones does not count it."""
     close(ops, scene(ops, core_org))
     github = GitHub()
     scope = scope_of(ops.scene.org, NAME if code != "not_installed" else "example-org/another")
@@ -1297,22 +1315,21 @@ def test_the_cause_of_a_failed_read_is_shown_with_the_link(ops: Ops, core_org: C
         github.refusal = REFUSALS[code]
     tried = at(ops)
     assert job(ops, github, scope) == 0
-    path = f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"
-    status, body = error(ops.scene.writer.browser.get(path))
-    assert status == 200, body
-    assert [item.get("untold") for item in body["items"]] == [None, None]  # within the bound
+    assert [item["untold"] for item in page(ops, "unknown")["items"]] == [None, None]  # within the bound
     ops.hub.clock.advance(watch.BOUND_S + 1)
-    status, body = error(ops.scene.writer.browser.get(path))
+    body = page(ops, "unknown")
     expected: dict[str, Any] = {"source": "hub", "code": code, "at": format_time(tried)}
     if code == "rate_limited":
         expected["reset_at"] = format_time(at(ops, 600 - watch.BOUND_S - 1))
+    assert len(body["items"]) == 2
     for item in body["items"]:
         assert {key: item["untold"][key] for key in ("basis", "reason", "read")} == {
             "basis": "linked",
             "reason": "reader",
             "read": expected,
         }
-    assert body["counts"]["untold"] == 2
+    counts = page(ops)["counts"]
+    assert (counts["open"], counts["untold"], counts["unknown"]) == (0, 0, 2)
 
 
 ONE = one_pull.REPO, 4212
@@ -1344,20 +1361,12 @@ def settled(ops: Ops) -> list[tuple[Any, ...]]:
     return [tuple(row) for row in ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch ORDER BY epoch")]
 
 
-def page(ops: Ops) -> dict[str, Any]:
-    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
-    assert status == 200, body
-    return body
-
-
-def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_in_untold(
+def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_as_unknown(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """The merge of #2214 into this change: `untold` of the open list's figures is the statement
-    `watch._UNTOLD_COUNT` over the counted links of the list (`store.open_facts`, `agent_hub.contexts.same`).
-    The closed task's links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts
-    once there, so the figure equals the rows the list shows as `untold` (one row, its cause the failed read of the
-    link it shows)."""
+    """A pull request the hub could not read is no open one (contracts/changes/PULLS-LINK-STATES.md): linked under two
+    epochs and marked same it counts once, in the figure and the list `unknown` with the reason `read_failed`, and in
+    neither the open list nor its figure `untold`; its row still names the cause."""
     close(ops, one_pull_twice(ops, core_org, second_named=True))
     github = GitHub()
     github.refusal = GitHubAppError("unavailable", 502)
@@ -1365,10 +1374,12 @@ def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_
     assert named(ops) == [(4212, "device", None, "unavailable")] * 2
     ops.hub.clock.advance(watch.BOUND_S + 1)
     body = page(ops)
-    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
-    assert [item["untold"]["read"]["code"] for item in body["items"]] == ["unavailable"]
-    assert sum(1 for item in body["items"] if item.get("untold")) == 1
-    assert {key: body["counts"][key] for key in ("open", "untold")} == {"open": 1, "untold": 1}
+    assert body["items"] == []
+    assert {key: body["counts"][key] for key in ("open", "untold", "unknown")} == {"open": 0, "untold": 0, "unknown": 1}
+    assert body["counts"]["unknown_reasons"]["read_failed"] == 1
+    [item] = page(ops, "unknown")["items"]
+    assert (item["tag"], item["state_reason"]) == (one_pull.tag(2), "read_failed")
+    assert item["untold"]["read"]["code"] == "unavailable"
 
 
 def test_a_settled_link_of_a_group_marked_same_follows_the_rule_of_one_pull_request(
@@ -1419,11 +1430,11 @@ def ended_once(ops: Ops, settled_links: int) -> None:
 
 def test_one_run_of_pr_name_ends_a_pull_request_of_two_unnamed_links_marked_same(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of e12388d0: two links of one pull request of a closed task, marked same and stored before this change
-    without a name. The open list shows one of them (the one that counts), so `pr name` sends that one alone; the job
-    gives its name to the other (`linked.spread`), reads the pull request closed and settles both: the open list and
-    every figure are empty after one run."""
+    without a name. The list of the unknown links shows one of them (the one that counts), so `pr name` sends that one
+    alone; the job gives its name to the other (`linked.spread`), reads the pull request closed and settles both: the
+    open list and every figure are empty after one run."""
     close(ops, one_pull_twice(ops, core_org, second_named=False, first_named=False))
-    shown = page(ops)["items"]
+    shown = page(ops, "unknown")["items"]
     assert [(item["epoch"], item["tag"]) for item in shown] == [(2, one_pull.tag(2))]
     path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
     items = [{"epoch": item["epoch"], "tag": item["tag"], "repo": ONE[0], "number": ONE[1]} for item in shown]
@@ -1448,7 +1459,7 @@ def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(
     ops: Ops, core_org: CoreOrg, migrated_db: HubDatabase
 ) -> None:
     """The reverse order: the second link is named (a device's row with `pull`, without `aliases`) and settled closed
-    while the first, unnamed link of the same pull request is not marked with it, so that one stays open. Once a member
+    while the first, unnamed link of the same pull request is not marked with it, so that one is unknown. Once a member
     marks the two same (`pr same`), the next pass names the first link too and settles it: the same end as above. An
     unnamed link takes its group's name as stored, once; a stored name is never replaced."""
     close(ops, one_pull_twice(ops, core_org, second_named=True, first_named=False, marked=False))
@@ -1456,7 +1467,8 @@ def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(
     github.answers = {4212: ("CLOSED", at(ops))}
     assert job(ops, github, scope) == 1
     assert settled(ops) == [(2, "closed")]
-    assert [item["tag"] for item in page(ops)["items"]] == [one_pull.tag(1)]
+    assert page(ops)["items"] == []
+    assert [item["tag"] for item in page(ops, "unknown")["items"]] == [one_pull.tag(1)]
     same_path = f"/v1/workgroups/{ops.scene.wg}/pr-links/same"
     assert error(ops.scene.writer.browser.post(same_path, json={"places": one_pull.aliases(1, 2)})) == (
         200,
@@ -1809,7 +1821,7 @@ def test_a_failure_or_a_hold_never_hides_an_answer_that_arrived_after_the_claim(
     github.graphql = late  # type: ignore[method-assign]
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
     assert named(ops) == [(544, "device", None, failure), (614, "device", "merged", None)]
-    assert open_list(ops)[0] == [544]
+    assert going(ops)[0] == [544]
 
 
 def test_a_slow_failure_never_hides_the_answer_of_a_later_claim(ops: Ops, core_org: CoreOrg) -> None:
@@ -1994,9 +2006,8 @@ def test_a_rejected_older_answer_leaves_a_later_claim_s_mark(ops: Ops, core_org:
     with transaction(ops.hub.pool) as connection:
         assert linked.store_reads(connection, ops.scene.org, NAME, stored, at(ops, 2 * interval), mark=second) == 2
     assert named(ops) == [(544, "device", "closed", None), (614, "device", "closed", None)]
-    assert open_list(ops)[0] == [544, 614]
     assert job(ops, None, None) == 2
-    assert open_list(ops)[0] == []
+    assert going(ops)[0] == []
 
 
 def test_a_rename_that_clears_a_cause_sends_the_frame(

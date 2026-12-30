@@ -5,8 +5,8 @@ The volume of `test_pr_stale_people_timing` - 620 open links (400 older than 24 
 that ended - with 100 of the open links marked with another open link of their pull request (`same_epoch`, `same_tag`),
 so the open list counts 520. Measured: the first open page (rows, `counts` with `untold`, `stale_people`,
 `open_people`), the same page of one responsible person, the first open page again once the first link of 50 of the
-marked pull requests is booked `closed` (the link that stands for a pull request and its age read the links that have
-not ended, `same.counted`, `same.opened`), the first open page while the database has no statistics of `hub.pr_link` yet
+marked pull requests is booked `closed` (the job stores which link stands for a pull request and its age by the
+links that have not ended), the first open page while the database has no statistics of `hub.pr_link` yet
 (`unread`), and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an unchanged repeat in turn). Every case prints its
 median, p95 and slowest call and the slowest statement the hub recorded.
 
@@ -49,7 +49,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, link_pass
 from tests.platform.hub.contexts.test_pr_stale_people_timing import (
     BODY,
     BUDGET_MS,
@@ -80,6 +80,7 @@ def marked(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
     `test_pr_stale_people_timing.seeded`; the task a session opened."""
     with statement_budget.fixture_setup("marked"):
         task = seed_marked(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return task
 
@@ -107,6 +108,7 @@ def unread(checkpoints: Checkpoints, migrated_db: HubDatabase) -> None:
         admin.execute("ALTER TABLE hub.pr_link SET (autovacuum_enabled = off)")
     with statement_budget.fixture_setup("unread"):
         seed_marked(checkpoints)
+    link_pass(checkpoints)
     quiet(migrated_db, *(table for table in SEEDED if table != "hub.pr_link"))
 
 
@@ -171,13 +173,14 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Check
     case("first open page, counted links", read)
     case("first open page of one person, counted links", lambda: read(person=person))
     # the first link of half the marked pull requests booked closed: each of them stands by its other link, with that
-    # link's age (`same.counted`, `same.opened` read the links that have not ended)
+    # link's age (the job reads the links that have not ended)
     checkpoints.outbox.desk.execute(
         f"UPDATE hub.pr_link l SET outcome = 'closed', outcome_at = now(), outcome_seen_at = now() FROM (SELECT {TAG}"
         " AS tag FROM generate_series(1, %s, 4) i) m WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
         2 * MARKED,
         scene.wg,
     )
+    link_pass(checkpoints)
     assert read()["counts"]["open"] == OPEN - MARKED
     case("first open page, half the first links closed", read)
     assert not over, over
@@ -189,7 +192,7 @@ def test_the_open_list_before_the_first_statistics_answers_within_100_ms(
     checkpoints: Checkpoints, migrated_db: HubDatabase
 ) -> None:
     """Without statistics the planner expects one open link in the workgroup. It must read the links of a pull request
-    by their key all the same (`same._members`, the index `pr_link_root`), never every open link for each open one."""
+    by their key all the same (`same.members`, the index `pr_link_root`), never every open link for each open one."""
     scene = checkpoints.scene
     statistics = "SELECT count(*) FROM pg_catalog.pg_stats WHERE schemaname = 'hub' AND tablename = 'pr_link'"
 

@@ -62,6 +62,11 @@ SEEN: dict[tuple[str, str], str] = {
         'row = cast(tuple[Any, ...], connection.execute(f"{read} FOR UPDATE", (order_id, wg)).fetchone())'
         "  # never deleted",
     ): "auto_merge_order",
+    # PULLS-LINK-STATES: the rows of links (`linkstates._LOCK`, its table named at run time): `pr_link`, then
+    # `pr_link_pull` and `pr_link_watch` (`linkstates._still_ended`), never a task's or a session's
+    ("contexts/linkstates.py", "' ORDER BY x.wg_id, x.epoch, x.tag COLLATE \"C\" FOR UPDATE OF x SKIP LOCKED'"): (
+        "pr_link"
+    ),
     # ADR-849: a deploy target's row lock for the appends of its mailbox (`load(..., lock=True)`)
     ("deploy/targets.py", _SUFFIX): "deploy_target",
     # ADR-1660: a live merge manager, read again locked before it ends (`found` is a local statement)

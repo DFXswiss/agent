@@ -688,7 +688,6 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
-   "LINKS_TOTAL_MAX": "page",
    "PEOPLE_MAX": "page",
    "max_object_bytes": "size"
   },
@@ -5030,7 +5029,6 @@
   "contracts/api/workgroup-pr-links.response.json": {
    "/properties/items/maxItems": "answer",
    "/properties/titles/maxProperties": "page",
-   "/properties/total/maximum": "page",
    "/properties/stale_people/maxItems": "answer",
    "/properties/open_people/maxItems": "answer"
   },

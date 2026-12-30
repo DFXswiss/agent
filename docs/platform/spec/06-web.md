@@ -3235,7 +3235,7 @@ The task list links here
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,
-  the rest as one counted link "+n", "more than" beyond the 10,000 the hub counts), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
+  the rest as one counted link "+n"), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
   The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
@@ -4091,6 +4091,7 @@ Until the setting names a task no run can start, and the page says so.
   The summary names the open pull requests of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
   The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
   The figures are the hub's `counts` over every open pull request of the workgroup - its counted link only, one per pull request linked under several key epochs (contracts/changes/PR-LINK-SAME.md) - (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
+  "Open" is a pull request the hub knows as open: a link whose state it does not know is in no figure of the open ones and in no open list, but in the hub's list `state=unknown` with its reason (contracts/changes/PULLS-LINK-STATES.md).
   The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
   While the hub sends `stale_people` (the feature `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) and any pull request is older than 24 hours, "By responsible person" stands directly below the figures, closed until asked for (C6; `?people=1` opens it, `ui/screens/pulls/StalePeople.tsx`).
   Opened, it is a compact table of the first ten persons with the number of their open pull requests older than 24 hours, in the hub's order (the most first); the numbers of all persons add up to the figure.

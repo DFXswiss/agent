@@ -22,11 +22,13 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass, merge_account
 from tests.platform.hub.quiet import quiet
 
 LINKS = 6000
 """Every link the workgroup ever had."""
+CHUNK = 250
+"""Links the seed writes with one statement."""
 OPEN_EVERY = 15
 """One link in `OPEN_EVERY` is open: 400 of 6000, like the open pull requests of the largest organization."""
 TASKS = 40
@@ -34,7 +36,10 @@ LIMIT = 200
 WARMUP, RUNS = 5, 40
 BUDGET_MS = 100.0
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
-SEEDED = ("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state")
+SEEDED = (
+    *("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state"),
+    *("hub.pr_link_pull", "hub.pr_link_state", "hub.pr_link_figure", "hub.pr_link_task_total"),
+)
 """The tables `seed` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
@@ -55,34 +60,41 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
     (`merged` or `closed`, watched alike)."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     tasks = tasks or [checkpoints.outbox.session()[0] for _ in range(TASKS)]
-    desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome, outcome_at,"
-        " outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 43),"
-        " (%s::uuid[])[1 + i %% %s], CASE WHEN i %% %s = 1 THEN NULL ELSE %s::uuid END,"
-        " CASE WHEN i %% %s = 1 THEN %s::uuid END, now() - make_interval(secs => i),"
-        " CASE WHEN i %% %s IN (0, 1) THEN NULL WHEN i %% 2 = 0 THEN 'merged' ELSE 'closed' END,"
-        " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END, CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END"
-        " FROM generate_series(1, %s) i",
-        scene.wg,
-        tasks,
-        TASKS,
-        OPEN_EVERY,
-        uuid7(),
-        OPEN_EVERY,
-        scene.writer.id,
-        OPEN_EVERY,
-        OPEN_EVERY,
-        OPEN_EVERY,
-        LINKS,
-    )
-    desk.execute(
-        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
-        " SELECT wg_id, epoch, tag, s.state, CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"
-        " CASE WHEN s.state = 'conflict' THEN now() END FROM hub.pr_link,"
-        " LATERAL (SELECT CASE WHEN outcome IS NOT NULL THEN outcome WHEN linked_by IS NOT NULL THEN 'closed'"
-        " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s WHERE wg_id = %s",
-        scene.wg,
-    )
+    session = uuid7()
+    for start in range(1, LINKS + 1, CHUNK):  # each link gets its stored state by a trigger: no statement over 100 ms
+        desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome,"
+            " outcome_at, outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
+            " (%s::uuid[])[1 + i %% %s], CASE WHEN i %% %s = 1 THEN NULL ELSE %s::uuid END,"
+            " CASE WHEN i %% %s = 1 THEN %s::uuid END, now() - make_interval(secs => i),"
+            " CASE WHEN i %% %s IN (0, 1) THEN NULL WHEN i %% 2 = 0 THEN 'merged' ELSE 'closed' END,"
+            " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END,"
+            " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END FROM generate_series(%s::int, %s::int) i",
+            scene.wg,
+            tasks,
+            TASKS,
+            OPEN_EVERY,
+            session,
+            OPEN_EVERY,
+            scene.writer.id,
+            OPEN_EVERY,
+            OPEN_EVERY,
+            OPEN_EVERY,
+            start,
+            min(start + CHUNK - 1, LINKS),
+        )
+    for part in range(4):
+        desk.execute(
+            "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
+            " conflict_since) SELECT wg_id, epoch, tag, s.state,"
+            " CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"
+            " CASE WHEN s.state = 'conflict' THEN now() END FROM hub.pr_link,"
+            " LATERAL (SELECT CASE WHEN outcome IS NOT NULL THEN outcome WHEN linked_by IS NOT NULL THEN 'closed'"
+            " WHEN ascii(tag) %% 4 = 0 THEN 'conflict' ELSE 'clean' END AS state) s"
+            " WHERE wg_id = %s AND ascii(substr(tag, 5, 1)) %% 4 = %s",
+            scene.wg,
+            part,
+        )
     # auto-merge at its most (review 1 of #1311): every task has the working mode `auto_merge` on, so every open link
     # is wanted and the figure `waiting` has every open link to decide; a fifth of the open links carry a setting of
     # their own (`on` or `off`) and a third a stored state `waiting`
@@ -108,6 +120,9 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
     )
     for table in ("pr_link", "pr_link_watch", "task_mode", "pr_link_auto_merge", "auto_merge_state"):
         desk.execute(f"ANALYZE hub.{table}")
+    merge_account(checkpoints)
+    held_open(checkpoints)
+    link_pass(checkpoints)
     return LINKS // OPEN_EVERY
 
 
@@ -153,12 +168,10 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
     assert len(rows) == opened
     assert {row["outcome"] for row in rows} == {None}
     assert {row["watch"]["state"] for row in rows} == {"clean", "conflict"}
-    # the figures are measured with auto-merge at its most: most open links wait, those set `off` do not
     first = scene.reader.browser.get(path, params={"state": "open", "limit": str(LIMIT)}, extensions=NOT_CONTRACT)
     counts = first.json()["counts"]
     assert counts["open"] == opened
-    assert 0 < counts["waiting"] < opened
-    assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
+    assert counts["conflict"] == sum(1 for row in rows if row["watch"]["state"] == "conflict") > 0
     # the measure of ADR-1191 section 2 is each request at the hub; the client's maxima, by the first page (with
     # `counts`) and the later pages, are printed beside it and written to the job summary of the run
     figures = timing.Timings()

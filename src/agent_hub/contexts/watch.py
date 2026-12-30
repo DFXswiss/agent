@@ -376,19 +376,19 @@ _WATCHER = (
 auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
 
 
-def watched_for(link: str) -> str:
-    """SQL that holds when the link `link` (an alias or the table name of `hub.pr_link`) of a closed task is watched
-    for the task given as the only parameter `%s` (`_WATCHER`, module docstring "Adopted links"): no outcome, no
-    pending auto-merge outcome, and that task is the open task with the newest `hub.pr_involvement` row of the link in
-    a working role. The task's own rows narrow it first, so a task's list never scans the links of its workgroup."""
+def watching_sql(link: str) -> str:
+    """The open task the link `link` (an alias of `hub.pr_link`) of a closed task is watched for (`_WATCHER`, module
+    docstring "Adopted links") as an SQL expression, null for any other link: no outcome, no pending auto-merge outcome,
+    and the open task with the newest `hub.pr_involvement` row of the link in a working role. The job
+    `contexts.link_states` stores it, and a task's list and its total read the stored value."""
     pending = automerge.OUTCOME_PENDING.format(link=link)
     roles = ", ".join(f"'{role}'" for role in WORKING_ROLES)
     return (
-        f"({link}.outcome IS NULL AND NOT {pending}"
+        f"CASE WHEN {link}.outcome IS NULL AND NOT {pending}"
         f" AND EXISTS (SELECT 1 FROM hub.task lt WHERE lt.id = {link}.task_id AND lt.state = 'closed')"
-        f" AND (SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
+        " THEN (SELECT i.task_id FROM hub.pr_involvement i JOIN hub.task it ON it.id = i.task_id"
         f" WHERE i.wg_id = {link}.wg_id AND i.epoch = {link}.epoch AND i.tag = {link}.tag AND it.state <> 'closed'"
-        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) = %s)"
+        f" AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) END"
     )
 
 
@@ -1936,7 +1936,7 @@ READER_ENDED_MAX = 200
 """The links one pass of `reader_ended` settles at most (the rest in the next pass)."""
 _READER_TARGET = "CASE WHEN cp.state = 'open' THEN 'checking' ELSE cp.state END"
 """The watch state `reader_ended` stores: the reader's `merged` or `closed`, and `checking` for a pull request the
-reader keeps open again - reopened after a pass stored `closed` - so the link is open again (`OPEN_FILTER`)."""
+reader keeps open again - reopened after a pass stored `closed` - so the link is open again."""
 _READER_ENDED = (
     "WITH ended AS (SELECT w.ctid AS row_id, c.state, c.org_id FROM hub.pr_link_watch w"
     f" CROSS JOIN LATERAL (SELECT {_READER_TARGET} AS state, t.org_id FROM hub.pr_link l"
@@ -1972,10 +1972,10 @@ Settled = list[tuple[UUID, str, int, str]]
 
 def reader_ended(connection: Connection, *, now: datetime) -> Settled:
     """Store the state the hub's reader keeps of every link of `_READER_ENDED` (read now): `merged` or `closed`, so it
-    leaves the open list and every figure (`contexts.store.OPEN_FILTER`), or `checking` for one reopened, so it is open
-    again; at most `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for
-    (its frames follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT
-    E-88, E-93); the link's task stays closed and nothing is audited, as for a report that confirms a state."""
+    has ended for every reader of the watch state, or `checking` for one reopened, so it is open again; at most
+    `READER_ENDED_MAX` per pass, in one statement, which is all the caller's transaction holds locks for (its frames
+    follow after the commit, `reader_frames`). No device is asked and nothing is read at GitHub (KONZEPT E-88, E-93);
+    the link's task stays closed and nothing is audited, as for a report that confirms a state."""
     rows = connection.execute(_READER_ENDED, (READER_ENDED_MAX, now, now)).fetchall()
     return [(cast(UUID, row[3]), str(row[0]), int(row[1]), str(row[2])) for row in rows]
 
@@ -2194,7 +2194,9 @@ def watches(
         " CASE WHEN l.outcome IS NULL THEN w.conflict_since END, CASE WHEN l.outcome IS NULL AND w.state = 'conflict'"
         " AND w.told_key = w.conflict_key THEN w.told_at END, w.text_codes, w.text_at"
         " FROM hub.pr_link_watch w JOIN hub.pr_link l"
-        " ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.wg_id = %s"
+        # the workgroup as a subquery: the planner cannot take one newer than its statistics for empty and read every
+        # watch row of it (`agent_hub.contexts.linkstates._WG`)
+        " ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag WHERE w.wg_id = (SELECT %s::uuid)"
         " AND (w.epoch, w.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))",
         (wg_id, [epoch for epoch, _tag in links], [tag for _epoch, tag in links]),
     ).fetchall()
@@ -2360,7 +2362,7 @@ def untold(
     # ones where the planner reads them, before the joins: else a planner that expected one link joined every open link
     # of the workgroup and matched the pairs last (ADR-1191; 800 links for a page of 200 of `GET .../pr-links`)
     scope = (
-        "l.wg_id = %(wg)s AND l.tag = ANY(%(tags)s::text[])"
+        "l.wg_id = (SELECT %(wg)s::uuid) AND l.tag = ANY(%(tags)s::text[])"
         " AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
     )
     params = {
@@ -2428,12 +2430,6 @@ _SINCE = (
 READER_HOLDS = reader_rule.READER_HOLDS
 """`agent_hub.pulls.held.READER_HOLDS`, the one rule of what the job `agent_hub.pulls.linked` leaves to the reader: an
 older failed read of the job shows no cause for such a pull request."""
-_UNREAD_EXISTS = (
-    "EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-    f" AND p.read_error IS NOT NULL AND NOT {READER_HOLDS})"
-)
-"""The named pull request of the link `l` whose newest read by the hub failed or was held (`hub.pr_link_pull`), unless
-the reader holds it current (`READER_HOLDS`)."""
 _UNREAD_ANY = (
     f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, NULL, NULL, l.created_at, NULL, NULL,"
     " NULL, NULL, NULL, l.task_id, t.org_id, p.read_error, p.tried_at, p.read_reset_at"
@@ -2454,21 +2450,6 @@ it current again (`READER_HOLDS`: its state is the reader's, an older failed rea
 a hold of the budget kept it): shown with `untold` as a core link whose reader does not keep its repository current is
 (`reason` `reader`, `read` its cause, `_reader`), since `_SINCE`; audited and framed by the bound's pass
 (`untold_scan`, `untold_link`) as a core link is."""
-_UNTOLD_COUNT = (
-    f"SELECT count(*) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
-    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
-    " WHERE l.wg_id = %(wg)s AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
-    f" AND w.state IS DISTINCT FROM 'closed' AND {_SINCE} <= %(bound)s AND ((({_OPEN})"
-    f" AND NOT (w.state IS NOT DISTINCT FROM 'conflict' AND {_TOLD} IS NOT DISTINCT FROM w.conflict_key))"
-    f" OR (NOT ({_OPEN}) AND {_UNREAD_EXISTS}))"
-)
-"""The number of the links of a workgroup `untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
-decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
-presence, which decide only the reason - and the closed task's links of `_UNREAD`.
-`agent_hub.contexts.store.untold_count_of` takes it, with the counted-link condition of `agent_hub.contexts.same`, for
-`untold` of the open list's `counts` (ADR-1191 section 6), so a pull request whose links of a closed task are marked
-same counts once there as well, by the link the open list shows."""
 
 
 TASKS_SCOPE = (

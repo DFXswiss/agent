@@ -1251,6 +1251,19 @@ EXCLUDED: Mapping[str, str] = {
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
         " the job consumption.task_figures computes them again"
     ),
+    "pr_link_state": (
+        "the state of each linked pull request (migration 20261229143000_pr_link_state), derived from the links, their"
+        " watch rows and the pull requests the hub reads: a restore's trigger gives every link its row, and the job"
+        " contexts.link_states_fill works them out before a restored hub serves"
+    ),
+    "pr_link_figure": (
+        "the figures of a workgroup's links (migration 20261229143000_pr_link_state), derived from hub.pr_link_state:"
+        " the job contexts.link_states_fill counts them with the rows"
+    ),
+    "pr_link_task_total": (
+        "the number of links in the list of each task (migration 20261229143000_pr_link_state), derived from the links"
+        " and hub.pr_link_state: the job contexts.link_states_fill counts them with the rows"
+    ),
     "list_total": (
         "the totals of the device lists and of a workgroup's outdated VMs (KONZEPT E-101, migration"
         " 20261229204500_list_totals), derived from the devices, their assignments and VMs: a restored hub holds none"

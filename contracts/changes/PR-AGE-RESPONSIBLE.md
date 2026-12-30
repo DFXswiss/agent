@@ -22,8 +22,8 @@ Additive contract change (ADR-027 section 3); the web client comes with the hub.
 - The first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` over the open links,
   not only the page's (since PR-LINK-SAME.md the counted link of each pull request, below): `open`, `conflict` (kept watch state `conflict`), `untold` (past the bound of
   ADR-608), `waiting` (auto-merge waiting, ADR-695) and `stale`.
-  They follow the rules of the rows, computed as aggregates over the open links (`agent_hub.contexts.store.open_counts`,
-  ADR-1191 section 6), so a figure and the rows it leads to agree.
+  They follow the rules of the rows, so a figure and the rows it leads to agree; since PULLS-LINK-STATES.md the job
+  `contexts.link_states` stores them and the request reads them.
   Since PR-LINK-SAME.md the rows and the figures take only the counted link of each pull request, one per pull request
   linked under several key epochs.
 - New `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` `{assignee_id}` (`api/workgroup-pr-link-assignee-put.*`;
