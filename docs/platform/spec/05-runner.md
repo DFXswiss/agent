@@ -2955,8 +2955,8 @@ A hub that went back to a version from before them gets none: what waits is writ
   reopening or a read that says open without them counts for the same ones (Review 1 of #4532); a number
   with more than `store.ENOUGH` closings, reads and merge preparations is read as the first and the last row of each
   class in each stretch of time the rule compares with (index `operation_pull_seen`; the rows placed by time are cut
-  only at the creations, the push and when each pull request begins and is last proven, so the steps grow with the
-  classes, not with their square); the head's repository only
+  only at the openings (never at an adoption), the push and when each pull request begins and is last proven, so the
+  steps grow with the classes, not with their square or with the classes times the creations); the head's repository only
   excludes, and one of which nothing is known counts only while none fits by an ID or a name.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a

@@ -1197,17 +1197,21 @@ async def _reduced(
 ) -> list[_Known]:
     """The rows of `_SEEN` of the numbers `heavy` (more than `ENOUGH` each) the rule decides by, however many there are
     (Review 2 of #4461). Of each class (type, branch, state, ID of the head's repository, task, `_CLASSES`) the first
-    and the last row in each stretch between the creations of its number and `at`: its first and last of each part of
-    `_pulls`, its newest at or before `at` and its first after it. These tell every pull request of the number, when it
-    began and its last proof (`_spans`: by the first and the last row of each class in each part), so `_moments` of
-    them are those of all rows. Then, of each class that names no branch or no ID of the head's repository (the rows
-    `_pulls` may place by time), the first and the last in each stretch between the creations, `at` and these moments
-    (Review 1 of #4532: not the time of every row found, whose count grows with the classes, so the steps grew with
-    their square). A row in the middle of a stretch is placed like the first and the last of its class there and tells
-    nothing they do not."""
+    and the last row in each stretch between the openings of its number (creations that did not find it open) and
+    `at`: its first and last of each part of `_pulls`, its newest at or before `at` and its first after it. These tell
+    every pull request of the number, when it began and its last proof (`_spans`: by the first and the last row of each
+    class in each part), so `_moments` of them are those of all rows. Then, of each class that names no branch or no ID
+    of the head's repository (the rows `_pulls` may place by time), the first and the last in each stretch between the
+    openings, `at` and these moments (Review 1 of #4532: not the time of every row found, whose count grows with the
+    classes, so the steps grew with their square). An adoption (a creation that found it open) is no cut: no row is
+    compared with its time alone, only through the first and the last proof of its pull request and the newest state at
+    `at`, which these rows keep (Review 1 of #4532 at `ee9eb262`: the steps grew with classes times creations). A row
+    in the middle of a stretch is placed like the first and the last of its class there and tells nothing they do
+    not."""
     cur = await conn.execute(_CLASSES, {**values, "numbers": heavy})
     classes = [tuple(str(part) for part in row) for row in await cur.fetchall()]
-    cuts = {number: [at, *(row.at for row in rows if row.number == number)] for number in heavy}
+    opening = [row for row in rows if row.kind == "github.create_pull_request" and not row.existing]
+    cuts = {number: [at, *(row.at for row in opening if row.number == number)] for number in heavy}
     found = await _picked(conn, values, [(one, stretch) for one in classes for stretch in _stretches(cuts[one[0]])])
     loose = [one for one in classes if one[2] == "" or one[4] == ""]
     if loose:

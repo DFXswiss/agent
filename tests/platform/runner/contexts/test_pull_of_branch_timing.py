@@ -11,7 +11,8 @@ read twice and prepared for its merge once - the merge preparation of every tent
 on it earlier and closed. Then the concentration of Review 2 of #4461: `CONCENTRATED` reads of ONE pull request of the
 measured branch, the task's newest candidate, half of them without the ID of its head's repository. Then the spread of
 Review 1 of #4532 (`SPREAD`): for 1, 5, 10, 20 and 40 tasks, with 2,000 and with 60,000 rows each, one pull request
-of a branch of its own whose rows those tasks made in `CLASSES` classes each, most of them placed by time.
+of a branch of its own whose rows those tasks made in `CLASSES` classes each, most of them placed by time; and with
+60,000 rows 20 tasks and 10 creations, 10 tasks and 50, 40 tasks and 10 (the opening and adoptions among the rows).
 
 Measured, `ROUNDS` times each: the call of `pull_of_branch` of the task, which names its newest pull request, and the
 one with `others`, which names the newest one another task prepared, and both calls of each spread branch; every
@@ -47,9 +48,16 @@ NUMBERS = 2_000
 CANDIDATES = 300
 CONCENTRATED = 200_000
 ROUNDS = 20
-SPREAD = tuple((tasks, reads) for reads in (2_000, 60_000) for tasks in (1, 5, 10, 20, 40))
-"""Review 1 of #4532: many tasks on one pull request, `(tasks, reads)` - each its own branch and pull request with
-`reads` closings, reopenings, reads and merge preparations spread over `tasks` tasks in `CLASSES` classes each."""
+SPREAD = (
+    *((tasks, reads, 1) for reads in (2_000, 60_000) for tasks in (1, 5, 10, 20, 40)),
+    (20, 60_000, 10),
+    (10, 60_000, 50),
+    (40, 60_000, 10),
+)
+"""Review 1 of #4532: many tasks on one pull request, `(tasks, reads, creations)` - each its own branch and pull request
+with `reads` closings, reopenings, reads and merge preparations spread over `tasks` tasks in `CLASSES` classes each,
+opened once and adopted `creations - 1` times among them (Review 1 of #4532 at `ee9eb262`: 20 tasks and 10 creations,
+10 tasks and 50, 40 tasks and 10)."""
 CLASSES = 10
 PLANNED = {
     "ROWS": 20_000,
@@ -57,7 +65,7 @@ PLANNED = {
     "CANDIDATES": 60,
     "CONCENTRATED": 2_000,
     "ROUNDS": 1,
-    "SPREAD": ((1, 200), (5, 400)),
+    "SPREAD": ((1, 200, 1), (5, 400, 4)),
 }
 """The volume of the test of every run, whose plans must meet the same conditions (`_by_index`)."""
 BOUND_MS = 100.0
@@ -142,6 +150,19 @@ SPREAD_ENDS = (
     " 'head_repo_id', %(head)s::bigint), %(start)s::timestamptz + make_interval(secs => (%(reads)s + 1) * 0.005))"
 )
 """The pull request's opening by the measured task before its rows, and a read of it open after them."""
+SPREAD_ADOPTIONS = (
+    "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result, created_at)"
+    " SELECT gen_random_uuid(), %(session)s::uuid,"
+    " (CASE WHEN mod(j, %(tasks)s) = 0 THEN %(task)s::uuid ELSE md5(%(branch)s || '/' || mod(j, %(tasks)s))::uuid END),"
+    " %(wg)s::uuid, %(org)s::uuid, 'github.create_pull_request', 'succeeded',"
+    " jsonb_build_object('repo', %(repo)s::text, 'head', %(branch)s::text, 'base', 'develop'),"
+    " jsonb_build_object('number', %(number)s::int, 'id', 80000 + %(number)s::int, 'head_repo_id', %(head)s::bigint,"
+    " 'existing', %(existing)s::boolean),"
+    " %(start)s::timestamptz + make_interval(secs => j * %(reads)s * 0.005 / %(creations)s)"
+    " FROM generate_series(1, %(creations)s - 1) AS j"
+)
+"""Review 1 of #4532 at `ee9eb262`: the creations after the opening, spread evenly among the rows, adoption `j` by task
+`j mod tasks` (`existing`: they found the pull request open)."""
 INDEXES = ("operation_pull_named", "operation_pull_created", "operation_pull_seen")
 
 
@@ -198,17 +219,20 @@ async def seed(ck: Any, now: datetime) -> None:
             "start": now - timedelta(seconds=500),
         }
         await conn.execute(CONCENTRATE, {**seeded, **concentrated})
-        for index, (tasks, reads) in enumerate(SPREAD):
+        for index, (tasks, reads, creations) in enumerate(SPREAD):
             spread = {
-                "branch": spread_branch(tasks, reads),
+                "branch": spread_branch(tasks, reads, creations),
                 "number": SPREAD_NUMBER + index,
                 "tasks": tasks,
                 "reads": reads,
+                "creations": creations,
+                "existing": True,
                 "classes": CLASSES,
                 "start": now - timedelta(seconds=reads * 0.005 + 60),
             }
             await conn.execute(SPREAD_ENDS, {**seeded, **spread})
             await conn.execute(SPREAD_ROWS, {**seeded, **spread})
+            await conn.execute(SPREAD_ADOPTIONS, {**seeded, **spread})
         await conn.execute("ANALYZE runner.operation")
 
 
@@ -216,8 +240,8 @@ SPREAD_NUMBER = 30_000
 """The number of the pull request of the first `SPREAD` case; the next ones follow it."""
 
 
-def spread_branch(tasks: int, reads: int) -> str:
-    return f"spread/{tasks}/{reads}"
+def spread_branch(tasks: int, reads: int, creations: int) -> str:
+    return f"spread/{tasks}/{reads}/{creations}"
 
 
 async def measure(
@@ -273,8 +297,8 @@ def _found(rig: Rig) -> dict[str, list[float]]:
             times["others" if others else "own"] = timed.took
             _found_plans, explained = await measure(ck, now, others=others, explain=True)
             _by_index(explained.plans[:5])
-        for index, (tasks, reads) in enumerate(SPREAD):
-            branch = spread_branch(tasks, reads)
+        for index, (tasks, reads, creations) in enumerate(SPREAD):
+            branch = spread_branch(tasks, reads, creations)
             for others in (False, True):
                 found, timed = await measure(ck, now, others=others, branch=branch)
                 wanted = None if others and tasks == 1 else SPREAD_NUMBER + index
@@ -299,13 +323,14 @@ def test_the_pull_request_of_a_reused_branch_stays_within_the_statement_budget(r
     print(f"pull_of_branch volume: {ROWS} rows, {CANDIDATES} candidates, {CONCENTRATED} reads of one pull request")
     print(f"pull_of_branch: {ROUNDS} calls each, {len(times['own'])} statements, slowest {max(times['own']):.1f} ms")
     print(f"pull_of_branch others: {len(times['others'])} statements, slowest {max(times['others']):.1f} ms")
-    for tasks, reads in SPREAD:
-        branch = spread_branch(tasks, reads)
+    for tasks, reads, creations in SPREAD:
+        branch = spread_branch(tasks, reads, creations)
         own, others = times[f"{branch} own"], times[f"{branch} others"]
         each = [round(max(own[place :: len(own) // ROUNDS]), 1) for place in range(len(own) // ROUNDS)]
         print(
-            f"pull_of_branch spread: {tasks} tasks x {CLASSES} classes, {reads} reads: slowest own {max(own):.1f} ms"
-            f" (per statement {each}), others {max(others):.1f} ms, {len(own) + len(others)} statements"
+            f"pull_of_branch spread: {tasks} tasks x {CLASSES} classes, {reads} reads, {creations} creations:"
+            f" slowest own {max(own):.1f} ms (per statement {each}), others {max(others):.1f} ms,"
+            f" {len(own) + len(others)} statements"
         )
     for name, took in times.items():
         assert max(took) <= BOUND_MS, (name, took)

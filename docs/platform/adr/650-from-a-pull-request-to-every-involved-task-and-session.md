@@ -195,11 +195,14 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
 - The rows of a number are read bounded, without changing the answer: up to `store.ENOUGH` closings, reads and merge
   preparations of a number as they are; a number with more as its classes (type, branch, state, ID of the head's
   repository, task), the first and the last row of each class in each stretch of time between the moments the rule
-  compares with: the creations and the push, and for rows that name no branch or no ID of the head's repository also
-  the moment each pull request of the number begins (when the one before it ends) and its last proof.
-  The first and the last row of each class between the creations already tell these moments, so the second read cuts
+  compares with: the openings (creations that did not find it open) and the push, and for rows that name no branch or
+  no ID of the head's repository also the moment each pull request of the number begins (when the one before it ends)
+  and its last proof.
+  The first and the last row of each class between the openings already tell these moments, so the second read cuts
   only there, never at the time of every row found, whose count grows with the classes (Review 1 of #4532: the steps
   of the index grew with the square of the classes).
+  An adoption is no cut: its time counts only through the first and the last proof of its pull request and the newest
+  state at the push, which these rows keep (the steps grew with the classes times the creations).
   A row in the middle of such a stretch is placed like the first and the last of its class there and tells nothing they
   do not.
   Runner migration `20261230131500_operation_pull_seen` adds the indexes `operation_pull_named` and

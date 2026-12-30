@@ -1150,7 +1150,8 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
     """One repository with the rows of many classes (Review 1 of #4532): two numbers, two branches, two IDs of a head's
     repository and three tasks, creations (opening and adopting, with and without IDs, some merged or closed), reads
     with and without branch, ID and state, `github.get_issue`, closings, reopenings and merge preparations, on a grid of
-    whole seconds so that many rows share a moment. The operations to insert and the outcomes of creations."""
+    whole seconds so that many rows share a moment, and of each number two more openings and three more adoptions at
+    random moments. The operations to insert and the outcomes of creations."""
     repo = f"owner/same-{index}"
     tasks = [TASK, *(str(uuid.uuid5(uuid.UUID(TASK), f"same/{index}/{who}")) for who in range(2))]
     rows: list[tuple[Any, ...]] = []
@@ -1187,6 +1188,16 @@ def _random_world(rng: random.Random, index: int) -> tuple[str, list[tuple[Any, 
         rows.append((made, task, kind, params, result, at))
         if kind == CREATE and rng.random() < 0.25:
             outcomes.append((made, rng.choice(("merged", "closed")), at + rng.randint(0, 20)))
+    for number in (1, 2):
+        for existing in (False, False, True, True, True):
+            # several openings and adoptions of each number at random moments, adoptions between openings among them
+            # (Review 1 of #4532 at ee9eb262: an adoption is no cut of the reduced read)
+            made = str(uuid.uuid4())
+            head = rng.choice((5, 7, None))
+            result = {"number": number, "existing": existing, "id": rng.choice((1001, 2001, None))}
+            result = {key: value for key, value in (result | {"head_repo_id": head}).items() if value is not None}
+            params = {"repo": repo, "head": rng.choice(("a", "b")), "base": "develop"}
+            rows.append((made, rng.choice(tasks), CREATE, params, result, rng.randint(0, 80)))
     return repo, rows, outcomes
 
 
