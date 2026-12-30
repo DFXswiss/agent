@@ -63,7 +63,7 @@ A pull request of a listed, coordinated core repository of agent.dfx.swiss, whos
 Each review run is its own review subagent, started with the profile `review`, and that subagent gives `review.verdict` with its record itself, at exactly the head it reviewed.
 Review 1 always runs on the agent program that implemented the pull request: its subagent is requested with the `pull_request` and without a `model_id`, and the platform chooses that program ([KONZEPT E-104](docs/platform/KONZEPT.md#e-104)).
 Its record names in `models` the models its lanes really ran; the hub refuses any other (`review_model`).
-It judges none while the model of a lane that worked is unknown, or when the reviewer has more than 100 direct subagents.
+The hub judges no model while the one of a lane that worked is unknown, or when the reviewer has more than 100 direct subagents.
 The hub knows the first and the present model of the reviewer and of its direct subagents that worked, so a lane is one of them and changes its model at most once.
 The platform takes one verdict per session and head, so one session never gives both runs of a head.
 The Review 2 subagent is requested with the model the platform names (`review2_model`); when that model cannot be used, the platform starts it on the fallback model, and that Review 2 counts ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md#amendment-of-2026-12-23-review-2-falls-back-to-the-bases-model)).
