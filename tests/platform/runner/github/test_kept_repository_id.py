@@ -1,7 +1,7 @@
 """Review 1 of #4448, finding 2: a repository answer the response cache gives again without asking GitHub
-(`GitHubResponse.kept`, the fresh window of `GET /repos/{r}`) keeps its `id`, marked `ops.KEPT_ID`. Such an ID may
-confirm a pull request whose row names the same ID, but never exclude one that names another
-(`contexts.store.pull_of_branch`): the repository may have been deleted and made anew under its name since. No request
+(`GitHubResponse.kept`, the fresh window of `GET /repos/{r}`) keeps its `id`, marked `ops.KEPT_ID`. Such an ID
+excludes only a pull request of another ID whose head names no repository; else the names decide (Review 2 of #4454,
+`contexts.store.pull_of_branch`): the repository may have been deleted and made anew under its name since. No request
 is added: an answer GitHub gave now, also one it confirmed with `304`, carries no mark and decides both ways."""
 
 from __future__ import annotations

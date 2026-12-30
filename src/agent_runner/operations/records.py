@@ -367,7 +367,7 @@ REFERENCES: dict[str, tuple[str, ...]] = {
     "github.bundle": ("head_sha",),
     "github.checkout": ("commit_sha", "repo"),
     "github.comment": ("a38",),
-    "github.get_pull_request": ("head", "state", "head_repo_id"),  # `contexts.store.OPEN_NOW`: `open` or `closed`
+    "github.get_pull_request": ("head", "state", "head_repo_id"),  # `contexts.store.pull_of_branch`: `open` or `closed`
     "github.get_issue": ("state", "pull_request"),  # the same, of an issue that is a pull request
     "github.merge_base": ("branch", "up_to_date", "head_repo_id"),  # `contexts.involvement.UNMOVED`
     "test.run": ("run_id",),
