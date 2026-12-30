@@ -3,14 +3,17 @@ workgroup for production logs; the workgroup's readers see the release and the r
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.events import tally
+from agent_hub.events import paging, tally, views
 from agent_hub.loki import release
+from tests.platform.hub.events.explained import Explained
 from tests.platform.hub.loki.support import QUERY, Logs
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -167,6 +170,89 @@ def test_the_total_counts_the_queries_of_the_workgroup_alone(logs: Logs, monkeyp
     assert view(logs, limit="1")[1]["total"] == 3
     monkeypatch.setattr(tally, "TOTAL_MAX", 1)
     assert view(logs, limit="1")[1]["total"] == 2  # more than the bound
+
+
+def test_the_record_is_ordered_searched_and_filtered_by_the_hub(logs: Logs) -> None:
+    """LISTS-VIEWS: the order by the start, a search in the LogQL text and the stored outcome, for the rows of the
+    workgroup alone."""
+    task = new_id()
+    texts = ['{app="api"} |= "Timeout"', '{app="web"}', '{app="api"} |= "timeout"', "of another workgroup: timeout"]
+    outcomes = ["ok", None, "timeout", "ok"]
+    for age, (text, outcome) in enumerate(zip(texts, outcomes, strict=True)):
+        logs.earlier(
+            owner=logs.scene.writer.id,
+            task=task,
+            count=1,
+            age=60 * (len(texts) - age),
+            finished=outcome is not None,
+        )
+        logs.desk.execute("UPDATE hub.log_query SET logql = %s, outcome = %s WHERE logql = 'x'", text, outcome)
+    logs.desk.execute("UPDATE hub.log_query SET wg_id = %s WHERE logql = %s", new_id(), texts[3])
+
+    def found(**query: str) -> tuple[list[str], int | None]:
+        status, body = view(logs, **query)
+        assert status == 200, body
+        return [row["query"] for row in body["queries"]], body.get("total")
+
+    def searched(**body: Any) -> list[str]:
+        response = logs.scene.reader.browser.post(f"/v1/workgroups/{logs.scene.wg}/logs/search", json=body)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert (page["released"], page["next_before"], "total" in page) == (False, None, False)
+        return [row["query"] for row in page["queries"]]
+
+    url = f"/v1/workgroups/{logs.scene.wg}/logs"
+    assert found(sort="oldest") == (texts[:3], 3)
+    assert found(sort="newest") == (texts[2::-1], 3)
+    # neither a search nor a filter names a total (E-101)
+    assert searched(q="TIMEOUT") == [texts[2], texts[0]]
+    assert searched(q="TIMEOUT", sort="oldest", outcome="ok") == [texts[0]]
+    assert found(outcome="running") == ([texts[1]], None)
+    assert found(outcome="params_invalid") == ([], None)
+    first = view(logs, sort="oldest", limit="2")[1]
+    rest = view(logs, sort="oldest", limit="2", before=first["next_before"])[1]
+    assert ([row["query"] for row in rest["queries"]], rest["next_before"]) == ([texts[2]], None)
+    wrong, free = {"sort": "outcome", "outcome": "failed", "before": first["next_before"]}, {"contract": False}
+    for name, value in wrong.items():
+        response = logs.scene.reader.browser.get(url, params={name: value}, extensions=free)
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+    for name, value in {**wrong, "q": " "}.items():
+        response = logs.scene.reader.browser.post(f"{url}/search", json={"q": "x", name: value}, extensions=free)
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+    # the address takes no search text
+    response = logs.scene.reader.browser.get(url, params={"q": "timeout"}, extensions=free)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    # a stranger learns nothing by a search either
+    assert logs.scene.stranger.browser.post(f"{url}/search", json={"q": "timeout"}).status_code == 404
+
+
+@pytest.mark.parametrize("sort", views.SORTS)
+def test_a_search_of_the_record_never_sorts_all_of_it(logs: Logs, owner: psycopg.Connection[Any], sort: str) -> None:
+    """The index `log_query_wg` lacks the attempt, the last key of the order (`views.Source.tied`): a page sorts the
+    attempts of one operation as it reads them, never the 20,000 queries of the workgroup."""
+    owner.execute(
+        "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id,"
+        " logql, range_start, range_end, row_limit, direction, started_at)"
+        " SELECT md5((i / 2)::text)::uuid, 1 + i %% 2, %(wg)s, %(wg)s, %(wg)s, %(wg)s, %(wg)s, %(wg)s, 'x',"
+        " %(now)s - interval '1 hour', %(now)s, 1, 'backward', %(now)s - (i / 2) * interval '1 second'"
+        " FROM generate_series(2, 20001) AS i",
+        {"wg": UUID(str(logs.scene.wg)), "now": logs.ops.hub.clock()},
+    )
+    owner.execute("ANALYZE hub.log_query")
+    asked = views.view(sort, "no such text")
+    before: str | None = None
+    for _ in range(2):  # the first page, and the one behind its cursor
+        window = release.window(before, "200", asked)
+        with logs.ops.hub.pool.connection() as connection:
+            explained: Any = Explained(connection)
+            page = views.read(explained, release._SOURCE, {"wg": logs.scene.wg}, window, asked)
+        assert page.rows == []
+        assert page.last is not None
+        [plan] = explained.plans
+        [read] = re.findall(r"using log_query_wg on log_query [^\n]*actual rows=(\d+)", plan)
+        assert views.SCAN <= int(read) < 2 * views.SCAN, plan
+        assert plan.count("Seq Scan") + plan.count("Bitmap") == 0, plan
+        before = paging.encode_cursor(*page.last)
 
 
 def test_a_query_still_running_has_no_outcome_yet(logs: Logs) -> None:

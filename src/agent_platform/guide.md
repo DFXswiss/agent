@@ -1279,7 +1279,11 @@ While the switch `test_run_files` is on, a run can hand over named result files 
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
-In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there.
+In a repository the organization does not list, it is that record too once the hub keeps the pull request, because a task created, pushed to or rebased it through the platform.
+A session of that task, or of a task that belongs to an admin of the organization, gives a record that counts there; a verdict of any other task stores none (`other_task`), and a review comment does not take its place.
+Where the hub keeps no such pull request (`not_core`), it is the defect-free Review 1 comment of the head.
+A verdict refused `head_not_seen` stored nothing: the hub keeps another head and has not seen the verdict's yet, so the pull request is read again and the same verdict given again (ADR-4405).
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1436,12 +1440,17 @@ agent-platform pr merge --all --repo <owner>/<name>                 # every open
 
 **Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
 It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
-The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
+The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason and, as `next`, what to do about it.
+It serves every pull request the hub keeps, also one in a repository no organization of yours lists that a session created; the checks then belong to the workgroup of that session, which the command finds by itself.
+An admin of the organization starts checks in every workgroup of it that is not archived, and with `--past-review` also those of a head without its Review 1; the audit names it.
+Pass over the review only on your user's explicit order.
 The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
 A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
-`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`, `not_from_session`, `pull_request_left`).
+`waiting=head_not_synced` or `waiting=archive_not_synced` means that the controller's regular poll has not brought the head or its code yet; it reads nothing at GitHub for such a start, and the line below the list says what brings it.
+`unserved` means that a CI controller does not serve the repository: start its own GitHub workflows instead.
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
@@ -1449,6 +1458,7 @@ Start them only once every light check of the head is green (ADR-3478); the hub 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --rerun --check <check>  # run an ended check again whatever its end was (task ci-rerun reads the names from the run)
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --past-review --check <check>  # admins: although the Review 1 of that head is missing
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 

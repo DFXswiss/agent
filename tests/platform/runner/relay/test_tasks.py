@@ -312,6 +312,10 @@ def test_the_pool_rule_of_a_real_executor_without_a_pool(store_dsn: str, monkeyp
         service = SimpleNamespace(desired=central(env, DEVICE), clock=lambda: 0.0, outbox=SimpleNamespace(enqueue=None))
         serving(monkeypatch, service)
         built = tasks.build(found, service, object())
+        service.desired = central(env, DEVICE)  # what the hub takes is asked of the state held now
+        assert built.runs is not None
+        assert built.state() is service.desired
+        assert built.runs.newest() is service.desired
         sealed = built.resolver.sealed  # type: ignore[attr-defined]
         pool = {"pool": True, "orgs": []}
         assert sealed(ALICE, pool, granted)

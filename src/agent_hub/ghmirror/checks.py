@@ -216,6 +216,13 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
     )
 
 
+def sent_time(payload: Mapping[str, Any]) -> datetime | None:
+    """The end of a check run that ended, else its start, as its delivery names it; None where GitHub sent none,
+    whatever stands in for it in `CheckRunFact.as_of`."""
+    item = _obj(payload.get("check_run"))
+    return _time(item.get("completed_at" if _word(item.get("status")) == "completed" else "started_at"))
+
+
 def _status_fact(payload: Mapping[str, Any], repository_id: int) -> StatusFact:
     status_id = _need(_id(payload.get("id")), "id")
 

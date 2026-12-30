@@ -8,13 +8,14 @@ Additive contract change (ADR-027 section 3) without a feature switch.
 ## Changed
 
 - Contract: `api/pulls-open-all.response.json`
-  - Added: `pulls[].work`, always present: `{kind, step, unknown, by, since, until, overdue}`, or null until the hub stored the first answer of a new pull request.
+  - Added: `pulls[].work`, always present: `{kind, step, unknown, by, since, until, overdue}`, or null.
+    Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) a new pull request is in the list only from its first answer on, so null comes only from a hub before.
   - `kind`: `running`, `ordered`, `waiting`, `owner`, `idle` or `hidden`.
     `idle` says that none of the allowed states holds, so nothing works on the pull request; `hidden` that its task lies in a workgroup the caller does not read.
     A delivered job is `waiting` with `work_running` while other work of its task may be for it, and with `checks_pending` while a check run of the head runs.
     A job no session gets before the running turn of its session ends is `waiting` with `other_job`.
     `idle` with `person_wait` is a finished pull request that waits for a person the hub keeps, no label.
-    `owner` with `person_merge` is a finished pull request only a person makes Ready or merges; `waiting` with `earlier_open` waits for the merge of an earlier one.
+    `owner` with `person_merge` is a finished pull request only a person makes Ready or merges, never a superseded one: that is `idle` with `closing` where the hub leads it; `waiting` with `earlier_open` waits for the merge of an earlier one.
   - `step`: the next step, for `idle` what is missing, null only for `hidden`.
     A word of the hub this contract does not list is `unknown`, and `unknown` then holds that word.
   - `by`: `{kind, id}` with `session`, `review`, `operation`, `test_run`, `hub`, `checks`, `github` or `owner`; `id` names the session or the operation and is null for the others.
@@ -22,6 +23,7 @@ Additive contract change (ADR-027 section 3) without a feature switch.
     `until` is the time by which the state must have ended, for `idle` the time the hub orders the job again when nobody works on it; `overdue` says that it passed.
 
 No other field changes, and the request stays as it is.
+Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) `next` is derived together with `work`, `person_wait` needs a finished head, and both are stored in `hub.core_pull_shown`; `hub.core_pull_next` below stays for a hub of the release before.
 
 ## Hub
 
@@ -35,7 +37,7 @@ No other field changes, and the request stays as it is.
 
 ## Clients
 
-- The web client shows the field in the list of every open pull request (`EveryOpenPull.tsx`), in every language, and computes nothing of it; for null it says that the hub has not worked it out yet.
+- The web client shows the field in the list of every open pull request (`EveryOpenPull.tsx`), in every language, and computes nothing of it; for null, of a hub from before, it says that the hub has not worked it out yet.
 
 ## Fixtures
 

@@ -18,11 +18,9 @@ READER = {
     "pulls/store.py": "the reader's list of the repositories it reads, every listed one (ADR-1137 sections 2 and 3)",
     "pulls/handoff.py": "the webhook hand-off writes every listed repository the reader reads (ADR-1137 section 3)",
     "pulls/sync.py": "the job that writes the reader's list itself, with `coordinated` (ADR-1516 section 2)",
-    "pulls/overview.py": (
-        "the counts of the overview and the page of one repository's open pull requests, which take the repositories"
-        " of the setting (ADR-1516 sections 3 and 5)"
+    "pulls/shown.py": (
+        "the facts and figures of the overview, stored for the repositories of the setting (ADR-1516 sections 3 and 13)"
     ),
-    "pulls/history.py": "the snapshots of those counts and their persons, the same repositories (ADR-1516 section 8)",
     "pulls/linked.py": "the end of a linked pull request (ADR-1316 D-2): every listed repository, also an overview-only"
     " one, is left to the reader's state, and only a repository without any listed row is read by the job itself",
     "pulls/held.py": "the one rule of which named pull request the reader holds current (ADR-1316 D-2), shared by"

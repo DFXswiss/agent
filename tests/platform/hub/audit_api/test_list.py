@@ -28,6 +28,7 @@ from agent_hub.audit.query import (
     Window,
     account_rows_statement,
     account_statement,
+    account_view,
     decode_before,
     decode_place,
     encode_before,
@@ -512,19 +513,25 @@ def test_the_time_window_has_its_indexes(watch: Watch, owner: psycopg.Connection
 
 
 def account_plans(
-    watch: Watch, user: UUID, *, cursor: int | None = None, window: Window = EVERY_TIME, counted: bool = True
+    watch: Watch,
+    user: UUID,
+    *,
+    cursor: int | None = None,
+    window: Window = EVERY_TIME,
+    counted: bool = True,
+    oldest: bool = False,
 ) -> tuple[str, str, int]:
     """The plans of the two statements of a page of the account audit, each run as the hub runs it, and the number of
     the page's rows. The second is explained as a prepared statement: only so `EXPLAIN` shows the generic plan the hub
     runs it with (`READ_AHEAD`)."""
-    statement, params = account_statement(user, cursor=cursor, limit=10, window=window, counted=counted)
+    statement, params = account_statement(user, cursor=cursor, limit=10, window=window, counted=counted, oldest=oldest)
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute(NO_JIT)
         found = connection.execute(f"EXPLAIN (ANALYZE, TIMING OFF) {statement}", params).fetchall()
         keys = connection.execute(statement, params).fetchall()
         keys = (tally.split(keys)[1] if counted else keys)[:10]
         assert keys
-        rows, values = account_rows_statement(user, keys)
+        rows, values = account_rows_statement(user, keys, oldest=oldest)
         connection.execute(READ_AHEAD)
         connection.execute("SET LOCAL enable_seqscan = off")  # the audit of this test is small
         *parts, end = rows.split("%s")
@@ -567,11 +574,13 @@ def test_the_account_audit_reads_its_indexes_and_the_rows_of_its_page(
     past = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
     ended = parse_window(None, format_time(start))
     newest = watch.world.rows("SELECT max(seq) FROM hub.audit")[0][0]
-    for bound in (tally.TOTAL_MAX, 5):
+    for bound, oldest in ((tally.TOTAL_MAX, False), (5, False), (5, True)):
         monkeypatch.setattr(tally, "TOTAL_MAX", bound)
         for window in (EVERY_TIME, past, ended):
-            for cursor in (None, newest) if window is past else (None, newest, newest // 2):
-                found, read, count = account_plans(watch, user, cursor=cursor, window=window)
+            # with the oldest first a cursor names a row before the page, never the newest of all
+            places = (None, 1, newest // 4) if oldest else (None, newest, newest // 2)
+            for cursor in places[:2] if window is past else places:
+                found, read, count = account_plans(watch, user, cursor=cursor, window=window, oldest=oldest)
                 assert set(re.findall(r"(?:using|Index Scan on) (audit_\w+)", found)) == ACCOUNT_INDEXES, found
                 assert re.search(r"(?<!Only )Scan (?:Backward )?(?:using \w+ )?on audit\b", found) is None, found
                 used = re.findall(r"(?:using|Index Scan on) (audit_\w+)", read)
@@ -637,15 +646,72 @@ def test_the_account_audit_answers_what_its_definition_names(watch: Watch) -> No
             values = {"user": user, "since": window.since, "until": window.before}
             defined = connection.execute(f"{ACCOUNT_DEFINITION} ORDER BY seq DESC", values).fetchall()
             every = [int(record[0]) for record in defined]
-            below = [seq for seq in every if cursor is None or seq < cursor]
-            before = None if cursor is None else encode_before(cursor)
-            page = list_account_audit(connection, user, before=before, limit=limit, window=window, counted=True)
-            assert seqs(page["rows"]) == below[:limit], (window, cursor, limit)
-            assert page["total"] == len(every), (window, cursor, limit)
-            following = encode_before(below[limit - 1]) if len(below) > limit else None
-            assert page["next_before"] == following, (window, cursor, limit)
-            filled += len(below) > limit
-    assert filled > 50  # the draw holds pages that go on, not only short ones
+            for oldest in (False, True):  # the same rows the other way round (LISTS-VIEWS)
+                listed = every[::-1] if oldest else every
+                behind = [seq for seq in listed if cursor is None or (seq > cursor if oldest else seq < cursor)]
+                sort = "oldest" if oldest else None
+                view = account_view(sort, window)
+                before = None if cursor is None else encode_before(cursor, view=view)
+                page = list_account_audit(
+                    connection, user, before=before, limit=limit, window=window, counted=True, sort=sort
+                )
+                drawn = (window, cursor, limit, oldest)
+                assert seqs(page["rows"]) == behind[:limit], drawn
+                assert page["total"] == len(every), drawn
+                following = encode_before(behind[limit - 1], view=view) if len(behind) > limit else None
+                assert page["next_before"] == following, drawn
+                filled += len(behind) > limit
+    assert filled > 100  # the draw holds pages that go on, not only short ones
+
+
+def test_the_account_audit_is_read_oldest_first_page_by_page(watch: Watch) -> None:
+    """LISTS-VIEWS: `sort` asks for a page with its total; a cursor belongs to its order and its time window, and
+    `credential` has no order."""
+    base = watch.now().replace(microsecond=0) - timedelta(hours=1)
+    mine = [add(watch, "auth.login", watch.member, account=True, at=base + timedelta(minutes=n)) for n in range(5)]
+    span = {"from": format_time(base), "to": format_time(base + timedelta(minutes=5))}
+    browser = watch.member.browser
+    whole = browser.get("/v1/me/audit", params={**span, "sort": "oldest"}).json()
+    assert (seqs(whole["rows"]), whole["total"], whole["next_before"]) == (mine, 5, None)
+    first = browser.get("/v1/me/audit", params={**span, "sort": "oldest", "limit": "3"}).json()
+    asked = {**span, "sort": "oldest", "limit": "3", "before": first["next_before"]}
+    rest = browser.get("/v1/me/audit", params=asked).json()
+    assert (seqs(first["rows"]), seqs(rest["rows"]), rest["next_before"]) == (mine[:3], mine[3:], None)
+    named = browser.get("/v1/me/audit", params={**span, "sort": "newest", "limit": "3"}).json()
+    unnamed = browser.get("/v1/me/audit", params={**span, "limit": "3"}).json()
+    assert {**named, "next_before": None} == {**unnamed, "next_before": None}
+    # without `sort` the cursor is the one clients before the order hold; both go on behind the same row
+    assert unnamed["next_before"] == encode_before(mine[2])
+    for more, page in (({"sort": "newest"}, named), ({}, unnamed)):
+        behind = browser.get("/v1/me/audit", params={**span, **more, "before": page["next_before"]}).json()
+        assert (seqs(behind["rows"]), behind["next_before"]) == (mine[1::-1], None)
+    # every order a request names is in its cursor, also the list's own one over every time
+    assert account_view(None, Window()) == ""
+    assert len({account_view(sort, one) for sort in ("newest", "oldest") for one in (Window(), Window(base))}) == 4
+    newest = browser.get("/v1/me/audit", params={"sort": "newest", "limit": "1"}).json()
+    asked = {"sort": "newest", "limit": "1", "before": newest["next_before"]}
+    assert seqs(browser.get("/v1/me/audit", params=asked).json()["rows"]) < seqs(newest["rows"])
+    record = "01a2c534-be37-7903-9b2b-5244528124aa"
+    shorter = {**span, "to": format_time(base + timedelta(minutes=4))}
+    for query, pointer in (
+        ({"sort": "action"}, "/sort"),
+        ({"sort": "oldest", "credential": record}, "/sort"),
+        ({**span, "sort": "newest", "before": first["next_before"]}, "/before"),
+        ({**span, "before": first["next_before"]}, "/before"),
+        ({**span, "sort": "oldest", "before": named["next_before"]}, "/before"),
+        # another time window, and none
+        ({**shorter, "sort": "oldest", "before": first["next_before"]}, "/before"),
+        ({"from": span["from"], "sort": "oldest", "before": first["next_before"]}, "/before"),
+        ({"sort": "oldest", "before": first["next_before"]}, "/before"),
+        ({**shorter, "sort": "newest", "before": named["next_before"]}, "/before"),
+        ({"sort": "newest", "before": named["next_before"]}, "/before"),
+        ({**span, "sort": "newest", "before": unnamed["next_before"]}, "/before"),
+        # a cursor without `sort` does not say of which window it is: taken here, it would skip the newer rows silently
+        ({"sort": "newest", "before": unnamed["next_before"]}, "/before"),
+        ({"sort": "oldest", "before": unnamed["next_before"]}, "/before"),
+    ):
+        response = browser.get("/v1/me/audit", params=query, extensions={"contract": False})
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [pointer]}), query
 
 
 def test_the_account_audit_names_the_total_of_what_it_lists(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:

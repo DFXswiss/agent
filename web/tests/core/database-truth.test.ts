@@ -42,6 +42,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/net/old-pages.ts:heads': 'compatibility with an older hub: the page heads of one paging',
   'core/net/pages.ts:unsupported': 'compatibility with an older hub: marks a client whose hub pages no list',
   'core/org/pages.ts:unpaged': 'compatibility with an older hub: marks a client whose hub pages no org list',
+  'core/lists/view.ts:plain': 'compatibility with an older hub: marks the lists whose hub knows no order and search',
   'core/whiteboards/actions.ts:unpaged': 'compatibility with an older hub: marks a client whose hub pages no board',
   'core/credentials/rotation.ts:handledSets': 'which key sets a rotation handled in this store generation',
   'core/agents/naming.ts:previousNames': 'keeps the identity of an index of decrypted names between renders',

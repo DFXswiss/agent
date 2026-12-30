@@ -128,6 +128,7 @@ def scene(store_dsn: str) -> Scene:
         log=lines.append,
         runs=placed,
     )
+    placed.newest = relay.state
     return Scene(relay, placed, hub, now, items, lines)
 
 
@@ -255,8 +256,8 @@ def test_the_hub_learns_which_subscription_served_a_run(store_dsn: str, takes: b
 
 @pytest.mark.parametrize("takes", [True, False], ids=["newer-hub", "older-hub"])
 def test_the_hub_of_the_moment_decides_whether_the_record_is_named(store_dsn: str, takes: bool) -> None:
-    """Review 2 of #4450: the hub changed between the pass that resolved the access and the item. A newer one learns the
-    record of what was used before it, an older one gets no field it refuses."""
+    """Reviews 2 of #4450 and #4453: the hub changed between the pass that resolved the access, or that is under way,
+    and the item. A newer one learns the record of what was used before it, an older one gets no field it refuses."""
     made = scene(store_dsn)
     record = "01a269d0-0000-7000-8000-0000000000a1"
     resolver: Any = made.relay.resolver
@@ -273,7 +274,8 @@ def test_the_hub_of_the_moment_decides_whether_the_record_is_named(store_dsn: st
         meter = made.placed.meters[PLACEMENT]
         assert meter.begin(MODEL, NOW) is None
         meter.finish(MODEL, found.run_access, usage())
-        await made.relay.run_pass(state(takes))
+        made.relay.newest = lambda: state(takes)
+        await made.relay.run_pass(state(not takes))  # it began before the change
         [item] = made.used()
         assert item.get("subscription_id", "none") == (record if takes else "none")
 

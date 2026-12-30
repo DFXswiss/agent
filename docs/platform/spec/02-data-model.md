@@ -1946,7 +1946,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has the origin `api` or `release` and a `grant_id` or a `person_act`, or neither with the origin `api` into a base that is not `staging` or `main` (an admin's, hub migration `20261229150000_admin_merge_request`), a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
     indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`),
-    (`lease_until`) of the running ones, (`person_act`) of the queued ones that have one, and (`wg_id`, `idempotency_key`) of the hub's requests refused with `workflows_permission_missing` (`merge_request_workflows_refused`, hub migration `20261228225500_auto_merge_state_refused`, read by `agent_hub.automerge.granted`)
+    (`lease_until`) of the running ones, (`person_act`) of the queued ones that have one, (`wg_id`, `idempotency_key`) of the hub's requests refused with `workflows_permission_missing` (`merge_request_workflows_refused`, hub migration `20261228225500_auto_merge_state_refused`, read by `agent_hub.automerge.granted`),
+    and (`org_id`, `repo`, `base`, `created_at`, `id`) of the queued ones of the executor that wait for the hub's facts after a refusal that may hide a merge (`merge_request_waiting`, hub migration `20261230013000_merge_request_waiting`, read by `agent_hub.merging.executor._settle_waiting`)
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant, by an admin without one, or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
     A request with a `person_act` is never claimed: the central executor writes that merge with the person's own account, and the job `personacts.settle` ends the request (`agent_hub.personacts.settle`)
 - Table: `merge_freeze`
@@ -1965,17 +1966,22 @@ The backup exports none of them: a restored hub projects its audit again.
     `checks` jsonb (an array of 1-50 `{name, state}`), `role` text (`admin`), `rules_read_at` timestamptz, `at`; index (`release_id`)
   - Notes: the deliberate exception of an admin of the organization (`role`) for the checks of exactly `head` that did not pass and that GitHub did not require at the read `rules_read_at`, given with exactly one verified release approval and written in its transaction (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.exception`)
 - Table: `ci_start`
-  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps for the organization, listed and coordinated), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check),
+  - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a listed and coordinated repository of the organization, or one it does not list whose pull request `pull_record_pull` keeps), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex), `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`, light or heavy, empty for every heavy check),
     `rerun` boolean (default false; true runs the named checks, at least one, again whatever their end was and always has an `actor_id`, hub migration `20261228231658_ci_start_rerun`),
+    `past_review` boolean (default false; true: the Review 1 of the head was missing and an admin passed over it, always with an `actor_id` and never with `rerun`, hub migration `20261230054312_ci_start_past_review`),
+    `unserved_by` uuid NULL (the first device whose CI controller reported that it does not serve the repository; the start stays open, the same migration),
+    `by_admin` boolean (default false; true: only the role of an admin of the organization let the member ask, the same migration),
+    `waiting` text NULL (`head_not_synced` or `archive_not_synced`: what an open start waits for of the controller's regular poll, the same migration),
     `actor_id` uuid NULL (the member who asked; null when the hub ordered the start itself, hub migration `20261227174500_ci_start_by_hub`),
-    `state` (`open`, `taken`, `refused`, and since hub migration `20261228104500_ci_start_ended` `not_open`, `not_the_head`, `expired`), `reason` text NULL (`unknown_check`; exactly when `refused`), `created_at`,
+    `state` (`open`, `taken`, `refused`, and since hub migration `20261228104500_ci_start_ended` `not_open`, `not_the_head`, `expired`), `reason` text NULL (`unknown_check`, `other_workgroup`, `not_from_session` or `pull_request_left`; exactly when `refused`), `created_at`,
     `ended_at` NULL (exactly when no longer `open`), `device_id` uuid NULL (exactly when `taken` or `refused`: the device whose CI controller ended it);
     partial indexes of the open starts (`wg_id`, `created_at`, `id`) and (`org_id`, `repo`, `number`, `head_sha`) WHERE `state` = 'open', index (`wg_id`, `repo`, `number`, `created_at` DESC, `id` DESC)
   - Notes: a start of the checks of a pull request head as a platform action (docs/platform/pull-request-records.md, "The comments end"; hub migration `20261223180000_ci_start`, `agent_hub.cistart`, feature `ci_start_action`), beside the comment command `/agent-ci run` (ADR-889).
-    A member with write rights in the workgroup asks for it; the hub answers at once, and a CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` `unknown_check`.
+    A member with write rights in the workgroup or an admin of the organization asks for it ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)), and the hub answers at once.
+    A CI controller of a device assigned to the workgroup takes it once with one conditional update (`taken`) and starts the checks as for the comment, or ends it `refused` with its `reason`.
     The hub orders one itself for a reviewed head whose light checks have not begun (job `cistart.owed`, [ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     Its `checks` are the names the hub knows the light checks by; the controller starts the light checks of the base's definition for it and never a heavy one, and only one from before the device's list `automatic` starts these names.
-    An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull`) and `expired` after one hour; the job `cistart.ended` stores that state as its end, every minute for at most 100 starts.
+    An open start reads `not_open` once its pull request closed, `not_the_head` once its head was pushed over (both from `core_pull` or `pull_record_pull`) and `expired` after one hour; the job `cistart.ended` stores that state as its end, every minute for at most 100 starts.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `workflow_run_request`
   - Columns: `id` PK, `org_id`, `repo` text (`owner/name` in lower case, a repository the hub keeps, listed and coordinated), `action` (`start`, `rerun`), `workflow` text (the file name below `.github/workflows/`), `branch` text, `number` integer NULL (the open pull request whose head branch it is), `head_sha` text, `heavy` boolean,
@@ -2605,6 +2611,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - A review carried over to a later head (migration `20261226150000_review_carry`, [ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)): the kind `carried_review` with `carried_from` → `pull_record`, `carried_head` text (the reviewed SHA, never `head_sha`) and `carried_proof` (`patch`, `lists`), the three set exactly on such a record (`pull_record_carried_facts`).
     Unique (`repo_id`, `number`, `head_sha`, `run`) WHERE `kind` = `carried_review` (`pull_record_carried`), and unique (`pull_id`, `head_sha`, `run`) of the same kind (`pull_record_outside_carried`).
     It has the run, passes, models and `automerge_class` of its review and no findings; written by `agent_hub.records.store.carry_record`.
+- Table: `pull_record_wait` [AO] **(new, [ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md))**
+  - Columns: `operation_id` uuid PK, `org_id` uuid, `first_at` timestamptz
+  - Notes: since migration `20261229224200_pull_record_wait`: when a verdict that waits for an observation of the hub first came, in the hub's own time (`agent_hub.records.awaited`).
+    Written once, after the registration it belongs to was rolled back, so it names an operation the hub may not hold and has no reference; read by its key alone.
 - Table: `pull_record_comparison` [AO] **(new, [ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md))**
   - Columns: (`record_id` → `pull_record`, `head_sha`) PK, `org_id`, `repo_id` → `core_repo` NULL, `pull_id` → `pull_record_pull` NULL, `number`, `run` smallint (1, 2), `reviewed_head`, `old_base` and `new_base` NULL, `proof` NULL (`patch`, `lists`), `reason` NULL (`own_commit`, `other_branch`, `too_many`, `own_change`, `too_large`, `unreadable`, `retargeted`), `at`
     `old_base` is the old merge base of the oldest merge since the reviewed head and `new_base` the new one of the last merge compared; without a merge both are that of the head
@@ -2617,7 +2627,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `pull_record_pull` **(new, [pull request records](../pull-request-records.md), last step)**
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` (`owner/name` in lower case), `number`, `head_sha`, `task_id` → `task`, `head_at`, `open_blockers` and `todos_left` integer NOT NULL default 0 (each CHECK >= 0), `created_at`, `updated_at`
   - Keys: unique (`org_id`, `repo`, `number`) (`pull_record_pull_key`); index (`org_id`, `repo`, `head_sha`) (`pull_record_pull_head`, migration `20261224090004_pull_record_pull_head`), the read of a head without a number of `GET /v1/device/core-reviews/{owner}/{name}/{head}`
-    Index (`org_id`, `head_at`) (`pull_record_pull_head_at`, migration `20261226150000_review_carry`), the pass that compares new heads (ADR-2930)
+    Index (`org_id`, `head_at`) (`pull_record_pull_head_at`, migration `20261226150000_review_carry`), the pass that compares new heads (ADR-2930), of the hub before `pull_record_pull_head_named`
+    Index (`org_id`, `GREATEST(head_at, head_moved_at)`) (`pull_record_pull_head_named`, migration `20261229161742_pull_record_pull_head_read`), the same pass since then
   - Notes: since migration `20261223213000_pull_record_pull`: one pull request outside the core repositories of one organization, behind the switch `pull_records_all_repositories`.
     Written only from the involvement rows of `github.create_pull_request`, `github.push` and `github.rebase` (role `rebased`, its new head) a device registers (`agent_hub.records.outside.note`), never from a review: head and task as the device names them, an older registration that arrives later changes nothing (`head_at`).
     The counts are changed by `agent_hub.records.store.insert_record` in the transaction of a review record, and by a new head; no read counts.
@@ -2640,6 +2651,20 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_built_at` timestamptz: the time of the last build; `merge_asked` text (a SHA): the head the job last asked the merge executor for, so it asks once per head.
     Partial index `pull_record_pull_merge_due` (`org_id`, `updated_at`, `id`) of the open rows the last read names no draft, green and mergeable, and `pull_record_pull_merge_ready` (`merge_built_at`, `id`) of the open rows with a build and no failure.
     The history trigger keeps no version for a change of the six columns alone, and `hub.merge_request.origin` also admits `records_outside`.
+    Since migration `20261229161742_pull_record_pull_head_read` ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)):
+    `head_read_at` timestamptz NULL: the start of the newest read of the hub's own that named the head the row keeps, never of a session's read; the history trigger keeps no version for a change of it alone.
+    `head_seen_at` timestamptz NULL: when the hub accepted the session's read that moved the row to its head.
+    `registered_at` timestamptz NULL: the time of the newest registration while a session's read alone names the head, null otherwise; `head_at` is then 1970, so the hub before ADR-4405 does not compare the row's reviews and reads nothing of GitHub because of a verdict.
+    The trigger `pull_record_pull_registered` (BEFORE UPDATE, per row) compares a registration that hub writes with `registered_at`: one that ended no later changes nothing, a newer one takes the row and empties the column.
+    `head_seen_at` makes no row due for a read of the hub, and while `registered_at` is set the comparison of earlier reviews (`agent_hub.pulls.review_carry`) waits for the hub's own read of the head or a registration that names it, however late that one arrives.
+    `head_confirmed_at` timestamptz NULL: when the hub accepted the newest session's read that named the head the row kept already; no older read moves the row, it makes no row due, and the history trigger keeps no version for a change of it alone.
+    `head_moved_at` timestamptz NULL: the start of the hub's own read that moved the row to its head or confirmed one a session's read alone had named.
+    `left_read_at` timestamptz NULL: the newest of `head_read_at`, `head_seen_at`, `head_confirmed_at` and `head_moved_at` the row has lost with a head it left; it orders the reads and keeps no head against a registration.
+    The trigger `pull_record_pull_left` (BEFORE UPDATE, per row) empties each of these four that the write does not set, in every write that changes `head_sha`, whichever hub code writes, so none of them ever speaks for another head than the kept one.
+    `noted_by` uuid NULL: the operation of the newest registration, whose row of `pr_involvement` carries the opaque tag of the pull request, so a session's read is proven to be one of the same pull request; null on an older row.
+    `head_observed` text NULL and `head_observed_at` timestamptz NULL: the head and the time of the hub's newest read that showed one, once a later read that failed or showed none emptied `facts`.
+    The trigger `pull_record_pull_observed` (BEFORE UPDATE, per row) writes them, whichever hub code reads, so no session's read older than that read moves the row, also after a rollback; until then `facts` and `read_at` say the same.
+    A read moves `head_sha` to the head GitHub named only when it began after the newest read and at least five minutes after the newest registration; no read changes the time of the newest registration (`registered_at`, else `head_at`), so a registration that arrives after a read is compared with registrations alone.
   - Since migration `20261224133446_pull_record_pull_recheck`, behind the same switch: `pull_record_pull_due` is made anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour, until `read_due_at` is `infinity` after a week without a change.
     Partial indexes `pull_record_pull_ready_claimed` (`updated_at`, `id`) of the Readies `claimed` or `reverting` and `pull_record_pull_light_claimed` (`updated_at`, `id`) of the starts `claimed`, which the jobs settle after a stop of the hub.
   - Since migration `20261224160514_pull_record_pull_merge_built` (#2598), behind the same switch: `pull_record_pull_merge_due` is made anew as (`org_id`, `merge_built_at` NULLS FIRST, `id`) over the same rows, so the reader builds a row never built first, then the oldest build.
@@ -2666,9 +2691,40 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a core pull request a person ignores in their own reads (hub migration `20261214222314_core_pull_ignore`): at most 500 active per person and organization; the reads of ADR-1137 section 7 leave it out of that person's counts, list and feed; a removal is a mark (E-66).
 - Table: `core_pull_next` **(new, ADR-3368)**
   - Columns: `pull_id` PK → `core_pull`, `org_id`, `wgs` uuid[] (the workgroups `work` names: of the task and of the merge request), `work` jsonb, `outside` jsonb, `changed_at` timestamptz; writer grants SELECT, INSERT, UPDATE
-  - Notes: what happens next on each open pull request, exactly as `GET /v1/orgs/{org}/pulls/open-all` answers it (hub migration `20261228113748_core_pull_next`, [KONZEPT E-101](../KONZEPT.md#e-101)): `work` for a caller who reads all of `wgs`, `outside` for every other one.
-    Written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) when the answer changed, `changed_at` the time of that; a pull request that is no longer open keeps its last row.
+  - Notes: what happens next on each open pull request, as a hub from before `core_pull_shown` held it writes and answers it (hub migration `20261228113748_core_pull_next`, [KONZEPT E-101](../KONZEPT.md#e-101)): `work` for a caller who reads all of `wgs`, `outside` for every other one.
+    Since `20261229140500_pull_figures` the hub neither writes nor reads it; it stays for the hub of the release before, during a deployment and after a rollback.
     Derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it: a restored hub works it out again.
+- Table: `core_pull_shown` **(new, ADR-1516 section 13)**
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `wgs` uuid[], `work` jsonb, `outside` jsonb, `stored_at`
+    The writer has the grants SELECT, INSERT, UPDATE.
+  - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
+  - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as the next five tables), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
+    `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
+    `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
+    This table and the next five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
+- Table: `core_pull_counted` **(new, ADR-1516 section 13)**
+  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current, worked_at}]` in the setting's order), `size`, `uncounted`, `known`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
+  - Notes: the repositories of the setting and whether each has a current count; `size` is their number, `uncounted` the number of those without one, and `known` says that at least one has one, so the totals are known.
+    A repository gets a current count from a pass that worked out every open pull request of it while its read is current; `worked_at` is the time of the last such pass, null before the first one.
+    It keeps the count while its read is current and `worked_at` is at most 10 minutes back; once lost, only such a pass gives it back.
+    So the last facts of a pull request the hub cannot work out again are shown as present ones no longer than that.
+    `counted_at` is when a pass last worked out every open pull request of the repositories with a current read and checked the figures against the rows.
+    The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
+- Table: `core_pull_figure` **(new, ADR-1516 section 13)**
+  - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`), `age` (`all`, `24h`, `3d`, `7d`), `kind` (`all`, `feature`, `release`), `name` (`open`, `state`, `next`, `repo`, `no_task`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE
+  - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `age`, `kind`, `name`, `key`) (`core_pull_figure_once`)
+  - Notes: how many counted rows of `core_pull_shown` a scope holds; `wg_id` null is the whole setting, and `key` the state (also `review`, both states of a review), the next actor or the repository's ID.
+    A figure without a row is 0.
+- Table: `core_pull_open_slot` **(new, ADR-1516 section 13)**
+  - Columns: PK (`org_id`, `slot`), `state` (`complete`, `partial`, `missing`), `state_aged` (the same for the figures by age, `absent` for a complete slot from before them); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
+  - Notes: each slot of the chart, settled once by the job `pulls.open_history` from `core_pull_open_snapshot`, also one without a snapshot.
+- Table: `core_pull_open_point` **(new, ADR-1516 section 13)**
+  - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`; a user, never an agent), `slot`, `open` (above 0), `older_24h`, `older_3d`, `older_7d` NULL; writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
+  - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `wg_id`, `person_id`, `slot`) (`core_pull_open_point_once`), FK (`org_id`, `slot`) → `core_pull_open_slot`
+  - Notes: the chart's points per scope; a complete slot without a point of the scope is 0.
+- Table: `core_pull_open_window` **(new, ADR-1516 section 13)**
+  - Columns: PK (`org_id`, `days`, `age`), `first_at`, `latest_at`, `begins`, `ends`, `slots`, `complete`, `gaps`, `absent`, `stale`, `age_since` NULL; writer grants SELECT, INSERT, UPDATE
+  - Notes: what the page says beside the chart of a window of 1, 7 or 30 days and an age, written by the job `pulls.open_history` alone when it changed.
 - Table: `core_pull_overview` **(new, ADR-1516)**
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
@@ -2691,7 +2747,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_open_snapshot` **(new, ADR-1516 section 8)**
   - Columns: `id` PK, `org_id` (no FK), `slot` (the start of its 30 minutes), `at`, `repos` text[] (the setting at that time), `total` NULL, `uncounted`, `complete`, `unattributed` NULL (set exactly for a complete row); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Keys: UNIQUE (`org_id`, `slot`)
-  - Notes: the open pull requests of the setting at one slot, from the counts of `GET /v1/orgs/{org}/pulls/open-counts` in one transaction of REPEATABLE READ, written by the job `pulls.open_history` (hub migration `20261219191842_core_pull_open_history`).
+  - Notes: the open pull requests of the setting at one slot, written by the job `pulls.open_history` (hub migration `20261219191842_core_pull_open_history`).
+    The job counts them itself from `core_pull`, with the workgroup and person of their responsible tasks and their ages, in one transaction of REPEATABLE READ, and never copies the stored figures (`core_pull_figure`).
 - Table: `core_pull_open_person` **(new, ADR-1516 section 8)**
   - Columns: `snapshot_id` → `core_pull_open_snapshot`, `org_id`, `slot`, `person_id`, `wg_id` (no FK), `open` (above 0); PK (`snapshot_id`, `person_id`, `wg_id`); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
   - Keys: index (`org_id`, `person_id`, `slot`) INCLUDE (`wg_id`, `open`)
@@ -3508,6 +3565,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     So does that of a device's asks for the answer of a log query, `POST /v1/device/loki/query` (ADR-1191, `readwait.LOKI_ROUTE`, migration `20261227081000_audit_wait_loki`); the rows `loki.read` of its admission and outcome are appended as before.
     So does that of a report of the pull request watch, `POST /v1/device/pr-watch` (ADR-1191 V17, `readwait.PR_WATCH_ROUTE`, migration `20261227153000_audit_wait_pr_watch`), stored in the report's own transaction (`agent_hub.http.writelog.append_first`); its rows `pr.conflict` and `pr.auto_merge` are appended as before.
     So does that of the page of the tasks of a pull request for more tags than an address carries, `POST /v1/me/pr-involvement` (LISTS-TOOK-PART-MADE, `readwait.PR_INVOLVEMENT_ROUTE`, migration `20261229040300_audit_wait_pr_involvement`), which stores nothing else.
+    So do those of the searches of a list by a text in the body (LISTS-VIEWS, `readwait.SEARCH_ROUTES`, migration `20261230061049_audit_wait_list_search`), which store nothing else either.
     So does that of `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and `POST /v1/device/run-placements/cancel` (ADR-1191 V23 and V66, `readwait.WORK_START_ROUTES`, migration `20261226103900_audit_wait_work_start`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.

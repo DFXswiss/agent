@@ -389,8 +389,9 @@ def test_a_definite_refusal_ends_that_installation_and_no_other(
     assert outcome[7373] == code
     assert isinstance(outcome[8484], Further)
     assert _code(made) == "repo_outside_account"
-    with pytest.raises(DfxAppError):  # also a client made before
+    with pytest.raises(DfxAppError) as raised:  # also a client made before
         client.request("GET", f"/repos/{GIFT}/pulls")
+    assert raised.value.code == "head_read_unverified"  # `cistatus.NO_CLIENT` holds what a start can get here
     assert not [kept for kept in made.kept_keys() if kept.installation_id == 7373]
     assert _rest(_reader(world, made), "third-org/site").data == {}
     _own_works(world, made)
@@ -837,7 +838,8 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
     """One order of `ORDERS` through the steps of `verify_further` - the number of the check taken under the lock when
     it is sent, GitHub's answer (`_named`) at `E` with the state of that moment, its withdrawal and right after it its
     listing (`_installed`) at `W`, as `verify_further` runs them, and its result taken under the lock (`_take_further`)
-    at `R` (Review 1 of #4443: so a result listed before a change is taken after it) - with a write after every step.
+    at `R` (Review 1 of #4443: so a result listed before a change is taken after it) - with a write after every step,
+    of `merge.workflows`, whose token is never kept, and of `merge`, whose token is kept (Review 2 of #4443).
     Every step after which a write carried `workflows: write` while GitHub no longer granted it for the repository, or
     a token of that scope was kept, or the kept verification grants `workflows` above the bound of the rule where a
     check is taken (`_wider`), which a refusal of the GitHub double would hide (Review 2 of #4431), or a good result
@@ -882,6 +884,7 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
             if not isinstance(result, Further) and result not in TRANSIENT:
                 refused.append(index)
         handed = _workflows_handed(made)
+        _merge_handed(made)  # a token that is kept, so a refusal that keeps it shows (Review 2 of #4443)
         kept = [item for item in made.kept_keys() if ("workflows", "write") in item.permissions]
         if (handed and not granted_now) or kept or _wider(made, shown, taken):
             level = _kept_level(made, "workflows")
@@ -1184,6 +1187,56 @@ def test_a_result_cut_by_an_older_answer_is_asked_again_at_the_next_reach(world:
     assert found[1] is False
     assert _kept_level(made, "contents") == "write"
     assert _merge_handed(made)
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # to-do 1: the newer check reads before the grant, publishes it and its listing fails; the older check's result
+        # is cut by the first ceiling already, so the second changes nothing more, and it is cut all the same
+        ("narrow", "A+", "B+", "Br", "wide", "Ar", "Aw", "Bw", "Bf", "Ak", "X"),
+        # the same decision in the next cell: the newer check reads before the grant and is taken, the older one reads
+        # it after and is kept out by that take; it read more than is kept, so it is asked again
+        ("narrow", "A+", "B+", "Br", "Bw", "Bk", "wide", "Ar", "Aw", "Ak", "X"),
+    ],
+)
+def test_a_result_cut_or_kept_out_is_asked_again_whatever_ceiling_cut_it(
+    world: World, key: rsa.RSAPrivateKey, steps: tuple[str, ...]
+) -> None:
+    """Review 2 of #4443: whether a later answer cut the good result is judged against the result as it was read,
+    across all ceilings together, and an older good result that the newer take keeps out leaves the installation open
+    where it read a wider grant (`_agrees`). The next `reach` asks again and brings the grant back. Red at 9ca0e4cd: the
+    first order cleared the open mark, as the late ceiling changed nothing after the first one had cut; the second kept
+    out the wider grant as agreeing, as both results were good."""
+    made = _verified(world, key)
+    assert _fenced(world, made, steps) == ([False], ["read"])
+    assert made.further_pending()
+    found = made.reach()
+    assert found is not None
+    assert GIFT in found[0]
+    assert _kept_level(made, "contents") == "write"
+    assert _merge_handed(made)
+
+
+@pytest.mark.parametrize("relisted", [True, False])
+def test_an_older_listing_kept_out_reopens_only_where_it_lists_other_repositories(
+    world: World, key: rsa.RSAPrivateKey, *, relisted: bool
+) -> None:
+    """Review 2 of #4456 (`_agrees`): with the same permissions, the newer check B lists without `shop` and is taken;
+    the older check A lists after `shop` is selected again and is kept out by that take. Its other list leaves the
+    installation open, and the next `reach` brings `shop` back and closes it. Two equal listings open nothing. Red
+    without the comparison of the repositories in `_agrees`: the kept-out listing counted as agreeing."""
+    made = _verified(world, key)
+    before, after = ("unlist",), ("relist",) if relisted else ()
+    steps = (*before, "A+", "B+", "Br", "Bw", "Bk", *after, "Ar", "Aw", "Ak", "S")
+    assert _fenced(world, made, steps) == ([False], [])
+    assert made.further_pending() is relisted
+    found = made.reach()
+    assert found is not None
+    assert (GIFT in found[0]) is relisted
+    assert not made.further_pending()
+    assert _reached(made) is relisted
+    assert _kept_level(made, "contents") == "write"
 
 
 @pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])

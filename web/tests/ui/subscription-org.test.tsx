@@ -399,6 +399,38 @@ describe('while the list of the organization is read again', () => {
     expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
   });
 
+  it('says why the card kept for its open form could not be read, and keeps what was typed', async () => {
+    const seat = (index: number) => `0190f000-0000-7000-8000-0000000008${String(index).padStart(2, '0')}`;
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      for (let index = 1; index <= 10; index += 1) await world.put(seat(index), body({ name: `Seat ${index}` }));
+    });
+    await screen.findByTestId('orgmanage.list');
+    const open = await act(P2, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // it waits for nobody any more, so the first ones name it no longer: it is read by its ID, and that fails
+    w.needs.clear();
+    const handle = w.hub.handle.bind(w.hub);
+    let failing = true;
+    w.hub.handle = (method, id, sent) => {
+      if (failing && method === 'GET' && id === P2) throw new HubError('unavailable', 503);
+      return handle(method, id, sent);
+    };
+    const other = rows('orgmanage.list').find((id) => id !== P2)!;
+    fireEvent.click((await act(other, 'edit')).getByTestId('subcard.save'));
+    const failed = await screen.findByTestId('orgmanage.failed');
+    expect(failed).toHaveTextContent('Not all subscriptions could be loaded');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(rows('orgmanage.list')).toContain(P2);
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+    failing = false;
+    fireEvent.click(screen.getByTestId('orgmanage.retry'));
+    await waitFor(() => expect(screen.queryByTestId('orgmanage.failed')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('orgmanage.loading')).toBeNull());
+    expect(rows('orgmanage.list')).toContain(P2);
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+  });
+
   it.each(OPEN)('does the same in the full list, where the $provider card passes the filter', async ({ id }) => {
     const w = await page({}, (org) => `/subscriptions/manage/all?org=${org}&state=logged_in`, eight);
     await screen.findByTestId('orgmanage.all.rows');

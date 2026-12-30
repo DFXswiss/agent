@@ -149,6 +149,7 @@ DETAIL_KEYS = frozenset(
         "holder",
         "until",
         "compared",
+        "wg_id",
     }
 )
 INTERNAL_ERROR = "unavailable"

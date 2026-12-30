@@ -140,7 +140,7 @@ jobs:
       - run: npm run build
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
+        if: always() && (steps.branch.outcome == 'success' || inputs.commit != '') && github.event_name == 'workflow_dispatch'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -270,7 +270,7 @@ jobs:
           if-no-files-found: warn
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
+        if: always() && (steps.branch.outcome == 'success' || inputs.commit != '') && github.event_name == 'workflow_dispatch'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -406,7 +406,7 @@ jobs:
       - run: python3 -I scripts/light_consistency.py launcher
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
+        if: always() && (steps.branch.outcome == 'success' || inputs.commit != '') && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web / e2e static (workflow_dispatch)

@@ -98,7 +98,7 @@ REASONS = (
 """Every reason the check names (module docstring)."""
 RETIRED = ("not_preparer",)
 """Reasons an audit row of an earlier hub may keep, which a repetition of its registration still answers."""
-ACCEPTING = review_records.ACCEPTING
+ACCEPTING = ("not_core", "not_kept")
 """The reasons that store no record and refuse nothing: the comment is posted (module docstring)."""
 
 PULL = (

@@ -20,12 +20,17 @@ Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub
 the owner's connection before the call and outside the timer (`Bench.resets`):
 
 - `POST /v1/workgroups/{wg}/ci-starts`: a new start and a rerun stored (the head's earlier start ended by the reset),
-  and the `duplicate` refusal with its audit row in a transaction of its own;
+  an admin's start past the missing Review 1 of a head without one (`past_review`, ADR-4463), a start of a pull request
+  outside the core repositories (`outside`, judged by its row among `KEPT` of `hub.pull_record_pull` and the links that
+  name it), the refusal of a pull request of another workgroup (`other_workgroup`), and the
+  `duplicate` refusal with its audit row in a transaction of its own;
 - `GET /v1/workgroups/{wg}/ci-starts`: the newest starts of the measured pull request (`cut`), a page `before` one of
   them deep in its history and the largest page (`limit`), each with the total of its starts;
 - `GET /v1/device/ci-starts`: the oldest open starts of the current heads in the device's workgroups (`cut`);
 - `POST /v1/device/ci-starts/{start}`: the first end (`taken`), the same end again (the lost answer), and the end of a
-  start whose head was pushed over (`409 not_the_head`, read by the second statement).
+  start whose head was pushed over (`409 not_the_head`, read by the second statement), and the report of a controller
+  that does not serve the repository (`unserved`), that waits for its poll (`waiting`) or saw the pull request leave
+  (`pull_request_left`).
 
 The plans of the statements on the hub's own table are asserted to read by its indexes, never by a sequential scan."""
 
@@ -76,7 +81,43 @@ SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), %(repo)s, 1 + n 
   FROM generate_series(1, %(others)s) n;
 ANALYZE hub.ci_start
 """
-SEEDED = (*SEEDED_PULLS, "hub.ci_start")
+KEPT = 50_000
+"""The pull requests outside the core repositories the hub keeps, each with one review record, the link its creating
+device named and three involvements."""
+OUTSIDE_VOLUME = """
+INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at, updated_at)
+SELECT gen_random_uuid(), %(org)s, %(wg)s, 'example-org/outside-' || n %% 50, 1 + n / 50, %(head)s, %(task)s, %(now)s,
+  %(now)s, %(now)s FROM generate_series(0, %(kept)s - 1) n;
+INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT gen_random_uuid(), org_id, wg_id, id, number, 'review', head_sha, gen_random_uuid(), task_id, %(now)s, 1, 1,
+  ARRAY['model-one'], 0, 0, 0 FROM hub.pull_record_pull;
+INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)
+SELECT gen_random_uuid(), CASE WHEN number = %(elsewhere)s THEN %(other)s ELSE wg_id END, 1,
+  replace(id::text, '-', '') || repeat('a', 10) || 'A', task_id, gen_random_uuid(), role, repeat('S', 378) || 'Q',
+  %(now)s, %(now)s FROM hub.pull_record_pull, unnest(ARRAY['created', 'pushed', 'reviewed']) role;
+INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)
+SELECT CASE WHEN number = %(elsewhere)s THEN %(other)s ELSE wg_id END, 1,
+  replace(id::text, '-', '') || repeat('a', 10) || 'A', org_id, repo, number, 'device', %(now)s
+  FROM hub.pull_record_pull;
+ANALYZE hub.pull_record_pull;
+ANALYZE hub.pull_record;
+ANALYZE hub.pr_involvement;
+ANALYZE hub.pr_link_pull
+"""
+BARE = "f" * 40
+"""A head of the measured pull request without a Review 1."""
+OUTSIDE = {"repo": "example-org/outside-25", "number": 501, "head_sha": HEAD, "checks": ["ci"]}
+ELSEWHERE = 502
+"""A pull request of the same repository a session of another workgroup created."""
+SEEDED = (
+    *SEEDED_PULLS,
+    "hub.ci_start",
+    "hub.pull_record_pull",
+    "hub.pull_record",
+    "hub.pr_involvement",
+    "hub.pr_link_pull",
+)
 """The tables `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 WHERE = (
     "org_id = %(org)s AND number = %(number)s"
@@ -100,6 +141,9 @@ ROUTES = {
     "POST /v1/workgroups/{wg}/ci-starts (stored)": ("create", "ended_open"),
     "POST /v1/workgroups/{wg}/ci-starts (rerun)": ("rerun", "ended_open"),
     "POST /v1/workgroups/{wg}/ci-starts (duplicate)": ("duplicate", "opened"),
+    "POST /v1/workgroups/{wg}/ci-starts (past_review)": ("past_review", "unreviewed"),
+    "POST /v1/workgroups/{wg}/ci-starts (outside)": ("outside", "ended_open"),
+    "POST /v1/workgroups/{wg}/ci-starts (other_workgroup)": ("elsewhere", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts": ("listed", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts (before)": ("listed_before", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts (limit)": ("listed_most", "ended_open"),
@@ -107,6 +151,9 @@ ROUTES = {
     "POST /v1/device/ci-starts/{start} (taken)": ("taken", "opened"),
     "POST /v1/device/ci-starts/{start} (repeated)": ("taken", "taken_before"),
     "POST /v1/device/ci-starts/{start} (not_the_head)": ("superseded_end", "pushed"),
+    "POST /v1/device/ci-starts/{start} (unserved)": ("unserved", "opened"),
+    "POST /v1/device/ci-starts/{start} (waiting)": ("waiting", "opened"),
+    "POST /v1/device/ci-starts/{start} (pull_request_left)": ("left", "pushed"),
 }
 """Each measured path: its call (`calls`) and the state it starts from (`resets`)."""
 
@@ -142,6 +189,9 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> dict[str, 
     }
     for statement in VOLUME.split(";"):
         owner.execute(statement, seeded)
+    other = str(scene_.draft.default_wg)
+    for statement in OUTSIDE_VOLUME.split(";"):
+        owner.execute(statement, {**values, "kept": KEPT, "elsewhere": ELSEWHERE, "other": other})
     return values
 
 
@@ -149,7 +199,7 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
     """The measured calls by their names in `ROUTES`; `start` is the measured start of the head."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     writer, reader, device = scene_.writer.browser, scene_.reader.browser, checkpoints.client()
-    path, end = f"/v1/workgroups/{scene_.wg}/ci-starts", f"/v1/device/ci-starts/{start}"
+    path = f"/v1/workgroups/{scene_.wg}/ci-starts"
     deep = owner.execute(
         "SELECT id FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s ORDER BY created_at DESC, id DESC"
         " OFFSET %s LIMIT 1",
@@ -194,6 +244,15 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         page = ok(device.get("/v1/device/ci-starts", extensions=NOT_CONTRACT))
         assert (len(page["starts"]), page["cut"]) == (store.DEVICE_SHOWN, True)
 
+    named = (create, rerun, duplicate, listed, listed_before, listed_most, device_open)
+    others = (*device_ends(checkpoints, start), *other_starts(checkpoints))
+    return {call.__name__: call for call in (*named, *others)}
+
+
+def device_ends(checkpoints: Checkpoints, start: str) -> tuple[Callable[[], Any], ...]:
+    """The ends of the measured start and the reports about it by the scene's device."""
+    hub, device, end = checkpoints.outbox.hub, checkpoints.client(), f"/v1/device/ci-starts/{start}"
+
     def taken() -> Any:
         hub.clock.advance(1)
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
@@ -204,8 +263,45 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
         assert (answer.status_code, answer.json()["detail"]["reason"]) == (409, "not_the_head"), answer.text
 
-    named = (create, rerun, duplicate, listed, listed_before, listed_most, device_open, taken, superseded_end)
-    return {call.__name__: call for call in named}
+    def unserved() -> Any:
+        hub.clock.advance(1)
+        body = {"outcome": "refused", "reason": store.NOT_SERVED}
+        assert ok(device.post(end, json=body, extensions=NOT_CONTRACT))["state"] == "open"
+
+    def waiting() -> Any:
+        hub.clock.advance(1)
+        body = {"outcome": "refused", "reason": store.WAITING[0]}
+        assert ok(device.post(end, json=body, extensions=NOT_CONTRACT))["state"] == "open"
+
+    def left() -> Any:
+        hub.clock.advance(1)
+        body = {"outcome": "refused", "reason": store.PULL_LEFT}
+        assert ok(device.post(end, json=body, extensions=NOT_CONTRACT))["state"] == "refused"
+
+    return taken, superseded_end, unserved, waiting, left
+
+
+def other_starts(checkpoints: Checkpoints) -> tuple[Callable[[], Any], ...]:
+    """The starts of ADR-4463: an admin's one past the missing Review 1, one outside the core repositories, and the
+    refusal of one whose pull request another workgroup created."""
+    clock, scene_ = checkpoints.outbox.hub.clock, checkpoints.scene
+    path = f"/v1/workgroups/{scene_.wg}/ci-starts"
+    bare = {**BODY, "head_sha": BARE, "past_review": True}
+
+    def past_review() -> Any:
+        clock.advance(1)
+        assert ok(scene_.admin.browser.post(path, json=bare))["past_review"] is True
+
+    def outside() -> Any:
+        clock.advance(1)
+        assert ok(scene_.writer.browser.post(path, json=OUTSIDE))["repo"] == OUTSIDE["repo"]
+
+    def elsewhere() -> Any:
+        clock.advance(1)
+        refused = scene_.admin.browser.post(path, json={**OUTSIDE, "number": ELSEWHERE}, extensions=NOT_CONTRACT)
+        assert (refused.status_code, refused.json()["detail"]["reason"]) == (409, "other_workgroup"), refused.text
+
+    return past_review, outside, elsewhere
 
 
 def resets(
@@ -219,17 +315,19 @@ def resets(
         """Every start of the measured head ended, so a new one may be asked, and the measured head the head of its
         pull request."""
         owner.execute(f"UPDATE hub.core_pull SET head_sha = %(head)s WHERE {WHERE}", values)
-        owner.execute(
-            "UPDATE hub.ci_start SET state = 'taken', ended_at = %s, device_id = %s"
-            " WHERE org_id = %s AND repo = %s AND number = %s AND state = 'open'",
-            (clock(), device_id, values["org"], REPO, NUMBER),
-        )
+        for repo, number in ((REPO, NUMBER), (OUTSIDE["repo"], OUTSIDE["number"])):
+            owner.execute(
+                "UPDATE hub.ci_start SET state = 'taken', ended_at = %s, device_id = %s"
+                " WHERE org_id = %s AND repo = %s AND number = %s AND state = 'open'",
+                (clock(), device_id, values["org"], repo, number),
+            )
 
     def opened() -> None:
         """The measured start open again, as asked a moment ago."""
         ended_open()
         owner.execute(
-            "UPDATE hub.ci_start SET state = 'open', ended_at = NULL, device_id = NULL, created_at = %s WHERE id = %s",
+            "UPDATE hub.ci_start SET state = 'open', ended_at = NULL, device_id = NULL, reason = NULL,"
+            " unserved_by = NULL, waiting = NULL, created_at = %s WHERE id = %s",
             (clock(), start),
         )
 
@@ -237,6 +335,11 @@ def resets(
         """The measured start open, its head pushed over a moment ago."""
         opened()
         owner.execute(f"UPDATE hub.core_pull SET head_sha = %(pushed)s WHERE {WHERE}", values | {"pushed": "d" * 40})
+
+    def unreviewed() -> None:
+        """The measured head the current one without a Review 1 of it, and no start of it open."""
+        ended_open()
+        owner.execute(f"UPDATE hub.core_pull SET head_sha = %(bare)s WHERE {WHERE}", values | {"bare": BARE})
 
     def taken_before() -> None:
         """The measured start taken by the scene's device a moment ago (the lost answer)."""
@@ -246,7 +349,7 @@ def resets(
             (clock(), device_id, start),
         )
 
-    return {reset.__name__: reset for reset in (ended_open, opened, pushed, taken_before)}
+    return {reset.__name__: reset for reset in (ended_open, opened, pushed, unreviewed, taken_before)}
 
 
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
@@ -276,7 +379,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
     ident, at = start
     device = "00000000-0000-7000-8000-000000000000"
     statements: dict[str, tuple[str, tuple[Any, ...]]] = {
-        "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since)),
+        "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since, False)),
         "OPEN_RERUN": (store.OPEN_RERUN, (org, REPO, NUMBER, HEAD, since, ["e2e"], wg)),
         "ANCHOR": (store.ANCHOR, (ident, wg, REPO, NUMBER)),
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),
@@ -284,6 +387,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
         "TOTAL": (store.TOTAL, (wg, REPO, NUMBER, store.STARTS_TOTAL_MAX + 1)),
         "OPEN_OF_WGS": (store.OPEN_OF_WGS, ([wg], since, store.DEVICE_READ)),
         "END": (store.END, ("taken", None, now, device, ident, [wg], since)),
+        "UNSERVED": (store.UNSERVED, (device, ident, [wg], since)),
         "ONE": (store.ONE, (ident, [wg])),
     }
     found = {name: owner.execute("EXPLAIN " + sql, params).fetchall() for name, (sql, params) in statements.items()}

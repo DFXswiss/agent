@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.merging import executor, requests
 from agent_hub.personacts import offers, settle, store
@@ -560,7 +561,7 @@ def test_a_merge_the_facts_show_wins_over_a_lost_answer(checkpoints: Checkpoints
 
 def _waiting(release: Release, *, stopped: bool) -> str:
     """A live request of the hub's executor for the release pull request that waits for the hub's facts after a
-    refusal that may hide a merge (`merge_unconfirmed`), stopped by a cancel when `stopped` (`executor.STOPPED`)."""
+    refusal that may hide a merge (`merge_unconfirmed`), stopped by a cancel when `stopped` (`executor.WAITING`)."""
     ident = str(uuid4())
     release.desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
@@ -706,9 +707,109 @@ def test_a_live_request_that_is_not_stopped_still_holds_the_pull_request(checkpo
     assert _requests(release) == {waiting: ("queued", "merge_unconfirmed", False, None)}
 
 
+def _stopped_in_place(release: Release, ident: str) -> None:
+    """The request `ident` the approval ordered becomes the executor's request of that order which a cancel stopped
+    while it waits for the hub's facts after a refusal that may hide a merge (`executor.WAITING`): linked to the
+    release request, of no act of a person's own account but of a grant, as `_waiting` (`merge_request_check1`)."""
+    release.desk.execute(
+        "UPDATE hub.merge_request SET person_act = NULL, grant_id = %s, reason = 'merge_unconfirmed',"
+        " cancel_requested = true, unconfirmed_at = now() WHERE id = %s",
+        uuid7(),
+        ident,
+    )
+
+
+def test_the_same_text_approved_again_replaces_its_own_stopped_request(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4445 at 3f45d4e5, finding 4 (never stricter than GitHub): the request the approval of a release text
+    ordered waits for the hub's facts and the person stopped it. Approving the same text again in person, with the
+    key that approved it and a new gesture of that key, ends the stopped request `cancelled` with `superseded` and
+    orders the person's own merge in its place, marked as one that may hide the stopped request's merge. Nothing is
+    loosened: the stored gesture given again orders nothing and is answered from the store, a gesture whose signature
+    does not verify is refused, and a request that waits without a cancel still holds the pull request. Red at 3f45d4e5:
+    `409 key_used` (and `request_ordered` for another key) before the replacement was reached."""
+    release = Release(checkpoints)
+    first = release.key.approve(release.text)
+    status, body = release.approve(*release.own()["conditions"], signature=first)
+    assert (status, body["state"]) == (200, "ordered"), body
+    stopped = str(body["merge_request"]["id"])
+    _stopped_in_place(release, stopped)
+    # the stored gesture given again: answered from the store, nothing ordered
+    status, again = release.approve(*release.own()["conditions"], signature=first)
+    assert (status, str(again["merge_request"]["id"])) == (200, stopped)
+    assert _requests(release)[stopped][:2] == ("queued", "merge_unconfirmed")
+    # a signature over another text with the same key verifies for none
+    forged = release.key.approve(release_text(release.hub.clock() + timedelta(minutes=1)))
+    assert release.approve(*release.own()["conditions"], signature=forged)[0] != 200
+    assert _requests(release)[stopped][:2] == ("queued", "merge_unconfirmed")
+    status, body = release.approve(*release.own()["conditions"], signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+    mine = str(body["merge_request"]["id"])
+    found = _requests(release)
+    assert (found[stopped], found[mine]) == (
+        ("cancelled", requests.SUPERSEDED, False, None),
+        ("queued", None, True, None),
+    )
+    assert _marked(release, mine) is not None
+    [(linked,)] = release.desk.rows("SELECT merge_request_id FROM hub.release_request")
+    assert str(linked) == mine
+
+
+def test_a_cancel_before_the_write_keeps_the_uncertainty_of_the_replaced_request(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4445 at 3f45d4e5, finding 3: the person's own merge took the place of a request a cancel stopped
+    while it waits for the hub's facts, and the person cancels it before the act is written. The cancel only marks it
+    (answered `queued` with the mark), the act is never written (`held`: `cancelled`), and the request ends `merged` by
+    the facts of the stopped request's merge where they come within `settle.UNCLEAR`, else `cancelled` after it, never
+    before. The person's next own merge replaces the marked request at once. Red at 3f45d4e5: the cancel ended the
+    request `cancelled` at once, so a merge proven later was recorded on no request."""
+    release = Release(checkpoints)
+    _waiting(release, stopped=True)
+    request = release.ordered(*release.own()["conditions"])
+    [mine] = [ident for ident, row in _requests(release).items() if row[2]]
+    cancel = f"/v1/workgroups/{checkpoints.scene.wg}/merge-requests/{mine}/cancel"
+    status, body = error(release.writer.browser.post(cancel, json={}))
+    assert (status, body["state"], body["cancel_requested"]) == (200, "queued", True), body
+    assert release.may(request)[1]["reason"] == "cancelled"
+    release.settle(settle.UNCLEAR - timedelta(seconds=1))
+    assert _requests(release)[mine] == ("queued", None, True, None)
+    release.merged_on_github()  # the facts of the stopped request's merge arrive now
+    release.settle()
+    assert _requests(release)[mine] == ("merged", None, True, MERGED)
+    assert release.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+def test_a_cancelled_replacement_ends_cancelled_after_the_wait_or_for_the_next_merge(checkpoints: Checkpoints) -> None:
+    """The other two ends of the marked request of finding 3: without the facts `cancelled` once `settle.UNCLEAR`
+    passed since its mark; and the person's next own merge ends it `cancelled` with `superseded` at once and carries
+    its mark on, so the platform is never stricter than GitHub (the table of ADR-1660 section 4)."""
+    release = Release(checkpoints)
+    _waiting(release, stopped=True)
+    release.ordered(*release.own()["conditions"])
+    [mine] = [ident for ident, row in _requests(release).items() if row[2]]
+    cancel = f"/v1/workgroups/{checkpoints.scene.wg}/merge-requests/{mine}/cancel"
+    assert error(release.writer.browser.post(cancel, json={}))[0] == 200
+    began = _marked(release, mine)
+    envelope, signature = release.sealed(), release.key.approve(release.text)
+    status, body = release.approve(*release.own()["conditions"], sealed=envelope, signature=signature)
+    assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+    again = str(body["merge_request"]["id"])
+    found = _requests(release)
+    assert (found[mine][:2], found[again][:2], _marked(release, again)) == (
+        ("cancelled", requests.SUPERSEDED),
+        ("queued", None),
+        began,
+    )
+    cancel = f"/v1/workgroups/{checkpoints.scene.wg}/merge-requests/{again}/cancel"
+    assert error(release.writer.browser.post(cancel, json={}))[0] == 200
+    waited = release.hub.clock() - began  # the mark carried on: the wait counts from the first one
+    release.settle(settle.UNCLEAR - waited - timedelta(seconds=1))
+    assert _requests(release)[again] == ("queued", None, True, None)
+    release.settle(timedelta(seconds=1))
+    assert _requests(release)[again] == ("cancelled", "cancelled", True, None)
+
+
 def test_a_request_that_is_gone_counts_and_audits_nothing() -> None:
     now = datetime(2026, 12, 28, tzinfo=UTC)
-    found = SimpleNamespace(fetchall=lambda: [(uuid4(), "act_refused", now, None, False)], fetchone=lambda: None)
+    found = SimpleNamespace(fetchall=lambda: [(uuid4(), "act_refused", now, None, None, False)], fetchone=lambda: None)
     connection: Any = SimpleNamespace(execute=lambda _statement, _values: found)
     assert settle.settle(connection, now) == 0
 

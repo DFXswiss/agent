@@ -26,6 +26,7 @@ This step lands in two pull requests, the second being #2399 (the prompts of the
 - Contract: `api/device-operations.response.json` (`review_record`), `ops/objects.json` (`review.verdict` result)
   - Changed (#2434): a `review.verdict` of such a pull request without a row, or from a session of another task than the row's, is accepted with `review_record` `{refused: not_core}`, no longer `not_kept` or `rejected` `not_reviewer`; the review stays a comment.
   - `stale_head` stays a rejection there; the session rules say to give the verdict once more after a few minutes, at most twice in all, and then to keep the review a comment.
+  - Changed (#4405): another task's verdict is accepted with `{refused: other_task}`, `stale_head` follows a read of GitHub, and `head_not_seen` says that none decided the head ([REVIEW-RECORD-NOT-STRICTER](REVIEW-RECORD-NOT-STRICTER.md)).
 
 No body, code or field of an existing answer changes while the switch is off.
 

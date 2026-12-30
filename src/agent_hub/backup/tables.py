@@ -360,6 +360,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pull_record", ORG_ROWS, append_only=True),
     # the comparisons of a new head with the head a review record names (ADR-2930), after the record (foreign key)
     TableRule("pull_record_comparison", ORG_ROWS, append_only=True),
+    # when a verdict that waits for an observation of the hub first came (ADR-4405)
+    TableRule("pull_record_wait", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),
@@ -923,8 +925,33 @@ EXCLUDED: Mapping[str, str] = {
         " trigger of subscription_usage fills them again from the restored rows"
     ),
     "core_pull_next": (
-        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
+        "the next step of every open pull request as a hub from before core_pull_shown held it writes and reads it"
+        " (migration 20261228113748_core_pull_next), derived: the job coordinator.next_steps works it out again"
+    ),
+    "core_pull_shown": (
+        "what a list shows of every open pull request, its next step included (migration"
+        " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
+        " again within seconds"
+    ),
+    "core_pull_counted": (
+        "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "core_pull_figure": (
+        "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
+        " coordinator.next_steps counts them again within seconds"
+    ),
+    "core_pull_open_slot": (
+        "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
+        " hub's job pulls.open_history settles them again from the restored snapshots"
+    ),
+    "core_pull_open_point": (
+        "the points of that chart per workgroup and person (migration 20261229140500_pull_figures), derived: the"
+        " restored hub's job pulls.open_history settles them again from the restored snapshots"
+    ),
+    "core_pull_open_window": (
+        "what that chart says beside its line (migration 20261229140500_pull_figures), derived: the restored hub's job"
+        " pulls.open_history works it out again from the restored snapshots"
     ),
     "core_pull_acts": (
         "what a person may do on each pull request as its page shows it (migration 20261228164000_person_offers),"
@@ -1285,7 +1312,16 @@ EXCLUDED: Mapping[str, str] = {
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
-    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start", "gh_pull_event", "gh_redelivery"}
+    {
+        "github_delivery",
+        "github_delivery_raw",
+        "prompt_route_start",
+        "hub_start",
+        "gh_pull_event",
+        "gh_redelivery",
+        "core_pull_open_slot",
+        "core_pull_open_point",
+    }
 )
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""

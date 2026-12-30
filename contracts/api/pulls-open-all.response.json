@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-all.response.json",
   "title": "GET /v1/orgs/{org}/pulls/open-all response",
-  "description": "ADR-1516 section 10 (contracts/changes/PULLS-EVERY-OPEN.md): one page of every open pull request of the repositories of the organization's setting whose read is current, the feature or the release pull requests, filtered and ordered as asked, at most 50 or the limit of the request. total counts every pull request of the list with the same filters (the figure of the page, from the same statement); uncounted names the repositories of the setting without a current read, whose pull requests no row holds. state is the first state that holds in the order draft, conflict, red, ready, review, waiting; blockers names every stored fact that keeps the pull request from its merge; task and person_id are the responsible task and person, only for a task in a workgroup the caller reads (task_hidden: a responsible task of another workgroup); next names who acts next; work names the next step, who has it, since when and until when (ADR-3368). more says a further page exists, next is the ID to pass as after for it.",
+  "description": "ADR-1516 section 10 (contracts/changes/PULLS-EVERY-OPEN.md): one page of every open pull request of the repositories of the organization's setting with a current count, the feature or the release pull requests or both, filtered and ordered as asked, at most 50 or the limit of the request; every value is stored, worked out before the request (ADR-1516 section 13, contracts/changes/PULLS-OVERVIEW-FIGURES.md). total is the stored figure with exactly the filters of the request, null where the hub keeps none (more than one of state, next, repo and person=none, or age month), for a repo without a current count and before it counted for the first time; uncounted names the repositories of the setting without a current count, whose pull requests no row holds; counted_at is when the hub last checked the figures against the rows. state is the first state that holds of draft, conflict, red, review_defects, review_missing, waiting, ready; a request without form=2 gets review for both review states, person or author for the next actors session and hub, a number for every total, and 409 client_outdated for filters without a stored total and for a person; blockers names every stored fact that keeps the pull request from its merge; task and person_id are the responsible task and person, only for a task in a workgroup the caller reads (task_hidden: a responsible task of another workgroup); next names who acts next, derived together with state and work; age is the largest age the pull request is open for longer than, null within the first 24 hours; work names the next step, who has it, since when and until when (ADR-3368). more says a further page exists, next is the ID to pass as after for it.",
   "type": "object",
   "properties": {
-    "total": { "type": "integer", "minimum": 0 },
+    "total": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
     "uncounted": { "type": "integer", "minimum": 0 },
     "pulls": {
       "type": "array",
@@ -28,7 +28,7 @@
           "updated_at": { "$ref": "../common.json#/$defs/time" },
           "changed_at": { "$ref": "../common.json#/$defs/time" },
           "state": {
-            "enum": ["draft", "conflict", "red", "review", "waiting", "ready"]
+            "enum": ["draft", "conflict", "red", "review_defects", "review_missing", "waiting", "ready", "review"]
           },
           "blockers": {
             "type": "array",
@@ -72,10 +72,11 @@
             "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
           },
           "next": {
-            "enum": ["person", "author", "merge", "ci", "release"]
+            "enum": ["session", "person", "author", "merge", "ci", "hub", "release"]
           },
+          "age": { "enum": ["24h", "3d", "7d", null] },
           "work": {
-            "description": "ADR-3368 (contracts/changes/PULLS-NEXT-STEP.md): what happens next on the pull request, as the hub worked it out and stored it; null until it did so for the first time. kind says which state holds: a running step, an ordered job on its way, a wait for one named event (also for other work of the task that may be for a delivered job), the merge that lies with the owner, idle (none of these: nothing works on it), or hidden (its task lies in a workgroup the caller does not read). step is the next step, or for idle what is missing; unknown holds the hub's own word of a step this contract does not list. by names who has the step, with the ID of the session or operation. since and until are null where the hub does not know them; until is the time by which the state must have ended, for idle the time the hub orders the job again when nobody works on it. overdue says that until passed.",
+            "description": "ADR-3368 (contracts/changes/PULLS-NEXT-STEP.md): what happens next on the pull request, as the hub worked it out and stored it; a pull request without a first answer is in no list yet, so null comes only from a hub before contracts/changes/PULLS-OVERVIEW-FIGURES.md. kind says which state holds: a running step, an ordered job on its way, a wait for one named event (also for other work of the task that may be for a delivered job), the merge that lies with the owner, idle (none of these: nothing works on it), or hidden (its task lies in a workgroup the caller does not read). step is the next step, or for idle what is missing; unknown holds the hub's own word of a step this contract does not list. by names who has the step, with the ID of the session or operation. since and until are null where the hub does not know them; until is the time by which the state must have ended, for idle the time the hub orders the job again when nobody works on it. overdue says that until passed.",
             "anyOf": [
               {
                 "type": "object",
@@ -192,6 +193,7 @@
           "task_hidden",
           "person_id",
           "next",
+          "age",
           "work"
         ],
         "additionalProperties": false
@@ -200,8 +202,11 @@
     "more": { "type": "boolean" },
     "next": {
       "anyOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+    },
+    "counted_at": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
     }
   },
-  "required": ["total", "uncounted", "pulls", "more", "next"],
+  "required": ["total", "uncounted", "pulls", "more", "next", "counted_at"],
   "additionalProperties": false
 }

@@ -13,6 +13,7 @@ the agent's (ADR-095 section 4): the registration and the outbox name the operat
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -88,13 +89,15 @@ def audit_step(
     local_check: str | None = None,
     on_behalf_of: UUID | None = None,
     record: tuple[str, str] | None = None,
+    record_notes: Mapping[str, str] | None = None,
     task_todo: str | None = None,
     task_todo_refused: bool | None = None,
     review_ended: bool = False,
 ) -> None:
     """The audit row `operation.<state>` (module docstring); for a registration that names a record `record` is the
     record's field and what its check (H3f, H3g or H3h) decided (`agent_hub.operations.review_records.outcome`), kept
-    under that field in the detail only when it decided something; `task_todo`, the digest of an accepted to-do
+    under that field in the detail only when it decided something; `record_notes` what the check keeps beside it
+    (`agent_hub.operations.review_records.Decision.notes`); `task_todo`, the digest of an accepted to-do
     registration's clear field (`agent_hub.records.operations.fingerprint`), and `task_todo_refused`, whether the work
     of that registration was refused (`agent_hub.records.operations.refused`), each only where it is given;
     `review_ended`, check H3b ended a review comment (`agent_hub.operations.reviews.ended`), in the detail only when
@@ -121,6 +124,7 @@ def audit_step(
                 "local_check": local_check,
                 **identity_detail(operation.github_identity, operation.triggered_by),
                 **({} if record is None else {record[0]: record[1]}),
+                **(record_notes or {}),
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
                 **({"review_ended": True} if review_ended else {}),

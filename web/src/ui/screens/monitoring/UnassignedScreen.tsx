@@ -76,6 +76,9 @@ export function UnassignedScreen() {
         Row={TreeRowView}
         same={sameRow}
         rowAttributes={treeRowAttributes}
+        // a VM stands with the rows of its opened sessions, so the rows are no number of the entries; the hub's number
+        // of them stands at the link that leads here
+        uncounted
         ready={input !== null}
         empty={
           input === null ? (

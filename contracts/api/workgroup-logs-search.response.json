@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-logs-search.response.json",
+  "title": "POST /v1/workgroups/{wg}/logs/search response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/logs/search (03-api.md section 4.5, LISTS-VIEWS): one page of the log queries of the workgroup whose LogQL text holds `q`, in the order asked for, as GET /v1/workgroups/{wg}/logs answers them and without a total, for the hub counts no hits.",
+  "type": "object",
+  "properties": {
+    "released": {
+      "type": "boolean"
+    },
+    "set_by": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "configured": {
+      "type": "boolean"
+    },
+    "queries": {
+      "type": "array",
+      "items": {
+        "$ref": "workgroup-logs.response.json#/$defs/query"
+      },
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; a page may hold fewer rows than `limit`, even none, while it is set"
+    }
+  },
+  "required": [
+    "released",
+    "set_by",
+    "set_at",
+    "configured",
+    "queries",
+    "next_before"
+  ],
+  "additionalProperties": false
+}

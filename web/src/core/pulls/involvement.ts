@@ -412,14 +412,16 @@ async function involvedIn(
 }
 
 /** The page behind `before` (null: the first one) of the tasks involved in the pull request of `target` in `wg` (module
- *  comment): the list page. */
+ *  comment): the list page, with `oldest` in the hub's order the other way round. */
 export const readInvolvement = (
   context: TasksContext,
   org: string,
   wg: string,
   target: Target,
   before: string | null = null,
-): Promise<Involvement> => involvedIn(context, org, wg, target, (held) => readTookPart(context, held, before, false));
+  oldest = false,
+): Promise<Involvement> =>
+  involvedIn(context, org, wg, target, (held) => readTookPart(context, held, before, false, TASKS_PAGE, oldest));
 
 /** The first ten of these tasks (`readFirstPart`): what an opened row shows. */
 export const firstInvolved = (context: TasksContext, org: string, wg: string, target: Target): Promise<Involvement> =>

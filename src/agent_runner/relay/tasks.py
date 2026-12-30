@@ -93,6 +93,7 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
         enqueue=env.outbox.enqueue,
         clock=env.clock,
         log=lambda text: _line(context, text),
+        newest=lambda: env.desired,
     )
     found.runs = runs.Runs(
         executor=found.executor,
@@ -102,6 +103,7 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
         enqueue=found.enqueue,
         cost=lambda model, counts: int(env.catalog.list_cost_micro_usd(model, counts)),
         log=found.log,
+        newest=found.state,
     )
     setattr(context, ATTRIBUTE, found)
     return found

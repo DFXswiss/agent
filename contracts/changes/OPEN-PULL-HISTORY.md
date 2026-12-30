@@ -3,6 +3,7 @@
 Owner order of 2026-12-19 for the Pull Requests page: a line chart of the open pull requests at each time, at the very top, for everyone or the chosen responsible person ([ADR-1516](../../docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 8).
 
 Additive contract change (ADR-027 section 3); the web client comes with the hub.
+Since [PULLS-OVERVIEW-FIGURES](PULLS-OVERVIEW-FIGURES.md) the job stores what the chart shows, and a person is counted within one workgroup.
 
 ## API
 

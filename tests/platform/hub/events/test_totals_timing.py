@@ -1,6 +1,7 @@
 """U-HUB-events (timing, rule E-87, ADR-1191 sections 2 and 6): the lists that name their total answer within 100 ms on
 every single call at a volume like production's: `GET /v1/orgs/{org}/invites` (also filtered),
-`GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`,
+`GET /v1/platform/invites` (every invitation, and a user's own ones), `GET /v1/workgroups/{wg}/logs`, the searches of
+these two (`POST <list>/search`),
 `GET /v1/workgroups/{wg}/agent-profiles`, `GET /v1/me/audit` and the history of a merge request in
 `GET /v1/orgs/{org}/audit`.
 
@@ -33,6 +34,7 @@ import pytest
 from agent_hub.audit import query as audit_query
 from agent_hub.crypto.encoding import format_time
 from agent_hub.events.tally import TOTAL_MAX
+from agent_hub.http import limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase
@@ -145,8 +147,11 @@ class Estate:
 
 
 @pytest.fixture
-def estate(world: World, owner: psycopg.Connection[Any]) -> Estate:
+def estate(world: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Estate:
     """The seeded lists; their bulk inserts are the test's own SQL (`tests/platform/hub/statement_budget.py`)."""
+    # the test measures the routes, not the rate limits of one client; before the first request, which fills its bucket
+    for kind in limits.PER_MINUTE:
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     with statement_budget.fixture_setup("estate"):
         found = Estate(world, owner)
     return found
@@ -180,6 +185,15 @@ def _invitations(estate: Estate, measure: Measure) -> None:
     measure(estate.founder, platform, "invites", 200, MORE, limit="200", before=first["next_before"])
     measure(estate.heavy, platform, "invites", 10, MORE, limit="10")
     measure(estate.nobody, platform, "invites", 0, 0, limit="10")
+    # the oldest first, and a search no invitation fits: a full window without a row and without a total (LISTS-VIEWS)
+    for actor in (estate.founder, estate.heavy):
+        first = measure(actor, platform, "invites", 200, MORE, limit="200", sort="oldest")
+        measure(actor, platform, "invites", 200, MORE, limit="200", sort="oldest", before=first["next_before"])
+        for sort in ("newest", "oldest"):
+            first = measure(actor, platform, "invites", 0, None, limit="200", sort=sort, q="no such ID")
+            measure(
+                actor, platform, "invites", 0, None, limit="200", sort=sort, q="no such ID", before=first["next_before"]
+            )
 
 
 def _logs_and_profiles(estate: Estate, measure: Measure) -> None:
@@ -187,6 +201,14 @@ def _logs_and_profiles(estate: Estate, measure: Measure) -> None:
     logs = f"/v1/workgroups/{wg}/logs"
     first = measure(estate.founder, logs, "queries", 10, MORE, limit="10")
     measure(estate.founder, logs, "queries", 200, MORE, limit="200", before=first["next_before"])
+    # LISTS-VIEWS: the oldest first, every row a hit, and none
+    first = measure(estate.founder, logs, "queries", 200, MORE, limit="200", sort="oldest")
+    measure(estate.founder, logs, "queries", 200, MORE, limit="200", sort="oldest", before=first["next_before"])
+    for sort in ("newest", "oldest"):
+        for count, asked in ((200, {"q": "XX", "outcome": "ok"}), (0, {"q": "error"}), (0, {"outcome": "running"})):
+            first = measure(estate.founder, logs, "queries", count, None, limit="200", sort=sort, **asked)
+            behind = first["next_before"]
+            measure(estate.founder, logs, "queries", count, None, limit="200", sort=sort, before=behind, **asked)
     profiles = f"/v1/workgroups/{wg}/agent-profiles"
     whole = len(estate.founder.browser.get(profiles).json()["profiles"])
     measure(estate.founder, profiles, "profiles", min(10, whole), whole, limit="10")
@@ -219,6 +241,12 @@ def _account_audit(estate: Estate, measure: Measure) -> None:
         first = measure(user, audit, "rows", 10, MORE, limit="10")
         measure(user, audit, "rows", 200, MORE, limit="200", before=first["next_before"])
         measure(user, audit, "rows", 50, None)
+    # the oldest first (LISTS-VIEWS), over every time and in the window that ends far in the past
+    for user, counted in ((estate.heavy, MORE), (estate.medium, older)):
+        for window, total in (({}, MORE), (past, counted)):
+            first = measure(user, audit, "rows", 200, total, limit="200", sort="oldest", **window)
+            behind = first["next_before"]
+            measure(user, audit, "rows", 200, total, limit="200", sort="oldest", before=behind, **window)
 
 
 def _history(estate: Estate, measure: Measure) -> None:
@@ -276,18 +304,23 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     figures = {"the history of a merge request, cold": _cold_history(estate)}
 
     def measure(actor: Actor, path: str, rows: str, count: int | None, total: int | None, **query: str) -> Any:
-        """`count`: the rows of the page, None where its time decides how many it holds."""
+        """`count`: the rows of the page, None where its time decides how many it holds. With `q` it is the search of
+        the list, whose text goes in the body (LISTS-VIEWS)."""
         answers: list[Any] = []
+        method = "POST" if "q" in query else "GET"
 
         def call() -> None:
-            response = actor.browser.get(path, params=query)
+            if method == "POST":
+                response = actor.browser.post(f"{path}/search", json={**query, "limit": int(query["limit"])})
+            else:
+                response = actor.browser.get(path, params=query)
             assert response.status_code == 200, response.text
             answers.append(response.json())
 
         ask: Callable[[], None] = call
         hub, client = _at_hub(hub_time, ask)
         shown = {name: value if name != "before" else "..." for name, value in query.items()}
-        name = f"GET {path} {shown} ({count} rows, total {total})"
+        name = f"{method} {path} {shown} ({count} rows, total {total})"
         figures[name] = max(hub)
         print(f"{name}: at the hub {max(hub) * 1000:.1f} ms, at the client {max(client) * 1000:.1f} ms")
         assert all(answer.get("total") == total for answer in answers), name

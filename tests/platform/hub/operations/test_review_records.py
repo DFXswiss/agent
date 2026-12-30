@@ -290,6 +290,14 @@ def test_nothing_compares_the_record_with_the_comment(ops: Ops, result: str, def
     assert not hasattr(store, "count_agreement")
 
 
+def reconciled_after(ops: Ops, body: dict[str, Any]) -> None:
+    """`body`, a verdict of another head than the kept one, came and waits (`503`, ADR-4405); a reconciliation of the
+    core repository that began after it left the row at its head, so the next registration of it is decided."""
+    waiting = ops.register(body)
+    assert waiting.status_code == 503, waiting.text
+    ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", ops.hub.clock() + timedelta(seconds=1))
+
+
 @in_addition
 @pytest.mark.parametrize(
     ("change", "reason"),
@@ -309,6 +317,8 @@ def test_a_record_out_of_the_rules_is_refused_with_its_reason(ops: Ops, change: 
     task, session = ops.session()
     seed(ops, task)
     body = verdict(ops, session, **change)
+    if reason == "stale_head":
+        reconciled_after(ops, body)
     assert told(ops.register(body).json()) == refused(reason)
     assert records(ops) == []
     assert findings(ops) == []
@@ -472,6 +482,7 @@ def test_a_repetition_answers_the_refusal_it_was_given_never_an_acceptance(ops: 
     task, session = ops.session()
     repo = seed(ops, task, head="b" * 40)
     body = verdict(ops, session)
+    reconciled_after(ops, body)
     assert told(ops.register(body).json()) == refused("stale_head")
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", HEAD, repo)
     assert told(ops.register(body).json()) == (*refused("stale_head")[:3], True)
@@ -524,9 +535,12 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
 
 
-def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) -> None:
-    """The reader's write of #7 at `HEAD` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
-    the switch the reader passes (`records_decide` for a coordinated repository)."""
+def read_pull(
+    ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False, head: str = HEAD, changed: int | None = None
+) -> None:
+    """The reader's write of #7 at `head` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
+    the switch the reader passes (`records_decide` for a coordinated repository); `changed` the changed files GitHub
+    counted (None: none counted)."""
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
     comments = tuple(Comment(comment_id=500 + n, author="reviewer", at=now, body=body) for n, body in enumerate(bodies))
@@ -539,7 +553,7 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) 
         state="open",
         base="develop",
         head="feature",
-        head_sha=HEAD,
+        head_sha=head,
         base_sha=HEAD,
         merged_by=None,
         created_at=now,
@@ -554,6 +568,7 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) 
         comments_cursor=None,
         checks=(),
         checks_cursor=None,
+        changed_files=changed,
     )
     context = pull_store.Context(frozenset(), records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():

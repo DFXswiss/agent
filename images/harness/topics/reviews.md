@@ -23,8 +23,8 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories -->
 - In a repository the organization does not list, a review is a record and no comment, when a session of your task
-  created, pushed or rebased the pull request last.
-  A second refusal `stale_head` there means that the review stays a comment.
+  created, pushed or rebased the pull request last, or your task's owner is an admin of the organization.
+  `other_task` names the task whose session gives it; no comment takes its place.
 <!-- switch end -->
 <!-- switch: pull_records -->
 - `review_record` `not_core` means that no record was stored: the review stays a comment (topic `reviews-by-comment`).
@@ -50,8 +50,8 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch end -->
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
-- A refused record stores nothing, and its reason names what to correct.
-  After `stale_head`, wait a few minutes, check that you reviewed the current head and give it once more.
+- A refused record stores nothing, and its reason names what to correct and the next step.
+- A verdict at an unknown head waits about 200 s; after `head_not_seen` read again as `message` says and repeat it.
 - `models` of the record holds the model number each lane really ran with.
   Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.
 <!-- switch end -->
