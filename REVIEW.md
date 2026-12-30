@@ -9,6 +9,22 @@ The sentence in the review prompt that names these files is a reminder.
 It is not proof that a review ran.
 Sentences after it do not remove the task.
 
+## Hard rule: every event reaches the user in under one second
+
+This is a rule of the owner ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based)), and every review checks it.
+Ask of every diff: does it add or change a path by which an event the user sees reaches the system or the user, and is that path a cron job, a timer or a polling loop instead of an event?
+If yes, that is a blocking defect: a finding of the class `merge_blocker` with the harm `rule`.
+Each of these is such a finding as well:
+
+- The change replaces an event path by an interval, or chooses a shorter interval where the source offers an event.
+- The change adds an open connection of the frontend that does not reconnect by itself or does not catch up at once on what was missed.
+- The change adds or changes a Reload that only reads what was stored last, that does not show that the comparison runs, or that makes the request wait for the source.
+- The change adds a periodic comparison a user depends on, or one that does not log an event it finds as a defect of the event path.
+- The change takes events from a source without events, and the pull request does not name the source, the evidence, the fastest possible way and the owner's decision.
+
+Not a defect: a periodic comparison beside a working event path that logs what it finds, a timer that only redraws what the page already holds (a countdown, the age of a value), a retry after a failure, and the sampling of a measured load, which is no event.
+Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
+
 ## Use what already exists
 
 This rule covers a new endpoint, a user-interface control, a visible error text, a clock or time window, and a permission check.
@@ -680,6 +696,7 @@ Each of these is a defect of a change:
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
 Anything wider is a defect.
+Not a defect either: a user's Reload that orders the central synchronizer to compare at once, in the background and outside the request ([E-105](docs/platform/KONZEPT.md#e-105) point 4).
 
 ## A page shows only what the database holds (E-101)
 
@@ -693,6 +710,7 @@ Each of these is a defect of a change:
 - The change lets the hub ask GitHub, a log store or any other system while it answers a request a page reads.
 - The change shows a value that is stored nowhere in the hub database in the form the page shows.
 - The change lets a page wait for a computation or a fetch, or start one, in order to have something to show.
+  A user's Reload that orders a comparison in the background, while the page keeps the stored state, is none of it ([E-105](docs/platform/KONZEPT.md#e-105) point 4).
 - The change hides a failed or missing background fetch instead of showing the stored state with its time and outcome.
 - The change adds an exception the owner did not decide, or cites an older text as a permission to compute or fetch at request time.
 

@@ -5,6 +5,44 @@ Read it and this file at the base revision of the pull request.
 A pull request that changes either file does not replace that base text for the rest of its diff.
 The review does not change files.
 
+## Hard rule: every event reaches the user in under one second, event-based
+
+This rule is binding for every change in this repository.
+It has no silent exceptions.
+
+1. **Instant experience.**
+   Whatever happens that concerns what the user sees (a task, a session, an operation, a message, an approval, the state of a pull request, a check, a merge) is visible in the open app in less than 1 second after our systems can know of it.
+2. **Event-based from end to end.**
+   The source reports the event (subscription, stream, webhook, database notification), the service passes it on at once, and the app receives it over an open connection (for example server-sent events or a WebSocket) and shows it.
+3. **Forbidden.**
+   A cron job, a timer or a polling loop is never the way a real event, such as a new message or a status change, reaches the system or the user.
+   A comparison once a minute is never good enough, and neither is a shorter interval chosen in place of an available event.
+4. **Reload is a real comparison.**
+   The user can ask for the current state at any time.
+   Reload triggers a real comparison with the source at once, not only a read of what was stored last, and shows that it is running until the result is there.
+5. **Reconnect and catch up.**
+   A lost connection reconnects by itself and catches up on what was missed at once.
+6. **A periodic comparison is only a safety net.**
+   It may exist only in addition, to find events that were lost.
+   It never replaces the event path, a user never depends on it, and every event it finds is logged as a defect of the event path.
+7. **A source without events is no silent exception.**
+   When a source demonstrably offers no events, the pull request names the source, the evidence and the fastest possible way, and the owner decides before the merge.
+8. **Existing violations are defects.**
+   Existing code that breaks this rule is a defect to be repaired, not a precedent.
+   A new or changed path that breaks it is a blocking defect in every review.
+
+**What this means in this repository.**
+The Agent frontend receives events only over an open connection of the Agent API (today `GET /v1/stream`, [03-api.md](docs/platform/spec/03-api.md) section 5), never from GitHub, another external service, a local proxy or another data source.
+The hub takes events from its sources, for example GitHub's webhooks, database notifications and its own operations, and passes them on at once.
+External synchronization runs in the hub in the background, and the Agent API serves its results.
+A Reload orders the comparison of point 4 and does not wait for it: the central synchronizer of [E-93](docs/platform/KONZEPT.md#e-93) carries it out at once outside the request, the page keeps the stored state and shows that the comparison runs, and the result arrives over the open connection.
+That order is the only one a user's action gives the synchronizer; it is no read by a request, a check or a merge.
+The rules on response times stay in force: every endpoint keeps the maximum this file and [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md) give it, measured at the hub, and what holds for an open event stream says ADR-1191 section 5.
+The rules on what the frontend may compute, show and connect to ("Priority 1 owner rules", "The frontend shows what the database holds" below) stay in force as well.
+The rule is [KONZEPT E-105](docs/platform/KONZEPT.md#e-105), and an older text that names an interval as the way of an event is superseded as far as it contradicts it.
+
+## Rules for every change
+
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
@@ -101,6 +139,7 @@ The review does not change files.
   Only the central, independent background synchronizer reads GitHub; every other service, flow and client takes GitHub facts from the Agent database, and clients (the frontend, the CLI) only through the Agent API.
   No direct, delegated, proxy, local, fallback, on-demand or operation-triggered read, before, during or after a check, a final authorization, an execution, a retry or a verification.
   A missing, stale or inconsistent fact is a synchronization blocker shown in the database, never a reason to read.
+  A user's Reload is none of these reads: it orders the synchronizer itself to compare at once, in the background and outside the request ("Hard rule: every event reaches the user in under one second, event-based" above, point 4).
   Only the responsible central executors write to GitHub, through the platform's central write operations; the merge executor sends only the approved merge command for the exact checked head and confirms success only through independently synchronized database facts.
   All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
@@ -652,6 +691,7 @@ Where it does not today, that is a bug.
 - The hub asks no other system while it answers a request: not GitHub, not a log store, not any other service.
   It fetches such data in the background and stores it with the time and the outcome of the fetch.
   A page shows that stored state, also when the last fetch failed or none has run yet; it never waits for a fetch and never starts one to have something to show.
+  Only the user's Reload orders a comparison with the source, which the hub carries out at once in the background; the page keeps the stored state and shows that the comparison runs (hard rule above, point 4).
 - Only what [E-58](docs/platform/KONZEPT.md#e-58) already leaves there stays in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
 - The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.
@@ -1231,6 +1271,9 @@ A pull request with 500 or more changed files is not Markdown-only either and sh
 A pull request that changes any other file must not claim `none — docs only`.
 
 Details go in `<details>`.
+
+The details say in one line how an event the change concerns reaches the user, or that the change concerns none ("Hard rule: every event reaches the user in under one second, event-based" above).
+The platform does not check that line, and a review reads it.
 
 The language of the title, the details and every other text of a pull request follows the one language rule of this file ("Public repository" at the top); the `DE:` block above is one of its named exceptions.
 

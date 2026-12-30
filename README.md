@@ -1,5 +1,9 @@
 # agent
 
+> **Hard rule: every event reaches the user in under one second, event-based.**
+> A cron job, a timer or a polling loop is never the way an event reaches the system or the user; a periodic comparison is only a safety net.
+> The binding text for every change: [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based).
+
 This repository holds the agent work of DFX: the local session-store client `agent` (below), the legacy hub
 `agent-core` ([further below](#agent-core-legacy-hub)) and the platform of agent.dfx.swiss (hub, web client, runner,
 guest, contracts and tests; entry: [docs/platform/README.md](docs/platform/README.md)). The former repository
