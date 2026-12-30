@@ -110,6 +110,9 @@ describe('the page of the measuring runs', () => {
       'https://github.com/dfxswiss/front-api/pull/141',
     );
     expect(screen.getByTestId('measuring.setting')).toHaveTextContent('30% of the VM memory');
+    expect(screen.getByTestId('measuring.setting.bounds')).toHaveTextContent(
+      'Test VMs at the same time, at most: 1 per device (cores: 2), 6 in all (cores: 12).',
+    );
     expect(within(screen.getByTestId('measuring.setting')).getByRole('link')).toHaveAttribute(
       'href',
       `/o/${t.org}/t/${TASK}`,
@@ -270,12 +273,41 @@ describe('the page of the measuring runs', () => {
       expect(confirm).toBeDisabled();
     }
     type('free', '40');
+    // a first setting begins with the bounds the hub has by itself, and no bound opens a whole device
+    for (const [bound, first, over] of [
+      ['device_vms', '2', '5'],
+      ['device_cores', '4', '7'],
+      ['total_vms', '8', '33'],
+      ['total_cores', '24', '65'],
+    ] as const) {
+      expect(screen.getByTestId(`measuring.setting.dialog.${bound}`)).toHaveValue(first);
+      for (const value of [over, '0', '']) {
+        type(bound, value);
+        expect(confirm).toBeDisabled();
+      }
+      type(bound, first);
+      expect(confirm).toBeEnabled();
+    }
+    type('total_vms', '3');
     // what it costs stands in the dialog, not behind a symbol
     expect(screen.getByTestId('measuring.setting.dialog')).toHaveTextContent('are billed to this task');
     answer.now = runPage([]);
     fireEvent.click(confirm);
     expect(await screen.findByTestId('measuring.setting')).toBeInTheDocument();
-    expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK, free_percent: 40 }]]);
+    const bounds = { device_vms: 2, device_cores: 4, total_vms: 3, total_cores: 24 };
+    expect(writes(t)).toEqual([
+      ['PUT', `/v1/orgs/${t.org}/measuring-setting`, { task_id: TASK, free_percent: 40, ...bounds }],
+    ]);
+  });
+
+  it('changes the setting from the bounds it has', async () => {
+    const { t } = await open(runPage([]));
+    t.client.on(`PUT /v1/orgs/${t.org}/measuring-setting`, (body) => body);
+    fireEvent.click(await screen.findByTestId('measuring.setting.edit'));
+    fireEvent.click(screen.getByTestId('measuring.setting.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('measuring.setting.dialog')).toBeNull());
+    const kept = { task_id: TASK, free_percent: 30, device_vms: 1, device_cores: 2, total_vms: 6, total_cores: 12 };
+    expect(writes(t)).toEqual([['PUT', `/v1/orgs/${t.org}/measuring-setting`, kept]]);
   });
 
   it('says that the organization has no such task, and names another refusal as the error catalog does', async () => {

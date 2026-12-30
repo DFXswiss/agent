@@ -303,11 +303,41 @@ def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
     assert publish.parsed(TEST, '"open') is None
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
-        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 6),
-        (TIME, "y", "fail", 630.0, '"open', '"open', True, *[None] * 6),
+        (TEST, "x", "fail", None, '"open', '"open', True, *[None] * 7),
+        (TIME, "y", "fail", 630.0, '"open', '"open', True, *[None] * 7),
     ]
     said = publish.facts(run, rows, 0)
     assert ([*said.red, *said.slow, *said.worse], [row.entry for row in said.unfinished]) == ([], ["x", "y"])
+
+
+def test_a_row_whose_vm_was_not_waited_for_any_longer_says_why(scene: Scene) -> None:
+    """The reason of its job, as the statement reads it."""
+    run = scene.run(result("red", "fail", "pass"), open_rows=["open"])
+    scene.connection.execute(
+        "UPDATE hub.measuring_job SET state = 'unfinished', reason = %s WHERE run_id = %s AND kind = 'test'",
+        (rules.TOO_LATE, run),
+    )
+    assert scene.publish() == 1
+    assert {"| Row | Why |", "| `open` | not measured within 20 hours after the start |"} <= set(scene.body())
+
+
+@pytest.mark.parametrize(
+    ("reason", "why"),
+    [
+        (rules.TOO_LATE, "not entered within 24 hours after the start"),
+        (rules.NO_DEVICE, "no device had room within 12 hours"),
+    ],
+)
+def test_a_measured_row_whose_entering_vm_was_given_up_says_why(scene: Scene, reason: str, why: str) -> None:
+    """Of the two rows the VM left one without its line; the reason is that of the job that enters the row."""
+    measured = store.Report(TEST, "open", "a line", "pass"), None, None
+    run = scene.run(result("red", "fail", "pass"), measured)
+    scene.connection.execute(
+        "UPDATE hub.measuring_job SET state = 'unfinished', reason = %s WHERE run_id = %s AND kind = 'enter'",
+        (reason, run),
+    )
+    assert scene.publish() == 1
+    assert {"**Not finished: 1**", f"| `open` | {why} |"} <= set(scene.body())
 
 
 @pytest.mark.parametrize(
@@ -441,6 +471,7 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
             ran(name, OLD, line),
             ran(name, AT, "fail"),
             True,
+            None,
             "run",
             at,
             1.5,
@@ -451,7 +482,7 @@ def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
 
     def time(name: str, line: str, held: float) -> tuple[Any, ...]:
         lines = took(name, OLD, line), took(name, AT, "630.0")
-        return TIME, name, "fail", 630.0, *lines, True, "run", earlier, held, None, None, False
+        return TIME, name, "fail", 630.0, *lines, True, None, "run", earlier, held, None, None, False
 
     rows = [
         test("passed in an entry", "fail", "pass", earlier),

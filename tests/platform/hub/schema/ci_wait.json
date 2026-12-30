@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["source_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["cpus", "integer"],
+    ["asked_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["source_id", "wg_id", "cpus"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "when a CI controller last asked for room and found none (ADR-2852, migration 20261230110000_measuring_capacity_bound)"
+    ]
+  }
+}

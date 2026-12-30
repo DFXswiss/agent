@@ -83,11 +83,12 @@ head's archive at GitHub, from which the target fetches the code itself. The hub
 
 **Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within its maximum): no route takes
 the placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of
-indexed statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`), and the routes' write log
-rows do not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the
-job, one row per transaction: the row lock first, then the placement lock only tried (`occupancy.tried`), so no
-statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried again
-within the round's bound, else left to the next round.
+indexed statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`) and writes only that a check
+found no room (`WAIT_LEASE`), a row no other device writes, and the routes' write log rows do not wait for the audit
+lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job, one row per transaction:
+the row lock first, then the placement lock only tried (`occupancy.tried`), so no statement of the job waits for
+another transaction; while another holds the lock the step is rolled back and tried again within the round's bound,
+else left to the next round.
 """
 
 from __future__ import annotations
@@ -139,6 +140,11 @@ workgroup key of the order's epoch no longer); the source ends the check `error`
 UNPLACED_AFTER = timedelta(seconds=30)
 """How long a request may stay `requested` while the job cannot take the placement lock before it ends `gone`
 `unplaced` and its source runs it (module docstring, "Lifecycle"): fifteen rounds of the job."""
+WAIT_LEASE = timedelta(seconds=60)
+"""How long a check counts as waiting after `room` found no device for it (`hub.ci_wait`, one row per source, workgroup
+and size). Its controller keeps it queued and asks again every few seconds, so a check that no longer waits stops
+holding devices by itself. The measuring runs read it: they get no VM on a device such a check could take
+(`agent_hub.measuring.precedence`, ADR-2852)."""
 SAMPLED_SQL = (
     f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
     f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
@@ -294,10 +300,17 @@ def eligible(
 def room(
     db: Connection, source: UUID, session: str, cpus: int, *, now: datetime, online_seconds: int
 ) -> dict[str, Any]:
-    """Whether a device of the session's workgroup has room for a check of `cpus` cores now: `{room}`. Decides and
-    writes nothing (module docstring, "Time")."""
+    """Whether a device of the session's workgroup has room for a check of `cpus` cores now: `{room}`. Decides nothing
+    (module docstring, "Time"); a check without room anywhere is kept as waiting (`WAIT_LEASE`)."""
     wg, _task = _owned(db, source, session)
-    return {"room": bool(eligible(db, wg, cpus, now, online_seconds, locked=False))}
+    found = bool(eligible(db, wg, cpus, now, online_seconds, locked=False))
+    if not found:
+        db.execute(
+            "INSERT INTO hub.ci_wait (source_id, wg_id, cpus, asked_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (source_id, wg_id, cpus) DO UPDATE SET asked_at = EXCLUDED.asked_at",
+            (source, wg, cpus, now),
+        )
+    return {"room": found}
 
 
 def _memory(vm_class: str, cpus: int) -> int:

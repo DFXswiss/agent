@@ -39,8 +39,9 @@ nothing while the switch `task_todos` is off, one whose field does not fit its t
 (`replay_refusal`; `agent_hub.operations.register`), and one whose field differs from the first registration's is
 `409 id_conflict`.
 
-A done to-do names a pull request of the task at the head the hub keeps for it (`todos.done_pull`): another pull
-request is `not_found` (reason `pull`), another head `params_invalid` (reason `head`).
+A done to-do names a pull request of the task, or a merged one of another task in the repository of the to-do's pull
+request of origin, at the head the hub keeps for it (`todos.done_pull`): another pull request is `not_found` (reason
+`pull`), another head `params_invalid` (reason `head`).
 """
 
 from __future__ import annotations
@@ -202,13 +203,15 @@ def perform(
                 )
                 action = todos.ADD
             else:
-                number, head = int(str(field.number)), str(field.head_sha)
-                repo, pull = todos.done_pull(connection, task, str(field.repo), number, head, beyond=beyond)
+                number, head, named = int(str(field.number)), str(field.head_sha), UUID(str(field.todo_id))
+                repo, pull = todos.done_pull(
+                    connection, task, named, repo=str(field.repo), number=number, head=head, beyond=beyond
+                )
                 todo = store.finish_todo(
                     connection,
                     task.org_id,
                     task.id,
-                    UUID(str(field.todo_id)),
+                    named,
                     repo=repo,
                     pull=pull,
                     number=number,
@@ -344,7 +347,7 @@ def _replayed_done(
         return _one(connection, task, todo)
     try:
         number, head = int(str(field.number)), str(field.head_sha)
-        todos.done_pull(connection, task, str(field.repo), number, head, beyond=beyond)
+        todos.done_pull(connection, task, todo.id, repo=str(field.repo), number=number, head=head, beyond=beyond)
     except HubError as error:
         return _error(error)
     if todo.state != "open":

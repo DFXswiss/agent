@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_hub.automerge.rules.text import pull_request, repo_rule
-from agent_hub.measuring import text
+from agent_hub.measuring import rules, text
 from agent_hub.measuring.text import Facts, Row
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -56,7 +56,7 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         fast=4,
         slow=[Row("GET /slow", "630.0 ms")],
         worse=[Row("hub/tasks"), Row("GET /slow", "630.0 ms")],
-        unfinished=[Row("hub/pulls")],
+        unfinished=[Row("hub/pulls"), Row("hub/wide", text.WHY[rules.NO_DEVICE])],
         kept=[Row("GET /device", "production 664.0 ms, test VM 12.0 ms")],
         earlier=2,
     )
@@ -67,7 +67,7 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         "Red test runs: 1",
         "Over the maximum: 1",
         "Production value kept: 1",
-        "Not finished: 1",
+        "Not finished: 2",
         "Newer on develop: 1",
     ]
     for line in (
@@ -75,7 +75,10 @@ def test_every_kind_of_row_is_counted_and_named_under_its_heading() -> None:
         "- Start: 2026-12-27 01:00 UTC, end: 2026-12-27 05:30 UTC",
         "- Test runs: 3 green, 1 red",
         "- Endpoints and pages: 4 within their maximum, 1 over it",
-        "- Not finished: 1",
+        "- Not finished: 2",
+        "| Row | Why |",
+        "| `hub/pulls` |  |",
+        "| `hub/wide` | no device had room within 12 hours |",
         "| `GET /device` | production 664.0 ms, test VM 12.0 ms |",
         "| `GET /slow` | 630.0 ms |",
         "| `GET /newer` |",

@@ -11,7 +11,8 @@ switch `pull_records_all_repositories`, `agent_hub.records.outside`), through th
   an accepted one with the row's counts, without a decision of the hub; its `task_todo` finding opens a to-do of the
   row's task, and a later record opens it again once it is done;
 - a to-do of the row's task is done by such a pull request at the row's head (`task.todo_done` and the route; the
-  to-do names the row in `done_pull_id`), another task's to-do or another head is refused;
+  to-do names the row in `done_pull_id`), another task's to-do, until the pull request is merged, or another head is
+  refused;
 - with the switch off the device is asked for no head, a `pull` with one is dropped and the review stays a comment
   (`not_core`) and a to-do is done by no such pull request (`not_found` with the reason `repo`), as before."""
 
@@ -314,6 +315,30 @@ def test_a_todo_is_done_by_a_pull_request_outside_of_its_task_at_its_head(ops: O
     assert shown.status_code == 200, shown.text
     assert shown.json()["todo"]["done"]["repo"] == REPO.lower()
     assert done_rows(ops, task) == [("done", True, True, 544, HEAD), ("done", True, True, 544, HEAD)]
+
+
+def test_a_merged_pull_request_outside_of_another_task_does_a_todo_of_its_repository(ops: Ops) -> None:
+    """`todos.done_pull`: once merged, the pull request of another task does a to-do at the row's head - one without a
+    pull request of origin, and a review's to-do whose own pull request is of the same repository, not of another."""
+    _task, session = ops.session()
+    other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert noted(ops, stranger, "github.create_pull_request", "created", number=545) == (200, {"replayed": False})
+    assert told(ops.register(verdict(ops, stranger, repo=REPO, number=545)).json()) == ACCEPTED
+    [(left,)] = ops.desk.rows("SELECT id::text FROM hub.task_todo_item WHERE task_id = %s", other)
+    own = added(ops, stranger)
+    state = "UPDATE hub.pull_record_pull SET state = %s WHERE number = 544"
+    for unmerged in ("open", "closed"):
+        ops.desk.execute(state, unmerged)
+        assert marked(ops, stranger, left) == {"error": "not_found", "reason": "pull"}
+        assert marked(ops, stranger, own) == {"error": "not_found", "reason": "pull"}
+    ops.desk.execute(state, "merged")
+    assert marked(ops, stranger, left, head=NEWER) == {"error": "params_invalid", "reason": "head"}
+    ops.desk.execute("UPDATE hub.pull_record_pull SET repo = 'example-org/elsewhere' WHERE number = 545")
+    assert marked(ops, stranger, left) == {"error": "not_found", "reason": "pull"}
+    ops.desk.execute("UPDATE hub.pull_record_pull SET repo = %s WHERE number = 545", REPO.lower())
+    assert marked(ops, stranger, left)["todo"]["done"]["number"] == 544
+    assert marked(ops, stranger, own)["open_todos"] == 0
 
 
 @outside_off
