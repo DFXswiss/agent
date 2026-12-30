@@ -1264,7 +1264,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `priority` (0-2, default 2) orders the waiting rows
 - Table: `ci_controller` (migration `20261230133000_hub_ci_controller`, [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a)
   - Columns: `id` PK (always 1), `heard_at`, `seen_at`, `leads` (default false)
-  - Notes: when a device's CI controller last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute.
+  - Notes: when the CI controller of a platform device last asked for its starts (`GET /v1/device/ci-starts`), written at most once a minute; an organization's own device is not counted.
     The hub coordinates the checks itself (`leads`) once it was silent for 5 minutes (`agent_hub.cicontrol.lead`); the row begins with the time of the migration.
     `seen_at` is when the hub last looked while it waited: time in which the hub was down itself is no silence.
     A momentary state: not in the export
