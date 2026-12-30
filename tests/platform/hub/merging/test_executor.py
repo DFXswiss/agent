@@ -1039,10 +1039,20 @@ def test_a_request_assessed_pending_again_goes_back_without_a_second_requeued_ro
     assert writer.calls == []
 
 
-def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize(
+    ("platform", "outdated"),
+    [(False, [(94,), (96,)]), (True, [(94,), (95,), (96,)])],
+    ids=["GitHub runs the light checks", "the platform runs them"],
+)
+def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, platform: bool, outdated: list[tuple[int]]
+) -> None:
     """Review 2 of #2914: two pull requests that add the same number are each sound on the base before the merge.
     Red on the old state: the second one's facts stayed fresh until GitHub's push event came. Now the merge itself
-    makes them old, so the second one waits for a build on the new base; a head without a migration keeps its facts."""
+    makes them old, so the second one waits for a build on the new base; a head without a migration keeps its facts.
+    Where the platform runs the light checks it loses them as well: the merge may have changed the definition of the
+    checks the head passed under (#4579)."""
+    monkeypatch.setattr(executor, "light", SimpleNamespace(platform_runs=lambda _repo: platform))
     engine, writer = Engine(), Writer()
     first = queued(checkpoints, 93, engine)
     checkpoints.outbox.hub.clock.advance(1)
@@ -1062,7 +1072,7 @@ def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(c
     run(checkpoints, engine, writer)
     assert state(checkpoints, first)[0] == "merged"
     assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
-    assert desk.rows(old) == [(94,), (96,)]
+    assert desk.rows(old) == outdated
 
 
 @dataclass

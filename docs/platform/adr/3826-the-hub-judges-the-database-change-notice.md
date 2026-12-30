@@ -197,10 +197,11 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, with a new vers
    Whether the definition changed during the build is judged by the tip read at first and the tip read at last (`hubfacts._definition_moved`), not by the bases GitHub records in its two answers.
    A tip that moved with the same definition keeps the build; another definition, or one that does not read at the new tip, raises `Moved`.
    The comparison of the judged files still follows GitHub's recorded base, since GitHub lists the files of a pull request from it.
-3. **A push to the base outdates the kept facts (new).**
+3. **A push to the base and a merge of the hub outdate the kept facts (new).**
    A push that takes the merge state of an open pull request from current to not current moves its `changed_at`, so its facts are built again at once.
    A push while the merge state is not current changed nothing, so facts built since the push before could decide under the old definition until the queued read.
    For a repository whose light checks the platform runs, such a push now moves `changed_at` as well (`agent_hub.pulls.handoff`), whatever files it changes, since a delivery's list of files may be cut.
+   A merge of the hub in such a repository does the same at once for every other open pull request of the base (`agent_hub.merging.executor._base_moved`), before the next request of that base runs, so none merges under the definition the merge replaced while the push event is on its way.
    A remembered build stands on the proven tip of its base, so a push never renews it.
    A push whose delivery is lost shows with the reader's reconciliation, and facts older than `MAX_AGE_S` decide nothing in any case.
 4. **A new version (`definition-at-base-tip` after `login-form-full-pages`).**

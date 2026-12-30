@@ -122,6 +122,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_hub.automerge import owners, release_hold
+from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
@@ -788,20 +789,23 @@ _BASE_MOVED = (
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND p.base = %(base)s AND p.number <> %(number)s"
     " AND (p.changed_at IS NULL OR p.changed_at < %(now)s)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number"
-    " AND f.head_sha = p.head_sha AND f.facts -> 'migration_files' = 'false'::jsonb)"
+    " AND (%(every)s::boolean OR NOT EXISTS (SELECT 1 FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id"
+    " AND f.number = p.number AND f.head_sha = p.head_sha AND f.facts -> 'migration_files' = 'false'::jsonb))"
     " ORDER BY p.repo_id, p.number FOR UPDATE OF p)"
 )
-"""The other open pull requests of a base that just moved, but those whose head changes no migration: their facts are
-older than their newest change now, so no decision takes them before the next build (`hubfacts.fresh`)."""
+"""The other open pull requests of a base that just moved, but, unless `every`, those whose head changes no migration:
+their facts are older than their newest change now, so no decision takes them before the next build
+(`hubfacts.fresh`)."""
 
 
 def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
     """Make the judgement of every other migration of the merged request's base old (ADR-855, addendum of 2026-12-26):
-    two pull requests may add the same number, each sound on the base before the merge. It is kept before the request
-    ends, and a base runs one request at a time, so the next one never sees the older judgement, however late GitHub's
-    push event comes."""
+    two pull requests may add the same number, each sound on the base before the merge. In a repository whose light
+    checks the platform runs, that of every other pull request of the base: the merge may have changed the definition
+    of the checks they passed under (ADR-3826, #4579). It is kept before the request ends, and a base runs one request
+    at a time, so the next one never sees the older judgement, however late GitHub's push event comes."""
     keys = {"org": row[ORG], "repo": row[REPO], "base": row[BASE], "number": row[NUMBER], "now": now}
+    keys["every"] = light.platform_runs(str(row[REPO]))
     with pool.connection() as connection, connection.transaction():
         connection.execute(_BASE_MOVED, keys)
 
