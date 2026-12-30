@@ -492,7 +492,7 @@ def _insert(
         proven = connection.execute(_MERGED_AT, (org, repo, number, head)).fetchone()
     if proven is not None:  # the hub's facts already prove the waiting request merged: exactly one record of it
         if merged is not None and proven[6] == head:
-            return cast(tuple[Any, ...], proven)
+            return proven
         raise HubError("conflict", detail={"reason": "not_open"})
     # the person's next own merge never waits for the facts of one before it that GitHub refused (`_end_refused`)
     hides = None if act is None else _end_refused(connection, org, repo, number, now=now, actor=actor)

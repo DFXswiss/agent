@@ -297,9 +297,9 @@ def test_a_request_whose_worker_crashed_after_the_merge_ends_only_by_proof_or_de
     checkpoints: Checkpoints, first: str
 ) -> None:
     """Part C (Review 2 of #4452, finding 3; review of #4464, point 2): the worker crashed after GitHub merged and
-    before it recorded that, and no writer is available. The first event meets the running request before its lease is taken
-    back, every later one the request the pass took back (`lease_expired`, one attempt, or `S` after a cancel while it
-    ran). A cancel only stops the request, which waits for the facts like `S`; the facts end it `merged` also without a
+    before it recorded that, and no writer is available. The first event meets the running request before its lease
+    is taken back, every later one the request the pass took back (`lease_expired`, one attempt, or `S` after a cancel
+    while it ran). A cancel only stops the request, which waits for the facts like `S`; the facts end it `merged` also without a
     cancel. Red before: the cancel ended it `cancelled` at once, although GitHub may have merged it; a cancel while it
     ran left it open for ever without a writer; the facts never ended an uncancelled one without a writer."""
     found = [order for order in orders(CRASHED_EVENTS) if order[0] == first]
@@ -666,9 +666,9 @@ def test_the_model_of_the_crashed_part_is_the_table() -> None:
     ran.passes(began + LEASE)  # the take-back stops it from then
     assert (ran.row(), ran.stopped) == (("queued", UNCONFIRMED, 1), began + LEASE)
     ran.passes(began + LEASE + CONFIRM - timedelta(seconds=1))
-    assert ran.end is None
+    before = ran.end
     ran.passes(began + LEASE + CONFIRM)
-    assert ran.end == ("cancelled", "cancelled")
+    assert (before, ran.end) == (None, ("cancelled", "cancelled"))
     proven = Taken()
     proven.passes(began)
     assert proven.row() == ("queued", "lease_expired", 1)  # without a writer, a cancel and the facts it waits

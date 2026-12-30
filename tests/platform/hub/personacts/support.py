@@ -21,6 +21,7 @@ from tests.platform.hub.merging.support import pull as kept_pull
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
 from tests.platform.hub.orgs.support import Actor
 
+
 def settled_meanwhile(monkeypatch: Any, hub: Any) -> list[int]:
     """Interleave the two transactions of a rollout and the settlement (follow-up of #4452, point 1): the next release
     approvals of the person, right after their unlocked read whether the waiting request gives way

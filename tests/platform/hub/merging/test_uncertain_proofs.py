@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import ast
 import base64
-import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -251,9 +250,9 @@ def test_a_settlement_that_commits_while_the_rollout_decides_records_the_merge_o
 
 def test_a_second_release_text_orders_nothing_for_a_merge_the_first_one_ordered(checkpoints: Checkpoints) -> None:
     """Point 3: release text A ordered the person's merge, GitHub refused the write, the facts prove the merge; a
-    rollout approval with another valid text B of the same pull request and head. It is refused `request_ordered`, writes
-    nothing, and the settlement ends A's waiting request `merged`: one record, A's order; B stays unordered. Red at
-    cd337be1: the approval failed with the unique violation of `release_request_merge`."""
+    rollout approval with another valid text B of the same pull request and head. It is refused `request_ordered`,
+    writes nothing, and the settlement ends A's waiting request `merged`: one record, A's order; B stays unordered. Red
+    at cd337be1: the approval failed with the unique violation of `release_request_merge`."""
     release = Release(checkpoints)
     _stopped(release)
     mine, _device = _refused_order(release, release.key.approve(release.text))
@@ -369,11 +368,10 @@ def test_the_migration_keeps_a_stored_signature_it_cannot_read(
             (broken, release_id, org, wg, person, credential, fingerprint),
         )
         owner.execute(_migration_text(migrated_db.writer_role))
-        found = owner.execute(
-            "SELECT approval_id, gesture, parsed FROM hub.release_gesture ORDER BY parsed"
-        ).fetchall()
+        found = owner.execute("SELECT approval_id, gesture, parsed FROM hub.release_gesture ORDER BY parsed").fetchall()
     assert [(row[0], row[2]) for row in found] == [(broken, False), (approval, True)]
-    assert bytes(found[1][1]) == bytes(kept) and bytes(found[0][1]) != bytes(kept)
+    assert bytes(found[1][1]) == bytes(kept)
+    assert bytes(found[0][1]) != bytes(kept)
     assert any("1 unread signatures" in notice for notice in notices), notices
 
 
