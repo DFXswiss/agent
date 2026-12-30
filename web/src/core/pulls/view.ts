@@ -4,7 +4,8 @@
 // - a link the hub knows as merged or closed (its stored state `ended`, or from a hub without one its `outcome`,
 //   contracts/changes/PR-LINKS.md) shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself.
 //   A read of the hub's row shows instead only while it runs ("Check again") or when it found that same end; a read that
-//   saw it open or ended otherwise, or a failed one, never hides the hub's outcome;
+//   saw it open or ended otherwise, a superseded or a failed one never hides the hub's outcome, and a merge state kept
+//   beside it never shows;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
 //   `current`) until the read of the hub's row answers, which then replaces it (a failed read leaves it, with the
 //   failure's code); a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again
@@ -16,8 +17,8 @@
 //   read never replaces it: one that found an open link merged or closed, and any one of an unknown link, counts as no
 //   read, whichever view asked for it (`contradicts`);
 // - an end the live frame `pr_watch` brought after the row was loaded (`PullWatch.live`) shows at once over the state
-//   `open` or `unknown` the row was loaded with, until the hub's next row of the link replaces both. It is no
-//   derivation: the hub stored this end and sent it later than the row, and the frame carries no stored state. An end
+//   the row was loaded with (`open`, `unknown` or the other end), until the hub's next row of the link replaces both. It
+//   is no derivation: the hub stored this end and sent it later than the row, and the frame carries no stored state. An end
 //   the row was loaded with is no newer than its stored state, so a pull request opened again stays open;
 // - a link whose address does not open shows the same stored state and reason, without a link to GitHub, and is never
 //   read;
@@ -137,14 +138,16 @@ export function displayOf(
   // the hub's stored state wins: an answer that says something else counts as none
   const other = asked?.status === 'ready' && contradicts(asked.state, ended, stored);
   const status = other ? null : asked;
-  if (ended !== null && status?.status !== 'ready' && status?.status !== 'checking')
-    return { kind: 'ended', state: ended.outcome, at: ended.at, url };
-  // the hub's newest word: an end that arrived after the row and its stored state (module comment)
-  if (ended === null && stored !== null && kept?.live === true)
+  // the hub's newest word: an end that arrived after the row and says something else than its stored state
+  if (kept?.live === true && (ended === null ? stored !== null : kept.state !== ended.outcome))
     return keptOf(kept, true, url, asked?.status === 'failed' ? asked.code : null);
-  // only a read that runs (another view may have asked for it) shows in place of the hub's word that it knows no state
-  if (stored?.state === 'unknown' && status?.status !== 'checking')
-    return { kind: 'unknown', reason: stored.reason, url };
+  // only a read that runs (another view may have asked for it) shows in place of a stored end or of the hub's word that
+  // it knows no state; the merge state kept beside either never does
+  if (status?.status === 'checking' && (ended !== null || stored?.state === 'unknown')) return { kind: 'checking' };
+  // a superseded answer counts as none, also one of the same end
+  if (ended !== null && (status?.status !== 'ready' || status.superseded === true))
+    return { kind: 'ended', state: ended.outcome, at: ended.at, url };
+  if (stored?.state === 'unknown') return { kind: 'unknown', reason: stored.reason, url };
   // the hub holds it open and no merge state of it: open is what the row says, whatever became of a read; a superseded
   // answer is none, or a kept end from before the pull request was opened again would show
   const answered = status?.status === 'ready' && status.superseded !== true;

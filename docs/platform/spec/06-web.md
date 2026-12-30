@@ -4003,10 +4003,13 @@ The page states no number of the nights, because the hub names none ([E-101](../
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
   The state the hub stored of the link (contracts/changes/PULLS-LINK-STATES.md) wins over every answered read, whichever view asked for it: a read that found an open link merged or closed, an ended one open or ended otherwise, and any read of an unknown one count as none (`displayOf`), and a changed stored state supersedes the answer given before.
   A superseded answer counts as none, so a link opened again shows "Open" also while the platform still keeps its end.
-  An end (`merged`, `closed`) the frame brings after the row was loaded shows at once over the stored state "open" or "unknown" of that row, until the hub's next row of the link replaces both (`PullWatch.live`).
+  An ended link shows its stored end also over a superseded answer of that same end.
+  The merge state kept beside a stored end or an unknown state never shows, also not while a read runs: the row then says that it is being checked.
+  An end (`merged`, `closed`) the frame brings after the row was loaded shows at once over the stored state of that row ("open", "unknown" or the other end), until the hub's next row of the link replaces both (`PullWatch.live`).
   It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
   After such a frame the lists on the screen that hold the link are read again, as many pages as they hold, so the stored state follows (`core/pulls/queries.ts` `watchList`).
   They are read 12 s after the last such frame, once for all frames before and one list at a time, because the hub works the stored state out in a pass that follows the frame within 10 s (contracts/changes/PULLS-LINK-STATES.md).
+  Ends that keep arriving postpone that read to 60 s after the first of them at most, and the last of them then gets a read of its own 12 s after its frame.
   A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
   A link whose address does not open shows the stored state and its reason as well, without a link to GitHub.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform

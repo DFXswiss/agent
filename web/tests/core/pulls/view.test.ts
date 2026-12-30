@@ -31,6 +31,7 @@ import {
   lastState,
   listPage,
   type PullLink,
+  type PullStatus,
   pullStatus,
   removeLink,
   setStatuses,
@@ -632,13 +633,14 @@ describe('slice pulls', () => {
     const id = `${WGID} 1 a`;
     const LOADED = '2026-12-12T09:00:00.000Z';
     const LATER = '2026-12-12T10:00:00.000Z';
-    type End = 'merged' | 'closed';
-    const STORED: Record<'open' | 'unknown' | 'ended', (end?: End) => Partial<PullLink>> = {
-      open: () => ({ state: 'open', stateReason: null }),
-      unknown: () => ({ state: 'unknown', stateReason: 'read_failed' }),
-      // the end the kept one is not, so the table says which of the two shows
-      ended: (end) => ({ state: 'ended', stateReason: end === 'merged' ? 'closed' : 'merged' }),
-    };
+    const LAST = '2026-12-12T11:00:00.000Z';
+    const STORED = {
+      open: { state: 'open', stateReason: null },
+      merged: { state: 'ended', stateReason: 'merged' },
+      closed: { state: 'ended', stateReason: 'closed' },
+      unknown: { state: 'unknown', stateReason: 'read_failed' },
+    } as const;
+    const MERGED = { state: 'closed', merged: true };
     const load = (store: ReturnType<typeof createStore>, stored: Partial<PullLink>, watch?: PullWatch) =>
       listPage(
         store,
@@ -659,43 +661,66 @@ describe('slice pulls', () => {
       const held = pulls.links[id]!;
       return [endedOf(held), held.watch ?? null, storedOf(held)] as const;
     };
-    const shown = (store: ReturnType<typeof createStore>) =>
-      stateOf(displayOf(REF, pullStatus(store.getState().pulls, WGID, 'org/repo#4'), ...sources(store)));
+    const display = (store: ReturnType<typeof createStore>) =>
+      displayOf(REF, pullStatus(store.getState().pulls, WGID, 'org/repo#4'), ...sources(store));
+    const shown = (store: ReturnType<typeof createStore>) => stateOf(display(store));
 
-    // the stored state of the loaded row; the kept end: none, loaded with the row, or sent live after it; the state the
-    // row shows, whatever became of a read of the hub's row; whether the row reads by itself
-    it.each([
-      ['open', 'none', 'open', true],
-      ['open', 'loaded', 'open', true], // opened again
-      ['open', 'live', 'the kept end', false],
-      ['unknown', 'none', 'unknown', false],
-      ['unknown', 'loaded', 'unknown', false],
-      ['unknown', 'live', 'the kept end', false],
-      ['ended', 'none', 'the stored end', false],
-      ['ended', 'loaded', 'the stored end', false],
-      ['ended', 'live', 'the stored end', false],
-    ] as const)('stored %s, kept end %s: shows %s', (stored, kept, expected, reads) => {
-      for (const end of ['merged', 'closed'] as const) {
-        const row = STORED[stored](end);
-        const state = expected === 'the kept end' ? end : expected === 'the stored end' ? row.stateReason : expected;
-        const found = { state: 'closed', merged: end === 'merged' };
-        const answers = {
-          none: null,
-          'answered open': ready(),
-          'answered ended': ready(found),
-          'superseded open': { ...ready(), superseded: true as const },
-          'superseded ended': { ...ready(found), superseded: true as const },
-        };
-        for (const [read, status] of Object.entries(answers)) {
-          const store = createStore();
-          load(store, row, kept === 'loaded' ? { state: end, checkedAt: LOADED, current: true } : undefined);
-          if (kept === 'live') send(store, end);
-          if (status !== null) setStatuses(store, WGID, [['org/repo#4', status]]);
-          expect(shown(store), `${end}, read ${read}`).toBe(state);
-          expect(readsByItself(...sources(store)), `${end}, read ${read}`).toBe(reads);
-        }
+    // every cell of one rule: the stored state of the loaded row wins, except an end a frame brought after the load
+    const KEPT = [null, 'clean', 'conflict', 'merged', 'closed'] as const;
+    const LIVE = [null, 'merged', 'closed', 'reopened'] as const;
+    // an open answer says `checking`, which no kept state here does
+    const ANSWERS = { open: ready({ mergeable: null }), merged: ready(MERGED), closed: ready({ state: 'closed' }) };
+    const READS: Record<string, PullStatus | null> = {
+      none: null,
+      checking: { status: 'checking' },
+      failed: { status: 'failed', code: 'timeout' },
+    };
+    for (const [found, answer] of Object.entries(ANSWERS)) {
+      READS[`ready ${found}`] = answer;
+      READS[`superseded ${found}`] = { ...answer, superseded: true };
+    }
+    const CELLS = KEPT.flatMap((kept) =>
+      LIVE.flatMap((live) => Object.entries(READS).map(([read, status]) => ({ kept, live, read, status }))),
+    );
+    it.each(['open', 'merged', 'closed', 'unknown'] as const)('shows a link stored as %s by the rule', (stored) => {
+      expect(CELLS).toHaveLength(180);
+      for (const { kept, live, read, status } of CELLS) {
+        const store = createStore();
+        load(store, STORED[stored], kept === null ? undefined : { state: kept, checkedAt: LOADED, current: true });
+        if (live === 'reopened') {
+          send(store, 'closed');
+          send(store, 'clean', LAST);
+        } else if (live !== null) send(store, live);
+        if (status !== null) setStatuses(store, WGID, [['org/repo#4', status]]);
+        const end = live === 'reopened' ? null : live;
+        // a read that runs says so in place of an end or an unknown state, and names no other state
+        const runs = read === 'checking' && stored !== 'open' && (end === null || end === stored);
+        const state = runs ? 'checking' : (end ?? stored);
+        const merge = live === 'reopened' ? 'clean' : kept === 'clean' || kept === 'conflict' ? kept : null;
+        const conflict = state !== 'open' ? null : read === 'ready open' ? 'checking' : merge;
+        const cell = `kept ${kept}, live ${live}, read ${read}`;
+        const found = display(store);
+        expect(stateOf(found), cell).toBe(state);
+        expect('conflict' in found ? found.conflict : null, cell).toBe(conflict);
+        const reads = stored === 'open' && end === null && merge !== 'clean';
+        expect(readsByItself(...sources(store)), cell).toBe(reads);
       }
     });
+
+    it.each(['clean', 'conflict', 'closed'] as const)(
+      'shows a merge that a read found before the hub stored it as merged beside a kept %s',
+      (kept) => {
+        const store = createStore();
+        const watch: PullWatch = { state: kept, checkedAt: LOADED, current: true };
+        load(store, STORED.open, watch);
+        setStatuses(store, WGID, [['org/repo#4', ready(MERGED)]]);
+        // the hub leaves the kept state alone when a device reported the end, also in every later read of the list
+        for (let read = 0; read < 2; read += 1) {
+          load(store, STORED.merged, watch);
+          expect(display(store)).toMatchObject({ kind: 'ended', state: 'merged' });
+        }
+      },
+    );
 
     it.each(['merged', 'closed'] as const)(
       'shows a live %s at once over an answered read until the next row',
@@ -703,7 +728,7 @@ describe('slice pulls', () => {
         const store = createStore();
         const clean: PullWatch = { state: 'clean', checkedAt: LOADED, current: true };
         const again = () => {
-          load(store, STORED.open(), clean);
+          load(store, STORED.open, clean);
           setStatuses(store, WGID, [['org/repo#4', ready()]]);
           expect(shown(store)).toBe('open');
         };
@@ -717,7 +742,7 @@ describe('slice pulls', () => {
         expect(shown(store)).toBe(end);
         expect(store.getState().pulls.lastEnd).toBe(first);
         // the hub's next row holds it open with that end beside it: opened again, also when the frame is sent once more
-        load(store, STORED.open(), { state: end, checkedAt: LATER, current: true });
+        load(store, STORED.open, { state: end, checkedAt: LATER, current: true });
         expect(shown(store)).toBe('open');
         send(store, end);
         expect(shown(store)).toBe('open');
@@ -733,7 +758,7 @@ describe('slice pulls', () => {
 
     it('keeps the code of a failed read beside a live end', () => {
       const store = createStore();
-      load(store, STORED.open());
+      load(store, STORED.open);
       send(store, 'merged');
       expect(displayOf(REF, { status: 'failed', code: 'timeout' }, ...sources(store))).toMatchObject({
         kind: 'kept',

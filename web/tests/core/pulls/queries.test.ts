@@ -5,6 +5,7 @@ import { applyFrame } from '../../../src/core/net/frames';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadQuery, type QueryRead } from '../../../src/core/pulls/links';
 import {
+  END_REREAD_MAX_MS,
   END_REREAD_MS,
   LINK_SORTS,
   linkSearch,
@@ -258,6 +259,23 @@ describe('the lists on the screen', () => {
       forget[1]!();
       await vi.advanceTimersByTimeAsync(END_REREAD_MS);
       expect(order.splice(0)).toEqual(['own begins', 'own ends']);
+      // ends that keep arriving do not postpone the read without limit, and the last of them gets its own
+      const step = END_REREAD_MS - 2000;
+      const rounds = END_REREAD_MAX_MS / step;
+      for (let round = 0; round < rounds; round += 1) {
+        expect(order).toEqual([]);
+        frame(round % 2 === 0 ? 'merged' : 'closed', '2026-12-12T12:00:00.000Z');
+        await vi.advanceTimersByTimeAsync(round < rounds - 1 ? step : step - 1);
+      }
+      expect(order).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
+      await vi.advanceTimersByTimeAsync(END_REREAD_MS - step - 1);
+      expect(order).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
+      await vi.advanceTimersByTimeAsync(END_REREAD_MAX_MS);
+      expect(order).toEqual([]);
       t.store.reset();
       await vi.advanceTimersByTimeAsync(END_REREAD_MS);
       expect(order).toEqual([]);
