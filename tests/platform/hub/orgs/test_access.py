@@ -726,7 +726,7 @@ def test_every_list_of_a_member_comes_whole_in_pages(world: World) -> None:
 
 def test_both_orders_of_every_list_are_the_same_rows(world: World) -> None:
     """LISTS-VIEWS-ACCOUNT: `sort` turns the places of a kind round, without it each kind keeps its own order; a cursor
-    belongs to its order."""
+    belongs to its order, and one of the other order to its kind as well."""
     draft = world.public_org()
     admin, now = draft.founder, world.hub.clock()
     keys = [first_passkey(world, admin)] + [add_passkey(world, admin, now - timedelta(days=n)) for n in range(1, 4)]
@@ -752,6 +752,13 @@ def test_both_orders_of_every_list_are_the_same_rows(world: World) -> None:
         # the cursor of the own order is the one of a request without an order
         first = admin.browser.get(path, params={"kind": kind, "limit": "1"}).json()
         assert first["next_before"] == cursors[own]
+        # a cursor of the right shape with a place of the list: the names beside the place alone decide
+        place, _named = ordered.parsed(cursors[other], (int, str))
+        assert ordered.cursor((place, f"{kind} {other}")) == cursors[other]
+        wrong = [f"{kind} {own}", other, "", *(f"{one} {other}" for one in access_entries.KINDS if one != kind)]
+        for mark in wrong:
+            crossed = ordered.cursor((place, mark))
+            assert refused(admin.browser, path, kind=kind, sort=other, before=crossed) == ["/before"], mark
 
 
 def test_no_order_tells_of_a_time_that_is_withheld(world: World) -> None:

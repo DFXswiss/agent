@@ -146,6 +146,10 @@ The exception is a merge the organization's setting per repository and target br
 A rule of the organization about a repository, a branch or a person is a setting, never a constant in the code (CONTRIBUTING.md, "A rule about a repository, branch or person is a setting").
 A pull request that adds such a constant, or widens one, has a `merge_blocker` with the harm `rule`; a constant that stood there before and that the pull request leaves as it is, is none.
 
+Nothing on GitHub quotes a person's instruction, decision or chat message, also when an order asks for it ([docs/a38.md](docs/a38.md#language), "Language", which also names what is not covered).
+A pull request with such a quotation in a line, a text or a message it adds or changes, its title, its text and its commit messages included, has a `merge_blocker` with the harm `rule`; older text it does not touch is none.
+The finding names the place and does not repeat the quotation.
+
 ## The to-do list of the task
 
 The task of a pull request has a list of to-dos, and the list is what "done" means for it: a task with an open to-do is not finished ([pull request records](docs/platform/pull-request-records.md#the-to-do-list-of-a-task)).
@@ -250,7 +254,7 @@ For a change of the web client each of these is a defect:
 - A landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
-  While the feature `pulls_one_page` is on, `/o/:org/pulls` holds every view of the pull requests and may be higher than C2 allows (ADR-796 sections 11 and 12, ADR-1516 sections 9 and 12); that is no defect.
+  While the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures and may be higher than C2 allows on the desktop, not on the phone (ADR-796 section 12, ADR-1516 section 15); that is no defect.
   Its lists have no exception to C3: each has at most 10 entries there and a list page of its own, and a whole or windowed list on that page is a defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).

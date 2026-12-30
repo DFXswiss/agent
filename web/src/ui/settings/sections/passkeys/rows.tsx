@@ -21,6 +21,7 @@ import { NameWithId } from '../../../calm/NameWithId';
 import { ListFailed } from '../../../calm/ReadState';
 import type { Column } from '../../../calm/ResponsiveTable';
 import { RowMenu } from '../../../calm/RowMenu';
+import { TimeCell } from '../../../calm/TimeCell';
 import type { AskedView } from '../../../calm/useHubView';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -147,19 +148,24 @@ export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
       id: 'used',
       header: t('passkeys.col.used'),
       kind: 'time',
-      cell: (row) =>
-        row.lastUsedAt === null ? (
-          <span title={t('passkeys.item.never-used')}>–</span>
-        ) : (
-          <span title={t('passkeys.item.last-used', { time: exact(row.lastUsedAt) })}>{when(row.lastUsedAt)}</span>
-        ),
+      cell: (row) => (
+        <TimeCell label={t('passkeys.col.used')}>
+          {row.lastUsedAt === null ? (
+            <span title={t('passkeys.item.never-used')}>–</span>
+          ) : (
+            <span title={t('passkeys.item.last-used', { time: exact(row.lastUsedAt) })}>{when(row.lastUsedAt)}</span>
+          )}
+        </TimeCell>
+      ),
     },
     {
       id: 'created',
       header: t('passkeys.col.created'),
       kind: 'time',
       cell: (row) => (
-        <span title={t('passkeys.item.created', { time: exact(row.createdAt) })}>{when(row.createdAt)}</span>
+        <TimeCell label={t('passkeys.col.created')}>
+          <span title={t('passkeys.item.created', { time: exact(row.createdAt) })}>{when(row.createdAt)}</span>
+        </TimeCell>
       ),
     },
     {

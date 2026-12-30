@@ -1572,7 +1572,7 @@ agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
-agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first
+agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 

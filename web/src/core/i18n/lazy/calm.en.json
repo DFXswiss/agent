@@ -12,7 +12,7 @@
   "list.over": "more than {count}",
   "list.count": "{count} entries",
   "list.count.one": "1 entry",
-  "list.count.filtered": "{shown} of {total} entries",
+  "list.changed": "The list was updated.",
   "list.none": "No entry matches this selection.",
   "list.none.loaded": "No entry loaded so far matches this selection.",
   "filter.label": "Filters",

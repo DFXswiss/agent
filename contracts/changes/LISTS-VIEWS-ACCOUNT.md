@@ -21,6 +21,8 @@ A request without the new parameter gets exactly the answer of before.
   Of the access of a member the passkeys and agents stand oldest first, the order of their numbers, and the sessions newest first.
 - A cursor belongs to its order; with another one it is `400 request_invalid` at `/before`.
   The cursor of the list's own order is the one of before, so a request may name that order in the middle of the list.
+  A cursor of the other order also belongs to the `state` of the agents and to the `kind` of the access: with another one it is refused in the same way, because it would skip rows without a word.
+  The cursor of the own order names neither, as before.
 - `total` is the one of the list: an order changes no number.
 
 ## Who sees which field

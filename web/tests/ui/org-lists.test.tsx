@@ -238,6 +238,28 @@ describe('a hub list read page by page', () => {
     expect(result.current.paging).toMatchObject({ hasMore: false, failed: false });
   });
 
+  it('reads the list from its beginning when the hub refused the cursor of the next page', async () => {
+    // the cursors belong to the view of `epoch`: a hub of another one refuses them with 400
+    let epoch = 'a';
+    const read = vi.fn(async (before: string | null): Promise<ListPage<string>> => {
+      if (before === null) return { rows: ['first'], nextBefore: `${epoch}2`, truncated: false };
+      if (!before.startsWith(epoch)) throw new HubError('request_invalid', 400);
+      return { rows: ['second'], nextBefore: null, truncated: false };
+    });
+    const { result } = renderHook(() => usePagedList(read, id, 0));
+    await waitFor(() => expect(result.current.rows).toEqual(['first']));
+    epoch = 'b';
+    act(() => result.current.paging.loadMore());
+    await waitFor(() => expect(result.current.paging.failed).toBe(true));
+    // "Try again" does not send the refused cursor again: the rows stay, and the next page has a new cursor
+    act(() => result.current.paging.loadMore());
+    await waitFor(() => expect(result.current.paging).toMatchObject({ hasMore: true, failed: false }));
+    expect(result.current).toMatchObject({ rows: ['first'], code: null });
+    act(() => result.current.paging.loadMore());
+    await waitFor(() => expect(result.current.rows).toEqual(['first', 'second']));
+    expect(read.mock.calls.map(([before]) => before)).toEqual([null, 'a2', null, 'b2']);
+  });
+
   it('shows the number of the hub only with the list and the read it belongs to', async () => {
     type Answer = (page: ListPage<string>) => void;
     const open: Record<string, Answer[]> = { a: [], b: [] };

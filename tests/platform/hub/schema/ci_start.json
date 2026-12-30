@@ -17,7 +17,8 @@
     ["past_review", "boolean"],
     ["unserved_by", "uuid"],
     ["by_admin", "boolean"],
-    ["waiting", "text"]
+    ["waiting", "text"],
+    ["by_hub", "boolean"]
   ],
   "plaintext_allowed": [
     "repo"
@@ -28,7 +29,8 @@
       "hub migration 20261223180000_ci_start: a start of heavy checks as a platform action (ADR-889 comment command beside it)",
       "hub migration 20261227174500_ci_start_by_hub: actor_id null for a start the hub ordered itself (ADR-3419)",
       "hub migration 20261228231658_ci_start_rerun: rerun, a start that runs ended checks again (ADR-889, addendum of 2026-12-29)",
-      "hub migration 20261230054312_ci_start_past_review: past_review, an admin's start of a head without its Review 1, unserved_by, the device whose CI controller does not serve the repository, by_admin, a start by the role of the organization alone, and waiting, what it waits for of the controller's regular poll (ADR-4463)"
+      "hub migration 20261230054312_ci_start_past_review: past_review, an admin's start of a head without its Review 1, unserved_by, the device whose CI controller does not serve the repository, by_admin, a start by the role of the organization alone, and waiting, what it waits for of the controller's regular poll (ADR-4463)",
+      "hub migration 20261230133000_hub_ci_controller: by_hub, the hub's own controller ended the start, so no device is named"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261223180000_ci_start)"

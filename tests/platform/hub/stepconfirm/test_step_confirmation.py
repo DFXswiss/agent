@@ -37,6 +37,7 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.auth.authenticator import FakeAuthenticator, FakeCredential, point_of
 from tests.platform.hub.conftest import HubHarness, SignedClient, uuid7
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.events.explained import searches
 from tests.platform.hub.invites.support import expires_in, package_of
 from tests.platform.hub.merging.support import hosted_client, local_client, session_client
 from tests.platform.hub.orgs.test_admit import Anchors
@@ -706,7 +707,9 @@ def test_the_open_confirmations_are_read_by_pages(checkpoints: Checkpoints) -> N
     assert refused(owner.browser, path, limit="0") == []
 
 
-def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(checkpoints: Checkpoints) -> None:
+def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """LISTS-VIEWS: the order by the time they expire, and a search in the method, the route and the target of the
     person's own open ones."""
     owner, other = person(checkpoints), checkpoints.scene.reader.id
@@ -742,7 +745,9 @@ def test_the_open_confirmations_are_ordered_and_searched_by_the_hub(checkpoints:
     assert walk(owner.browser, path, "confirmations", limit=2, sort="oldest")[1] == {3}
     assert refused(owner.browser, path, sort="target") == ["/sort"]
     assert refused(owner.browser, path, q="delete") == []  # the address takes no search text
-    # a cursor of null is none: it would begin the list again
+    # a cursor of null is none: it would begin the list again. It is refused before any search statement
+    made = searches(monkeypatch)
     for name, value in (("q", " "), ("before", before), ("before", None)):
         response = owner.browser.post(f"{path}/search", json={"q": "x", name: value}, extensions={"contract": False})
-        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+        assert (response.status_code, response.json()["detail"], made) == (400, {"pointers": [f"/{name}"]}, [])
+    assert (searched(owner.browser, q="no such step"), len(made)) == (([], None), 1)

@@ -84,6 +84,7 @@ CATALOGUE = {
     "heads.read": {"metadata": "read", "contents": "read"},
     "measuring.source": {"metadata": "read", "contents": "read"},
     "measuring.results": {"metadata": "read", "contents": "write", "pull_requests": "write"},
+    "pull.release": {"metadata": "read", "contents": "read", "pull_requests": "write"},
     "merge": {"metadata": "read", "contents": "write", "pull_requests": "write"},
     "merge.read": {"metadata": "read", "pull_requests": "read"},
     "merge.workflows": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},

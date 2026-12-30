@@ -317,6 +317,7 @@ async def list_agents(
     if state is not None and state not in listing.STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     paged = asked.named or state is not None or before is not None or limit is not None
+    asked = asked.bound_to(state=state)
     window = paging.page(before, limit, asked.key(UUID)) if paged else None
     return await asyncio.to_thread(_list, context, principal, state, window, asked)
 

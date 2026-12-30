@@ -786,7 +786,7 @@ def test_no_secret_reaches_the_database(browser: FakeBrowser, account: Account, 
 def test_the_number_of_the_passkeys_is_exact_above_the_bound_of_the_lists(
     browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The client numbers the passkeys by it (Review 2 of #3272)."""
+    """The settings show it as the number of the passkeys, never as "more than" the bound (`agent_hub.me.passkeys`)."""
     monkeypatch.setattr(tally, "TOTAL_MAX", 2)
     now = browser.hub.clock()
     with browser.hub.pool.connection() as connection:

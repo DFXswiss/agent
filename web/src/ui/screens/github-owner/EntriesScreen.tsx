@@ -272,8 +272,9 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
 /** Whether a repository keeps none of the lists asked for: a fact, not a read that is still to come. */
 const keepsNone = (files: readonly ListFile[]) => files.every((file) => file.state === 'none');
 
-/** How many rows match while not every one is loaded, and which repositories have no list or none that is up to date. */
-function Intro({ page }: { readonly page: EntryPage }) {
+/** The hub's number of the rows where the list names none itself, and which repositories have no list or none that is up
+ *  to date. */
+function Intro({ page, filtered }: { readonly page: EntryPage; readonly filtered: boolean }) {
   const { t } = useI18n();
   const count = useCount();
   const names = (wanted: (files: readonly ListFile[], old: boolean, markers: IgnoredCell | null) => boolean) =>
@@ -300,8 +301,8 @@ function Intro({ page }: { readonly page: EntryPage }) {
   );
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-gray-700">
-      {/* with every row loaded the list names its number itself */}
-      {page.total !== null && page.next !== null && (
+      {/* the list names its number itself once every row is loaded and no filter is set (E-101) */}
+      {page.total !== null && (page.next !== null || (filtered && page.total > 0)) && (
         <p role="status" data-testid="github-owner.entries.total" data-total={page.total}>
           {count('github-owner.entries.total', page.total, true).replace('{branch}', page.branch)}
         </p>
@@ -416,7 +417,6 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
       Row={EntryLine}
       filters={filters}
       // the address is the query of the read. Without a list the hub read there is no number
-      filteredByHub
       ready={ready !== null && ready.page.total !== null}
       hasMore={ready !== null && ready.page.next !== null}
       loading={ready !== null && ready.more}
@@ -426,7 +426,7 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
         ready !== null && (
           <>
             {ready.old !== null && failure('github-owner.entries.old', ready.old)}
-            <Intro page={ready.page} />
+            <Intro page={ready.page} filtered={repo !== '' || branch !== '' || (page !== 'ignored' && state !== '')} />
           </>
         )
       }

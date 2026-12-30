@@ -485,11 +485,12 @@ _EXEMPT = "SELECT owner_exempt FROM hub.merge_request WHERE id = %s"
 _EXEMPT_SET = "owner_exempt = %s"
 
 
-def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None) -> bool:
+def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None, now: datetime) -> bool:
     """Whether the request used a merge owner's exemption - `owned` from the assessment in hand, else (None) the
     request's `owner_exempt` of its write - and that person's authority no longer holds its pull request now
     (`owners.holds`: an ended merge owner, a person who is no admin any more, a head without the hub's record of the
-    owner's write or written by somebody else). One
+    owner's write or written by somebody else, a newest kept read of the default branch older than `heads.MAX_AGE_S`
+    at the hub's time `now`). One
     probe of the primary key, then the owner's fact by the keys of the pull request only for such a request."""
     if owned is None:
         found = connection.execute(_EXEMPT, (row[ID],)).fetchone()
@@ -497,7 +498,8 @@ def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None
     if not owned:
         return False
     outside = row[ORIGIN] == requests.OUTSIDE
-    return not owners.holds(connection, org=row[ORG], repo=str(row[REPO]), number=int(row[NUMBER]), outside=outside)
+    keys = {"org": row[ORG], "repo": str(row[REPO]), "number": int(row[NUMBER])}
+    return not owners.holds(connection, **keys, now=now, outside=outside)
 
 
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
@@ -992,7 +994,7 @@ def _cleared(
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
         elif reason is None and assessment is not None and _blocked(connection, fresh):
             reason, reasons = FAILED, (BLOCKED,)
-        elif reason is None and assessment is not None and _owner_gone(connection, fresh, assessment.owned):
+        elif reason is None and assessment is not None and _owner_gone(connection, fresh, assessment.owned, now):
             reason = OWNER_CHANGED  # the exemption it was assessed on is no longer the person's: assessed again
         if reason is not None:
             return _settle(connection, fresh, reason, now, reasons)
@@ -1060,10 +1062,11 @@ def _look(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asses
             ).fetchone()
             if found is None:
                 return "lost"
-            reason = revalidate(connection, found, clock(), assessor)
+            now = clock()
+            reason = revalidate(connection, found, now, assessor)
             if reason is None and _blocked(connection, found):
                 reason = FAILED
-            elif reason is None and _owner_gone(connection, found, None):
+            elif reason is None and _owner_gone(connection, found, None, now):
                 reason = OWNER_CHANGED  # taken out of the merge queue and assessed again (`_out_of_queue`)
         if reason is None and writer.queued(request):
             return ENQUEUED
