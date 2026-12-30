@@ -89,6 +89,7 @@ from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
     AnswerInvalid,
+    Chain,
     Check,
     Comment,
     Listed,
@@ -96,6 +97,7 @@ from agent_hub.pulls.graphql import (
     Pull,
     compared_rest,
     lists_query,
+    parse_chain,
     parse_lists,
     parse_page,
     parse_pull,
@@ -133,6 +135,19 @@ class Reconciling:
     keys: set[Key]
 
 
+@dataclass(frozen=True)
+class Paged:
+    """What one page of a reconciliation asked (`Reader._parsed`): whether it is the first, whether it read the guard
+    file, the list files it read, the commits it compared with the default branch and the values of production beside
+    the list files (`_production`)."""
+
+    first: bool
+    guard: bool
+    files: int
+    bases: tuple[str, ...]
+    production: Mapping[int, str]
+
+
 def classes_on(context: Any) -> bool:
     """The switch `finding_classes` of the hub configuration a job's `context` carries (ADR-2294); off for a context
     without one (a test's)."""
@@ -150,7 +165,13 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
     branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
     branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
     branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
+    branches |= {f"production{index}": beside for index, beside in _production(files).items()}
     return branches
+
+
+def _production(files: Any) -> dict[int, str]:
+    """The values of production beside the list files that can have them, by the place of the file."""
+    return {index: spec.production for index, spec in enumerate(files) if spec.production is not None}
 
 
 @dataclass
@@ -405,7 +426,7 @@ class Reader:
         stored, ask = self._stored(context, repo, now, records=records)  # `now` is before the first page asks
         bases = () if self.compare_rest else ask.asked
         files = lists.specs(repo.full_name, repo.branches)
-        branches = _listed(repo, files)
+        branches, production = _listed(repo, files), _production(files)
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -423,7 +444,7 @@ class Reader:
 
         async def ask_page(first: bool, compared: tuple[str, ...]) -> Any:
             return await app.graphql(
-                reconcile_query(len(repo.branches), len(files), len(compared) if first else 0),
+                reconcile_query(len(repo.branches), len(files), len(compared) if first else 0, production),
                 variables(
                     owner,
                     name,
@@ -443,14 +464,11 @@ class Reader:
             if error is not None:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
-            page = parse_page(
-                answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files), bases=bases
-            )
+            asked = Paged(first, guard, len(files), bases, production)
+            page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
-                answers, failed = await self._ancestry(repo, ask, page, compared=bool(bases))
+                answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
                 changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
-                if failed is not None:  # what the page proved is kept first (`_ancestry`)
-                    raise failed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -470,6 +488,38 @@ class Reader:
         else:
             self._complete(context, repo, now)
         return changed
+
+    def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
+        """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse
+        keeps what it proves against the chain of the default branch's ancestry before the failure is raised
+        (`_partial`, follow-up of #4526, point S5)."""
+        first, bases = page.first, page.bases
+        try:
+            return parse_page(
+                answer,
+                first=first,
+                guard=page.guard and first,
+                branches=repo.branches,
+                lists=page.files,
+                bases=bases,
+                production=page.production,
+            )
+        except AnswerInvalid:
+            if first:
+                self._partial(context, repo, answer, now, ask=ask, bases=bases)
+            raise
+
+    async def _answers(
+        self, context: Any, repo: store.Repo, page: Page, now: datetime, *, ask: Any, compared: bool
+    ) -> dict[str, bool | None]:
+        """GitHub's answers of the default branch's ancestry of the first page and its REST compares (`_ancestry`); a
+        hold or another error of the REST compares keeps what the page proved first (`_chain`) and is raised then, so no
+        successful read is recorded (follow-up of #4526, point R3)."""
+        answers, failed = await self._ancestry(repo, ask, page, compared=compared)
+        if failed is not None:
+            self._chain(context, repo, now, ask=ask, page=page, answers=answers)
+            raise failed
+        return answers
 
     async def _ancestry(
         self, repo: store.Repo, ask: Any, page: Page, *, compared: bool
@@ -517,6 +567,55 @@ class Reader:
             )
         return found, None
 
+    def _chain(
+        self,
+        context: Any,
+        repo: store.Repo,
+        now: datetime,
+        *,
+        ask: Any,
+        page: Page | Chain,
+        answers: Mapping[str, bool | None],
+        decide: bool = True,
+        confirm: bool = True,
+    ) -> bool:
+        """Keep what the first page proved of the default branch's ancestry for `ask` (`heads.answered`), in a
+        transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
+        whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
+        (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
+        break is kept (`_partial`). With `decide` auto-merge decides the repository again after the commit when the read
+        confirmed the chain (`heads.decide_again`); whether it did is the answer."""
+        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+
+        with transaction(context.pool) as connection:
+            began = heads.answered(
+                connection,
+                repo.id,
+                ask=ask,
+                github_id=page.github_id,
+                branch=page.default_branch,
+                tip=page.default_tip,
+                answers=answers,
+                began=now,
+                now=context.clock(),
+                confirm=confirm,
+            )
+        if began and decide:
+            heads.decide_again(repo.id)
+        return began
+
+    def _partial(
+        self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, bases: tuple[str, ...]
+    ) -> None:
+        """A first page GitHub answered in part, whose rest does not parse (a null pull request node beside an error):
+        what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
+        it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
+        `confirm`; follow-up of #4526, point S5). Nothing is kept where GitHub names an error of those parts or of no
+        part, or they do not parse themselves (`parse_chain`)."""
+        chain = parse_chain(answer, bases)
+        if chain is not None:
+            self._chain(context, repo, now, ask=ask, page=chain, answers=chain.compared, decide=False, confirm=False)
+
     def _write_first(
         self,
         context: Any,
@@ -533,21 +632,7 @@ class Reader:
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
-        with transaction(context.pool) as connection:
-            # in a transaction of its own, before the rows of the repository and its branches: what the read proved of
-            # the kept tip, the GitHub ID and the branch stays whatever fails after it, and a stale `github_id` beside a
-            # newer `ancestry_github_id` counts no answer (`hub.core_default_since`)
-            began = heads.answered(
-                connection,
-                repo.id,
-                ask=ask,
-                github_id=page.github_id,
-                branch=page.default_branch,
-                tip=page.default_tip,
-                answers=answers,
-                began=now,
-                now=context.clock(),
-            )
+        began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
             changed = store.write_repo(
                 connection,
@@ -562,8 +647,11 @@ class Reader:
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             files = lists.specs(repo.full_name, repo.branches)
+            unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
             objects = {
-                files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
+                files[index]: (blob, page.entries[index], page.production.get(index))
+                for index, blob in page.lists.items()
+                if index in page.entries and index not in unnamed
             }
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
@@ -606,17 +694,22 @@ class Reader:
         objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
         folders = {index: item.tree for index, item in enumerate(wanted) if item.tree is not None}
         objects |= {f"entries{index}": tree for index, tree in folders.items()}
-        answer = await self.app.graphql(lists_query(len(wanted), folders), variables(owner, name, **objects))
+        # without entries the values of production say nothing of the list (`lists.identity`)
+        production = {index: wanted[index].production for index in folders if wanted[index].production is not None}
+        objects |= {f"production{index}": str(beside) for index, beside in production.items()}
+        query = lists_query(len(wanted), folders, production)
+        answer = await self.app.graphql(query, variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
-        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders), strict=True):
+        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders, production), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
                 if found.text is None or found.cut:
                     raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                rows = lists.parse(item.spec.list, lists.texts(item.spec.list, found.text, found.entries))
+                kind = item.spec.list
+                rows = lists.parse(kind, lists.texts(kind, found.text, found.entries, found.production))
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:

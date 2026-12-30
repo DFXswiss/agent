@@ -169,7 +169,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   `SELECT hub.core_head_chain(<repo_id>, <branch>, <head_sha>)` names the tasks of the proof, null for a break.
   `SELECT task_id, head_sha, boundaries, base_sha, at FROM hub.core_head_write WHERE repo_id = <repo> AND head_sha = <sha>` shows a head's rows.
   `SELECT github_id, default_branch, ancestry_read_at, ancestry_github_id, ancestry_branch, ancestry_tip, ancestry_doubt_at, ancestry_void_at, hub.core_default_since(id) FROM hub.core_repo WHERE id = <repo>` shows the newest kept read, the newest sign, the newest break and from when an answer counts (infinity: none counts).
-  `SELECT base, wanted_at, number, asked_at, contained_at, due_at FROM hub.core_default_answer WHERE repo_id = <repo> AND base = <sha>` shows the answer of one base; it counts while `contained_at` is later than `hub.core_default_since`, and a base without a valid answer is asked again from `due_at` on.
+  `SELECT base, wanted_at, named_at, number, asked_at, contained_at, due_at FROM hub.core_default_answer WHERE repo_id = <repo> AND base = <sha>` shows the answer of one base; it counts while `contained_at` is later than `hub.core_default_since`, and a base without a valid answer is asked again from `due_at` on (never asked: by `named_at`, the turn of the longest wait).
   Nothing counts while `ancestry_github_id` and `ancestry_branch` are not the repository's `github_id` and `default_branch`.
   A sign suspends the answers and deletes none: a forced, deleted or created push of the default branch, a push of another GitHub ID, a row in doubt of the hub of before during the rollout, a read that broke the chain.
   The reader's pass and every pass of the hub's decision set a sign too once the newest kept read is older than ten minutes (`heads.MAX_AGE_S`, reads that cannot tell or a reader that stands still).
@@ -315,7 +315,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: as `unread`, for a pull request set `on` or of a task with the mode `auto_merge`
   - Remedy: wait for the hub's next build of the head's facts (it rebuilds kept facts older than 5 minutes); otherwise a person merges it
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
-  - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
+  - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks the reviews the merge needs itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
   - Since the hub-only merge of 2026-12-18 `a38.guard_removed` names `DFXswiss/agent`, `app`, `front-api`, `wallet-api`, `packages`, `docs` and one private repository (ADR-871, addendum of 2026-12-18), and since 2026-12-24 also `wdk-protocol-fiat-dfx`, `agent-core` and another private repository (addendum of 2026-12-24); no `A38 / report` status is waited for there any more
   - Since 2026-12-26 it also names `21gifts/app` and `21gifts/api` (addendum of 2026-12-26), with the same effect
@@ -355,7 +355,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Told: the hub set a newer head back to draft (`not_ready` with `ready_reverted`)
   - Meaning: a push reached the pull request while the hub wrote the Ready of the older head, so GitHub marked the
     unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)
-  - Remedy: the task's session posts Review 1 and Review 2 of the new head; the hub then writes its Ready
+  - Remedy: the task's session orders Review 1 and Review 2 of the new head; the hub writes its Ready once those Ready needs (`docs/a38.md`, "Which reviews Ready and a merge need") hold
 - Told: the start of the light checks failed (`dispatch_failed`) with GitHub's code, or - only on a runner before WP-29b
   (a runner without the raise file `ADR-1939.json`, which does not announce `ready.hub`), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
   GitHub's code)

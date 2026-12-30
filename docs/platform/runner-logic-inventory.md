@@ -6978,6 +6978,12 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/pieces.py`
+  - Items: none - carries the push of a workspace into a placed work VM (ML-18) as the contents its device lacks and a recipe of the same tar; it decides nothing: the source decides what is pushed, and without kept contents the push goes whole (transport, format)
+  - `PIECE`, `INLINE`, `BATCH`, `LEVEL`, `DIGEST` (format): how a tar is cut into contents and how they are packed for one call
+  - `MIN_BYTES`, `MAX_TAR` (format): a smaller push goes as it is, and the target builds no larger tar from a recipe, however small it came (zero trust, ADR-820 section 3)
+  - `TASK_BYTES`, `DEVICE_BYTES`, `KEEP_SECONDS` (physics): what the copies may take of the device's own disk; a copy that went is sent again, so no decision depends on them
+  - `STEP_SECONDS` (transport): how long one batch may take to be stored on the target
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`

@@ -488,7 +488,7 @@ The review does not change files.
   A Markdown file changed without a conflict is a change and needs its reviews.
   Such a record counts as the review of that head for Ready and the merge, and no review is given again there: the light checks have to pass, and `heavy test rows` has to be green where the change touches a heavy run.
   The one other carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
-  A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
+  A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: where the merge waits for Review 2 (**Merge** above), such a head needs one that names it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
   It applies only while every device the hub gives gate work also takes that decision ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22); until then Review 2 names the base's `review2_model`.
@@ -712,7 +712,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
     `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value, or of one of `volume-values.csv`, as they are, unless the test VM was slower, and names it with both values.
     It does so only while the row holds nothing back until the next night's values can be merged: the ignore still holds 48 hours ahead, or the value is at most 24 hours old.
-    After that the value of the test VM is entered, so no row waits for a person; `python3 -I scripts/response_times_check.py` goes on naming the slow value of production.
+    After that the value of the test VM is entered, so no row waits for a person; `python3 -I scripts/response_times_check.py` goes on naming the slow value of production, and that of `volume-values.csv`, whatever the row holds.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
