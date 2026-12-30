@@ -158,7 +158,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, records, remote, work_cap
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.calls import Calls, call_fields
-from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
+from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, VolumeFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import workvms_for
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -839,19 +839,24 @@ class PlacedTarget:
             came, kind = jobs.CAME.get() or self.workvms.deps.now(), remote.classify(argv)
             if kind == "list" and await self._stopped(vm):
                 return jobs.ShellResult(0, b"[]", False)
-            async with self._use(vm, holder, turn) as (running, shell):
-                if kind == "crypt":
-                    return await self._volume(running, holder)
-                if kind == "start" and (self.workvms.deps.now() - came).total_seconds() > START_WITHIN:
-                    self.log(f"runner.workvm start_too_late workvm_id={vm.id}")
-                    return jobs.ShellResult(EXIT_REFUSED, b"", False)
-                async with asyncio.timeout(START_WITHIN if kind == "start" else None):
-                    result: jobs.ShellResult = await shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
-                if result.returncode == 0 and kind == "start":
-                    self.workvms.placed_jobs.add(vm.id)
-                if result.returncode == 0 and kind.startswith("browser."):
-                    self.workvms.placed_browsers.add(vm.id)
-                return result
+            try:
+                async with self._use(vm, holder, turn) as (running, shell):
+                    if kind == "crypt":
+                        return await self._volume(running, holder)
+                    if kind == "start" and (self.workvms.deps.now() - came).total_seconds() > START_WITHIN:
+                        self.log(f"runner.workvm start_too_late workvm_id={vm.id}")
+                        return jobs.ShellResult(EXIT_REFUSED, b"", False)
+                    async with asyncio.timeout(START_WITHIN if kind == "start" else None):
+                        result: jobs.ShellResult = await shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=out)
+                    if result.returncode == 0 and kind == "start":
+                        self.workvms.placed_jobs.add(vm.id)
+                    if result.returncode == 0 and kind.startswith("browser."):
+                        self.workvms.placed_browsers.add(vm.id)
+                    return result
+            except VolumeFailed as error:  # the start of a stopped VM opens the volume too (`_ready`)
+                if kind != "crypt":
+                    raise
+                return jobs.ShellResult(error.returncode, b"", False)
 
         async def spawn(argv: Sequence[str]) -> Any:
             process = None
@@ -902,9 +907,13 @@ class PlacedTarget:
     async def _volume(self, running: WorkVm, holder: LocalSession) -> jobs.ShellResult:
         """The answer to a `crypt` call: the task volume opened with the key of this device's VM, never with the one
         the call brings. The source derives its key from its own VM ID, and after a reboot inside the VM that key
-        would not open the volume this device made (`key_mismatch`)."""
+        would not open the volume this device made (`key_mismatch`). A volume that did not open is answered with the
+        code of this device's call, so the source tells no answer of the VM from a failure it reported, as this device
+        does (`VolumeFailed.silent`)."""
         try:
             await self.workvms.open_volume(running, holder.task_id)
+        except VolumeFailed:
+            raise  # answered by the call, like one of the VM's start
         except jobs.WorkVmError:
             return jobs.ShellResult(1, b"", False)
         plain = running.id in self.workvms.volumes.plain

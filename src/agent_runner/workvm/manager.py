@@ -479,8 +479,8 @@ VOLUME_FAILED = (
     " the request at once: the same failure is to be expected."
 )
 VOLUME_UNANSWERED = (
-    "No answer came from {where} when its encrypted volume was to be opened (its device could not be reached, or had no"
-    " room for the call). Nothing was written. Try again in 5 minutes, not at once."
+    "No answer came from {where} when its encrypted volume was to be opened (the VM or its device could not be reached,"
+    " or had no room for the call). Nothing was written. Try again in 5 minutes, not at once."
 )
 """`VOLUME_FAILED` where no answer of the VM came at all, so nothing is known to be wrong with its volume. `where`
 names the VM and its device (`VolumeFailed.where`)."""
@@ -489,7 +489,8 @@ names the VM and its device (`VolumeFailed.where`)."""
 class VolumeFailed(WorkVmError):
     """The task volume of a VM did not open (`WorkVms.open_volume`): `returncode` of the helper's call, whose
     `EXIT_TIMEOUT` and `EXIT_REFUSED` mean that the VM gave no answer (`shell.VmShell`, `placed_source.PlacedShell`),
-    and `where`, the VM and the device it runs on, in printable ASCII."""
+    like `remote.LOST`, what `ssh` answers for a connection that failed, and `where`, the VM and the device it runs on,
+    in printable ASCII. The device of a placed VM hands on the code of its own call (`placed_target`)."""
 
     def __init__(self, returncode: int, where: str) -> None:
         super().__init__("workvm_volume_failed")
@@ -499,7 +500,7 @@ class VolumeFailed(WorkVmError):
     @property
     def silent(self) -> bool:
         """Whether no answer of the VM came at all."""
-        return self.returncode in (EXIT_TIMEOUT, EXIT_REFUSED)
+        return self.returncode in (EXIT_TIMEOUT, EXIT_REFUSED, remote.LOST)
 
 
 def volume_message(error: WorkVmError) -> str:

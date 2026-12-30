@@ -16,7 +16,7 @@ from agent_runner.operations.pipeline import RETRY_AFTER_MAX_S
 from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import jobs, records
+from agent_runner.workvm import jobs, records, remote
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, VOLUME_UNANSWERED, CallFailed, WorkVms
 from agent_runner.workvm.shell import EXIT_REFUSED
@@ -92,7 +92,7 @@ def test_a_refused_opening_writes_nothing(world: World) -> None:
     assert any("volume_failed" in line for line in world.logs)
 
 
-@pytest.mark.parametrize("silent", [EXIT_TIMEOUT, EXIT_REFUSED])
+@pytest.mark.parametrize("silent", [EXIT_TIMEOUT, EXIT_REFUSED, remote.LOST])
 def test_a_vm_that_does_not_answer_is_not_called_a_broken_volume(world: World, silent: int) -> None:
     """The production case of 2026-12-30: no call reached the VM, and the session read that its volume was broken."""
 
@@ -116,6 +116,7 @@ def test_a_vm_that_does_not_answer_is_not_called_a_broken_volume(world: World, s
         (jobs.CRYPT_FAILED, VOLUME_FAILED, False),
         (EXIT_TIMEOUT, VOLUME_UNANSWERED, True),
         (EXIT_REFUSED, VOLUME_UNANSWERED, True),
+        (remote.LOST, VOLUME_UNANSWERED, True),
     ],
 )
 def test_a_volume_that_does_not_open_when_the_vm_is_obtained_tears_the_vm_down(

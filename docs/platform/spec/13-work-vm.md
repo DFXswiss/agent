@@ -1940,6 +1940,8 @@ Example, two parts and their combination:
   The session's device tries as long for each of the three attempts of a call (`calls.BUSY_TRIES`), within the call's own time: a place comes free once another VM's stream was idle for 30 s.
   The time in which a call's input or output travels does not count as the call's own time while it moves on (`placed_source.PlacedShell`, at most an hour in all), so a large workspace reaches its VM over a slow line as well.
   A volume that was not opened because the VM gave no answer is told apart from one the VM could not open (`manager.volume_message`).
+  No answer is a call that ran out of time, one that was not started, and a connection to the VM that failed (`VolumeFailed.silent`).
+  The device of a placed VM hands on the code of its own call, also when the volume does not open at the start of a stopped VM (`placed_target.PlacedTarget._volume`), so the session's device tells the two apart as well.
   The message names the VM and its device: the session's device by its name, another one by the device ID that `list_workgroup_operations` with `view` `devices` lists.
   An operation that ends for it says the same in `retryable` as in its message (`manager.volume_failure`).
   Without an answer it is `true`, the message names 5 minutes, and the operation does not repeat the start itself (`ASK_AGAIN_S`).
