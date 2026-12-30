@@ -11,7 +11,9 @@ its own owner and never changes the other's):
   and digest (`FIND_*`, `FOR UPDATE`), the decision
   (`decide`: no row, a later order key replaces it, an earlier one changes nothing; at the same order key the same
   digest is the same fact - a second hook's copy - and a different one is a tie, kept as the larger digest with the
-  reason `tie`, as S3a decides), the write (`WRITE_*`) and the reasons (`store._Step.settle`);
+  reason `tie`, as S3a decides), the write (`WRITE_*`) and the reasons (`store._Step.settle`). A check run whose
+  delivery contradicts itself about its App (`checks.CheckRunFact.contested`) is written by the same order and opens the
+  reason `tie` whatever the decision, so only a newer fact settles it, as it settles a tie;
 - a status: written once, since GitHub never changes a status: a status already held (`FIND_STATUS`) ends the step
   before any check of its time, so a second copy is nothing whenever it arrived; else `ADD_STATUS`.
 
@@ -50,7 +52,7 @@ from agent_hub.ghmirror.store import (
     _Step,
 )
 
-RUN_COLUMNS = tuple(item.name for item in fields(CheckRunFact) if item.name != "as_of")
+RUN_COLUMNS = tuple(item.name for item in fields(CheckRunFact) if item.name not in ("as_of", "contested"))
 WORKFLOW_RUN_COLUMNS = tuple(item.name for item in fields(WorkflowRunFact) if item.name != "as_of")
 
 
@@ -93,9 +95,11 @@ within an attempt, so a second hook's copy of a run stored before them stays the
 
 
 def fact_digest(fact: CheckRunFact | WorkflowRunFact) -> bytes:
-    """The digest of a fact's fields without `UNDIGESTED`, as S3a's `facts.fact_digest`."""
+    """The digest of a fact's fields without `UNDIGESTED`, as S3a's `facts.fact_digest`; `contested` is in it only
+    where it holds, so a contested fact is never the same as one that is not, and every other keeps its digest."""
+    left_out = UNDIGESTED if getattr(fact, "contested", False) else UNDIGESTED | {"contested"}
     names = [item.name for item in fields(fact)]
-    return _digest(*(value for name, value in zip(names, astuple(fact), strict=True) if name not in UNDIGESTED))
+    return _digest(*(value for name, value in zip(names, astuple(fact), strict=True) if name not in left_out))
 
 
 def decide(found: tuple[tuple[Any, ...], bytes] | None, order: tuple[Any, ...], digest: bytes) -> str:
@@ -133,7 +137,7 @@ def _write(step: _Step, kind: str, fact: CheckRunFact | WorkflowRunFact, found: 
                 step.delivery.received_at,
             ],
         )
-    step.settle(subject, decision)
+    step.settle(subject, decision, contested=getattr(fact, "contested", False))
 
 
 def _run(step: _Step, fact: CheckRunFact) -> None:

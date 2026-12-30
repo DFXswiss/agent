@@ -465,7 +465,7 @@ class _Step:
         open_reason(self.connection, subject, cause, self.delivery.seq, self.now, detail=detail)
         return True
 
-    def settle(self, subject: Subject, decision: str) -> None:
+    def settle(self, subject: Subject, decision: str, *, contested: bool = False) -> None:
         """The reasons of one decision: a tie opens one - none while the object has an open one, so a second hook's
         copy of the losing fact neither opens nor counts a second -, and a fact written as new or newer closes the
         open ones of the object. A rebuild's replay counts no tie; for S3a's kinds it opens none and closes only the
@@ -476,12 +476,14 @@ class _Step:
         (`REPAIRED_MOVED`), which `_moved` then opens again where the row is still not current. For S4's kinds and
         the reviews' (`FIRST_IN_REPLAY`) a replay ends in the reasons a first projection leaves: a tie opens one once,
         and a fact written as new or newer closes the object's open reasons of its own and earlier deliveries
-        (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same."""
+        (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same. A `contested`
+        fact (S4, `agent_hub.ghmirror.checks`) is settled as a tie whatever its decision: it opens the reason and
+        closes none."""
         if not self.record and subject.kind not in FIRST_IN_REPLAY:
             if decision in (INSERT, REPLACE):
                 self.repair(subject, REPAIRED_MOVED)
             return
-        if decision in TIES:
+        if contested or decision in TIES:
             if self.open_once(subject, "tie") and self.record:
                 self.applied.ties.append(TABLES[subject.kind])
         elif self.record:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)

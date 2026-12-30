@@ -384,7 +384,13 @@ Amended on 2026-12-30 (#4451), after a security review of #4412: the rules of `h
   - A run is a display ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md)) only when all that is known of its App names the hub's App.
     One that may be the hub's for all its App says counts, but proves no check by itself.
   - A run that may be one of GitHub Actions, by its ID, its slug or for want of both, keeps the commit unknown until its workflow file is known.
-  - Where a delivery's check run and its suite do not certainly name one App, neither part is stored: the run is a check of an unknown App.
+- A delivery that contradicts itself about the App of its check run is unsettled, as a tie is: the commit is unknown until a newer delivery of the run names one App.
+  - It contradicts itself where a part is there and unreadable (an ID 0, an empty slug, another type), where the run and its suite name two IDs or two slugs, and where an ID and a slug are not both of an App the hub knows, whichever of the two objects names them.
+    A part that is missing or null contradicts nothing.
+  - The run is written in its order all the same and opens the reason `tie` (`checks.CheckRunFact.contested`).
+    To refuse the delivery (`field_missing`) was not taken: the next fact written, also an older one or one of the same time, would close that reason, and the state would depend on the order of the deliveries.
+  - Its digest differs from that of a run that is not contested, and every other run keeps the digest it had, so a second hook's copy of a stored run stays the same fact.
+- The same holds for the raw rows of GitHub's lists, for the hub's gate and for the device's: a run whose ID or slug is there and is not the hub's App's is no display (`display.is_display`, `agent_runner.github.merge.is_display`).
 - A suite belongs to one commit and one workflow: where the newest of its workflow runs names no file, they name several, or one of them is of another commit, the commit is unknown.
 - A status in a context of the hub's own (`agent/hub`, `agent/light-checks`) is left out only when the hub's App posted it, `dfx-agent[bot]`.
   One of another or of an unknown account counts, also below a newer one of the hub, until a newer one of such an account passes or the head moves.
@@ -404,7 +410,8 @@ No caller of `head_checks` is held by an unknown commit; each reads GitHub's own
 
 The pull reader's rollup (`agent_hub.pulls.derive`) keeps its own rule for now: `hub.core_check` stores neither the App of a run nor the account of a status, so it cannot tell them apart without a migration and a new read of every open head.
 The two differ only on a head on which two Apps use one name, an App or a workflow is not known for certain, or another account uses a name of the hub.
-There the same three callers, which compare the two, find a difference, and GitHub's own lists are read instead.
+For the head the same three callers compare the two, find that difference, and read GitHub's own lists instead.
+For GitHub's merge commit nothing compares the two rollups: `agent_hub.automerge.mirrored` takes the mirror's answer once it is current and every check of the pull reader's rows is in it with the same result or replaced by a newer one of its name (`_agrees`), so there the stricter rule alone decides.
 
 ## 10. Open decisions of the owner
 

@@ -51,7 +51,8 @@ itself (`_proves`). A run's result is its conclusion and none before it complete
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
 - `not_held`: no check run and no counted status of that commit was delivered through the owner's hooks, or only
   statuses in the contexts of the hub's own or runs that may be the hub's;
-- `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
+- `unsettled`: a run or a counted status has an open reason (a tie, among them a delivery that contradicts itself about
+  the App of its run, `agent_hub.ghmirror.checks`; a refused time, a failed delivery), an
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
   not be read names it, or the workflow of a run is not known where it must be (above);
@@ -167,7 +168,7 @@ open reason of a check run, a status or a workflow run, or the record of a deliv
 names none), which holds for every owner. Another owner's reason never holds. The predicate is written as the partial
 index `gh_sync_reason_head` writes it, so the read touches only the rows of that index for the commit, never the closed
 reasons of other kinds."""
-ACTIONS = (15368, "github-actions")
+ACTIONS = display.ACTIONS
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
@@ -247,7 +248,7 @@ def _workflow_missing(app: tuple[object, object], workflow_file: str | None) -> 
 def _app_certain(app: tuple[object, object], workflow: str) -> bool:
     """Whether a run's App is known beyond doubt: its ID and its slug, neither beside another part of an App the hub
     knows, and a workflow exactly where it is GitHub Actions."""
-    if not all(app) or display.same_app(display.app(), app) is None:
+    if None in app or display.same_app(display.app(), app) is None:
         return False
     return display.same_app(ACTIONS, app) is bool(workflow)
 

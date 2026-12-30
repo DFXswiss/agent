@@ -3,6 +3,7 @@
 This reconciler never runs tests, submits reviews, or merges pull requests.
 The caller must serialize guard invocations within the group of a pull request (`pr`) and within the `sweep` group, not across both groups.
 """
+
 from __future__ import annotations
 
 import json
@@ -39,10 +40,18 @@ RESULT_MARKER = "<!-- PR-GUARD:CI-RESULT:v1 -->"
 MERGEABLE_ATTEMPTS = 3
 MERGEABLE_RETRY_DELAY_S = 2.0
 
-_FINISHED_CONCLUSIONS = frozenset({
-    "success", "failure", "cancelled", "skipped", "timed_out",
-    "neutral", "startup_failure", "stale",
-})
+_FINISHED_CONCLUSIONS = frozenset(
+    {
+        "success",
+        "failure",
+        "cancelled",
+        "skipped",
+        "timed_out",
+        "neutral",
+        "startup_failure",
+        "stale",
+    }
+)
 
 _GITHUB_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 _MANUAL_EVENTS = frozenset({"pull_request", "workflow_dispatch", "repository_dispatch"})
@@ -51,9 +60,7 @@ _DRAFT_HOLD_UNAVAILABLE = "draft hold unavailable"
 _DRAFT_HOLD_PENDING = "draft hold pending"
 
 
-def _await_mergeable(
-    api: Any, path: str, pull: Mapping[str, Any]
-) -> Mapping[str, Any]:
+def _await_mergeable(api: Any, path: str, pull: Mapping[str, Any]) -> Mapping[str, Any]:
     for attempt in range(MERGEABLE_ATTEMPTS):
         if pull.get("state") != "open" or pull.get("mergeable") is not None:
             break
@@ -90,15 +97,12 @@ def a38_passed_job_names(api: Any, assessment: Any, pull: Mapping | None) -> fro
     if not assessment.ok or assessment.status != "pass" or assessment.report_status != "pass":
         return frozenset()
     from .a38_guard import collect_comments, fetch_pull, reload_gate_report
+
     snap = fetch_pull(api, assessment.repo, assessment.pr)
-    comment = reload_gate_report(
-        api, snap, collect_comments(api, assessment.repo, assessment.pr)
-    )
+    comment = reload_gate_report(api, snap, collect_comments(api, assessment.repo, assessment.pr))
     if comment is None:
         return frozenset()
-    return a38_passed_job_names_from_comment(
-        str(comment.get("body") or ""), assessment.head_sha
-    )
+    return a38_passed_job_names_from_comment(str(comment.get("body") or ""), assessment.head_sha)
 
 
 def a38_covers_required_check(passed_names: frozenset[str], required: str) -> bool:
@@ -160,6 +164,7 @@ def check_name_is_required(name: object, config: Mapping) -> bool:
 
 def _audit_payload(comment: Mapping) -> dict:
     from .a38_guard import GuardError
+
     try:
         data = json.loads(comment["body"].split("```json\n", 1)[1].split("\n```", 1)[0])
     except (ValueError, IndexError, TypeError) as exc:
@@ -171,31 +176,50 @@ def _audit_payload(comment: Mapping) -> dict:
 
 def _own_record(api: Any, assessment: Any, marker: str) -> tuple[Mapping | None, dict]:
     from .a38_guard import collect_comments
+
     own_id, _ = api.resolve_own_user()
     comments = collect_comments(api, assessment.repo, assessment.pr)
-    records = [c for c in comments if _field(c, "user", "id") == own_id
-               and str(c.get("body", "")).startswith(marker + "\n")]
+    records = [
+        c for c in comments if _field(c, "user", "id") == own_id and str(c.get("body", "")).startswith(marker + "\n")
+    ]
     if not records:
         return None, {}
     comment = max(records, key=lambda c: c["id"])
     return comment, _audit_payload(comment)
 
 
-def _save_record(api: Any, assessment: Any, marker: str, record: dict,
-                 en: str, de: str, *, en_title: str, de_title: str,
-                 create: bool = False,
-                 existing: Mapping | None = None) -> dict:
+def _save_record(
+    api: Any,
+    assessment: Any,
+    marker: str,
+    record: dict,
+    en: str,
+    de: str,
+    *,
+    en_title: str,
+    de_title: str,
+    create: bool = False,
+    existing: Mapping | None = None,
+) -> dict:
     from .a38_guard import GuardError
+
     if create:
         existing = None
     elif not (isinstance(existing, Mapping) and type(existing.get("id")) is int):
         existing, _ = _own_record(api, assessment, marker)
-    body = (f"{marker}\nEN:\n{en_title}\n{en}\n\nDE:\n{de_title}\n{de}\n\n<details>\n<summary>Details</summary>\n\n"
-            + "```json\n" + json.dumps(record, indent=2, sort_keys=True) + "\n```\n\n</details>")
+    body = (
+        f"{marker}\nEN:\n{en_title}\n{en}\n\nDE:\n{de_title}\n{de}\n\n<details>\n<summary>Details</summary>\n\n"
+        + "```json\n"
+        + json.dumps(record, indent=2, sort_keys=True)
+        + "\n```\n\n</details>"
+    )
     if existing and existing.get("body") == body:
         return existing
-    path = (f"/repos/{assessment.repo}/issues/comments/{existing['id']}" if existing
-            else f"/repos/{assessment.repo}/issues/{assessment.pr}/comments")
+    path = (
+        f"/repos/{assessment.repo}/issues/comments/{existing['id']}"
+        if existing
+        else f"/repos/{assessment.repo}/issues/{assessment.pr}/comments"
+    )
     status, data, _ = api.request("PATCH" if existing else "POST", path, body={"body": body}, retry=False)
     if not 200 <= status < 300:
         raise GuardError(f"bot lifecycle audit comment HTTP {status}")
@@ -234,8 +258,7 @@ def _join_de_phrases(parts: list[str]) -> str:
 def is_draft_hold_reason(reason: object) -> bool:
     """True for a reason that reports a human draft hold, not a CI failure."""
     return isinstance(reason, str) and (
-        reason.startswith(_DRAFT_HELD_PREFIX)
-        or reason in {_DRAFT_HOLD_UNAVAILABLE, _DRAFT_HOLD_PENDING}
+        reason.startswith(_DRAFT_HELD_PREFIX) or reason in {_DRAFT_HOLD_UNAVAILABLE, _DRAFT_HOLD_PENDING}
     )
 
 
@@ -288,10 +311,7 @@ def _guard_drafted(record: Mapping, *, head: str, base: str) -> bool:
         return False
     if record.get("phase") == "applied" and record.get("state") == "draft":
         return True
-    return (
-        record.get("phase") in {"held", "planned"}
-        and record.get("guard_drafted") is True
-    )
+    return record.get("phase") in {"held", "planned"} and record.get("guard_drafted") is True
 
 
 def _review_heads(assessment: Any) -> list[str]:
@@ -309,8 +329,7 @@ def _review_heads(assessment: Any) -> list[str]:
 def _review_returns_ready_to_draft(reasons: Sequence[str]) -> bool:
     """True when a review or draft-hold cause must return Ready to Draft."""
     return any(
-        reason in {LIFECYCLE_REASON, BLOCKING_REVIEW_REASON, SECOND_REVIEW_MISSING}
-        or is_draft_hold_reason(reason)
+        reason in {LIFECYCLE_REASON, BLOCKING_REVIEW_REASON, SECOND_REVIEW_MISSING} or is_draft_hold_reason(reason)
         for reason in reasons
     )
 
@@ -330,19 +349,13 @@ def _note_review(reasons: list[str], assessment: Any) -> None:
     review_reasons = getattr(assessment, "review_reasons", None)
     listed = list(review_reasons) if isinstance(review_reasons, list) else []
     for reason in listed:
-        if (
-            is_stale_review_reason(reason) or is_wrong_head_reason(reason)
-        ) and reason not in reasons:
+        if (is_stale_review_reason(reason) or is_wrong_head_reason(reason)) and reason not in reasons:
             reasons.insert(0, reason)
     if SECOND_REVIEW_MISSING in listed and SECOND_REVIEW_MISSING not in reasons:
         reasons.insert(0, SECOND_REVIEW_MISSING)
     if BLOCKING_REVIEW_REASON in listed and BLOCKING_REVIEW_REASON not in reasons:
         reasons.insert(0, BLOCKING_REVIEW_REASON)
-    others = [
-        reason
-        for reason in listed
-        if reason not in {BLOCKING_REVIEW_REASON, SECOND_REVIEW_MISSING}
-    ]
+    others = [reason for reason in listed if reason not in {BLOCKING_REVIEW_REASON, SECOND_REVIEW_MISSING}]
     if (others or not listed) and LIFECYCLE_REASON not in reasons:
         reasons.insert(0, LIFECYCLE_REASON)
 
@@ -446,9 +459,7 @@ def _review_head_sentences(record: Mapping) -> tuple[list[str], list[str]]:
     return en, de
 
 
-def _append_review_head_sentences(
-    en: str, de: str, record: Mapping
-) -> tuple[str, str]:
+def _append_review_head_sentences(en: str, de: str, record: Mapping) -> tuple[str, str]:
     extra_en, extra_de = _review_head_sentences(record)
     if extra_en:
         en = f"{en} {' '.join(extra_en)}"
@@ -507,7 +518,8 @@ def visible_transition_sentences(
     ci_reasons = [
         r
         for r in reasons
-        if r not in {
+        if r
+        not in {
             "Merge conflicts",
             LIFECYCLE_REASON,
             BLOCKING_REVIEW_REASON,
@@ -518,9 +530,7 @@ def visible_transition_sentences(
         and not is_wrong_head_reason(r)
     ]
 
-    missing = any(
-        isinstance(r, str) and r.startswith("Missing required CI:") for r in ci_reasons
-    )
+    missing = any(isinstance(r, str) and r.startswith("Missing required CI:") for r in ci_reasons)
     statuses: set[str] = set()
     non_a38_statuses: set[str] = set()
     a38 = False
@@ -550,23 +560,15 @@ def visible_transition_sentences(
         en_parts.append("the second review found defects that must be fixed")
         de_parts.append("der zweite Review Mängel gefunden hat, die behoben werden müssen")
     held_by = next(
-        (
-            r[len(_DRAFT_HELD_PREFIX):]
-            for r in reasons
-            if isinstance(r, str) and r.startswith(_DRAFT_HELD_PREFIX)
-        ),
+        (r[len(_DRAFT_HELD_PREFIX) :] for r in reasons if isinstance(r, str) and r.startswith(_DRAFT_HELD_PREFIX)),
         None,
     )
     if held_by:
         en_parts.append(f"{held_by} set this pull request to draft")
         de_parts.append(f"{held_by} diesen Pull Request auf Entwurf gesetzt hat")
     if _DRAFT_HOLD_UNAVAILABLE in reasons:
-        en_parts.append(
-            "the guard cannot read who set this pull request to draft"
-        )
-        de_parts.append(
-            "der Guard nicht lesen kann, wer diesen Pull Request auf Entwurf gesetzt hat"
-        )
+        en_parts.append("the guard cannot read who set this pull request to draft")
+        de_parts.append("der Guard nicht lesen kann, wer diesen Pull Request auf Entwurf gesetzt hat")
     if _DRAFT_HOLD_PENDING in reasons:
         en_parts.append("the human draft hold is not yet settled")
         de_parts.append("der menschliche Entwurf-Halt noch nicht geklärt ist")
@@ -609,19 +611,10 @@ def visible_transition_sentences(
         en = f"This pull request is back in Draft because {en_clause}."
         de = f"Dieser Pull Request steht wieder auf Draft, weil {de_clause}."
     elif write_ready_reason == "author has write":
-        en = (
-            f"The author has write; this pull request is ready for review "
-            f"even though {en_clause}."
-        )
-        de = (
-            f"Der Autor hat Write; dieser Pull Request ist bereit zum Review, "
-            f"auch wenn {de_clause}."
-        )
+        en = f"The author has write; this pull request is ready for review even though {en_clause}."
+        de = f"Der Autor hat Write; dieser Pull Request ist bereit zum Review, auch wenn {de_clause}."
     else:
-        en = (
-            f"A write collaborator marked Ready; this pull request is ready for review "
-            f"even though {en_clause}."
-        )
+        en = f"A write collaborator marked Ready; this pull request is ready for review even though {en_clause}."
         de = (
             f"Ein Write-Collaborator hat Ready gesetzt; dieser Pull Request ist bereit "
             f"zum Review, auch wenn {de_clause}."
@@ -631,9 +624,7 @@ def visible_transition_sentences(
     return _append_review_head_sentences(en, de, record)
 
 
-def _complete_transition_comment(
-    api: Any, assessment: Any, record: dict, *, one_review: bool = False
-) -> None:
+def _complete_transition_comment(api: Any, assessment: Any, record: dict, *, one_review: bool = False) -> None:
     en, de = visible_transition_sentences(
         record,
         write_ready_reason=getattr(assessment, "write_ready_reason", "") or "",
@@ -641,8 +632,14 @@ def _complete_transition_comment(
     )
     en_title, de_title = visible_transition_titles(record)
     _save_record(
-        api, assessment, STATE_MARKER, {**record, "phase": "applied"}, en, de,
-        en_title=en_title, de_title=de_title,
+        api,
+        assessment,
+        STATE_MARKER,
+        {**record, "phase": "applied"},
+        en,
+        de,
+        en_title=en_title,
+        de_title=de_title,
     )
 
 
@@ -668,9 +665,7 @@ def _recorded_authorization_run_id(
         if run.get("head_sha") not in allowed:
             continue
         links = run.get("pull_requests")
-        if isinstance(links, list) and links and not any(
-            _field(p, "number") == pr_number for p in links
-        ):
+        if isinstance(links, list) and links and not any(_field(p, "number") == pr_number for p in links):
             continue
         candidates.append(run)
     approved_key = (_timestamp(approved.get("created_at")), approved["id"])
@@ -683,23 +678,26 @@ def _recorded_authorization_run_id(
     if (_timestamp(newest.get("created_at")), newest["id"]) <= approved_key:
         return approved["id"]
     conclusion = newest.get("conclusion")
-    if (
-        newest.get("status") == "completed"
-        and isinstance(conclusion, str)
-        and conclusion != "action_required"
-    ):
+    if newest.get("status") == "completed" and isinstance(conclusion, str) and conclusion != "action_required":
         return newest["id"]
     return approved["id"]
 
 
-def record_workflow_approval(api: Any, assessment: Any, run: Mapping, *, create: bool = True,
-                             existing: Mapping | None = None,
-                             recorded_run_id: int | None = None) -> dict:
+def record_workflow_approval(
+    api: Any,
+    assessment: Any,
+    run: Mapping,
+    *,
+    create: bool = True,
+    existing: Mapping | None = None,
+    recorded_run_id: int | None = None,
+) -> dict:
     """Persist a successful CI authorization before the next mutation."""
     if recorded_run_id is None:
         stored = run["id"]
     else:
         from .a38_guard import GuardError
+
         if type(recorded_run_id) is not int or recorded_run_id <= 0:
             raise GuardError("recorded authorization run id invalid")
         stored = recorded_run_id
@@ -711,43 +709,55 @@ def record_workflow_approval(api: Any, assessment: Any, run: Mapping, *, create:
         previous = _audit_payload(existing)
     else:
         _, previous = _own_record(api, assessment, AUTH_MARKER)
-    identity = {"repo": assessment.repo, "pr": assessment.pr,
-                "head": assessment.head_sha, "base": assessment.base_sha}
+    identity = {"repo": assessment.repo, "pr": assessment.pr, "head": assessment.head_sha, "base": assessment.base_sha}
     runs = previous.get("runs", []) if all(previous.get(k) == v for k, v in identity.items()) else []
     runs = [r for r in runs if r.get("workflow") != run["path"]]
     runs.append({"run_id": stored, "workflow": run["path"]})
-    saved = _save_record(api, assessment, AUTH_MARKER, {**identity, "runs": runs},
-                         "I have authorized the recorded CI runs; their results are still pending.",
-                         "Ich habe die dokumentierten CI-Läufe freigegeben; ihre Ergebnisse stehen noch aus.",
-                         en_title="CI authorization", de_title="CI-Freigabe",
-                         create=create, existing=existing)
+    saved = _save_record(
+        api,
+        assessment,
+        AUTH_MARKER,
+        {**identity, "runs": runs},
+        "I have authorized the recorded CI runs; their results are still pending.",
+        "Ich habe die dokumentierten CI-Läufe freigegeben; ihre Ergebnisse stehen noch aus.",
+        en_title="CI authorization",
+        de_title="CI-Freigabe",
+        create=create,
+        existing=existing,
+    )
     assessment._auth_comment = saved
     return saved
 
 
-def record_workflow_cancel(api: Any, assessment: Any, run: Mapping, *, create: bool = True,
-                           existing: Mapping | None = None) -> dict:
+def record_workflow_cancel(
+    api: Any, assessment: Any, run: Mapping, *, create: bool = True, existing: Mapping | None = None
+) -> dict:
     """Persist a cancel whose POST returned 202, before the next one."""
     if existing is not None:
         previous = _audit_payload(existing)
     else:
         _, previous = _own_record(api, assessment, CANCEL_MARKER)
-    identity = {"repo": assessment.repo, "pr": assessment.pr,
-                "head": assessment.head_sha, "base": assessment.base_sha}
+    identity = {"repo": assessment.repo, "pr": assessment.pr, "head": assessment.head_sha, "base": assessment.base_sha}
     runs = previous.get("runs", []) if all(previous.get(k) == v for k, v in identity.items()) else []
     runs = [r for r in runs if r.get("run_id") != run["id"]]
     runs.append({"run_id": run["id"], "workflow": run.get("path")})
     return _save_record(
-        api, assessment, CANCEL_MARKER, {**identity, "runs": runs},
+        api,
+        assessment,
+        CANCEL_MARKER,
+        {**identity, "runs": runs},
         "I cancelled waiting workflow runs that were superseded or not on the allowlist, so they no longer await approval.",
         "Ich habe wartende Workflow-Läufe abgebrochen, die überholt oder nicht auf der Allowlist sind, damit sie nicht weiter auf Freigabe warten.",
-        en_title="CI runs cancelled", de_title="CI-Läufe abgebrochen",
-        create=create, existing=existing,
+        en_title="CI runs cancelled",
+        de_title="CI-Läufe abgebrochen",
+        create=create,
+        existing=existing,
     )
 
 
 def _result_already_posted(api: Any, assessment: Any, runs: list[dict]) -> bool:
     from .a38_guard import collect_comments
+
     own_id, _ = api.resolve_own_user()
     comments = collect_comments(api, assessment.repo, assessment.pr)
     wanted = Counter((row["run_id"], row["conclusion"]) for row in runs)
@@ -788,10 +798,14 @@ def _result_already_posted(api: Any, assessment: Any, runs: list[dict]) -> bool:
 def _latest_matching_auth_record(api: Any, assessment: Any) -> dict:
     # Newest own AUTH for this head/base. Do not fall back to an older match.
     from .a38_guard import collect_comments
+
     own_id, _ = api.resolve_own_user()
     comments = collect_comments(api, assessment.repo, assessment.pr)
-    records = [c for c in comments if _field(c, "user", "id") == own_id
-               and str(c.get("body", "")).startswith(AUTH_MARKER + "\n")]
+    records = [
+        c
+        for c in comments
+        if _field(c, "user", "id") == own_id and str(c.get("body", "")).startswith(AUTH_MARKER + "\n")
+    ]
     matches: list[tuple[Mapping, dict]] = []
     for comment in records:
         payload = _audit_payload(comment)
@@ -833,9 +847,7 @@ def note_authorized_run_results(api: Any, assessment: Any, *, dry_run: bool = Fa
         parsed.append((run_id, workflow))
     fetched: list[tuple[int, str, int, Any]] = []
     for run_id, workflow in parsed:
-        status, body, _ = api.request(
-            "GET", f"/repos/{assessment.repo}/actions/runs/{run_id}", retry=False
-        )
+        status, body, _ = api.request("GET", f"/repos/{assessment.repo}/actions/runs/{run_id}", retry=False)
         fetched.append((run_id, workflow, status, body))
     for run_id, _workflow, status, body in fetched:
         if status != 200 or not isinstance(body, Mapping) or body.get("id") != run_id:
@@ -849,12 +861,14 @@ def note_authorized_run_results(api: Any, assessment: Any, *, dry_run: bool = Fa
             or conclusion not in _FINISHED_CONCLUSIONS
         ):
             return [{"status": "waiting"}]
-        runs.append({
-            "run_id": run_id,
-            "workflow": workflow,
-            "status": "completed",
-            "conclusion": conclusion,
-        })
+        runs.append(
+            {
+                "run_id": run_id,
+                "workflow": workflow,
+                "status": "completed",
+                "conclusion": conclusion,
+            }
+        )
     runs.sort(key=lambda row: row["run_id"])
     if _result_already_posted(api, assessment, runs):
         return [{"status": "exists", "runs": runs}]
@@ -878,8 +892,15 @@ def note_authorized_run_results(api: Any, assessment: Any, *, dry_run: bool = Fa
         "runs": runs,
     }
     _save_record(
-        api, assessment, RESULT_MARKER, record, en, de,
-        en_title=en_title, de_title=de_title, create=True,
+        api,
+        assessment,
+        RESULT_MARKER,
+        record,
+        en,
+        de,
+        en_title=en_title,
+        de_title=de_title,
+        create=True,
     )
     return [{"status": "posted", "runs": runs}]
 
@@ -917,11 +938,7 @@ def _is_manual_run(run: Mapping) -> bool:
 def _manual_actor(run: Mapping) -> tuple[str, int | None, str, str]:
     trig = run.get("triggering_actor")
     login = trig.get("login") if isinstance(trig, Mapping) else None
-    if (
-        _is_human_user(trig)
-        and isinstance(login, str)
-        and _GITHUB_LOGIN.match(login)
-    ):
+    if _is_human_user(trig) and isinstance(login, str) and _GITHUB_LOGIN.match(login):
         ident = trig.get("id")
         named = f"@{login}"
         return login, ident if type(ident) is int else None, named, named
@@ -960,6 +977,7 @@ def _latest_manual_paths(runs: list[Mapping], assessment: Any) -> dict[str, Mapp
 
 def _own_identity_exists(api: Any, assessment: Any, marker: str, identity: Mapping) -> bool:
     from .a38_guard import collect_comments
+
     own_id, _ = api.resolve_own_user()
     comments = collect_comments(api, assessment.repo, assessment.pr)
     for comment in comments:
@@ -973,9 +991,7 @@ def _own_identity_exists(api: Any, assessment: Any, marker: str, identity: Mappi
     return False
 
 
-def note_manual_workflow_activation(
-    api: Any, assessment: Any, *, dry_run: bool = False
-) -> list[dict[str, Any]]:
+def note_manual_workflow_activation(api: Any, assessment: Any, *, dry_run: bool = False) -> list[dict[str, Any]]:
     """Post one informational EN/DE comment when current-head CI was started by a human."""
     if assessment.closed or assessment.scope_decision == "exclude":
         return []
@@ -1019,15 +1035,20 @@ def note_manual_workflow_activation(
 
 def _checks(api: Any, repo: str, head: str) -> list[Mapping]:
     from .a38_guard import GuardError
+
     result: list[Mapping] = []
     total = None
     for page in range(1, 11):
         data = api.get_json(f"/repos/{repo}/commits/{head}/check-runs?filter=latest&per_page=100&page={page}")
         count = _field(data, "total_count")
         batch = _field(data, "check_runs")
-        if (type(count) is not int or not 0 <= count < 1000
-                or (total is not None and count != total)
-                or not isinstance(batch, list) or any(not isinstance(c, Mapping) for c in batch)):
+        if (
+            type(count) is not int
+            or not 0 <= count < 1000
+            or (total is not None and count != total)
+            or not isinstance(batch, list)
+            or any(not isinstance(c, Mapping) for c in batch)
+        ):
             raise GuardError("CI check inventory invalid, changed, or exceeds bound")
         total = count
         result.extend(batch)
@@ -1041,16 +1062,13 @@ def _checks(api: Any, repo: str, head: str) -> list[Mapping]:
     raise GuardError("CI check inventory exceeds page bound")
 
 
-def _workflow_run_never_started(
-    api: Any, repo: str, run: Mapping, *, missing_ok: bool = False
-) -> bool:
+def _workflow_run_never_started(api: Any, repo: str, run: Mapping, *, missing_ok: bool = False) -> bool:
     from .a38_guard import GuardError
+
     run_id = run.get("id")
     if type(run_id) is not int or run_id <= 0:
         raise GuardError("workflow job inventory invalid")
-    status, body, _ = api.request(
-        "GET", f"/repos/{repo}/actions/runs/{run_id}/jobs"
-    )
+    status, body, _ = api.request("GET", f"/repos/{repo}/actions/runs/{run_id}/jobs")
     if missing_ok and status == 404:
         return False
     if status != 200 or not isinstance(body, Mapping):
@@ -1087,6 +1105,7 @@ def _unstarted_non_allowlisted_hold(
 
 DISPLAY_APP = 6080269
 """The one App of DFX Agent, whose check runs show dispatched runs on the page of a pull request (ADR-3794)."""
+DISPLAY_SLUG = "dfx-agent"
 LIGHT_STATUS = "agent/light-checks"
 """The status in which the hub of agent.dfx.swiss shows the state of the light checks (`agent_hub.pulls.derive`): it
 repeats what the workflow runs above say, up to a minute later, so it is no check and never blocks Ready."""
@@ -1094,10 +1113,11 @@ repeats what the workflow runs above say, up to a minute later, so it is no chec
 
 def _display(check: Mapping) -> bool:
     """A check run of the App that only shows a run or the light checks (ADR-3794): what it shows is judged by the
-    workflow runs, so it is no check. The App's verdicts are named `agent/<name>`."""
+    workflow runs, so it is no check. The App's verdicts are named `agent/<name>`. A run that names the App's ID beside
+    another slug is a check like any other, as the hub judges it (`agent_hub.dfx_app.display.shown`)."""
     app = check.get("app")
     name = str(check.get("name")).strip().lower()
-    own = isinstance(app, Mapping) and app.get("id") == DISPLAY_APP
+    own = isinstance(app, Mapping) and app.get("id") == DISPLAY_APP and app.get("slug") in (None, DISPLAY_SLUG)
     return own and (name == LIGHT_STATUS or not name.startswith("agent/"))
 
 
@@ -1137,6 +1157,7 @@ def ci_state(
     an older run of the same workflow that did run.
     """
     from .a38_guard import GuardError
+
     required = set(config["required_workflows"])
     labels = {_field(label, "name") for label in (pull or {}).get("labels", [])}
     for condition in config.get("conditional_workflows", []):
@@ -1186,14 +1207,17 @@ def ci_state(
                 continue
             # Skip a non-allowlisted never-started hold; the first other run decides.
             if _unstarted_non_allowlisted_hold(
-                api, assessment, run,
-                required=required, approval_allowlist=approval_allowlist,
+                api,
+                assessment,
+                run,
+                required=required,
+                approval_allowlist=approval_allowlist,
             ):
                 superseded_suites.add(run.get("check_suite_id"))
                 continue
             # A run whose every job was skipped (an event the workflow ignores, for example a label it does not
             # react to) neither decides nor hides an older run of the same workflow and head that did run.
-            if _skipped_run(run) and any(not _skipped_run(older) for older in path_runs[index + 1:]):
+            if _skipped_run(run) and any(not _skipped_run(older) for older in path_runs[index + 1 :]):
                 superseded_suites.add(run.get("check_suite_id"))
                 continue
             deciding = run
@@ -1202,9 +1226,7 @@ def ci_state(
     # Skipped/neutral/missing required checks are accepted when the PR file
     # inventory is independently README-only, markdown-only, or guard-docs-only.
     # Cancelled, failed, and pending required checks still block.
-    accept_skipped_required = pull_is_guard_docs_only(
-        api, assessment.repo, assessment.pr
-    )
+    accept_skipped_required = pull_is_guard_docs_only(api, assessment.repo, assessment.pr)
     reasons = [f"Missing required CI: {path}" for path in sorted(required) if path not in latest]
     for path, run in sorted(latest.items()):
         accepted = {"success"} if path in required else {"success", "skipped", "neutral"}
@@ -1227,22 +1249,19 @@ def ci_state(
             seen_check_ids.add(ident)
         checks_by_sha.append(sha_checks)
     checks = [check for sha_checks in checks_by_sha for check in sha_checks]
-    accepted_required = (
-        {"success", "skipped", "neutral"}
-        if accept_skipped_required
-        else {"success"}
-    )
+    accepted_required = {"success", "skipped", "neutral"} if accept_skipped_required else {"success"}
     passed_a38 = a38_passed_job_names(api, assessment, pull)
     for path in sorted(required):
         suite = _field(latest.get(path), "check_suite_id")
         for name in config.get("required_checks", {}).get(path, []):
             matches = [
-                c for c in checks
-                if suite is not None and _field(c, "check_suite", "id") == suite
+                c
+                for c in checks
+                if suite is not None
+                and _field(c, "check_suite", "id") == suite
                 and required_check_matches(c.get("name"), name)
                 and not (
-                    c.get("conclusion") in {"skipped", "neutral"}
-                    and is_unexpanded_github_expression(c.get("name"))
+                    c.get("conclusion") in {"skipped", "neutral"} and is_unexpanded_github_expression(c.get("name"))
                 )
             ]
             latest_by_name: dict[str, Mapping] = {}
@@ -1255,9 +1274,7 @@ def ci_state(
                     latest_by_name[check_name] = candidate
             accepted = (
                 {"success", "skipped", "neutral"}
-                if a38_accepts_skipped_or_neutral(
-                    name, "skipped", passed_names=passed_a38
-                )
+                if a38_accepts_skipped_or_neutral(name, "skipped", passed_names=passed_a38)
                 else accepted_required
             )
             if not latest_by_name:
@@ -1295,10 +1312,18 @@ def ci_state(
             # A workflow can intentionally skip individual conditional jobs while
             # succeeding overall. Standalone skipped required checks cannot establish green.
             suite = _field(check, "check_suite", "id")
-            successful_suite = suite is not None and any(r.get("check_suite_id") == suite
-                and r.get("status") == "completed" and (r.get("conclusion") == "success"
-                    or (path not in required and r.get("conclusion") in {"skipped", "neutral"})) for path, r in latest.items())
-            acceptable = check.get("conclusion") == "success" or (successful_suite and check.get("conclusion") in {"skipped", "neutral"})
+            successful_suite = suite is not None and any(
+                r.get("check_suite_id") == suite
+                and r.get("status") == "completed"
+                and (
+                    r.get("conclusion") == "success"
+                    or (path not in required and r.get("conclusion") in {"skipped", "neutral"})
+                )
+                for path, r in latest.items()
+            )
+            acceptable = check.get("conclusion") == "success" or (
+                successful_suite and check.get("conclusion") in {"skipped", "neutral"}
+            )
             if check.get("status") != "completed" or not acceptable:
                 reason = (
                     f"CI check not green: {check.get('name')} "
@@ -1330,9 +1355,13 @@ class LifecycleDraftUnchanged(Exception):
 
 def _transition(api: Any, node: str, draft: bool) -> Mapping:
     from .a38_guard import GuardError
+
     operation = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
-    query = ("mutation($id: ID!) { " + operation
-             + "(input: {pullRequestId: $id}) { pullRequest { id isDraft headRefOid baseRefOid } } }")
+    query = (
+        "mutation($id: ID!) { "
+        + operation
+        + "(input: {pullRequestId: $id}) { pullRequest { id isDraft headRefOid baseRefOid } } }"
+    )
     status, data, _ = api.request("POST", "/graphql", body={"query": query, "variables": {"id": node}}, retry=False)
     pull = _field(data, "data", operation, "pullRequest")
     errors = _field(data, "errors")
@@ -1356,6 +1385,7 @@ def _transition(api: Any, node: str, draft: bool) -> Mapping:
 
 def _has_merge_conflicts(api: Any, pull: Mapping) -> bool:
     from .a38_guard import GuardError
+
     mergeable = pull.get("mergeable")
     if mergeable is False:
         return True
@@ -1384,6 +1414,7 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         resolve_trusted_guard_config,
     )
     from .pr_guard_config import one_review_for
+
     if assessment.closed or not assessment.lifecycle_enabled:
         return {}
     if assessment.scope_decision == "exclude":
@@ -1405,23 +1436,16 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         pull = _await_mergeable(api, path, pull)
         if pull.get("state") != "open":
             return {}
-        if type(pull.get("draft")) is not bool or not isinstance(
-            pull.get("node_id"), str
-        ):
+        if type(pull.get("draft")) is not bool or not isinstance(pull.get("node_id"), str):
             raise GuardError("pull lifecycle state missing")
-        if (
-            _field(pull, "head", "sha") != snap.head_sha
-            or _field(pull, "base", "sha") != snap.base_sha
-        ):
+        if _field(pull, "head", "sha") != snap.head_sha or _field(pull, "base", "sha") != snap.base_sha:
             raise GuardError("pull changed before lifecycle assessment")
     one_review = one_review_for(
         trusted.config if isinstance(trusted.config, Mapping) else None,
         snap.author_login,
     )
     guard_user_id, _guard_login = api.resolve_own_user()
-    hold_status, draft_hold = load_draft_hold(
-        api, assessment.repo, assessment.pr, guard_user_id=guard_user_id
-    )
+    hold_status, draft_hold = load_draft_hold(api, assessment.repo, assessment.pr, guard_user_id=guard_user_id)
     first_head = getattr(assessment, "review_first_head", "") or ""
     first_created_at = getattr(assessment, "review_first_created_at", "") or ""
     hold_state, hold_reason = _draft_hold_state(
@@ -1431,15 +1455,17 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         first_head=first_head if isinstance(first_head, str) else "",
         first_created_at=first_created_at if isinstance(first_created_at, str) else "",
     )
-    draft_held = hold_state in {"active", "unavailable"} or (
-        pull["draft"] and hold_state == "pending"
-    )
+    draft_held = hold_state in {"active", "unavailable"} or (pull["draft"] and hold_state == "pending")
     # Recover the explanatory comment if an earlier process died after the
     # mutation. The durable intent precedes it and never claims success early.
     previous_comment, previous = _own_record(api, assessment, STATE_MARKER)
-    if (previous.get("phase") == "planned" and previous.get("head") == snap.head_sha
-            and previous.get("base") == snap.base_sha
-            and previous.get("state") == ("draft" if pull["draft"] else "ready") and not dry_run):
+    if (
+        previous.get("phase") == "planned"
+        and previous.get("head") == snap.head_sha
+        and previous.get("base") == snap.base_sha
+        and previous.get("state") == ("draft" if pull["draft"] else "ready")
+        and not dry_run
+    ):
         _complete_transition_comment(api, assessment, previous, one_review=one_review)
     approval_allowlist: frozenset[str] | None = None
     if isinstance(trusted.config, Mapping):
@@ -1448,15 +1474,11 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
             workflows = workflow_approval.get("workflows")
             if isinstance(workflows, list):
                 approval_allowlist = frozenset(workflows)
-    reasons, latest = ci_state(
-        api, assessment, config, pull, approval_allowlist=approval_allowlist
-    )
+    reasons, latest = ci_state(api, assessment, config, pull, approval_allowlist=approval_allowlist)
     if _has_merge_conflicts(api, pull):
         reasons.insert(0, "Merge conflicts")
     _note_review(reasons, assessment)
-    if hold_state == "active" or (
-        pull["draft"] and hold_state in {"unavailable", "pending"}
-    ):
+    if hold_state == "active" or (pull["draft"] and hold_state in {"unavailable", "pending"}):
         if hold_reason and hold_reason not in reasons:
             reasons.insert(0, hold_reason)
     # A person's draft hold keeps the pull in draft. A Ready transition that
@@ -1465,9 +1487,7 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
     # rewriting the comment on every run.
     if pull["draft"] and draft_held:
         if not dry_run and hold_state != "pending":
-            guard_drafted = _guard_drafted(
-                previous, head=snap.head_sha, base=snap.base_sha
-            )
+            guard_drafted = _guard_drafted(previous, head=snap.head_sha, base=snap.base_sha)
             held_record = {
                 "repo": assessment.repo,
                 "pr": assessment.pr,
@@ -1491,13 +1511,9 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
                     "ein neuer Review-Nachweis für diesen Head gepostet wird."
                 )
             else:
-                en = (
-                    "The guard cannot read who set this pull request to draft; "
-                    "it stays in draft."
-                )
+                en = "The guard cannot read who set this pull request to draft; it stays in draft."
                 de = (
-                    "Der Guard kann nicht lesen, wer diesen Pull Request auf Entwurf "
-                    "gesetzt hat; er bleibt im Entwurf."
+                    "Der Guard kann nicht lesen, wer diesen Pull Request auf Entwurf gesetzt hat; er bleibt im Entwurf."
                 )
             if (
                 previous.get("phase") != "held"
@@ -1526,7 +1542,9 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         "ready by write collaborator",
     }
     restore_write_ready = bool(
-        pull["draft"] and write_hold and we_drafted
+        pull["draft"]
+        and write_hold
+        and we_drafted
         and pull.get("mergeable") is True
         and "Merge conflicts" not in reasons
         and not _review_returns_ready_to_draft(reasons)
@@ -1585,14 +1603,11 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         # Ignored and otherwise absent workflows are not in `latest`. A stale
         # AUTH row for them must not block Ready after they were dropped from
         # the live inventory.
-        current = [
-            r for r in owned
-            if isinstance(r, Mapping) and r.get("workflow") in latest
-        ]
+        current = [r for r in owned if isinstance(r, Mapping) and r.get("workflow") in latest]
         auth_ok = (
-            all(authorization.get(k) == v for k, v in identity.items()) and current
-            and all(_field(latest.get(r.get("workflow")), "id") == r.get("run_id")
-                    for r in current)
+            all(authorization.get(k) == v for k, v in identity.items())
+            and current
+            and all(_field(latest.get(r.get("workflow")), "id") == r.get("run_id") for r in current)
         )
         # No AUTH comment: GitHub already ran CI (org-member / in-repo). Held
         # fork runs still block via ci_state reasons until they complete.
@@ -1601,7 +1616,10 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         nothing_held = auth_comment is None
         if auth_ok or nothing_held:
             fresh = assess_pull(
-                api, assessment.repo, assessment.pr, dry_run=True,
+                api,
+                assessment.repo,
+                assessment.pr,
+                dry_run=True,
                 event_actor=assessment.event_actor,
             )
             if (
@@ -1627,35 +1645,26 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
             or _field(final_pull, "head", "sha") != snap.head_sha
             or _field(final_pull, "base", "sha") != snap.base_sha
         ):
-            raise GuardError(
-                "pull or configuration changed before lifecycle transition"
-            )
+            raise GuardError("pull or configuration changed before lifecycle transition")
     final_snap = fetch_pull(api, assessment.repo, assessment.pr)
     final_config = resolve_trusted_guard_config(api, final_snap)
-    if (final_snap != snap or final_config.fingerprint != trusted.fingerprint
-            or final_config.config_revision != trusted.config_revision
-            or final_pull.get("draft") != pull["draft"]):
+    if (
+        final_snap != snap
+        or final_config.fingerprint != trusted.fingerprint
+        or final_config.config_revision != trusted.config_revision
+        or final_pull.get("draft") != pull["draft"]
+    ):
         raise GuardError("pull or configuration changed before lifecycle transition")
-    final_reasons, _ = ci_state(
-        api, assessment, config, final_pull, approval_allowlist=approval_allowlist
-    )
+    final_reasons, _ = ci_state(api, assessment, config, final_pull, approval_allowlist=approval_allowlist)
     if _has_merge_conflicts(api, final_pull):
         final_reasons.insert(0, "Merge conflicts")
     _note_review(final_reasons, assessment)
-    if hold_state == "active" or (
-        target == "draft" and hold_state == "unavailable"
-    ):
+    if hold_state == "active" or (target == "draft" and hold_state == "unavailable"):
         if hold_reason and hold_reason not in final_reasons:
             final_reasons.insert(0, hold_reason)
-    if target == "ready" and (
-        "Merge conflicts" in final_reasons or final_pull.get("mergeable") is not True
-    ):
+    if target == "ready" and ("Merge conflicts" in final_reasons or final_pull.get("mergeable") is not True):
         return {"action": "unchanged", "reasons": final_reasons, "dry_run": False}
-    if (
-        target == "ready"
-        and not restore_write_ready
-        and (final_reasons or final_pull.get("mergeable") is not True)
-    ):
+    if target == "ready" and not restore_write_ready and (final_reasons or final_pull.get("mergeable") is not True):
         return {"action": "unchanged", "reasons": final_reasons, "dry_run": False}
     if (
         target == "draft"
@@ -1691,26 +1700,53 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         return {"action": "unchanged", "reasons": final_reasons, "dry_run": False}
     if target == "draft" and not final_reasons:
         return {"action": "unchanged", "reasons": [], "dry_run": False}
-    record = {"repo": assessment.repo, "pr": assessment.pr, "head": snap.head_sha,
-              "base": snap.base_sha, "state": target, "reasons": final_reasons,
-              "phase": "planned", "review_heads": _review_heads(assessment),
-              "guard_drafted": we_drafted}
+    record = {
+        "repo": assessment.repo,
+        "pr": assessment.pr,
+        "head": snap.head_sha,
+        "base": snap.base_sha,
+        "state": target,
+        "reasons": final_reasons,
+        "phase": "planned",
+        "review_heads": _review_heads(assessment),
+        "guard_drafted": we_drafted,
+    }
     planned_comment = _save_record(
-        api, assessment, STATE_MARKER, record,
+        api,
+        assessment,
+        STATE_MARKER,
+        record,
         "I am checking the final conditions for the documented readiness change.",
         "Ich prüfe die letzten Voraussetzungen für die dokumentierte Statusänderung.",
-        en_title="Checking readiness", de_title="Status wird geprüft", create=True)
+        en_title="Checking readiness",
+        de_title="Status wird geprüft",
+        create=True,
+    )
     if fetch_pull(api, assessment.repo, assessment.pr) != snap:
         raise GuardError("pull changed after lifecycle intent; no readiness change")
     if target == "ready":
         fresh = assess_pull(
-            api, assessment.repo, assessment.pr, dry_run=True,
+            api,
+            assessment.repo,
+            assessment.pr,
+            dry_run=True,
             event_actor=assessment.event_actor,
         )
-        fields = ("head_sha", "base_sha", "config_revision", "config_fingerprint", "report_fingerprint", "approval_fingerprint")
-        if (not fresh.ok or fresh.status != "pass" or fresh.mode != "enforce"
-                or not fresh.review_ok
-                or any(getattr(fresh, f) != getattr(assessment, f) for f in fields)):
+        fields = (
+            "head_sha",
+            "base_sha",
+            "config_revision",
+            "config_fingerprint",
+            "report_fingerprint",
+            "approval_fingerprint",
+        )
+        if (
+            not fresh.ok
+            or fresh.status != "pass"
+            or fresh.mode != "enforce"
+            or not fresh.review_ok
+            or any(getattr(fresh, f) != getattr(assessment, f) for f in fields)
+        ):
             raise GuardError("A38 evidence changed before Ready transition")
         if restore_write_ready and not fresh.write_ready:
             raise GuardError("write-ready waiver changed before Ready transition")
@@ -1721,10 +1757,14 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
         if record.get("review_heads") != final_heads:
             record["review_heads"] = final_heads
             _save_record(
-                api, assessment, STATE_MARKER, record,
+                api,
+                assessment,
+                STATE_MARKER,
+                record,
                 "I am checking the final conditions for the documented readiness change.",
                 "Ich prüfe die letzten Voraussetzungen für die dokumentierte Statusänderung.",
-                en_title="Checking readiness", de_title="Status wird geprüft",
+                en_title="Checking readiness",
+                de_title="Status wird geprüft",
                 existing=planned_comment,
             )
         # Re-check the human hold immediately before Ready. A hold that
@@ -1739,15 +1779,10 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
             final_hold_status,
             final_hold,
             current_head=snap.head_sha,
-            first_head=(
-                fresh_first_head
-                if isinstance(fresh_first_head, str) and fresh_first_head
-                else first_head
-            ),
+            first_head=(fresh_first_head if isinstance(fresh_first_head, str) and fresh_first_head else first_head),
             first_created_at=(
                 fresh_first_created_at
-                if isinstance(fresh_first_created_at, str)
-                and fresh_first_created_at
+                if isinstance(fresh_first_created_at, str) and fresh_first_created_at
                 else first_created_at
             ),
         )
@@ -1783,9 +1818,7 @@ def reconcile_lifecycle(api: Any, assessment: Any, *, dry_run: bool = False) -> 
     want_draft = target == "draft"
     observed = confirmed.get("draft")
     if type(observed) is not bool or observed != want_draft:
-        raise GuardError(
-            f"PR lifecycle REST draft did not match intended Ready/Draft state (observed {observed!r})"
-        )
+        raise GuardError(f"PR lifecycle REST draft did not match intended Ready/Draft state (observed {observed!r})")
     _complete_transition_comment(api, assessment, record, one_review=one_review)
     result["reasons"] = final_reasons
     return result

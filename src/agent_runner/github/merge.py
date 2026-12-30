@@ -669,19 +669,31 @@ APP_SLUG = "dfx-agent"
 def shown(app_id: object, name: object, slug: object = None) -> bool:
     """Whether a check run is one of the hub's App that only shows a dispatched run or the state of the light checks on
     the page of the pull request (ADR-3794; the hub's `agent_hub.dfx_app.display.shown`): no check of the head and never
-    a verdict. The App's own verdicts are named `agent/<name>`. `slug` names the App where its ID is not known; an ID
-    and a slug that contradict each other name none."""
+    a verdict. The App's own verdicts are named `agent/<name>`. `slug` names the App where its ID is missing (None); an
+    ID or a slug that is there and not the App's own, an ID 0 or an empty slug too, makes the run none."""
     text = str(name).strip().lower()
-    own = app_id == APP_ID if not slug else slug == APP_SLUG and app_id in (None, APP_ID)
-    return own and (text == LIGHT_STATUS or not text.startswith("agent/"))
+    return _hub_app(app_id, slug) is True and (text == LIGHT_STATUS or not text.startswith("agent/"))
+
+
+def _hub_app(app_id: object, slug: object) -> bool | None:
+    """Whether every part that is there names the hub's App; None where none is there."""
+    pairs = ((app_id, APP_ID), (slug, APP_SLUG))
+    named = [type(part) is type(own) and part == own for part, own in pairs if part is not None]
+    return all(named) if named else None
 
 
 def is_display(run: object) -> bool:
-    """`shown` of a check run as GitHub's REST API gives it."""
+    """`shown` of a check run as GitHub's REST API gives it; none whose check suite names another App, or whose App or
+    suite is there and unreadable (the hub's `display.contested`)."""
     data = ops.obj(run)
-    app_data = data.get("app")
-    app_data = app_data if isinstance(app_data, dict) else {}
-    return shown(app_data.get("id"), data.get("name"), app_data.get("slug"))
+    suite = data.get("check_suite")
+    apps = [data.get("app"), suite.get("app") if isinstance(suite, dict) else suite]
+    if not all(app is None or isinstance(app, dict) for app in apps):
+        return False
+    own, of = (app or {} for app in apps)
+    return (
+        shown(own.get("id"), data.get("name"), own.get("slug")) and _hub_app(of.get("id"), of.get("slug")) is not False
+    )
 
 
 GATE = (

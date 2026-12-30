@@ -1055,10 +1055,11 @@ def test_a_check_run_that_only_shows_a_run_is_no_check(name, status, conclusion)
     fake.checks = [shown]
     reconcile_pull(fake.api(), REPO, 1)
     assert fake.transitions == [False]
-    fake = LifecycleAPI()
-    fake.checks = [{**shown, "name": "agent/approval"}]
-    reconcile_pull(fake.api(), REPO, 1)
-    assert fake.transitions == [True]
+    for check in ({"name": "agent/approval"}, {"app": {"id": 6080269, "slug": "other-ci"}}):
+        fake = LifecycleAPI()
+        fake.checks = [{**shown, **check}]
+        reconcile_pull(fake.api(), REPO, 1)
+        assert fake.transitions == [True]
 
 
 @pytest.mark.parametrize(

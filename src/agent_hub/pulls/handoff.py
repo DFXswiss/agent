@@ -727,7 +727,8 @@ def _own(event: str, item: Mapping[str, Any]) -> bool:
     """Whether a delivery is about a display of the hub's own App or about that App's check suite (module docstring)."""
     if event == "check_suite":
         found = _obj(item.get("app"))
-        return found.get("id") == display.app()[0]
+        named = (found.get("id"), found.get("slug"))
+        return named[0] is not None and display.same_app(display.app(), named) is True
     return event == "check_run" and display.is_display(item)
 
 

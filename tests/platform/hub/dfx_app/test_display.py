@@ -5,6 +5,7 @@ reader of the checks of a head takes one for a check: neither the hub's nor the 
 from __future__ import annotations
 
 import asyncio
+import itertools
 from types import SimpleNamespace
 from typing import Any
 
@@ -62,6 +63,37 @@ def test_a_display_is_a_check_run_of_the_app_without_a_verdict_s_name(app: Run |
     assert merge.is_display(run) is shown
 
 
+PARTS_OF_ID = ["absent", None, 6080269, 777, 0, -1, True, 6080269.0, "6080269"]
+PARTS_OF_SLUG = ["absent", None, "dfx-agent", "other-ci", "", 5]
+SUITES = ["absent", None, {}, APP, {"id": 6080269}, {"id": 6080269, "slug": "other-ci"}, {"id": 0}, ACTIONS, "x"]
+
+
+def test_only_what_names_the_app_in_every_part_there_is_a_display_for_the_hub_and_the_device() -> None:
+    """Raw rows, every part of the run's and its suite's App right, missing, null, another App's or unreadable: a part
+    that is there and wrong is never taken for a missing one."""
+    for app_id, slug, suite in itertools.product(PARTS_OF_ID, PARTS_OF_SLUG, SUITES):
+        app = {key: part for key, part in (("id", app_id), ("slug", slug)) if part != "absent"}
+        run = {**run_("test", "failure", app), "check_suite": {} if suite == "absent" else {"app": suite}}
+        named = [part for part in app.values() if part is not None]
+        right = bool(named) and all(repr(part) in ("6080269", "'dfx-agent'") for part in named)
+        shown = right and suite in ("absent", None, {}, APP, {"id": 6080269})
+        assert (display.is_display(run), merge.is_display(run)) == (shown, shown), run
+        assert not (display.is_display(run) and display.contested(run))
+    no_objects: list[Any] = ["dfx-agent", [], 5]
+    for broken in no_objects:  # where the App or the suite stands
+        for run in ({"name": "test", "app": broken}, {"name": "test", "app": APP, "check_suite": broken}):
+            assert (display.is_display(run), merge.is_display(run)) == (False, False)
+
+
+@pytest.mark.parametrize("app", [{"id": 0, "slug": "dfx-agent"}, {"id": 6080269, "slug": ""}, {"id": 0}])
+def test_a_failure_with_an_unreadable_app_is_a_check_of_the_gate_and_of_the_device(app: Run) -> None:
+    read: Any = Listing([run_("build", "failure", app), run_("test", "success", ACTIONS)])
+    assert asyncio.run(merge.checks_of(read, REPO, HEAD))["state"] == "failure"
+    runs, _statuses = asyncio.run(gate.checks_of(read, REPO, HEAD))
+    assert [(run["name"], run["conclusion"]) for run in runs] == [("build", "failure"), ("test", "success")]
+    assert checks.marked(run_("build", "failure", app)) == {}
+
+
 @pytest.mark.parametrize(
     ("one", "other", "same"),
     [
@@ -78,7 +110,11 @@ def test_a_display_is_a_check_run_of_the_app_without_a_verdict_s_name(app: Run |
         ((1, None), (None, "a"), None),
         ((1, "a"), (None, None), None),
         ((None, None), (None, None), None),
-        ((1, "a"), (1, ""), True),
+        ((1, "a"), (1, ""), None),
+        ((1, "a"), (0, "a"), None),
+        ((1, "a"), (0, None), False),
+        ((1, None), (True, None), False),
+        ((1, None), (1.0, None), False),
     ],
 )
 def test_two_apps_are_the_same_only_where_nothing_contradicts_it(
@@ -94,7 +130,7 @@ def test_the_device_and_the_command_line_know_the_one_app() -> None:
     own = (found.app_id, found.slug)
     assert display.app() == own
     assert own == (merge.APP_ID, merge.APP_SLUG)
-    assert found.app_id == pr_lifecycle.DISPLAY_APP
+    assert own == (pr_lifecycle.DISPLAY_APP, pr_lifecycle.DISPLAY_SLUG)
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,11 @@ GitHub adds later has no rank: the payload is refused as `field_missing` with th
 rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a workflow run, one row per run
 and attempt, its rank, then `as_of` (`updated_at`). A status is written once: GitHub never changes a status, a new one
 has a new ID. A reason of a workflow run names its run and attempt as its object (`reason_object`), as its row is keyed.
+
+**A contested App** (`CheckRunFact.contested`, `agent_hub.dfx_app.display.contested`): a check run whose delivery names
+its App, on the run and on its suite, in parts that are unreadable or contradict each other is written in its order like
+every other and is as unsettled as a tie (`agent_hub.ghmirror.checkstore`): its commit is `unknown` until a newer
+delivery of the run names one App.
 """
 
 from __future__ import annotations
@@ -32,7 +37,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from agent_hub.dfx_app.display import same_app
+from agent_hub.dfx_app.display import SLUG_BYTES, contested
 from agent_hub.ghmirror import reviews
 from agent_hub.ghmirror.facts import (
     ACTION_RE,
@@ -92,6 +97,8 @@ class CheckRunFact:
     status: str
     conclusion: str | None
     as_of: datetime
+    contested: bool = False
+    """Whether the delivery contradicts itself about the App (module docstring); no column."""
 
     @property
     def order(self) -> tuple[Any, ...]:
@@ -192,12 +199,9 @@ def _conclusion(item: Mapping[str, Any], status: str) -> str | None:
 
 
 def _app(run: Mapping[str, Any], suite: Mapping[str, Any]) -> tuple[int | None, str | None]:
-    """The ID and the slug of the App of a check run: it names itself on the run or on its suite. Where both name one
-    and do not certainly name the same, the App is not known: neither part is kept, so the run is a check of the head
-    (`agent_hub.dfx_app.display.shown`) and replaces none (`agent_hub.ghmirror.ci`)."""
-    own, of = ((_id(app.get("id")), _text(app.get("slug"), LOGIN_BYTES)) for app in (run, suite))
-    if any(own) and any(of) and same_app(own, of) is not True:
-        return None, None
+    """The ID and the slug of the App of a check run as its row keeps them: those the run names, or where it names no
+    readable ID those its suite names. What they leave out is judged before (`CheckRunFact.contested`)."""
+    own, of = ((_id(app.get("id")), _text(app.get("slug"), SLUG_BYTES)) for app in (run, suite))
     return of if own[0] is None else own
 
 
@@ -223,6 +227,7 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         status,
         _conclusion(item, status),
         need(completed or _time(item.get("started_at")) or _time(suite.get("updated_at")), "started_at"),
+        contested(item),
     )
 
 
