@@ -14,6 +14,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events.store import ci_run_binding
 from agent_hub.features import CI_CHECK_ANYWHERE
+from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
@@ -161,6 +162,42 @@ def test_a_pass_that_read_an_open_pull_request_takes_no_closed_one(scene: Scene)
     scene.set(state="closed")
     behind.heads(led=True)
     assert scene.desk.rows("SELECT id FROM hub.ci_head") == []
+
+
+def test_a_pass_changes_nothing_while_another_hub_process_does(scene: Scene) -> None:
+    with scene.hub.pool.connection() as connection:
+        assert store.locked(connection)
+        jobs.plan(scene.context)
+    assert scene.desk.rows("SELECT id FROM hub.ci_head") == []
+    jobs.plan(scene.context)
+    assert len(scene.desk.rows("SELECT id FROM hub.ci_head")) == 1
+
+
+def test_a_change_that_fails_is_left_to_the_next_pass(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: object) -> None:
+        raise RuntimeError("no room")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "open_head", broken)
+        assert jobs.plan(scene.context) == 0
+    assert jobs.plan(scene.context) == 1
+
+
+def test_a_start_for_a_pull_request_nobody_bears_is_refused(scene: Scene) -> None:
+    scene.set(responsible_task=None)
+    start = scene.start("checks")
+    jobs.plan(scene.context)
+    assert scene.ended(start) == ("refused", "not_from_session", True, None)
+
+
+def test_the_last_words_of_a_head_that_is_over_are_given_up_after_a_while(scene: Scene) -> None:
+    jobs.plan(scene.context)
+    scene.set(state="closed")
+    jobs.plan(scene.context)
+    scene.hub.clock.advance(int(statuses.GIVE_UP.total_seconds()))
+    assert jobs.write_statuses(scene.context) == 0
+    [head] = scene.desk.rows("SELECT state, settled_at IS NOT NULL FROM hub.ci_head")
+    assert (tuple(head), scene.github.posted) == (("ended", True), [])
 
 
 def test_a_start_waits_when_another_pass_ended_its_head(scene: Scene) -> None:
@@ -465,7 +502,7 @@ def test_a_check_that_gets_no_link_leaves_its_device_and_is_tried_again_within_t
     assert [order["url"] for order in scene.orders()] == [None, None]
 
     def give_up() -> None:
-        scene.hub.clock.advance(int(store.LINK_LOST.total_seconds()))
+        scene.hub.clock.advance(int(sources.GIVE_UP.total_seconds()))
         scene.desk.online(scene.checkpoints.outbox.device)
         jobs.links(scene.context)
         assert scene.orders() == []

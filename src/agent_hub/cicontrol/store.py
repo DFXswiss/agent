@@ -39,10 +39,8 @@ UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNOREC
 CI_LABEL = "ci"
 FINAL = ("passed", "failed", "timed_out", "cancelled", "error")
 STARTS_AT_ONCE = 100
-LINK_LOST = timedelta(minutes=10)
-"""How long a placed check waits for the download link of its head before its device gets the room back."""
 NO_LINK = "transfer_failed"
-"""The end of such a placement, one of `ci_retry.REASONS`."""
+"""The end of a placement that got no download link in time (`give_up_link`), one of `ci_retry.REASONS`."""
 
 PULLS = {
     records: (
@@ -546,15 +544,15 @@ def keep_link(connection: Connection, check: UUID, url: str, now: datetime) -> b
     return done.rowcount > 0
 
 
-def give_up_link(connection: Connection, check: UUID, now: datetime) -> str | None:
-    """Release the placement of a check that got no link within `LINK_LOST`; its device, or None while it may still
+def give_up_link(connection: Connection, check: UUID, before: datetime, now: datetime) -> str | None:
+    """Release the placement of a check placed up to `before` that got no link; its device, or None while it may still
     wait. `follow` takes it as a fault of the platform, so the check runs again within the bounds of `ci_retry`. A check
     that has a link is never touched: its device may be about to claim it."""
     row = connection.execute(
         "UPDATE hub.ci_placement p SET state = 'gone', reason = %s, ended_at = %s FROM hub.ci_check c"
         " WHERE c.id = %s AND p.check_id = c.id AND p.state = 'placed' AND p.placed_at <= %s AND c.url IS NULL"
         " RETURNING p.target_id::text",
-        (NO_LINK, now, check, now - LINK_LOST),
+        (NO_LINK, now, check, before),
     ).fetchone()
     return None if row is None else str(row[0])
 

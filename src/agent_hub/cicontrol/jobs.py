@@ -186,7 +186,7 @@ def plan(context: Any) -> int:
 
 def links(context: Any) -> int:
     """Fetch the download link of every placed check that has none or an old one; the number fetched. One that never got
-    any for `store.LINK_LOST` leaves its device."""
+    any for `sources.GIVE_UP` leaves its device."""
     now = context.clock()
     with transaction(context.pool) as connection:
         waiting = store.without_link(connection, now - LINK_FRESH)
@@ -203,7 +203,7 @@ def links(context: Any) -> int:
         url = known[commit]
         if url is None:
             with transaction(context.pool) as connection:
-                freed = store.give_up_link(connection, check, now)
+                freed = store.give_up_link(connection, check, now - sources.GIVE_UP, now)
             if freed is not None:
                 _tell([freed])
             continue
