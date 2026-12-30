@@ -3979,7 +3979,9 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` PK, `session_id`, `task_id`, `wg_id`, `type`, `state`, `params` jsonb (plaintext, local only), `result` jsonb (only the reference keys of its type, `operations.records.REFERENCES`), `result_ct`/`answer_ct` bytea (the whole result and answer sealed with the task's key, migration `0083_sealed_results`, ADR-776 §2a), `error_code`, `dedupe_tag`, `attempt`, `created_at`, `updated_at`
   - Keys (runner migration `20261224091000_operation_pull_state`, #2439): partial index `operation_pull_state` (`type`,`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`).
     Partial index `operation_pull_created` (`lower(params->>'repo')`,`result->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.create_pull_request`.
-    They serve the newest observed state of each candidate pull request of a reused branch (`contexts.store.OPEN_NOW`); `result` of `github.get_pull_request` keeps `state`, and of `github.get_issue` `state` and `pull_request`, in plaintext for it.
+    They serve the rows of each candidate pull request of a reused branch (`contexts.store.pull_of_branch`); `result` of `github.get_pull_request` keeps `state`, and of `github.get_issue` `state` and `pull_request`, in plaintext for it.
+    Runner migration `20261230062000_operation_pull_branch` (#4461): partial index `operation_pull_branch` (`lower(params->>'repo')`, the branch a row names: `params->>'head'` of `github.create_pull_request`, `result->'head'->>'ref'` of `github.get_pull_request`, `result->>'branch'` of `github.merge_base`, `contexts.store.BRANCH_OF`) WHERE `state` = `succeeded` AND `type` IN (those three), the candidates of a branch.
+    Partial index `operation_pull_prepared` (`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.merge_base`, the merge preparations of a candidate.
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`

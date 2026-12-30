@@ -91,7 +91,7 @@ A
 push or rebase names a branch: its pull request is the one an operation of the same task on the device names with that
 head (opened, read or merged into); a push waits for it up to two days (the first push of a task comes before its pull
 request).
-Only then an operation of another task counts, the one nearest in time to the push, so a branch name used
+Only then an operation of another task counts, by the same rule (addendum of 2026-12-30), so a branch name used
 again never gives a new task's push to an old pull request; without one the push is skipped.
 
 ### 3. Reading (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read`)
@@ -142,3 +142,21 @@ From a task to its pull requests stays `pr list --task` and the task's "Pull req
   the `contexts` task (every 15 s).
 - Pushes a device cannot tie to a pull request (no operation of it names the branch's pull request) stay invisible;
   a person still sees the task through `pr link`.
+
+## Addendum (2026-12-30, Review 1 of #4461): the pull request of the push's own time
+
+Section 2 named, for another task's operation, "the one nearest in time to the push"; that rule is replaced.
+A push or rebase names the pull request of its branch at its own time, by one rule for the task's own operations and,
+after the wait, for those of other tasks, in the core repositories and outside them, with the hub's switch for pull
+requests outside them on or off (`contexts.store.pull_of_branch`):
+
+- A candidate is a pull request an operation of the scope names with the branch (opened, read, merged into); it is
+  judged with every row of the device that names it, of any task. Rows of one number with two immutable IDs of a pull
+  request (a repository made anew numbers from 1 again) are two pull requests, never one.
+- Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
+  unless the device itself made it open again later (its reopening, a merge preparation, which GitHub refuses for a
+  closed pull request, or a creation that found it open); such a one counts as opened then.
+- First the candidates that could be open at the push: the newest row of the scope at or before it; then those
+  opened after it, the one opened first.
+- The repository of the head only excludes (an ID or a name of another repository); a pull request of which nothing
+  of the head is known counts only while no candidate fits by an ID or a name. A commit decides nothing.

@@ -53,9 +53,11 @@ that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creat
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
 this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest at the push or
-rebase, else the first opened after it; never one the store knows closed by then, `store.OPEN_NOW`, so a branch name
-used again after its pull request was closed waits for the new pull request instead of giving the closed one its head,
-and never one opened after it while another could have been open at it). While none does, the operation
+rebase, else the one opened first after it; never one merged by then, nor one the store knows closed by then unless
+the device itself made it open again later, so a branch name used again after its pull request was closed waits for
+the new pull request instead of giving the closed one its head, and never one opened after it while another could have
+been open at it). In and outside the core repositories, with the switch of the hub on or off, the same rule names the
+pull request of the push's own time (Review 1 of #4461). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
 an operation of another task counts, by the same rule (a branch name used again for another pull request never takes a
 new task's push); without one it is `skipped`. A back-filled push older than the window is
@@ -67,7 +69,7 @@ and `head_repo_id`, the write's plain `result.head_repo_id`, kept from the cache
 table of `store.pull_of_branch`: each pull request is judged with everything the device knows of it, and its identity
 only excludes - an ID of it the write's fresh ID is not, a name of it the moved repository does not bear (unless the
 IDs are equal), a kept ID it does not name where it names no repository, and nothing known of it for a write to a
-fork; a commit decides nothing.
+fork; one of which nothing is known counts only while none fits by an ID or a name; a commit decides nothing.
 
 **The head of a write** (ADR-695, addendum of 2026-12-29): a push, rebase or creation of a branch is also tied to its
 repository, branch, head and the head the branch was at before when it succeeds, without waiting for its pull request

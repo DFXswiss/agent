@@ -735,6 +735,130 @@ def test_a_repository_made_anew_takes_the_write_with_a_kept_id(rig: Rig) -> None
     run(rig, body)
 
 
+async def asked(
+    ck: CKit, written: str, branch: str = BRANCH, *, head_id: int | None = UP, kept: bool = False
+) -> int | None:
+    """`store.pull_of_branch` of the task for the write `written` (its time), to the repository itself."""
+    async with ck.contexts.sessions.transaction() as conn:
+        cur = await conn.execute("SELECT created_at FROM runner.operation WHERE id = %s", (written,))
+        row = await cur.fetchone()
+        assert row is not None
+        return await store.pull_of_branch(
+            conn,
+            TASK,
+            REPO,
+            branch,
+            at=row[0],
+            others=False,
+            head_repo=REPO,
+            head_repo_id=head_id,
+            head_repo_kept=kept,
+        )
+
+
+def test_a_merge_preparation_proves_the_pull_request_open(rig: Rig) -> None:
+    """Red at 565f572f (Review 1 of #4461, point 1, HIGH): the task opened #101, closed it, it was reopened on GitHub
+    unseen, and the task prepared its merge (`github.merge_base`, which refuses a closed pull request) before the push.
+    The merge preparation was no observation of the state, so #101 counted as closed and the push named none. Now a
+    succeeded merge preparation proves the pull request open at its time."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 101}, head=5, age=timedelta(minutes=10))
+        await op(ck, "github.update_issue", pull(101, state="closed"), age=timedelta(minutes=9))
+        prepared = {"branch": BRANCH, "up_to_date": True}
+        await op(ck, "github.merge_base", pull(101), prepared, head=5, age=timedelta(minutes=8))
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH}, {"sha": "b" * 40}, head=5)
+        assert await asked(ck, pushed, head_id=5) == 101
+
+    run(rig, body)
+
+
+async def merged(ck: CKit, creation: str, at: datetime) -> None:
+    async with ck.contexts.sessions.transaction() as conn:
+        await conn.execute(
+            "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
+            " VALUES (%s, 'merged', %s, %s)",
+            (creation, at, at),
+        )
+
+
+def test_a_merged_pull_request_never_opens_again(rig: Rig) -> None:
+    """Red at 565f572f (Review 1 of #4461, point 2, HIGH): the task opened #101, it was merged, a read answered from the
+    cache said open after that, the task pushed the branch again and opened #102. The newest state at the push was the
+    cached read, so the merged #101 took the push. Now a merge known at or before the write excludes for good (as
+    `contexts.outcomes` treats it): #102, opened after the push, takes it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        made = await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 101}, age=timedelta(minutes=10))
+        await merged(ck, made, ck.contexts.now() - timedelta(minutes=9))
+        read = {"head": {"ref": BRANCH}, "state": "open"}
+        await op(ck, "github.get_pull_request", pull(101), read, age=timedelta(minutes=8))
+        pushed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH}, {"sha": "b" * 40}, age=timedelta(minutes=7)
+        )
+        await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 102}, age=timedelta(minutes=6))
+        assert await asked(ck, pushed) == 102
+
+    run(rig, body)
+
+
+def test_the_pull_request_opened_first_after_the_write_takes_it(rig: Rig) -> None:
+    """Red at 565f572f (Review 1 of #4461, point 3, HIGH): the task pushed, another task opened #101 on the branch and
+    closed it, the task opened #102 and read #101 closed. Among the pull requests opened after the push the first row
+    of the task decided, so #102 took it. The known opening decides: #101 was opened first after the push."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        pushed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH}, {"sha": "b" * 40}, age=timedelta(minutes=10)
+        )
+        made = {"repo": REPO, "head": BRANCH}
+        await op(ck, CREATE, made, {"number": 101}, task=OTHER_TASK, age=timedelta(minutes=9))
+        await op(ck, "github.update_issue", pull(101, state="closed"), task=OTHER_TASK, age=timedelta(minutes=8))
+        await op(ck, CREATE, made, {"number": 102}, age=timedelta(minutes=7))
+        read = {"head": {"ref": BRANCH}, "state": "closed"}
+        await op(ck, "github.get_pull_request", pull(101), read, age=timedelta(minutes=6))
+        assert await asked(ck, pushed) == 101
+
+    run(rig, body)
+
+
+def test_a_number_used_again_by_a_repository_made_anew_is_two_pull_requests(rig: Rig) -> None:
+    """Red at 565f572f (Review 1 of #4461, point 4, HIGH, a regression of #4461): the repository was made anew and
+    numbers from 1 again. #1 of the old one (GitHub's ID of the pull request 1001, branch `a`, head 5) and #1 of the new
+    one (2001, branch `b`, head 7) became one candidate, so the new head's ID 7 qualified a push to branch `a`. Rows of
+    different pull request IDs are never joined: the old #1 does not fit 7, the new one names no branch `a`."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, CREATE, {"repo": REPO, "head": "a"}, {"number": 1, "id": 1001}, head=5, age=timedelta(minutes=10))
+        await op(ck, CREATE, {"repo": REPO, "head": "b"}, {"number": 1, "id": 2001}, head=7, age=timedelta(minutes=8))
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": "a"}, {"sha": "b" * 40}, head=7)
+        assert await asked(ck, pushed, "a", head_id=7) is None
+        assert await asked(ck, pushed, "b", head_id=7) == 1
+
+    run(rig, body)
+
+
+def test_a_pull_request_known_by_nothing_is_only_a_fallback(rig: Rig) -> None:
+    """Red at 565f572f (Review 1 of #4461, point 5, a regression against develop): the task opened #501 with the
+    repository's ID, then read #502 of the same branch through the hub, which names no ID. The newer #502 took the push
+    with the fresh ID, though nothing of its head is known. A pull request known by nothing counts only while none fits
+    by an ID or a name."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, CREATE, {"repo": REPO, "head": BRANCH}, {"number": 501}, age=timedelta(minutes=10))
+        read = {"head": {"ref": BRANCH}, "state": "open"}
+        await op(ck, "github.get_pull_request", pull(502), read, head=None, age=timedelta(minutes=8))
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH}, {"sha": "b" * 40})
+        assert await asked(ck, pushed) == 501
+
+    run(rig, body)
+
+
 def test_reads_without_an_id_are_never_placed_by_a_commit(rig: Rig) -> None:
     """Review 2 of #4448: the task read the owner's #544 and a member's #545 of a fork with the same branch name through
     the hub, which names no ID of a head's repository. Neither the head a read saw nor the head the write found tells
@@ -1012,8 +1136,9 @@ def test_a_branch_used_again_after_its_pull_request_was_closed_gives_the_new_one
     """The task opened #n on a branch, closed it (`github.update_issue`) and pushed to the branch again. The push names
     no closed pull request: it waits while only #n is there and, once the task opened #n + 1 on the branch, names that
     one, outside the core repositories while the hub asks (`all_repositories`) with the push's head
-    (`store.pull_of_branch`, `store.OPEN_NOW`). Since Review 2 of #4439 the same holds with the switch off (an older
-    hub as well) and for a listed core repository: no pull request known closed at the write takes it."""
+    (`store.pull_of_branch`, its newest known state at the push). Since Review 2 of #4439 the same holds with the
+    switch off (an older hub as well) and for a listed core repository: no pull request known closed at the write
+    takes it."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -1047,9 +1172,9 @@ def test_a_branch_used_again_after_its_pull_request_was_closed_gives_the_new_one
 
 
 def test_the_store_knows_a_closed_pull_request_from_its_own_facts(rig: Rig) -> None:
-    """`store.OPEN_NOW`, without a read of GitHub: a pull request read closed (`github.get_pull_request`) or with
-    the outcome `closed` of this device's creation (`runner.pr_outcome`) at or before the push counts for none; one
-    closed and reopened before it, or closed only after it, still counts."""
+    """`store.pull_of_branch` (`store._observed`), without a read of GitHub: a pull request read closed
+    (`github.get_pull_request`) or with the outcome `closed` of this device's creation (`runner.pr_outcome`) at or
+    before the push counts for none; one closed and reopened before it, or closed only after it, still counts."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)

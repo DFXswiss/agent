@@ -112,9 +112,9 @@ def head_repo(pull: Mapping[str, Any]) -> dict[str, int]:
     """`{head_repo_id}`, GitHub's immutable ID of the repository of the pull request's head, where the answer names it
     (`head.repo.id`: GitHub's REST answer, the brief GraphQL query `pullquery` and the background rounds' `pullbatch`
     do; the hub's brief state `hubpull` and its mirror `mirror.pull` do not), else `{}`. Only this device's plain
-    `result` column keeps it (`records.DEVICE_ONLY`): a read names the repository of the head by it where the write
-    names one too (`contexts.store.pull_of_branch`); a read without it counts by the names, as before the ID was
-    kept."""
+    `result` column keeps it (`records.DEVICE_ONLY`): with the other rows of its pull request it tells the repository
+    of the head where the write names an ID too (`contexts.store.pull_of_branch`); a pull request known by no ID and no
+    name of its head (a read without it alone) counts only while no candidate fits by an ID or a name."""
     head = pull.get("head")
     named = ops.repo_id(head.get("repo")) if isinstance(head, dict) else None
     return {} if named is None else {"head_repo_id": named}
