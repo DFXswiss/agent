@@ -512,9 +512,11 @@ def test_the_total_of_a_tasks_list_is_stored_and_counts_exactly_its_rows(checkpo
     assert (total(checkpoints, task), total(checkpoints, old)) == ((11, 11), (1, 1))
 
 
-def test_a_changed_watching_task_moves_a_link_together_with_the_totals(checkpoints: Checkpoints) -> None:
+@pytest.mark.parametrize("ended", [False, True], ids=["goes on", "reported as ended"])
+def test_a_changed_watching_task_moves_a_link_together_with_the_totals(checkpoints: Checkpoints, ended: bool) -> None:
     """Between two passes another open task becomes the watching one, then a device makes the link its own: the lists
-    keep the stored watching task as their totals do, and both move with the pass."""
+    keep the stored watching task as their totals do, and both move with the pass. An end the device reports before
+    that pass takes the link from no list: the task that was watching it owns it."""
     old, _session = checkpoints.outbox.session()
     first, one = checkpoints.outbox.session()
     second, two = checkpoints.outbox.session()
@@ -538,8 +540,14 @@ def test_a_changed_watching_task_moves_a_link_together_with_the_totals(checkpoin
     link_pass(checkpoints)
     assert lists() == after
     # the watching task owns the link now: a change of another link counts it once before the next pass, as after it
-    desk.execute("UPDATE hub.pr_link SET task_id = %s WHERE tag = %s", second, adopted)
+    taken = "UPDATE hub.pr_link SET task_id = %s, session_id = %s, linked_by = NULL WHERE tag = %s"
+    desk.execute(taken, second, two, adopted)
     remove(checkpoints, tag(1))
+    stored = "SELECT watcher_id::text FROM hub.pr_link_state WHERE tag = %s"
+    assert desk.rows(stored, adopted) == [(second,)]
+    if ended:
+        assert report(checkpoints, item(two, "closed", tag=adopted))[0] == 200
+        assert desk.rows(stored, adopted) == [(None,)]
     for _look in range(2):
         assert lists() == [(0, []), (1, [adopted])]
         link_pass(checkpoints)

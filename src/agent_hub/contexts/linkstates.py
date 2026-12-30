@@ -12,14 +12,20 @@ first that applies:
 
 1. `ended`/`merged`: the hub holds the pull request as merged in any of its rows, a device reported the merge, or the
    conflict watch kept it. A merge is final, so no newer or better row that still says open hides it.
-2. `ended`/`closed`: the hub holds it as closed, in the row of its reader (`hub.core_pull`) of a listed repository it
-   can read, else in its own read of the named pull request (`hub.pr_link_pull`) while that read did not fail. An end in
-   the row of a repository the reader no longer keeps stays true until the hub's own read says otherwise later.
+2. `ended`/`closed`: the hub holds it as closed ("What the hub holds" below).
 3. `ended`/`closed`: a device reported every link of it closed (`Fact.reported`), and the hub did not read it as open
    strictly after the newest of these closes (`Fact.closed_at`). So a pull request opened again is open again, and a
    read of the same moment as the close opens nothing.
 4. `open`: the hub holds it as open.
 5. `unknown`: neither.
+
+**What the hub holds** (`Fact.held`, `_newest`) is the newest successful evidence of its two sources, whichever it is
+from: the row of its reader (`hub.core_pull`) and its own read of the named pull request (`hub.pr_link_pull`), which it
+makes while the reader does not hold the pull request current (`pulls.held.READER_HOLDS`). An end is final against older
+and equally old evidence, so only a later read as open opens it again. A failed read is no evidence. Nor is an open row
+of a repository the reader does not keep (no longer listed, not configured, or one GitHub does not let the hub read,
+`read_error`); an end in such a row stays true. A short failure of the reader (`read_failure`, a throttle) takes nothing
+from its row: an open one stays open until the own read says a later end.
 
 **The state of a link** (`_own`) is that of its pull request, except that a link reported closed stays `ended`/`closed`
 beside one that goes on, whatever the hub read since: it has ended for its own task, whose list holds each of its links,
@@ -30,11 +36,9 @@ A state only a device reports, `clean` or `conflict`, never makes a link open: t
 
 A link is tied to its pull request by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
 by the pull request its conflict watch kept, where the hub's own record ties that to the link's task (as
-`watch.reader_ended`), else by its name in the clear (`hub.pr_link_pull`). Why a state is unknown (`_reason_of`):
-`not_core` (the repository is no longer listed, or the installation does not reach it), `read_failed`, `not_read_yet`,
-`not_tied`.
-A short failure of the reader (`core_repo.read_failure`, a throttle) leaves an open pull request open; a repository
-GitHub does not let the hub read (`read_error`) makes it unknown.
+`watch.reader_ended`), else by its name in the clear (`hub.pr_link_pull`). A name of another pull request than the one
+the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the repository is no longer
+listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
 
 **The counted link** (`_counted`) of a pull request keeps the rule of PR-LINK-SAME: a link that has not ended before one
 that has, a watched one before another, then the newest. It alone is in a list and in a figure; an open obligation
@@ -170,6 +174,8 @@ HOLD_WAIT_MS = 30
 with the slowest report measured at the volume of the tests, 52 ms, it stays within 100 ms (ADR-1191)."""
 WALK = 1000
 """The links of the walk a pass looks at again, and the most opened again it takes."""
+Held = tuple[str, datetime | None]
+"""A state of a pull request the hub read, and since when it knows it."""
 LOCK_KEY = 1516_0101
 OPEN, ENDED, UNKNOWN = "open", "ended", "unknown"
 CLOSED = "closed"
@@ -235,25 +241,21 @@ class Fact:
     @property
     def closed_at(self) -> datetime | None:
         """The hub's time of the newest evidence that the link is closed: its outcome and the kept state of its watch
-        each for itself, because the watch goes on checking some closed links (`watch._SETTLED`). None without any, and
-        where the time of one is not known, so nothing counts as later."""
+        each for itself, because the watch goes on checking some closed links (`watch._SETTLED`). None without any: each
+        of the two always has its time (the check `pr_link_outcome`, `pr_link_watch.checked_at`)."""
         told = ((self.outcome, self.outcome_seen_at), (self.watch, self.watch_at))
-        times = [at for state, at in told if state == CLOSED]
-        return None if None in times else max((at for at in times if at is not None), default=None)
+        return max((at for state, at in told if state == CLOSED and at is not None), default=None)
 
     @property
-    def held(self) -> tuple[str, datetime | None] | None:
-        """What the hub holds of the pull request itself and since when it knows it; None where it holds nothing. While
-        the reader keeps the repository, its row; else the hub's own read, unless the row says an end not seen
-        earlier."""
-        read = None if self.read is None or self.read_error is not None else (self.read, self.read_at)
-        if self.core is None:
-            return read
-        if self.listed and self.readable:
-            return self.core, self.core_at
-        if read is not None and (self.core == OPEN or _after(self.read_at, self.core_at)):
-            return read
-        return None if self.core == OPEN else (self.core, self.core_at)
+    def held(self) -> Held | None:
+        """What the hub holds of the pull request itself and since when it knows it; None where it holds nothing (module
+        docstring, "What the hub holds")."""
+        found: list[Held] = []
+        if self.core is not None and (self.core != OPEN or (self.listed and self.readable)):
+            found.append((self.core, self.core_at))
+        if self.read is not None and self.read_error is None:
+            found.append((self.read, self.read_at))
+        return _newest(found)
 
 
 @dataclass(frozen=True)
@@ -315,15 +317,16 @@ Group = list[tuple[Row, str | None]]
 
 @functools.cache
 def _facts_sql() -> str:
-    """The facts of the links of the given keys, each by lookups of keys. Built at the first call: the parts of the
-    watch reach this area through their own imports."""
+    """The facts of the links of the given keys, each by lookups of keys; `d` is the name of a link without a tie, or of
+    the pull request it is tied to. Built at the first call: the parts of the watch reach this area through their own
+    imports."""
     return (
         "SELECT l.epoch, l.tag, coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag), l.created_at, l.outcome,"
         f" coalesce(l.outcome_seen_at, l.outcome_at), l.sealed IS NOT NULL, {same.worked('l')},"
-        f" {store.responsible_sql('l')}, k.state, k.checked_at, x.repo_id IS NOT NULL, p.repo IS NOT NULL,"
+        f" {store.responsible_sql('l')}, k.state, k.checked_at, x.repo_id IS NOT NULL, d.repo IS NOT NULL,"
         " r.id IS NOT NULL AND r.unlisted_at IS NULL,"
         " r.id IS NOT NULL AND r.read_error IS NULL AND r.reader <> 'not_configured',"
-        " c.state, greatest(c.read_at, r.reconciled_at), c.created_at, p.state, p.read_at, p.read_error,"
+        " c.state, greatest(c.read_at, r.reconciled_at), c.created_at, d.state, d.read_at, d.read_error,"
         " nr.repo_id IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated IS TRUE AND c.id IS NOT NULL,"
         " EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = l.wg_id AND o.epoch = l.epoch"
         " AND o.tag = l.tag), r.id, coalesce(x.number, p.number), l.task_id,"
@@ -342,6 +345,8 @@ def _facts_sql() -> str:
         " LEFT JOIN LATERAL (SELECT y.* FROM hub.core_repo y WHERE CASE WHEN x.repo_id IS NOT NULL "
         "THEN y.id = x.repo_id ELSE y.org_id = p.org_id AND y.full_name = p.repo END"
         " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"
+        " LEFT JOIN LATERAL (SELECT p.repo, p.state, p.read_at, p.read_error WHERE x.repo_id IS NULL"
+        " OR (p.org_id = r.org_id AND p.repo = r.full_name AND p.number = x.number)) d ON true"
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
@@ -354,10 +359,14 @@ def _fact(row: tuple[Any, ...]) -> Fact:
 # --- the rules -------------------------------------------------------------------------------------------------------
 
 
-def _held(links: Sequence[Fact]) -> tuple[str, datetime | None] | None:
-    """What the hub holds of the pull request of `links`: the newest it knows, of the same moment the end."""
-    found = [link.held for link in links if link.held is not None]
+def _newest(found: Iterable[Held]) -> Held | None:
+    """The newest of what the hub read, of the same moment the end."""
     return max(found, key=lambda item: (item[1] is not None, item[1], item[0] != OPEN), default=None)
+
+
+def _held(links: Sequence[Fact]) -> Held | None:
+    """What the hub holds of the pull request of `links`."""
+    return _newest(held for link in links if (held := link.held) is not None)
 
 
 def _state_of(links: Sequence[Fact]) -> tuple[str, str | None]:
@@ -529,8 +538,9 @@ _REOPENED = (
     " WHERE p.state = 'open' AND p.read_error IS NULL)) OFFSET 0) s"
     f" WHERE NOT EXISTS ({_GOES_ON.format(link='s')}) LIMIT %(most)s"
 )
-"""The links stored as closed whose pull request a row of the hub holds as open. One whose device reported the end after
-that row was read stays closed until the row is read again, so it is looked at in the passes until then. The open row of
+"""The links stored as closed whose pull request a row of the hub holds as open. One whose end a device reported, or the
+other source of the hub read, after that row was read stays closed until the row is read again, so it is looked at in
+the passes until then. The open row of
 a repository the reader does not keep now says nothing (`Fact.held`), and a closed link beside one that goes on stays
 closed and is worked out with that one in every pass, so neither takes a place of the `most`."""
 _UNFILLED = (
@@ -615,6 +625,12 @@ _FIGURES = (
 """The figures of a workgroup from its stored rows, written where they changed; a figure without links falls to 0. The
 figure `people` is the number of persons with an open pull request, of one person 1. A row nobody worked out yet
 (`person_id` null) can owe an obligation already: it counts for everybody, and for no person."""
+
+
+_DERIVED = "SELECT pg_catalog.set_config('jit', 'off', true), pg_catalog.set_config('synchronous_commit', 'off', true)"
+"""The first statement of the jobs' transactions that write derived rows, for that transaction alone: no compiling (as
+`store.NO_JIT`), and a commit that does not wait for the disk. What a crash loses, the passes after it work out again,
+and the fill finds an unfilled row again."""
 
 
 def hold(connection: Connection, wg: UUID) -> None:
@@ -766,7 +782,7 @@ def _keep(
 def _write(connection: Connection, wg: UUID, groups: Sequence[Group]) -> int:
     """`_keep` in a transaction of its own, for the job."""
     with connection.transaction():
-        connection.execute(store.NO_JIT)
+        connection.execute(_DERIVED)
         hold(connection, wg)
         return _keep(connection, wg, groups, whole=False)
 
@@ -874,7 +890,8 @@ _LEFT = (
     "WITH gone AS MATERIALIZED (SELECT s.watcher_id"
     " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
     f" JOIN hub.pr_link_state s ON s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
-    f" WHERE num_nonnulls(s.watcher_id) = 1 AND {_REPORTED}),"
+    " WHERE num_nonnulls(s.watcher_id) = 1 AND (SELECT l.outcome IS NOT NULL AND l.task_id <> s.watcher_id"
+    f" FROM hub.pr_link l WHERE l.wg_id = {_WG} AND l.epoch = k.epoch AND l.tag = k.tag)),"
     " cleared AS (UPDATE hub.pr_link_state s SET watcher_id = NULL"
     " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
     f" WHERE s.wg_id = {_WG} AND s.epoch = k.epoch AND s.tag = k.tag"
@@ -883,8 +900,9 @@ _LEFT = (
     " FROM (SELECT watcher_id, count(*)::int AS links FROM gone GROUP BY watcher_id) h WHERE f.task_id = h.watcher_id"
 )
 """A link of a closed task with a reported outcome is watched for no other task any more (`watch.watching_sql`): it
-leaves the list and the total of the task that was watching it. `num_nonnulls` keeps the planner from the partial index
-of all watched links: the asked links are looked up by their keys."""
+leaves the list and the total of the task that was watching it. When that task owns the link by now, the link stays in
+its list as its own and the total, which counts it once (`_TOTALS`), stays as well. `num_nonnulls` keeps the planner
+from the partial index of all watched links: the asked links are looked up by their keys."""
 
 
 _ALONE = (
@@ -1012,7 +1030,7 @@ def refresh(
         changed += _write(connection, wg, groups)
     if not changed:
         with connection.transaction():
-            connection.execute(store.NO_JIT)
+            connection.execute(_DERIVED)
             hold(connection, wg)
             figures(connection, wg)
     return changed, ends
@@ -1049,7 +1067,8 @@ def _still_ended(connection: Connection, wg: UUID, ends: Mapping[Key, str]) -> d
 
 
 def settle(connection: Connection, wg: UUID, ends: dict[Key, str], now: datetime) -> list[Key]:
-    """Store the end of closed tasks' links on their watch rows (module docstring, "Settling"); the links written."""
+    """Store the end of closed tasks' links on their watch rows (module docstring, "Settling"); the links written. These
+    rows are not derived, so its commits wait for the disk, unlike those of `_DERIVED`."""
     keys = sorted(ends)
     done: list[Key] = []
     for start in range(0, len(keys), BATCH):
@@ -1168,6 +1187,7 @@ def _wait_for_lock(connection: Connection) -> None:
 def _fill(connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int) -> None:
     for start in range(0, len(keys), CHUNK):
         with connection.transaction():
+            connection.execute(_DERIVED)
             connection.execute(_MAKE, _params(wg, keys[start : start + CHUNK]), prepare=False)
     refresh(connection, wg, keys, now, online)
 

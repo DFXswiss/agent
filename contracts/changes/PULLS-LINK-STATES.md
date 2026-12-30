@@ -9,6 +9,10 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 ## Words
 
 - `open`: the hub holds the pull request of the link as open, in a row of its reader (`hub.core_pull`) or in its own read of a named pull request (`hub.pr_link_pull`).
+  Of these two sources the newest successful evidence of the pull request's state decides, whichever it is from.
+  An end is final against older or equally old evidence, so only a later read as open opens the pull request again; a merge is final against any.
+  A failed read is no evidence, and neither is an open row of a repository the reader does not keep: one no longer listed, or one GitHub does not let the hub read.
+  A short failure of the reader leaves an open row as it is until the hub's own read says a later end.
 - `ended`: the hub holds it as merged or closed, or a device reported its end, by the link's outcome or by the kept state of its conflict watch.
   A merge is final whoever says it: also one the conflict watch kept for a link whose outcome a device reported as `closed`.
 - `unknown`: neither; the hub never read the pull request or cannot read it.
@@ -27,11 +31,14 @@ These rules hold on, for the state of each link and for the counted link, with e
 
 1. A merge ends every link of its pull request, whoever says it: a link beside a merged one leaves the open list of its task as well, and so does one whose merge only the hub holds.
 2. A pull request the hub holds as closed ends every link of it.
+   The hub holds it as closed when the newest successful evidence of its reader's row and of its own read of the named pull request says so, of the same moment the end (**Words**).
+   So a close only the own read saw while the reader fails ends the link, although the reader's older row still says open.
 3. A pull request whose links are all closed, and none merged, is open again with all its links once the hub read it as open strictly after the newest of these closes.
    Each link counts by the newest of its outcome and its kept watch state; a read of the same moment, or one whose time is not known, opens nothing.
+   Before, only the kept `closed` of a closed task's link without an outcome went back to `checking`; every other link stayed ended until a device reported it as open.
 4. A link that has not ended is open only while the hub holds its pull request as open, else it is `unknown` with the reason.
 
-`tests/platform/hub/contexts/test_pr_link_states_table.py` compares every combination of these facts with the rules of before and these four differences.
+`tests/platform/hub/contexts/test_pr_link_states_table.py` compares every combination of these facts, both sources of the hub together, with the rules of before and these four differences.
 
 ## Queries of `GET /v1/workgroups/{wg}/pr-links`
 

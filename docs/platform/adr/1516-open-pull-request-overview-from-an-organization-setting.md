@@ -346,6 +346,8 @@ On that day the figure "Open, linked to tasks" said 253: the hub held 43 of them
 It replaces what sections 9 and 11 say about how the workgroup's links, their figures and their age are read.
 
 - A link is open only while the hub holds its pull request as open; a link whose pull request it holds as merged or closed, or a device reported as ended, is ended.
+- The hub has two sources, the row of its reader and its own read of the named pull request, and the newest successful evidence of the two decides; an end is final against older or equally old evidence, and a failed read is no evidence.
+  So a close the own read saw while the reader fails ends the link although the reader's older row says open, and without newer evidence that row counts on.
 - The state is stored per link: of several links of one pull request one that goes on stands for it, and a link reported closed beside it has ended for its own task.
 - A close is not final: a pull request whose links are all closed is open again once the hub read it as open strictly after the newest close, of the outcome and of the conflict watch alike.
 - Everything else follows the rules of before; the contract lists the four differences, and a table test holds every combination of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
@@ -357,6 +359,7 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - Whoever changes a counted row stores the workgroup's figures in the same transaction, under one lock per workgroup: the job for about 100 links at a time, a member's change of a link and a device's report of an outcome for their own.
   Nobody waits for that lock under the global audit lock: a change whose transaction writes under the audit lock stores the states in a transaction of its own after its commit.
   So a list and its figures agree in every snapshot, and no transaction is long.
+  The states and figures are derived, so the commits that store them do not wait for the disk; the one that stores an end on the watch row of a closed task's link does.
 - What a request changed beyond its share, or could not store because another writer was busy, it asks of the pass it wakes by the keys of the links: a link reported as opened again, or as closed beside one that goes on, keeps its state of before until then, and a pass finds only links that go on by itself.
 - A pass works out a pull request only when the snapshot of its facts holds exactly the links the pass planned for it, so two links marked as one meanwhile are never both the counted one.
 - The links of before are worked out by the job `contexts.link_states_fill` and not by the migration, which would hold every writer of a link back for the time of its batches.

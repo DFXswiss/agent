@@ -3,11 +3,19 @@ of the facts the stored state of a link is derived from (`agent_hub.contexts.lin
 plain rules: the ones the lists read by before this contract and exactly the differences the contract names.
 
 A case is what a device reported of each link of a pull request - its outcome and the kept state of its conflict watch
--, what the hub holds of the pull request, and the order of the times of all these, equal ones among them. Each case of
-one link is built with every state of its task (watched or not, an open obligation or not), from each of the hub's two
-sources. Each case of two links is built with every pair of watched and unwatched links; which of the links the hub's
-row is tied to, its source and the obligations go round over these cases, so each of them meets each fact, but not each
-order of the times. The functions are called alone, without a database and without a time bound."""
+-, what the hub holds of the pull request in both of its sources, and the order of the times of all these, equal ones
+among them. The two sources are the row of the hub's reader (`core`, in a repository whose reader is in one of the
+states `READERS`) and the hub's own read of the named pull request (`name`).
+
+- One link: both sources with every order of the times, and every state of its task (watched or not, an open obligation
+  or not).
+- Two links, one source: every order of the times and every pair of watched and unwatched links.
+- Two links, both sources: every order of up to four times; of five and six times each case takes `SAMPLE` orders, which
+  go round over the cases.
+
+Which of two links the hub's rows are tied to, the obligations and - with both sources - the watched links go round over
+these cases, so each of them meets each fact, but not each order of the times. The functions are called alone, without a
+database and without a time bound; `test_pr_link_states.py` reads the facts of each of `READERS` from the database."""
 
 from __future__ import annotations
 
@@ -21,12 +29,14 @@ from typing import NamedTuple
 import pytest
 
 from agent_hub.contexts.linkstates import Fact, Row, rows_of
-from tests.platform.hub.contexts.test_pr_link_states import CORE, FACT, NAMED, NOW
+from tests.platform.hub.contexts.test_pr_link_states import CORE, FACT, NOW, READERS
 
 State = tuple[str, str | None]
 OPEN: State = ("open", None)
 CLOSED: State = ("ended", "closed")
 MERGED: State = ("ended", "merged")
+SAMPLE = 25
+"""The orders of the times a case of two links takes when it has more than four times."""
 
 
 class Told(NamedTuple):
@@ -60,13 +70,55 @@ class Link(NamedTuple):
         return [at for state, at in times if state == "closed" and at is not None]
 
 
+class Hub(NamedTuple):
+    """What the hub holds of the pull request of a link: the state of its reader's row (`none`: the repository has no
+    row of it) with the state of that repository's reader, None for a link tied to no pull request of a reader; the
+    state of its own read of the named pull request (`none`: not named; `failed after ...`: the newest read failed, the
+    one before said that state); and the ranks of the times of the two."""
+
+    core: str = "none"
+    reader: str | None = None
+    name: str = "none"
+    core_at: int | None = None
+    name_at: int | None = None
+
+    @property
+    def seen(self) -> list[tuple[str, int]]:
+        """The successful evidence of the state of the pull request, each with its time. An open row of a repository
+        the reader does not keep says nothing any more; an end it saw once stays true."""
+        found = []
+        if self.core_at is not None and (self.core != "open" or self.reader in ("current", "read_failure")):
+            found.append((self.core, self.core_at))
+        if self.name_at is not None:
+            found.append((self.name, self.name_at))
+        return found
+
+    @property
+    def why(self) -> str:
+        """Why the state is unknown where nothing is seen: what stands in the way of a read."""
+        failed = self.name.startswith("failed")
+        if self.reader is None:
+            return "read_failed" if failed else "not_tied"
+        if self.reader == "unlisted":
+            return "not_core"
+        return "read_failed" if failed or self.reader == "read_error" else "not_read_yet"
+
+
 TOLD = [Told(*pair) for pair in itertools.product((None, "merged", "closed"), (None, "clean", "merged", "closed"))]
-HUB = ("none", "unreadable", "open", "merged", "closed")
 TIMED = ("open", "merged", "closed")
-"""What the hub holds with the time of its read."""
+"""What a source holds with the time of its read."""
+CORES = ("none", *TIMED)
+NAMES = ("none", *TIMED, "failed after merged", "failed after closed")
+ONE_SOURCE = [
+    *(Hub(core, "current") for core in TIMED),
+    Hub("open", "read_error"),
+    *(Hub(name=name) for name in ("none", *TIMED, "failed after open")),
+]
 PAIRS = list(itertools.product((False, True), repeat=2))
 PLACES = ((True, True), (True, False), (False, True))
 """Which of two links the hub ties to its row of the pull request."""
+SPLITS = (("both", "both"), ("both", "neither"), ("neither", "both"), ("reader", "name"), ("name", "reader"))
+"""Which of the hub's two sources each of two links has."""
 
 
 # --- the oracle ------------------------------------------------------------------------------------------------------
@@ -83,26 +135,44 @@ def before(links: Sequence[Link]) -> tuple[list[bool], int | None]:
     return going, max((place for place in range(len(links)) if going[place]), key=lambda at: (links[at].watched, at))
 
 
-def expected(links: Sequence[Link], hub: str, hub_at: int | None) -> tuple[list[State], int | None]:
+def holds(hubs: Sequence[Hub]) -> tuple[str, int] | None:
+    """What the hub holds of the pull request: its newest successful evidence decides, whichever source and link it is
+    from. An end is final against older or equally old evidence, and a merge against any; a failed read is none."""
+    seen = [each for hub in hubs for each in hub.seen]
+    if not seen:
+        return None
+    for state, at in seen:
+        if state == "merged":
+            return "merged", at
+    newest = max(at for _state, at in seen)
+    return ("closed" if ("closed", newest) in seen else "open"), newest
+
+
+def expected(links: Sequence[Link], hubs: Sequence[Hub]) -> tuple[list[State], int | None]:
     """The state of each link, and the place of the counted one while the pull request goes on: `before` with the
     differences of the contract, each by its number there."""
     going, counted = before(links)
+    held = holds(hubs)
     # 1: a merge ends every link, whoever says it: before, a link beside a merged one stayed in the list of its task,
     # and a merge only the hub held ended nothing
-    if hub == "merged" or any(link.told.merged for link in links):
+    if (held is not None and held[0] == "merged") or any(link.told.merged for link in links):
         return [MERGED] * len(links), None
     # 2: so does a close the hub holds
-    if hub == "closed":
+    if held is not None and held[0] == "closed":
         return [CLOSED] * len(links), None
     if not any(going):
-        # 3: closed for every link, the pull request is open again once the hub read it as open after every close;
-        # before, it stayed ended until a device reported it. All links are open then, and count by the same order
-        newest = max(at for link in links for at in link.closes)
-        if hub == "open" and hub_at is not None and hub_at > newest:
+        # 3: closed for every link, the pull request is open again once the hub read it as open after every close. All
+        # links are open then, and count by the same order. Before, only a kept `closed` of a closed task's link
+        # without an outcome went back to `checking` (`pulls.linked`); every other one stayed ended until a device
+        # reported it as open
+        if held is not None and held[1] > max(at for link in links for at in link.closes):
             return [OPEN] * len(links), max(range(len(links)), key=lambda at: (links[at].watched, at))
         return [CLOSED] * len(links), None
-    # 4: open is only what the hub holds as open; before, every link that had not ended was
-    goes = {"open": OPEN, "unreadable": ("unknown", "read_failed"), "none": ("unknown", "not_tied")}[hub]
+    # 4: open is only what the hub holds as open; before, every link that had not ended was. The reason is the best one
+    # of the links
+    reasons = [hub.why for hub in hubs]
+    best = next(reason for reason in ("read_failed", "not_read_yet", "not_core", "not_tied") if reason in reasons)
+    goes: State = OPEN if held is not None else ("unknown", best)
     return [goes if mine else CLOSED for mine in going], counted
 
 
@@ -116,21 +186,28 @@ def orders(count: int) -> list[tuple[int, ...]]:
     return [ranks for ranks in every if set(ranks) == set(range(max(ranks, default=-1) + 1))]
 
 
-@functools.cache
-def fact(place: int, link: Link, hub: str, hub_at: int | None, source: str) -> Fact:
-    """The facts of a link, the later one of two the newer; `hub` is `none` for a link the hub ties to no row."""
+def fact(place: int, link: Link, hub: Hub) -> Fact:
+    """The facts of a link, the later one of two the newer. A failed read keeps the state the one before said, here of
+    a time after all others, which must count as little as any."""
 
     def at(rank: int | None) -> datetime | None:
         return None if rank is None else NOW + timedelta(minutes=rank)
 
-    held = FACT
-    if hub != "none" and source == "reader":
-        held = replace(CORE, readable=False) if hub == "unreadable" else replace(CORE, core=hub, core_at=at(hub_at))
-    elif hub != "none":
-        failed = replace(NAMED, read_error="failed")
-        held = failed if hub == "unreadable" else replace(NAMED, read=hub, read_at=at(hub_at))
+    listed, readable = (False, False) if hub.reader is None else READERS[hub.reader]
+    core = None if hub.core == "none" else hub.core
+    failed = hub.name.startswith("failed")
     return replace(
-        held,
+        FACT,
+        tied=hub.reader is not None,
+        listed=listed,
+        readable=readable,
+        core=core,
+        core_at=at(hub.core_at),
+        opened_at=None if core is None else CORE.opened_at,
+        named=hub.name != "none",
+        read=None if hub.name == "none" else hub.name.split()[-1],
+        read_at=at(9 if failed else hub.name_at),
+        read_error="failed" if failed else None,
         tag="ab"[place],
         created_at=FACT.created_at + timedelta(minutes=place),
         outcome=link.told.outcome,
@@ -142,19 +219,38 @@ def fact(place: int, link: Link, hub: str, hub_at: int | None, source: str) -> F
     )
 
 
-def timed(told: Sequence[Told], hub: str) -> Iterator[tuple[list[tuple[int | None, int | None]], int | None]]:
-    """Every order of the times of a case: those of each link's outcome and watch, and the one of the hub's read."""
-    present = [value is not None for each in told for value in each] + [hub in TIMED]
-    for ranks in orders(sum(present)):
+def of(hub: Hub, sources: str) -> Hub:
+    """What of `hub` a link holds that is tied to `both` sources, to the `reader`, to the `name` or to `neither`."""
+    if sources == "reader":
+        return hub._replace(name="none", name_at=None)
+    if sources == "name":
+        return Hub(name=hub.name, name_at=hub.name_at)
+    return hub if sources == "both" else Hub()
+
+
+def timed(
+    told: Sequence[Told], hub: Hub, turn: int | None = None
+) -> Iterator[tuple[list[tuple[int | None, int | None]], Hub]]:
+    """Every order of the times of a case: those of each link's outcome and watch, and those of the hub's two reads.
+    With `turn`, of more than four times `SAMPLE` of the orders, other ones for each turn."""
+    present = [value is not None for each in told for value in each] + [hub.core in TIMED, hub.name in TIMED]
+    every = orders(sum(present))
+    if turn is not None and sum(present) > 4:
+        step = len(every) // SAMPLE
+        every = every[turn % step :: step][:SAMPLE]
+    for ranks in every:
         left = iter(ranks)
         times = [next(left) if there else None for there in present]
-        yield list(zip(times[:-1:2], times[1:-1:2], strict=True)), times[-1]
+        yield (
+            list(zip(times[:-2:2], times[1:-2:2], strict=True)),
+            hub._replace(core_at=times[-2], name_at=times[-1]),
+        )
 
 
-def wrong(links: Sequence[Link], hub: str, hub_at: int | None, facts: Sequence[Fact]) -> str | None:
+def wrong(links: Sequence[Link], hubs: Sequence[Hub]) -> str | None:
     """What the rows of a case show otherwise than the oracle, None for nothing."""
-    rows = rows_of(facts, {}, NOW)
-    states, counted = expected(links, hub, hub_at)
+    rows = rows_of([fact(place, link, hubs[place]) for place, link in enumerate(links)], {}, NOW)
+    states, counted = expected(links, hubs)
     found = [(row.state, row.reason) for row in rows]
     chosen = [place for place, row in enumerate(rows) if row.counted]
     whole: list[tuple[str, bool]] = [
@@ -171,7 +267,7 @@ def wrong(links: Sequence[Link], hub: str, hub_at: int | None, facts: Sequence[F
         ("an ended link beside one that goes on is not open", not _own_end_is_open(links, found)),
     ]
     broken = [name for name, holds in whole if not holds]
-    return f"{', '.join(broken)}: {links} hub={hub}@{hub_at}: {found}, not {states}" if broken else None
+    return f"{', '.join(broken)}: {links} {hubs}: {found}, not {states}" if broken else None
 
 
 def _plain(row: Row) -> bool:
@@ -186,36 +282,80 @@ def _own_end_is_open(links: Sequence[Link], found: Sequence[State]) -> bool:
 # --- the table -------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("hub", HUB)
-def test_every_combination_of_the_facts_of_one_link(hub: str) -> None:
+@pytest.mark.parametrize(("core", "reader"), [("none", None), *itertools.product(CORES, READERS)])
+def test_every_combination_of_the_facts_of_one_link(core: str, reader: str | None) -> None:
+    """Both sources together, each alone and none."""
     broken = []
-    for told, source in itertools.product(TOLD, ("reader", "name")):
-        for [times], hub_at in timed([told], hub):
+    for told, name in itertools.product(TOLD, NAMES):
+        for [times], hub in timed([told], Hub(core, reader, name)):
             for watched, obligated in PAIRS:
-                link = Link(told, *times, watched, obligated)
-                broken.append(wrong([link], hub, hub_at, [fact(0, link, hub, hub_at, source)]))
+                broken.append(wrong([Link(told, *times, watched, obligated)], [hub]))
     assert [case for case in broken if case is not None][:5] == []
 
 
-@pytest.mark.parametrize("hub", HUB)
+@pytest.mark.parametrize("held", ONE_SOURCE, ids=lambda hub: f"{hub.core}-{hub.reader}-{hub.name}")
 @pytest.mark.parametrize("first", TOLD, ids=lambda told: f"{told.outcome}-{told.watch}")
-def test_every_combination_of_the_facts_of_two_links_of_one_pull_request(first: Told, hub: str) -> None:
+def test_every_combination_of_the_facts_of_two_links_of_one_pull_request(first: Told, held: Hub) -> None:
     broken = []
     turn = itertools.count()
     for second in TOLD:
-        for times, hub_at in timed([first, second], hub):
+        for times, hub in timed([first, second], held):
             for watched in PAIRS:
                 now = next(turn)
-                owed, places, source = PAIRS[now // 4 % 4], PLACES[now % 3], ("reader", "name")[now // 12 % 2]
+                owed, places = PAIRS[now // 4 % 4], PLACES[now % 3]
                 links = [
                     Link(told, *times[place], watched[place], owed[place]) for place, told in enumerate((first, second))
                 ]
-                facts = [
-                    fact(place, link, hub, hub_at, source) if places[place] else fact(place, link, "none", None, source)
-                    for place, link in enumerate(links)
-                ]
-                broken.append(wrong(links, hub, hub_at, facts))
+                broken.append(wrong(links, [hub if tied else Hub() for tied in places]))
     assert [case for case in broken if case is not None][:5] == []
+
+
+@pytest.mark.parametrize("reader", READERS)
+@pytest.mark.parametrize("first", TOLD, ids=lambda told: f"{told.outcome}-{told.watch}")
+def test_the_two_sources_of_the_hub_together_for_two_links_of_one_pull_request(first: Told, reader: str) -> None:
+    broken = []
+    case = itertools.count()
+    turn = itertools.count()
+    for second, core, name in itertools.product(TOLD, CORES, NAMES[1:]):
+        for times, hub in timed([first, second], Hub(core, reader, name), next(case)):
+            now = next(turn)
+            watched, owed, split = PAIRS[now % 4], PAIRS[now // 4 % 4], SPLITS[now % 5]
+            links = [
+                Link(told, *times[place], watched[place], owed[place]) for place, told in enumerate((first, second))
+            ]
+            broken.append(wrong(links, [of(hub, sources) for sources in split]))
+    assert [found for found in broken if found is not None][:5] == []
+
+
+@pytest.mark.parametrize(
+    ("core", "name", "state"),
+    [
+        # the case of the review: the reader fails, its row still says open, the hub's own read saw the close
+        (("open", 2), ("closed", 3), CLOSED),
+        (("open", 2), ("closed", 2), CLOSED),
+        (("open", 2), ("merged", 3), MERGED),
+        (("open", 2), ("merged", 1), MERGED),
+        # no newer evidence against it: the row the reader left counts on, after the close the watch kept
+        (("open", 2), ("failed after closed", None), OPEN),
+        (("open", 2), ("none", None), OPEN),
+        # opened again since, by either source
+        (("open", 4), ("closed", 3), OPEN),
+        (("closed", 2), ("open", 3), OPEN),
+        (("closed", 2), ("open", 2), CLOSED),
+        (("closed", 3), ("open", 2), CLOSED),
+        (("merged", 2), ("open", 3), MERGED),
+    ],
+)
+@pytest.mark.parametrize("reader", ["read_failure", "current"])
+def test_a_close_only_the_own_read_saw_while_the_reader_fails_ends_the_link(
+    reader: str, core: tuple[str, int], name: tuple[str, int | None], state: State
+) -> None:
+    """One link of a closed task without an outcome, whose watch kept a close at 1."""
+    link = Link(Told(None, "closed"), None, 1, False, False)
+    hub = Hub(core[0], reader, name[0], core[1], name[1])
+    assert wrong([link], [hub]) is None
+    [row] = rows_of([fact(0, link, hub)], {}, NOW)
+    assert (row.state, row.reason) == state
 
 
 def test_the_table_holds_every_order_of_the_times() -> None:
