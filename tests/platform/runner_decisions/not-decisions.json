@@ -170,6 +170,7 @@
     },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound",
+      "BYPASS_KEEP_S": "transport",
       "Controller._ask_retry": "transport",
       "RUNNER_ANSWER_S": "transport",
       "RUNNER_SLOW_ANSWER_S": "transport",

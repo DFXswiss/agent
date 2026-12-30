@@ -74,11 +74,7 @@ class Rows(Hub):
         return self.world.now - self.created[ident] >= OPEN_S
 
     def listed(self) -> list[dict[str, Any]]:
-        rows = [
-            row
-            for row in super().listed()
-            if row["head_sha"] == self.current and not self.expired(row["id"])
-        ]
+        rows = [row for row in super().listed() if row["head_sha"] == self.current and not self.expired(row["id"])]
         # a full page shows none of the starts past the review rule: older ones of the same kind stand before them
         return [row for row in rows if not (self.crowded and row["id"] in self.world.link.past)]
 

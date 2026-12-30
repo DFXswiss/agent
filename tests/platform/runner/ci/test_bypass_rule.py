@@ -182,7 +182,7 @@ def test_a_check_of_another_workgroup_asks_github_for_nothing(tmp_path: Path, ou
     link, github = Room(Hub()), LinkingGitHub(tmp_path / "spool")
     github.files["develop"] = HEAVY_DEFINITION
     control.link, control.github = link, github
-    marks = {"outside": True} if outside else {}  # without the word the hub is one from before it
+    marks: dict[str, Any] = {"outside": True} if outside else {}  # without the word the hub is one from before it
     link.hub.starts[OTHER], link.beyond = outside_start(OTHER, **marks), {OTHER, FOURTH}
     _ticks(control, clock, 4)
     assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [])

@@ -595,7 +595,7 @@ def test_an_admins_start_in_a_core_repository_needs_no_comparison_of_the_workgro
     ids=["this hub", "both words", "a hub that does not say where"],
 )
 def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workgroup_that_bears_the_run(
-    tmp_path: Path, marks: dict[str, bool], wg: str
+    tmp_path: Path, marks: dict[str, Any], wg: str
 ) -> None:
     """Review 2 of #4470, a security defect at `21c95d3e`: the hub takes an admin's start there in the workgroup it
     believes to bear the checks, and marked it `by_admin`; the controller then dropped the workgroup, so the checks ran

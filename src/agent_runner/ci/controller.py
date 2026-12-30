@@ -1341,10 +1341,9 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     found = command_of(value)
     if found is None or not isinstance(ident, str) or START_ID.fullmatch(ident) is None or ALL_HEAVY in found[3]:
         return None
-    if end is not None and end not in START_ENDS:
-        return None
     wg = value.get("wg")
-    if wg is not None and (not isinstance(wg, str) or START_ID.fullmatch(wg) is None):
+    named = wg is None or (isinstance(wg, str) and START_ID.fullmatch(wg) is not None)
+    if not named or (end is not None and end not in START_ENDS):
         return None
     again, past = any(name.startswith(AGAIN) for name in found[3]), value.get("past") is True
     if (again and past) or ((again or past) and wg is None):
@@ -3778,12 +3777,7 @@ class Controller:
         GitHub refuses here is posted again on later ticks (`_last_word`). The keys its runs used are remembered for the
         case that the head or the definition comes back (`left_runs`)."""
         repository = head.repository
-        released = self.past_review.get((repository.key, head.number))
-        if released is not None and released.sha == head.sha:
-            del self.past_review[(repository.key, head.number)]  # the head comes back without what was released of it
-        for intent in self._taken_starts(head):
-            if intent.past:
-                self._revoke(intent)  # also under a changed definition, which may change back before the hub answers
+        self._end_releases(head)
         for run in head.runs:
             if run.state != "queued" or run.attempt or run.unsure:  # else the runner knows no key of the check
                 left = (repository.key, head.number, head.sha, head.version, run.check.name)
@@ -3824,6 +3818,17 @@ class Controller:
             self.ending.append((head, self.clock()))  # its last reports are asked again (`advance`)
         self._drop_archive(head)
         self.log(f"ci.head_ended number={head.number} reason={reason}")
+
+    def _end_releases(self, head: Head) -> None:
+        """The head comes back without what an admin's starts released of it, also under a changed definition, which may
+        change back before the hub answers a start whose end was asked."""
+        key = (head.repository.key, head.number)
+        released = self.past_review.get(key)
+        if released is not None and released.sha == head.sha:
+            del self.past_review[key]
+        for intent in self._taken_starts(head):
+            if intent.past:
+                self._revoke(intent)
 
     async def _definition(self, repository: Repository, ref: str) -> tuple[bool, bytes | None]:
         """`(read, file)`: `.agent/ci.json` on `ref`; a failed read is `(False, None)`, counted and asked again."""
@@ -4593,7 +4598,8 @@ class Controller:
 
     async def _link_away(self, head: Head) -> str | None:
         """The head's download link for the device that has room (`_elsewhere`), None when GitHub did not give it. Asked
-        only for a check that goes there now (`_start`): a check that may not start causes no read (KONZEPT E-93)."""
+        only for a check that goes there now (`_place`, `_link_spent`): a check that may not start causes no read
+        (KONZEPT E-93)."""
         try:
             # `archive_url` is not in the protocol of the client.
             url = await getattr(self.github, "archive_url")(head.repository, head.sha)  # noqa: B009
@@ -4603,34 +4609,48 @@ class Controller:
             return None
         return url if isinstance(url, str) else None
 
+    async def _place(
+        self, head: Head, run: Run, size: Mapping[str, Any], fits: dict[int, tuple[str, str] | None]
+    ) -> tuple[tuple[str, str] | None, tuple[str, str] | None, str | None]:
+        """Where a VM for the check fits, as `(wait, away, url)`: `wait` when nowhere, `away` the wait for room here of
+        a check that goes to another device (`_elsewhere`) with its download link `url`. A check that starts by an
+        admin's release alone gets the link only once that is spent (`_link_spent`), so `url` is None for it."""
+        cpus = run.check.cpus
+        if cpus not in fits:
+            fits[cpus] = await self._room(cpus, size)
+        kept = fits[cpus]
+        if kept is None or kept[0] != WAIT_ROOM or not await self._elsewhere(head, size):
+            return kept, None, None
+        if not head.reviewed:
+            return None, kept, None
+        url = await self._link_away(head)
+        return (kept, None, None) if url is None else (None, kept, url)
+
+    async def _link_spent(self, head: Head, run: Run, away: tuple[str, str]) -> str | None:
+        """The download link of a check whose release was spent just now. Without one nothing is sent, so the release
+        is given back and the check waits (`away`) for the next tick."""
+        url = await self._link_away(head)
+        if url is None:
+            run.unsure = not self._unspend(head, run)
+            self._unfulfilled(head, run)
+            self.metrics.deferred += 1
+            self._wait(run, *away)
+        return url
+
     async def _start(self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]) -> tuple[str, str] | None:
         """Start the check when a VM of its cores fits; its wait `(WAITS code, text)` when it waits for room or for the
         runner's answer to `capacity` (`advance` then starts no check of a later head in this tick, and their status
         names it, `_advance_runs`), else None. A check that does not start names why (`_wait`).
 
-        One ordered for another workgroup than the one that bears the run now starts nowhere, so it looks for no room
-        and asks GitHub for no download link (KONZEPT E-93). For the same reason a check that starts by an admin's
-        release alone gets the link only after the release was spent (`_spend`): while the ledger takes nothing, GitHub
-        is not asked. A link GitHub does not give then gives the release back, since nothing was sent."""
-        spent = self._exempt(head)
-        if spent is not None and spent.asked(run):
-            await self._ask_spent(head, run)
-            return None
-        if self._borne_by_another(head, run):
-            self.metrics.deferred += 1
+        What may not start looks for no room and asks GitHub for no download link (`_held_before_room`). For the same
+        reason a check that starts by an admin's release alone gets the link only after the release was spent (`_spend`,
+        `_link_spent`): while the ledger takes nothing, GitHub is not asked (KONZEPT E-93)."""
+        if await self._held_before_room(head, run):
             return None
         cpus = run.check.cpus
         # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D10)
         size: dict[str, Any] = {"cpus": cpus} if run.check.size is None else {"size": run.check.size}
-        if cpus not in fits:
-            fits[cpus] = await self._room(cpus, size)
-        kept = fits[cpus]
-        url: str | None = None
-        away: tuple[str, str] | None = None  # the wait for room here of a check that goes to another device
-        if kept is not None and kept[0] == WAIT_ROOM and await self._elsewhere(head, size):
-            url = await self._link_away(head) if head.reviewed else None
-            if url is not None or not head.reviewed:
-                away, kept = kept, None
+        kept, away, url = await self._place(head, run, size, fits)
         if kept is not None:
             self.metrics.deferred += 1
             self._wait(run, *kept)
@@ -4646,12 +4666,8 @@ class Controller:
                 self._unfulfilled(head, run)
             return None  # the key it got here has no release, or the ledger does not take it: nothing was sent
         if away is not None and url is None:
-            url = await self._link_away(head)
+            url = await self._link_spent(head, run, away)
             if url is None:
-                run.unsure = not self._unspend(head, run)
-                self._unfulfilled(head, run)
-                self.metrics.deferred += 1
-                self._wait(run, *away)
                 return away
         if away is None:
             fits.pop(cpus)  # this check takes the room: the next one asks again
@@ -4719,6 +4735,18 @@ class Controller:
         else:
             return False
         return True
+
+    async def _held_before_room(self, head: Head, run: Run) -> bool:
+        """Whether the check starts nowhere, whatever room there is: one whose release is spent is only asked for
+        (`_ask_spent`), and one ordered for another workgroup than the one that bears the run now waits."""
+        spent = self._exempt(head)
+        if spent is not None and spent.asked(run):
+            await self._ask_spent(head, run)
+            return True
+        if self._borne_by_another(head, run):
+            self.metrics.deferred += 1
+            return True
+        return False
 
     def _borne_by_another(self, head: Head, run: Run) -> bool:
         """Whether the check was ordered for another workgroup than the one that bears the run now (`_bearer_changed`),
