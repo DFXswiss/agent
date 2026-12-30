@@ -15,6 +15,9 @@ export interface ListChangeProps {
   readonly none: string | null;
   /** False while the list is not read: nothing is said until it is. */
   readonly ready: boolean;
+  /** True while a typed text waits to be asked for (default false): nothing is said until it was, or until the typing
+   *  is back at the view shown. */
+  readonly resting?: boolean;
   readonly testId: string;
 }
 
@@ -26,7 +29,7 @@ interface Said {
   readonly round: number;
 }
 
-export function ListChange({ view, none, ready, testId }: ListChangeProps) {
+export function ListChange({ view, none, ready, resting = false, testId }: ListChangeProps) {
   const { t } = useI18n();
   const text = none ?? 'calm.list.changed';
   // what the region said last, null before the first list (state derived during render, no effect)
@@ -35,7 +38,7 @@ export function ListChange({ view, none, ready, testId }: ListChangeProps) {
     if (said !== null && !said.away) setSaid({ ...said, away: true });
   } else if (said === null) {
     setSaid({ view, text, away: false, round: 0 });
-  } else if (said.away || said.view !== view || said.text !== text) {
+  } else if (!resting && (said.away || said.view !== view || said.text !== text)) {
     setSaid({ view, text, away: false, round: said.round + 1 });
   }
   return <LiveRegion text={said === null ? '' : t(said.text)} round={said?.round ?? 0} testId={testId} />;

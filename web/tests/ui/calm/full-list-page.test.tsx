@@ -593,7 +593,9 @@ describe('FullListPage', () => {
   });
 
   describe('of a list the hub orders and searches', () => {
-    const byHub = (total: number | null, narrowed = false) => ({ byHub: { searched: true, narrowed, total } });
+    const byHub = (total: number | null, narrowed = false, asked = '', resting = false) => ({
+      byHub: { searched: true, narrowed, asked, resting, total },
+    });
     const said = () => screen.queryByTestId('calm.list.count')?.textContent ?? null;
     const size = () =>
       screen.getByTestId('calm.list.rows').querySelector('[aria-setsize]')!.getAttribute('aria-setsize');
@@ -614,7 +616,7 @@ describe('FullListPage', () => {
     });
 
     it('states an exact number of the hub as it is, also above the bound of the other lists', () => {
-      mount(page({ byHub: { searched: false, narrowed: false, total: 10_001, exact: true } }));
+      mount(page({ byHub: { ...byHub(10_001).byHub, searched: false, exact: true } }));
       expect([said(), size()]).toEqual(['10,001 entries', '10001']);
     });
 
@@ -634,6 +636,45 @@ describe('FullListPage', () => {
       expect(said()).toBeNull();
       expect(screen.getByTestId('calm.list.none')).toBeVisible();
       expect(screen.queryByTestId('page.empty')).toBeNull();
+    });
+
+    it('lets a screen reader hear each answer of the hub once, never what is typed or still asked for', () => {
+      const view = mount(page(byHub(3)));
+      const region = screen.getByTestId('calm.list.changed');
+      const type = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+      // typed, and waiting to be asked for
+      type('zen');
+      view.update(page(byHub(3, false, '', true)));
+      expect(region).toBeEmptyDOMElement();
+      // asked for
+      view.update(page({ ...byHub(null, true, 'zen'), items: [], ready: false }));
+      expect(region).toBeEmptyDOMElement();
+      // answered while the next text is typed: its own answer is said, not this one
+      type('zent');
+      const found = { items: [SUBS[2]!] };
+      view.update(page({ ...byHub(null, true, 'zen', true), ...found }));
+      expect(region).toBeEmptyDOMElement();
+      view.update(page({ ...byHub(null, true, 'zent'), items: [], ready: false }));
+      view.update(page({ ...byHub(null, true, 'zent'), ...found }));
+      expect(region).toHaveTextContent(/^The list was updated\.$/);
+      const heard = region.firstElementChild;
+      view.update(page({ ...byHub(null, true, 'zent'), ...found }));
+      expect(region.firstElementChild).toBe(heard);
+      // typed on and taken back before the hub was asked: nothing changed
+      view.update(page({ ...byHub(null, true, 'zent', true), ...found }));
+      view.update(page({ ...byHub(null, true, 'zent'), ...found }));
+      expect(region.firstElementChild).toBe(heard);
+      // an answer without a hit
+      view.update(page({ ...byHub(null, true, 'nothing'), items: [], ready: false }));
+      expect(region.firstElementChild).toBe(heard);
+      view.update(page({ ...byHub(null, true, 'nothing'), items: [] }));
+      expect(region).toHaveTextContent(/^No entry matches this selection\.$/);
+    });
+
+    it('says nothing of an empty list while a text is typed', () => {
+      mount(page({ ...byHub(0), items: [] }));
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zen' } });
+      expect(screen.getByTestId('calm.list.changed')).toBeEmptyDOMElement();
     });
   });
 

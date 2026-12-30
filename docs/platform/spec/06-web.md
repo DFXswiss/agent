@@ -7911,6 +7911,7 @@ A **list page** is a sub-page whose single purpose is one list.
     A number the hub stores and delivers is no such count: a total in the introduction of a page stays under a filter, and "Waiting for your login or check" of the subscriptions (`?waiting=1`) shows the number the hub stores for that set, or none when the hub sends none.
     The progress of reading (§12.4), for example how many tasks a search has looked through so far, is no number of entries and stays.
     One polite live region of the page (`ListChange`) says each change of the search, the filters or the order, also when its words are the same as before: "The list was updated." / "Die Liste wurde aktualisiert.", or that no entry matches.
+    Of a list the hub searches it says the answer to what the hub was asked, once, and nothing while a typed text waits, while the hub is asked or when the read fails.
     A hub that knows no such view refuses it; the page then reads the list as it is and shows no order, no search and no filter.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".

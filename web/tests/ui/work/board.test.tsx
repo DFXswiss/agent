@@ -1280,17 +1280,27 @@ describe('the sprint of a Scrum board', () => {
     mountBoard(w.t, `/columns/${TODO}?sprint=${S2}`);
     await waitFor(() => expect(screen.getAllByTestId('board.page.item')).toHaveLength(1));
     expect(w.t.client.of(CARDS)[0]!.target).toContain(`sprint=${S2}`);
+    // the sprint narrows the list as a filter does: the page counts nothing of its own, for a screen reader neither
+    const size = (item: string) => screen.getByTestId(item).closest('[aria-setsize]')!.getAttribute('aria-setsize');
+    expect(screen.queryByTestId('board.page.count')).toBeNull();
+    expect(size('board.page.item')).toBe('-1');
     cleanup();
     mountBoard(w.t, `/lanes?sprint=${S2}`);
     await waitFor(() => expect(screen.getAllByTestId('board.lanes.item')).toHaveLength(1));
     expect(w.t.client.of(LANES)[0]!.target).toContain(`sprint=${S2}`);
+    expect(screen.queryByTestId('board.lanes.page.count')).toBeNull();
+    expect(size('board.lanes.item')).toBe('-1');
+    // the number of a lane is the hub's and stays
+    expect(screen.getByTestId('board.lanes.count')).toHaveTextContent(/^1 card$/);
     // an urgency this client does not know yet is named by its code
     expect(screen.getByTestId('board.lanes.link')).toHaveTextContent('later');
     cleanup();
-    // what is no sprint's ID is never sent
+    // what is no sprint's ID is never sent, and narrows nothing
     mountBoard(w.t, `/lanes?sprint=next`);
     await waitFor(() => expect(w.t.client.of(LANES).length).toBeGreaterThan(1));
     expect(w.t.client.of(LANES).at(-1)!.target).not.toContain('sprint=');
+    expect(await screen.findByTestId('board.lanes.page.count')).toHaveTextContent(/^1 entry$/);
+    expect(size('board.lanes.item')).toBe('1');
   });
 });
 

@@ -53,6 +53,11 @@ export interface ByHub {
   /** A search or a filter leaves rows out: the page states no number, for the hub names none (KONZEPT E-101), and
    *  without a row it says that none matches, never `empty`. */
   readonly narrowed: boolean;
+  /** The view it is asked for (the search, the filters and the order) as one text: a screen reader hears the answer to
+   *  it, never what is typed. */
+  readonly asked: string;
+  /** A typed text waits to be asked for: nothing is said of the rows that still stand. */
+  readonly resting: boolean;
 }
 
 /** The hub's number of the whole list, null when it names none. */
@@ -389,13 +394,13 @@ function Listed<T>(
   const none = shown.length > 0 || own ? null : partial ? 'calm.list.none.loaded' : 'calm.list.none';
   // a filter the hub applied can leave no item at all: the caller's words stand, and a screen reader hears that none
   // matches
-  const left = none ?? (own && !partial && filtered ? 'calm.list.none' : null);
-  // the search, the filters of the shell and of the page, and the order: a change of it is said to a screen reader
+  const left = none ?? (own && !partial && narrowed ? 'calm.list.none' : null);
+  // the search, the filters of the shell and of the page, and the order: a change of it is said to a screen reader. The
+  // hub is asked for a typed text only after a pause, so the view of its list is the one it was asked for
   const view = JSON.stringify([
-    { ...values, [SEARCH_KEY]: query.trim() },
+    byHub?.asked ?? [{ ...values, [SEARCH_KEY]: query.trim() }, sort?.id ?? ''],
     (props.custom?.chips ?? []).map((chip) => [chip.key, chip.value]),
     outside,
-    sort?.id ?? '',
   ]);
   // one element whether the view is read or not: the control is the same one before, while and after
   const head = (
@@ -416,7 +421,13 @@ function Listed<T>(
   );
   return (
     <>
-      <ListChange view={view} none={left} ready={!reading} testId={`${testId}.changed`} />
+      <ListChange
+        view={view}
+        none={left}
+        ready={!reading}
+        resting={byHub?.resting === true}
+        testId={`${testId}.changed`}
+      />
       {ordered && head}
       {reading ? (
         props.empty
