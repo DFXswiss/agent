@@ -86,7 +86,7 @@ def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_lar
     [(waiting,)] = owner.execute(
         "SELECT id FROM hub.merge_request WHERE repo = 'dfxswiss/waiting' AND number = 2"
     ).fetchall()
-    settled = {
+    settled: dict[str, tuple[str, Any]] = {
         "executor._WAITING_BASES": (executor._WAITING_BASES, {"limit": executor.BASES_PER_PASS, "recheck": recheck}),
         "executor._OLDEST_WAITING (base of 200,000 queued)": (
             executor._OLDEST_WAITING,
@@ -111,7 +111,7 @@ def test_the_waiting_requests_are_settled_by_their_index_below_100_ms_over_a_lar
         whole = [node for node in scans if node.get("Relation Name") == "merge_request"]
         assert "merge_request_waiting" in indexes, (name, nodes)
         assert whole == [], (name, nodes)
-    statements = {
+    statements: dict[str, tuple[str, Any]] = {
         **settled,
         "executor._EXPIRED (20 leases ran out)": (executor._EXPIRED, {"now": NOW}),
         # the ends of a waiting request of a person's own account by its primary key (`settle.withdrawn`,

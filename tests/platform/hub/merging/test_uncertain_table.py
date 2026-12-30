@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import permutations
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -94,7 +94,7 @@ class Executed:
     subject: str = ""
 
     def now(self) -> datetime:
-        return self.checkpoints.outbox.hub.clock()
+        return cast(datetime, self.checkpoints.outbox.hub.clock())
 
     def apply(self, event: str, model: Waits) -> None:
         desk = self.checkpoints.outbox.desk
@@ -191,15 +191,15 @@ def test_the_model_of_the_executor_part_is_the_table() -> None:
     began = datetime(2026, 12, 30)
     cell = Waits(began, cancel=True)
     cell.passes(began + CONFIRM - timedelta(seconds=1))
-    assert cell.end is None
+    before = cell.end
     cell.passes(began + CONFIRM)
-    assert cell.end == ("cancelled", "cancelled")
+    assert (before, cell.end) == (None, ("cancelled", "cancelled"))
     held = Waits(began, base_until=began + LEASE)
     held.proves()
     held.passes(began + LEASE)
-    assert held.end is None  # a lease that has not run out holds the base
+    before = held.end  # a lease that has not run out holds the base
     held.passes(began + LEASE + timedelta(seconds=1))
-    assert held.end == ("merged", None)
+    assert (before, held.end) == (None, ("merged", None))
     plain = Waits(began)
     plain.passes(began + CONFIRM)
     assert plain.end == ("failed", executor.MERGE_UNCONFIRMED)
@@ -296,7 +296,7 @@ class Person:
     """The facts proved the merge while a request of the person was still live."""
 
     def now(self) -> datetime:
-        return self.release.hub.clock()
+        return cast(datetime, self.release.hub.clock())
 
     def order(self, began: datetime | None) -> None:
         """The person's approval of the release text with a new gesture of their key and a new act."""
@@ -341,6 +341,7 @@ class Person:
             self.proven_live = self.proven_live or act.end is None
         elif event == "again" and act.end is None and not self.proof:
             self.settle()  # the page reads what the jobs worked out first, at the same time
+            act = self.acts[-1][2]
             if act.end is not None:
                 return
             if act.gives_way():
