@@ -43,8 +43,8 @@ class Said:
 @pytest.fixture
 def said(monkeypatch: pytest.MonkeyPatch) -> Said:
     found = Said()
-    monkeypatch.setitem(migrations.WRITER, 0, found)
-    monkeypatch.setitem(releases.OPENER, 0, found)
+    monkeypatch.setattr(migrations, "WRITER", [found])
+    monkeypatch.setattr(releases, "OPENER", [found])
     monkeypatch.setattr(migrations, "_posted", type(migrations._posted)())
     monkeypatch.setattr(releases, "_answered", {})
     return found

@@ -144,8 +144,8 @@ def owner_of(order: Mapping[str, Any]) -> Owner:
 async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
     """The build of an order from its head archive `head` (`seams.run_build`): the CI area's build without a repository
     (`agent_runner.ci.area.Area.build_head`) in a fresh CI VM of scope `ci` with the order's cores, time limit and size
-    limit; the image archive at `<spool>/<build_id>.image`, where the upload takes it. `refused` on a device without work
-    VMs, so the hub places the VM on the next one."""
+    limit; the image archive at `<spool>/<build_id>.image`, where the upload takes it. `refused` on a device without
+    work VMs, so the hub places the VM on the next one."""
     workvms = workvms_for(context)
     if workvms is None:
         return Built("failed", reason=REFUSED)

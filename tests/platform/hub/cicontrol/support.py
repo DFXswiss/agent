@@ -4,6 +4,9 @@ the controller asks and tells GitHub, and a device that carries a check."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,6 +15,7 @@ import pytest
 from agent_hub.cicontrol import definition, jobs, lead, statuses
 from agent_hub.ciplace import jobs as places
 from agent_hub.measuring import sources
+from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
 from tests.platform.hub.contexts.support import Checkpoints
@@ -90,6 +94,18 @@ class Scene:
         self.desk.execute("UPDATE hub.device SET features = array_append(features, 'ci.hub_check')")
         self.silent()
 
+    @contextmanager
+    def without(self, *switches: str) -> Iterator[None]:
+        """The hub and its jobs with these switches off and every other one on."""
+        state, config = self.hub.app.state, self.context.config
+        original = state.hub
+        off = replace(config, features=feature_switches.without(*switches))
+        state.hub, self.context.config = replace(original, config=off), off
+        try:
+            yield
+        finally:
+            state.hub, self.context.config = original, config
+
     def set(self, **values: Any) -> None:
         for column, value in values.items():
             self.desk.execute(
@@ -154,7 +170,7 @@ class Scene:
         assert response.status_code == 200, response.text
         return list(response.json().get("ci_checks") or [])
 
-    def report(self, order: dict[str, Any], state: str, **result: Any) -> dict[str, Any]:
+    def report(self, order: dict[str, Any], state: str, /, **result: Any) -> dict[str, Any]:
         self.hub.clock.advance(1)
         body: dict[str, Any] = {"id": order["id"], "state": state}
         if state == "ended":
@@ -183,9 +199,9 @@ class Scene:
 @pytest.fixture
 def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     found = GitHub()
-    monkeypatch.setitem(definition.READER, 0, found)
-    monkeypatch.setitem(statuses.WRITER, 0, found)
-    monkeypatch.setitem(sources.SOURCE, 0, found)
+    monkeypatch.setattr(definition, "READER", [found])
+    monkeypatch.setattr(statuses, "WRITER", [found])
+    monkeypatch.setattr(sources, "SOURCE", [found])
     return found
 
 

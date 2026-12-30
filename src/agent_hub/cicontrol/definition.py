@@ -63,7 +63,7 @@ def parse(raw: bytes) -> Definition:
     try:
         gate.definition_of(raw)
     except gate.DefinitionError as error:
-        return Definition(digest, invalid=f"{gate.PATH} invalid at {error or '/'}")
+        return Definition(digest, invalid=f"{gate.PATH} invalid at /{error}")
     return Definition(digest, tuple(_check(item) for item in json.loads(raw)["checks"]))
 
 

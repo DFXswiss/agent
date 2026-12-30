@@ -122,6 +122,7 @@ On 2026-12-29 #4343 added the module line of `src/agent_runner/github/account_ch
 On 2026-12-30 #4487 added the module line of `src/agent_runner/operations/child_refusal.py` (ADR-4487), which names no item: 605 items, 1068 module lines, of which 548 name no item.
 On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_words.py` and `src/agent_runner/queries/todos.py`, neither of which names an item: 605 items, 1070 module lines, of which 550 name no item.
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
+On 2026-12-30 #4534 added the module line of `src/agent_runner/ci/hub_checks.py` (ADR-1316), which names no item: 605 items, 1073 module lines, of which 553 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5350,6 +5351,8 @@ covers that.
   - Items: EE-02, MQ-06
 - Module: `src/agent_runner/ci/github.py`
   - Items: DW-01, EE-03, MQ-01, MQ-07, MQ-13
+- Module: `src/agent_runner/ci/hub_checks.py`
+  - Items: none - runs a check of the hub's own queue the hub placed here and reports its end (ADR-1316 P11b); what, where and whether it runs again are the hub's; `REPORT_TRIES` and `WATCH_S` are transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/install.py`
   - Items: MQ-19, MQ-20
 - Module: `src/agent_runner/ci/keep.py`

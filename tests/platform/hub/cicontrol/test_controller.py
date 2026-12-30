@@ -12,7 +12,6 @@ from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring.writer import NotWritten
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, GitHub, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
-from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.merging.support import HEAD
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -58,7 +57,7 @@ def test_a_reviewed_head_runs_its_light_checks_on_a_device_and_gets_its_statuses
 
 def test_the_queue_of_the_hub_serves_whatever_the_switch_of_the_placement_says(scene: Scene) -> None:
     scene.review()
-    with switched_off(scene.hub, CI_CHECK_ANYWHERE):
+    with scene.without(CI_CHECK_ANYWHERE):
         scene.turn()
         assert scene.carry() == ["checks", "format"]
         scene.turn()
