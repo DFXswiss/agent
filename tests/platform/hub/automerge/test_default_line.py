@@ -1562,9 +1562,10 @@ def test_r4_the_hubs_decision_pass_sets_the_sign_of_an_old_read(
 
 
 def test_r5_the_walk_behind_wanted_is_never_compiled(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Follow-up of #4526, point R5: the recursive walk behind `heads.wanted` ran with PostgreSQL's JIT; its estimate
-    passes `jit_above_cost`, and the compile cost about 120 ms of a 4 ms walk. Now `wanted` runs in a transaction whose
-    plans are never compiled (`heads.NO_JIT`). Red on develop: `jit` was on inside the walk."""
+    """Follow-up of #4526, point R5: the recursive walk behind `heads.wanted` ran with PostgreSQL's JIT on wherever the
+    server turns it on. Its measured estimate stays below the default `jit_above_cost` (`heads.NO_JIT`), so JIT is not
+    the cause of the one slow run of 124.8 ms, whose cause no measurement shows; `wanted` runs in a transaction whose
+    plans are never compiled all the same, a guard only. Red on develop: `jit` was on inside the walk."""
     hub = scene(checkpoints)
     hub.pushed("e5" * 20, A, ["e6" * 20])
     seen: list[Any] = []

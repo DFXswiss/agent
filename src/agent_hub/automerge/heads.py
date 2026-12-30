@@ -232,12 +232,16 @@ each became due - its `due_at`, or its first naming (`named_at`) while it was ne
 hub migration `20261230180001_core_default_one_window`) - and those an open pull request needs by the lowest one, never
 asked and asked longest ago first within each (`core_default_answer_due`). Three ranges (follow-up of #4526, point R1:
 however many bases of lower or closed pull requests wait or stay unanswered, the base that waited longest is asked at
-every read)."""
+every read), each of which gives at most `BASES_PER_READ` + 1 rows but steps over every answer of its range that is
+valid, or of a lower pull request and not due yet, before it finds them: up to every answer the repository keeps
+(`ANSWERS_MAX`, and the ones a read or a push adds before the next trim), measured by
+`test_merge_owners_timing.py::test_the_turns_of_a_read_step_over_the_kept_answers` (follow-up of #4558)."""
 NO_JIT = "SELECT pg_catalog.set_config('jit', 'off', true)"
 """JIT off for the rest of the read's transaction (`wanted`), as `hubdecide.NO_JIT` for its probes, a guard only: the
 measured plan of the walk (`_WALK`) costs about 16,500, below PostgreSQL's default `jit_above_cost` of 100,000, and
 runs in about 5 ms with JIT on or off; so JIT does not explain the 124.8 ms of one run against 3.8 ms of the next
-(follow-up of #4526, point R5), a cold cache does."""
+(follow-up of #4526, point R5). What does is not measured: a cold cache is a guess, no figure shows it (follow-up of
+#4558)."""
 _KNOWN = "SELECT a.base FROM hub.core_default_answer a WHERE a.repo_id = %(repo)s AND a.base = ANY (%(bases)s)"
 """Which of the bases a walk found have a row, by the primary key."""
 _WRITE = (
