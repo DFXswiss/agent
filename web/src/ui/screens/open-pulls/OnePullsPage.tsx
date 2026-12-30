@@ -19,7 +19,8 @@
 // 5. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
 //    workgroups the user reads as the tabs `Levels`): the five figures of the hub (`counts`: open, with a conflict,
 //    not told or not read, auto-merge waiting, older than 24 hours with "should be 0"), each a button that sets its
-//    filter on the list below and leads there;
+//    filter on the list below and leads there; the chart, the repositories and the lists of every open pull request
+//    ask for the chosen person in this workgroup, and every link of the page keeps it;
 // 6. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
 //    the first ten repositories in the setting's order, each the link to the repository's page, and behind the (i) of
 //    its heading why its count and the workgroup's "Open" may differ;
@@ -345,7 +346,7 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
             inline
             // an answer to a read of the first ones names the number of all (`loadOpenCounts`)
             total={answer.reposTotal!}
-            allTo={allReposPath(org, named.person, named.age)}
+            allTo={allReposPath(org, named.person, named.age, named.wg)}
             testId="open-pulls.overview"
           >
             <Card testId="open-pulls.repos">

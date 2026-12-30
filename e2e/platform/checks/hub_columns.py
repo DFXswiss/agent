@@ -684,6 +684,18 @@ core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number hea
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
 core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
+core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
+  blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
+  changed_at:time wgs:uuids work:json outside:json stored_at:time
+core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
+  counted_at:time
+core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
+  value:number stored_at:time
+core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
+core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
+  older_24h:number older_3d:number older_7d:number
+core_pull_open_window: corepulls | org_id:uuid days:number age:code first_at:time latest_at:time begins:time ends:time
+  slots:number complete:number gaps:number absent:number stale:flag age_since:time
 core_pull_open_person: corepulls | snapshot_id:uuid org_id:uuid slot:time person_id:uuid wg_id:uuid open:number
   older_24h:number older_3d:number older_7d:number
 core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos:codes total:number uncounted:number

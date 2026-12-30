@@ -41,7 +41,14 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.pulls.routes.test_pull_overview import counts_path, get, put
-from tests.platform.hub.pulls.routes.test_pull_overview_timing import PULLS, REPOS, SEED, SEEDED, SETTING
+from tests.platform.hub.pulls.routes.test_pull_overview_timing import (
+    PULLS,
+    REPOS,
+    SEED,
+    SEEDED,
+    SETTING,
+    counted,
+)
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -159,6 +166,7 @@ def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) ->
     org = desk.scene.org
     counts = f"/v1/orgs/{org}/pulls/open-counts"
     assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
+    counted(owner, database, org, now)
     assert {row["open"] for row in desk.scene.reader.browser.get(counts).json()["repos"]} == {PULLS - PULLS // 10}
     assert len(SETTING) == REPOS
     return counts

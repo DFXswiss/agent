@@ -5447,6 +5447,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The live picture of the platform browser ([13-work-vm.md](spec/13-work-vm.md) section 13.6, [Idee 28](#k-idee-28)) reaches the hub only while a page watches it; the relay table `hub.browser_live` holds only the newest frame.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
+    Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
     No complete list of such places exists yet.
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
 - Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware

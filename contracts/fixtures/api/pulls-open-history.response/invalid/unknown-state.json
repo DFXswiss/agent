@@ -2,7 +2,13 @@
   "slot_seconds": 1800,
   "days": 1,
   "person": null,
+  "counts": { "wg": null, "person": null, "age": null },
   "first_at": "2026-12-19T16:00:00.000Z",
   "latest_at": "2026-12-19T16:00:12.345Z",
+  "slots": 1,
+  "complete": 1,
+  "gaps": 0,
+  "absent": 0,
+  "stale": false,
   "points": [{ "at": "2026-12-19T16:00:00.000Z", "open": 0, "state": "interpolated" }]
 }
