@@ -4416,6 +4416,7 @@ Beside the repositories, on the phone below them, stand the three newest nights 
   On the overview the last page of the organization stays in the same way, with a notice that names the organization directly above its figures; the notice of an organization without a page stands above all.
   When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
+  Under a filter the number above the rows is the hub's `total`, also once every row is read, for the list itself names none there (C4).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories that keep no list, those the hub holds no row of in any list asked for, and those with a list that is not up to date.
   A row shows its result or time beside the reason it does not pass; the rows of another filter never stand under a new one while that is read.

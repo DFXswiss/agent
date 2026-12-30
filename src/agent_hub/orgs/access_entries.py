@@ -15,9 +15,9 @@ members, and an order would tell of them.
 
 Cursor: a place in the list and, for another order than the kind's own, the names of the kind and of that order, so it
 is refused for any other; nothing else, since the answer must identify no credential and withholds the times. The cursor
-of a kind's own order is the one of before `sort`: a place alone. The places of every kind count from the oldest entry, so one
-that is new between two pages moves no other. When one goes away meanwhile, the places behind it move up: the next page
-may then repeat an entry of the newest first, and miss one of the oldest first, whose list is then read again.
+of a kind's own order is the one of before `sort`: a place alone. The places of every kind count from the oldest entry,
+so one that is new between two pages moves no other. When one goes away meanwhile, the places behind it move up: the
+next page may then repeat an entry of the newest first, and miss one of the oldest first, whose list is then read again.
 
 Every read is bounded by the credentials of the one account and served by the indexes on `user_id`.
 """
