@@ -148,7 +148,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, display, results
+from agent_hub.dfx_app import boundary, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
@@ -219,6 +219,9 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the commit and the pull request with the results of a measuring run (ADR-2852), only in the bodies of
     # `results.Seen.allowed`
     "measuring.results": results.WRITES,
+    # the release pull request of a repository whose checks the platform runs (ADR-1316 P11a), only in the bodies of
+    # `release_pull.allowed`
+    "pull.release": release_pull.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
@@ -1876,6 +1879,8 @@ class ScopedClient:
             ):
                 raise DfxAppError("authorization_mismatch")
         if name == "status.release" and not _release_status(body):
+            raise DfxAppError("body_refused")
+        if name == "pull.release" and not release_pull.allowed(body):
             raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")

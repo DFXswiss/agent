@@ -881,6 +881,7 @@ WHO: dict[str, tuple[dict[str, Any], dict[str, Any] | None]] = {
     "a workflow": ({"id": checks.ACTIONS[0], "slug": checks.ACTIONS[1]}, None),
     "a slug of the hub's without an ID": ({"slug": "dfx-agent"}, None),
     "a slug of the hub's in another App's suite": ({"slug": "dfx-agent"}, {"id": 777, "slug": "other-ci"}),
+    "the hub's ID in a suite of another slug": ({"id": 6080269}, {"id": 6080269, "slug": "other-ci"}),
 }
 """Who posted the older run: the App it names, and the App its suite names."""
 

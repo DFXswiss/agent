@@ -2,8 +2,11 @@
 // snapshots, one per slot of 30 minutes from their activation on; the hub answers every slot of the window as complete
 // (with its count), partial or missing (both without one), and the page draws only what the hub answers (rule E-58).
 //
-// - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?days=&person=&wg=` - for everyone (the total the page's
-//   table counts) or for one responsible person in the chosen workgroup (without `wg` the default one).
+// - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?days=&person=&wg=&age=` - for everyone (every repository of
+//   the setting) or for one responsible person within one workgroup. The answer names what its points count (`counts`),
+//   how many slots it holds, how many of them are complete, gaps or from before the figures by age, and whether its
+//   newest snapshot is out of date (contracts/changes/PULLS-OVERVIEW-FIGURES.md): the page counts no slot and compares
+//   no time with a clock of its own.
 // - `historyChartData`: the points as the shared chart takes them: a partial or missing slot is null, so the line
 //   breaks there - never a zero and never a line across a gap.
 import type { ChartData } from '../monitoring/series';
@@ -36,12 +39,27 @@ export interface HistoryCoverage {
   readonly repos: number;
 }
 
+/** What the points of an answer count: the responsible person (a user ID) within a workgroup, both null for every pull
+ *  request of the setting's repositories, and the age they are older than, null for every age. */
+export interface HistoryScope {
+  readonly wg: string | null;
+  readonly person: string | null;
+  readonly age: string | null;
+}
+
 /** The answer of `GET /v1/orgs/{org}/pulls/open-history` (module comment). */
 export interface OpenHistory {
   readonly slotSeconds: number;
   readonly days: HistoryDays;
-  /** The person the counts are for, null for everyone. */
-  readonly person: string | null;
+  readonly counts: HistoryScope;
+  /** The slots of the window, and how many of them have a count and how many are gaps. */
+  readonly slots: number;
+  readonly complete: number;
+  readonly gaps: number;
+  /** The gaps from before the hub counted by age; 0 without an age. */
+  readonly absent: number;
+  /** The newest snapshot is out of date by the hub's clock. */
+  readonly stale: boolean;
   /** The first slot of the organization's history (its coverage), null without a snapshot. */
   readonly firstAt: number | null;
   /** When the hub took its newest snapshot (its freshness), null without one. */
@@ -86,6 +104,13 @@ function covered(value: unknown): HistoryCoverage {
   return { at, repos: value.repos };
 }
 
+const isName = (value: unknown): value is string | null => value === null || typeof value === 'string';
+
+function scope(value: unknown): HistoryScope {
+  if (!isRecord(value) || !isName(value.wg) || !isName(value.person) || !isName(value.age)) invalid();
+  return { wg: value.wg, person: value.person, age: value.age };
+}
+
 /** The address of the read of `org` for the window, the person in the workgroup `wg` (null: the default one) and the
  *  age (`24h`, `3d`, `7d`, null for every age). */
 export function historyTarget(
@@ -116,7 +141,11 @@ export async function loadOpenHistory(
     !isCount(body.slot_seconds) ||
     body.slot_seconds === 0 ||
     !HISTORY_DAYS.includes(body.days as HistoryDays) ||
-    !(body.person === null || typeof body.person === 'string') ||
+    !isCount(body.slots) ||
+    !isCount(body.complete) ||
+    !isCount(body.gaps) ||
+    !isCount(body.absent) ||
+    typeof body.stale !== 'boolean' ||
     !Array.isArray(body.points) ||
     !(body.coverage === undefined || Array.isArray(body.coverage)) ||
     // with an age the hub names it and the first slot of its figures; without one neither
@@ -130,7 +159,12 @@ export async function loadOpenHistory(
   return {
     slotSeconds: body.slot_seconds,
     days: body.days as HistoryDays,
-    person: body.person,
+    counts: scope(body.counts),
+    slots: body.slots,
+    complete: body.complete,
+    gaps: body.gaps,
+    absent: body.absent,
+    stale: body.stale,
     firstAt: time(body.first_at),
     latestAt: time(body.latest_at),
     points,
@@ -150,7 +184,3 @@ export function historyChartData(history: OpenHistory): ChartData {
     series: [{ metric: 'open', values: history.points.map((item) => item.open) }],
   };
 }
-
-/** The complete slots: the points with a count. */
-export const completePoints = (history: OpenHistory): readonly HistoryPoint[] =>
-  history.points.filter((item) => item.state === 'complete');

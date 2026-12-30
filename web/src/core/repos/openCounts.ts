@@ -4,10 +4,12 @@
 // - `loadOpenCounts`: `GET /v1/orgs/{org}/pulls/open-counts` - per repository of the setting, in its order, the pull
 //   requests GitHub lists as open; null where the hub holds no current read (the page shows a dash, never a zero); and
 //   the two figures of the page's summary as the hub computes them: the sum of the counts it holds (null while it holds
-//   none) and how many repositories have no count. After the setting's repositories follow every core repository and
-//   every other repository of a GitHub owner with an active webhook into the hub. The ones of such an owner the hub
-//   cannot read are in none of these figures: `unreadableTotal` says how many, `unreadable` names them to an admin.
-//   Neither are the ones it has not read completely yet (`pendingTotal`).
+//   none) and how many repositories have no count; and the hub's stored figures (`figures`): the open pull requests by
+//   kind, state, next actor and without a responsible task, each equal to the total of the list with that filter
+//   (contracts/changes/PULLS-OVERVIEW-FIGURES.md), with the time they were counted. After the setting's repositories
+//   follow every core repository and every other repository of a GitHub owner with an active webhook into the hub. The
+//   ones of such an owner the hub cannot read are in none of these figures: `unreadableTotal` says how many,
+//   `unreadable` names them to an admin. Neither are the ones it has not read completely yet (`pendingTotal`).
 // - `loadOpenList`: `GET /v1/orgs/{org}/pulls/open-list` - one page of the open pull requests of one repository of the
 //   setting, exactly the ones its count counts (owner decision of 2026-12-19 on the one entry "Pull Requests").
 // - `loadOverviewSetting`, `saveOverviewSetting`: `GET` and `PUT /v1/orgs/{org}/pull-overview` - the setting as the
@@ -17,6 +19,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { KINDS, NEXT, type NextActor, type OpenKind, STATES } from './openAll';
 import { OverviewError } from './overview';
 
 export interface OpenCount {
@@ -31,6 +34,17 @@ export interface UnreadableRepo {
   readonly name: string;
   readonly reason: string;
 }
+
+/** The hub's stored figures of one kind of open pull requests. */
+export interface KindFigures {
+  readonly open: number;
+  readonly states: Readonly<Record<(typeof STATES)[number], number>>;
+  readonly next: Readonly<Record<NextActor, number>>;
+  /** Those without a responsible task. */
+  readonly noTask: number;
+}
+
+export type OpenFigures = Readonly<Record<OpenKind, KindFigures>>;
 
 /** The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module comment). */
 export interface OpenCounts {
@@ -48,6 +62,10 @@ export interface OpenCounts {
   /** The repositories the hub has not read completely yet, outside every figure as well (0 of a hub that does not name
    *  them). */
   readonly pendingTotal: number;
+  /** The stored figures of exactly the person, the workgroup and the age asked for, null before the hub's first count. */
+  readonly figures: OpenFigures | null;
+  /** When the hub counted them (ISO 8601), null before its first count. */
+  readonly countedAt: string | null;
 }
 
 export interface OverviewSetting {
@@ -61,6 +79,7 @@ function invalid(): never {
 }
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const isText = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}`;
 
 function count(value: unknown): OpenCount {
@@ -71,6 +90,29 @@ function count(value: unknown): OpenCount {
 function unreadableRepo(value: unknown): UnreadableRepo {
   if (!isRecord(value) || typeof value.name !== 'string' || typeof value.reason !== 'string') invalid();
   return { name: value.name, reason: value.reason };
+}
+
+/** `value` as one count for each of `keys`. */
+function countsOf<K extends string>(value: unknown, keys: readonly K[]): Readonly<Record<K, number>> {
+  if (!isRecord(value) || !keys.every((key) => isCount(value[key]))) invalid();
+  return Object.fromEntries(keys.map((key) => [key, value[key]])) as Record<K, number>;
+}
+
+function kindFigures(value: unknown): KindFigures {
+  if (!isRecord(value) || !isCount(value.open) || !isCount(value.no_task)) invalid();
+  return {
+    open: value.open,
+    states: countsOf(value.states, STATES),
+    next: countsOf(value.next, NEXT),
+    noTask: value.no_task,
+  };
+}
+
+/** `figures` of the answer; a hub that has not counted yet names none. */
+function figuresOf(value: unknown): OpenFigures | null {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) invalid();
+  return Object.fromEntries(KINDS.map((kind) => [kind, kindFigures(value[kind])])) as Record<OpenKind, KindFigures>;
 }
 
 /** The form of the answers this client reads (`agent_hub.pulls.every.FORM`). */
@@ -115,7 +157,7 @@ export async function readFor(
 /** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
  *  responsible task, in the workgroup `wg` (null: the default one), is that person's (ADR-1516 sections 6 and 13); with
  *  `age` (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with
- *  `limit` only the first repositories of the setting, while both figures stay those of all of them (ADR-1516 section
+ *  `limit` only the first repositories of the setting, while every figure stays that of all of them (ADR-1516 section
  *  12). */
 export async function loadOpenCounts(
   context: TasksContext,
@@ -141,7 +183,8 @@ export async function loadOpenCounts(
     !isCount(unreadableTotal) ||
     !isCount(pendingTotal) ||
     !(unreadable === null || Array.isArray(unreadable)) ||
-    (limit !== null && !isCount(body.repos_total))
+    (limit !== null && !isCount(body.repos_total)) ||
+    !(body.counted_at === undefined || isText(body.counted_at))
   ) {
     invalid();
   }
@@ -153,6 +196,8 @@ export async function loadOpenCounts(
     unreadableTotal,
     unreadable: (unreadable ?? []).map(unreadableRepo),
     pendingTotal,
+    figures: figuresOf(body.figures),
+    countedAt: body.counted_at ?? null,
   };
 }
 
@@ -179,8 +224,6 @@ export interface OpenList {
   /** The number to pass as `after` for the next page, null on the last. */
   readonly next: number | null;
 }
-
-const isText = (value: unknown): value is string | null => value === null || typeof value === 'string';
 
 function openPull(value: unknown): OpenPull {
   if (

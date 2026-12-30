@@ -667,7 +667,12 @@ describe('AgentsSection', () => {
     await waitFor(() => expect(shown()).toEqual([id(0)]));
     // by the computer as well; the agent without an open label is not found, and what the hub can read is not searched
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'mac' } });
-    await waitFor(() => expect(screen.getByTestId('agents.all.count')).toHaveAttribute('data-count', '71'));
+    await waitFor(() => expect(shown().length).toBeGreaterThan(1));
+    toEnd('agents.all.rows');
+    expect(shown()).toHaveLength(71);
+    expect(shown()).not.toContain(id(5));
+    // the name is sealed, so the client searches; a number of the hits is still none of its own to make (E-101)
+    expect(screen.queryByTestId('agents.all.count')).toBeNull();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'disconnected' } });
     expect(await screen.findByTestId('agents.all.none')).toBeVisible();
   });

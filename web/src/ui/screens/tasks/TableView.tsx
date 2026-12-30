@@ -1542,6 +1542,8 @@ export function TableView(props: TableViewProps) {
         listId="tasks.overview"
         items={entries}
         loaded={view.merged.length}
+        // the rows of the filters: the hub names no number of them (KONZEPT E-101)
+        uncounted
         getKey={entryKey}
         newest="start"
         page={PAGE_SIZE}

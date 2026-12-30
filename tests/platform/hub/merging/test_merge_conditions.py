@@ -87,7 +87,7 @@ def facts(checkpoints: Checkpoints, **details: Any) -> None:
         NUMBER,
         desk.org,
         HEAD,
-        Jsonb({"heavy_rows": "success", **kept}),
+        Jsonb({"heavy_rows_v2": "success", **kept}),
         now,
     )
 

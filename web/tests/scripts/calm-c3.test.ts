@@ -1,8 +1,8 @@
 // C3 of the calm-page guard (`e2e/volume/calm.ts`) holds for every landing page without exception: the owner decided
 // on 2026-12-18 (release #1560) that no page may show more than 10 rows of a list, and on 2026-12-26 that the one page
-// of the pull requests has ten entries per list as well (ADR-1516 sections 4 and 12). That page holds every view of the
-// pull requests, so it may be higher than C2 allows; its former overview kept C2. A full-list sub-page (C4) stays the
-// only page that may list more.
+// of the pull requests has ten entries per list as well (ADR-1516 sections 4 and 12). That page is an overview of figures
+// now and may be higher than C2 allows on the desktop only (section 15). A full-list sub-page (C4) stays the only page
+// that may list more.
 import { describe, expect, it } from 'vitest';
 import * as calm from '../../e2e/volume/calm.ts';
 import { askedProblems, C2_ACCEPTED, CALM, moreProblems, problemsOf } from '../../e2e/volume/calm.ts';
@@ -33,9 +33,10 @@ describe('calm guard: C3 without exception', () => {
       expect(problemsOf(size, raw(CALM[size].max), null, id)).toEqual(['C3 list list shows 50 rows > 10']);
     }
     expect(problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/repos')[0]).toMatch(/^C2 height /);
-    // the one page may be high, its lists have ten entries all the same (ADR-1516 section 12)
+    // the overview may be higher on the desktop only, and C3 holds for it all the same (ADR-1516 section 15)
     const high = problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/pulls');
-    expect(high).toEqual(['C3 list list shows 50 rows > 10']);
+    expect(high).toHaveLength(size === 'desktop' ? 1 : 2);
+    expect(high.at(-1)).toBe('C3 list list shows 50 rows > 10');
     // its sub-page of the whole table is a full list (C4): long and with every row
     expect(problemsOf(size, raw(CALM[size].max + 1, true), null, 'route:/o/:org/pulls/repos')).toEqual([]);
   });

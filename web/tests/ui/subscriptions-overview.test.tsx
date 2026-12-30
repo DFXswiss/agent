@@ -1055,6 +1055,62 @@ describe('All subscriptions: the rows of the list', () => {
   });
 
   it.each([
+    ['its stored number', 'also beside a row the list does not hold', [1, 2, 77], '3 entries', '3'],
+    ['none', 'when an older hub names no set and the rows ask by themselves', null, null, '-1'],
+  ] as const)('states of the waiting ones the number of the hub: %s, %s', async (_, __, set, count, size) => {
+    const t = await world();
+    const need = { cause: 'token_expired', blocker: 'mailbox_missing', since: iso(NOW - 13 * H) };
+    t.client.on(LIST, () => ({ subscriptions: [1, 2].map((n) => item(n, { reading: read(true), need })) }));
+    for (const n of [1, 2]) await serve(t, n, `Expired ${n}`);
+    const subs = [1, 2].map((n) => sub(id(n), { measured_at: iso(FRESH), unreadable: true }));
+    t.client.on(SUMMARY, () => ({
+      ...answer(NOW, variant(NOW, subs)),
+      owner_requests: set === null ? undefined : named(set.map(id)),
+    }));
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    await listed();
+    expect(keys()).toHaveLength(2);
+    expect(screen.queryByTestId('subscriptions.all.count')?.textContent ?? null).toBe(count);
+    // the same to a screen reader
+    expect(rows()[0]).toHaveAttribute('aria-setsize', size);
+  });
+
+  it.each([
+    ['en', 'Search subscriptions', 'The list was updated.', 'No entry matches this selection.'],
+    ['de', 'Abos suchen', 'Die Liste wurde aktualisiert.', 'Kein Eintrag passt zu dieser Auswahl.'],
+  ] as const)('lets a screen reader hear every search, without a number (%s)', async (locale, field, changed, none) => {
+    const t = await manyWorld();
+    mount(t, PAGES, '/subscriptions/all', locale);
+    await listed();
+    const region = screen.getByTestId('subscriptions.all.changed');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    // the first list is no change
+    expect(region).toBeEmptyDOMElement();
+    const search = (value: string) => {
+      fireEvent.change(screen.getByRole('searchbox', { name: field }), { target: { value } });
+      expect(screen.getByTestId('subscriptions.all.changed')).toBe(region);
+      return region.firstElementChild!;
+    };
+    const first = search('Seat 0');
+    expect(keys()).toHaveLength(9);
+    expect(region.textContent).toBe(changed);
+    // the next search has the same words: they stand in a node of their own, so they are heard again
+    const second = search('Seat 1');
+    expect(keys()).toHaveLength(3);
+    expect(region.textContent).toBe(changed);
+    expect(second).not.toBe(first);
+    // no row is left: the page's sentence, also twice in a row
+    const third = search('nobody');
+    expect(screen.getByTestId('subscriptions.all.none')).toHaveTextContent(none);
+    expect(region.textContent).toBe(none);
+    expect(search('nobody else')).not.toBe(third);
+    expect(region.textContent).toBe(none);
+    // and back to the whole list
+    search('');
+    expect(region.textContent).toBe(changed);
+  });
+
+  it.each([
     ['an older hub names none at all', undefined],
     ['the hub names one the list does not hold', named([id(77)])],
   ])('does not say that none waits while %s', async (_, requests) => {

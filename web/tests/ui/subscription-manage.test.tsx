@@ -687,7 +687,7 @@ describe('Manage subscriptions: while the list is read', () => {
 
   it.each(PROVIDERS)('keeps an open card in the filtered full list ($provider)', async ({ provider }) => {
     const { hub } = await page('/subscriptions/manage/all?state=logged_in&use=measure', further(provider));
-    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 of 2 entries$/));
+    await waitFor(() => expect(cards('submanage.all.rows')).toHaveLength(2));
     const open = choose(0, 'edit');
     fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
     // without its record neither its state nor its use is known
@@ -749,7 +749,7 @@ describe('Manage subscriptions: the full list', () => {
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'not_logged_in' } });
     expect(cards('submanage.all.rows')).toEqual([id(10)]);
-    expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^1 of 12 entries$/);
+    expect(screen.queryByTestId('submanage.all.count')).toBeNull();
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'own' } });
     expect(screen.getByTestId('submanage.all.none')).toBeVisible();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
@@ -795,7 +795,9 @@ describe('Manage subscriptions: the full list', () => {
     fireEvent.click(within(card).getByTestId('subcard.remove.yes'));
     await waitFor(() => expect(hub.rows.has(id(10))).toBe(false));
     // the list is read again; the filter of the address stays
-    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^0 of 11 entries$/));
+    expect(await screen.findByTestId('submanage.all.none')).toBeVisible();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^11 entries$/);
   });
 
   it('shows loading, a failure with a retry and the empty state instead of a count', async () => {

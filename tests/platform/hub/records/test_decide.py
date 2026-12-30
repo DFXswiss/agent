@@ -280,7 +280,7 @@ def kept_facts(**changes: Any) -> str:
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
-    data["heavy_rows"] = "success"
+    data["heavy_rows_v2"] = "success"
     data["merge_methods"] = list(facts.merge_methods or ())
     return json.dumps(data)
 

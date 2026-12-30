@@ -1,7 +1,7 @@
 // The lists of linked pull requests as the hub orders, filters, counts and pages them
-// (`GET /v1/workgroups/{wg}/pr-links`, contracts/changes/LISTS-LINKED-PULLS.md; ADR-1516 section 12): the previews of
-// the one page "Pull Requests", which ask for ten entries, and the list pages they lead to, which read on while
-// scrolling.
+// (`GET /v1/workgroups/{wg}/pr-links`, contracts/changes/LISTS-LINKED-PULLS.md; ADR-1516 sections 12 and 15): the list
+// pages, which read on while scrolling, and the page "Pull Requests", which takes only the figures of a first page of
+// one row.
 //
 // - `LinkQuery`: what a list asks for. The person and the age are the page's filters; `sort`, `kept` (the filter
 //   "State") and `auto` (the filter "Auto-merge") are the list's, which only the open list has (the merged ones have the

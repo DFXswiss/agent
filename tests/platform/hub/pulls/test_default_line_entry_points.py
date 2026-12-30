@@ -13,7 +13,9 @@ may void it (`handoff.hand_off_safely`, `heads.doubted`).
 - the hand-off and the reader of one repository in two sessions at once: no deadlock, each wait measured;
 - points 1, 3 and 4 of the analysis of #4457 at e237e300: more bases than a read asks are all answered over several
   reads; where GitHub takes no commit as `headRef` the reader asks GitHub's REST compare, where it takes one it asks
-  none; a first page that fails with the comparisons is asked again without them.
+  none; a first page that fails with the comparisons is asked again without them;
+- points 1 and 3 of Review 2 of #4457: a rate limit of the REST compare keeps what the first page proved, and every
+  delivery of another GitHub ID is a sign, a tag push and an event the reader takes nothing of too.
 
 `heads.wanted` (the heads the proofs of the open pull requests rest on, by the owners' rows) is replaced by the heads a
 test names, the kept tip always first (`ASKED` empty: the real one); its statements are tested in
@@ -37,6 +39,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Repo
 from agent_hub.automerge import heads
 from agent_hub.pulls import handoff
+from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.github_double import FakeBranch, FakeRepo, GitHub
 from tests.platform.hub.pulls.test_pull_reader import NAME, Scene, entries, frames, key, pool
@@ -473,6 +476,59 @@ def test_point_5_github_takes_no_commit_as_head_ref_while_the_tip_moves_before_e
             assert scene.reader.compare_rest
             assert proof(scene, A, format(0xE200 + number, "040x")) is not None, f"read {number + 1}: no proof"
     assert scene.github.rest[-4] == f"/repos/{NAME}/compare/{line[-1]}...{line[-2]}", "the kept tip is asked first"
+
+
+def test_review_2_point_1_a_rate_limit_of_the_rest_compare_keeps_what_the_page_proved(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4457, point 1 (HIGH): a rate limit of GitHub's REST compare in the same read was raised before the
+    first page was written, so the break that page showed (here the repository created again under its name, another
+    GitHub ID and a default branch without the kept tip) was thrown away and the old proof counted on. Now the read
+    keeps what the page proved first, in a transaction of its own, then the hold ends the pass. Red on develop."""
+    scene = Scene(writer, pool, key, github(B, A))
+    scene.github.repos[NAME].commit_heads = False  # every read asks GitHub's REST compare
+    known(scene)
+    assert proof(scene, A) is not None
+    core = scene.github.repos[NAME]
+    core.github_id = 5151
+    at(scene, C)
+
+    async def limited(*_args: Any, **_kwargs: Any) -> Any:
+        raise GitHubAppError("rate_limited", 403)
+
+    assert scene.reader.app is not None
+    monkeypatch.setattr(scene.reader.app, "rest", limited)
+    read(scene)
+    assert answer(scene)[1] == 5151, "the GitHub ID the page named was thrown away with the rate limit"
+    assert proof(scene, A, "e6" * 20) is None, "the proof counted on past the break the page showed"
+
+
+@pytest.mark.parametrize("event", ["push of a tag", "workflow_run", "issues"])
+def test_review_2_point_3_every_delivery_of_another_github_id_is_a_sign(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, event: str
+) -> None:
+    """Review 2 of #4457, point 3 (HIGH): the hand-off compared the GitHub ID only for a push of a branch, after the
+    early returns of a tag push and of an event it hands nothing of. Now every delivery that names a listed core
+    repository compares the ID first, in a savepoint of its own (`handoff.signs`): a tag push, a `workflow_run` and an
+    `issues` delivery of the repository created again under its name each suspend the answers; the same of the
+    repository itself suspends nothing. Red on develop for all three."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    again = Repo("DFXswiss", "Invented-Core", 5151, 70, "Organization", False, "develop", None, 0)
+    for sender, seq in ((SENDER, 41), (again, 42)):
+        repository = gh.push(sender, "refs/tags/v1", "0" * 40, C, int(scene.now()))["repository"]
+        payload: dict[str, Any] = {"action": "completed", "repository": repository}
+        name = "push" if event.startswith("push") else event
+        if name == "push":
+            payload = {**gh.push(sender, "refs/tags/v1", "0" * 40, C, int(scene.now())), "forced": False}
+        elif name == "issues":
+            payload = {**payload, "action": "opened", "issue": {"number": 9}}
+        with scene.writer.transaction():
+            handoff.hand_off_safely(scene.writer, name, payload, seq, scene.clock())
+        if sender is SENDER:
+            assert proof(scene, A, "e6" * 20) is not None, f"a {event} of the repository itself was a sign"
+    assert proof(scene, A, "f7" * 20) is None, f"a {event} of another GitHub ID did not suspend the answer"
 
 
 def waits(record: list[float], call: Callable[[], object]) -> None:

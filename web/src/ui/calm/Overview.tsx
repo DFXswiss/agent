@@ -50,8 +50,8 @@ export interface OverviewProps {
    *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
    *  stands without a number (C3). */
   readonly total?: number | null;
-  /** The most entries the hub counts exactly (default `COUNTED_MAX`, 10,000). A total above it is no number of the list:
-   *  the link says "more than" this bound (C3). */
+  /** The most entries the hub counts exactly (default `COUNTED_MAX`, 10,000; `Infinity` for a list it counts to its
+   *  end). A total above it is no number of the list: the link says "more than" this bound (C3). */
   readonly bound?: number;
   readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
@@ -107,7 +107,7 @@ export function Overview(props: OverviewProps) {
             ) : (
               <div
                 key={figure.id}
-                className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 has-[[aria-pressed=true]]:border-blue-700 has-[[aria-pressed=true]]:bg-blue-50 has-[button:hover]:border-gray-400 md:min-h-24 md:grid-cols-1 md:grid-rows-[auto_1fr] md:items-stretch md:p-4"
+                className="relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2 has-[[aria-current=true]]:border-blue-700 has-[[aria-pressed=true]]:border-blue-700 has-[[aria-current=true]]:bg-blue-50 has-[[aria-pressed=true]]:bg-blue-50 has-[button:hover]:border-gray-400 md:min-h-24 md:grid-cols-1 md:grid-rows-[auto_1fr] md:items-stretch md:p-4"
                 data-testid={`${testId}.figure.${figure.id}`}
               >
                 <dt className="flex min-w-0 items-start gap-2 text-xs leading-4 text-gray-600 md:min-h-8">

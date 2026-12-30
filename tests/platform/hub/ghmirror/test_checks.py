@@ -700,6 +700,40 @@ def test_a_check_run_that_only_shows_a_run_never_counts(writer: Connection) -> N
         assert sorted(item.id for item in found.runs) == [1, 41]
 
 
+OWN_ID, OWN_SLUG = {"id": 6080269}, {"slug": "dfx-agent"}
+OTHER_SLUG = {"slug": "other-ci"}
+NAMED: dict[str, tuple[dict[str, Any], dict[str, Any], tuple[int | None, str | None], bool]] = {
+    "the ID alone": (OWN_ID, {}, (6080269, None), True),
+    "the ID, the slug on the suite": (OWN_ID, OWN_SLUG, (6080269, None), True),
+    "the slug alone, on the suite": ({}, OWN_SLUG, (None, "dfx-agent"), True),
+    "both twice": (OWN_ID | OWN_SLUG, OWN_ID | OWN_SLUG, SHOWING, True),
+    "the ID, another slug on the suite": (OWN_ID, OWN_ID | OTHER_SLUG, (6080269, "other-ci"), False),
+    "both, another App's suite": (OWN_ID | OWN_SLUG, {"id": 778} | OTHER_SLUG, (778, "other-ci"), False),
+    "both, only another slug on the suite": (OWN_ID | OWN_SLUG, OTHER_SLUG, (None, "other-ci"), False),
+    "another slug, the hub's suite": (OTHER_SLUG, OWN_ID | OWN_SLUG, (None, "other-ci"), False),
+    "the ID and another slug": (OWN_ID | OTHER_SLUG, {}, (6080269, "other-ci"), False),
+    "the ID and a slug too long to keep": (OWN_ID | {"slug": "x" * 101}, {}, (None, None), False),
+    "the hub's slug and no readable ID": ({"id": "x"} | OWN_SLUG, OWN_ID, (None, None), False),
+}
+"""The App a check run names and the one its suite names, what the mirror keeps, and whether it is a display."""
+
+
+@pytest.mark.parametrize("name", NAMED)
+def test_a_failed_run_whose_sources_name_another_app_is_no_display(writer: Connection, name: str) -> None:
+    """Review 2 of #4451, finding 3, from the delivery to the state. Red before: the part that contradicts the hub's App
+    was dropped, so a failed build was left out as a display beside the passed status."""
+    app, of_suite, kept, display = NAMED[name]
+    payload = run(40, "completed", 2, conclusion="failure", name="build")
+    payload["check_run"]["app"] = app
+    payload["check_run"]["check_suite"]["app"] = of_suite
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", payload), Sent("status", status(70, "success", 3))])
+        assert one(writer, "SELECT app_id, app_slug FROM hub.gh_check_run") == kept
+        found = head(writer)
+        counts = {"success": 1} if display else {"success": 1, "failure": 1}
+        assert (found.state, found.counts) == ("success" if display else "failure", counts)
+
+
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])
 def test_missing_or_outdated_data_is_unknown(writer: Connection, case: str) -> None:
     """E-93: checks that are missing or not current are `unknown` with their reason and no rows, never green."""

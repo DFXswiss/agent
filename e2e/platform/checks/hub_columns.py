@@ -638,12 +638,21 @@ child_jobs: tasks | id:uuid session_id:uuid reported_at:time ended_at:time
 child_prompt: tasks | operation_id:uuid session_id:uuid routed_at:time accepted_at:time refusal:code
 ci_handover: cichecks | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid source_id:uuid target_id:uuid
   object_id:uuid memory_mib:number state:code cancel:code outcome:json started_at:time created_at:time updated_at:time
+ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number command:clear cwd:clear
+  cpus:number timeout_seconds:number n:number attempt:number held:flag state:code reason:code not_before:time
+  counts:json exit_code:number duration_ms:number url:clear url_at:time posted:clear created_at:time started_at:time
+  ended_at:time
+ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
+ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
+  task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
+  settled_at:time created_at:time ended_at:time
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
-  result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time
+  result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
+  priority:number result:json
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid
   state:code reason:code created_at:time ended_at:time device_id:uuid rerun:flag past_review:flag
-  unserved_by:uuid by_admin:flag waiting:code
+  unserved_by:uuid by_admin:flag waiting:code by_hub:flag
 ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code

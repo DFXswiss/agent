@@ -5,6 +5,23 @@ from __future__ import annotations
 from typing import Any
 
 import psycopg
+import pytest
+
+from agent_hub.events import views
+
+
+def searches(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The statements of searches and filters the hub makes from now on: each one comes from `narrowed_statement`, just
+    before it runs."""
+    made: list[str] = []
+    build = views.narrowed_statement
+
+    def kept(source: views.Source, asked: views.View, *, after: bool) -> str:
+        made.append(build(source, asked, after=after))
+        return made[-1]
+
+    monkeypatch.setattr(views, "narrowed_statement", kept)
+    return made
 
 
 class Explained:

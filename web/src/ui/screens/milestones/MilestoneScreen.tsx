@@ -1023,7 +1023,6 @@ function PartList<T, R>({
       items={items}
       ready={ready}
       filters={page.filters}
-      filteredByHub={page.missing}
       hasMore={list.more}
       loading={list.paging.loading}
       failed={list.paging.failed}
