@@ -895,10 +895,12 @@ _CLASSES = (
     "WITH RECURSIVE classes(number, type, branch, state, head, task) AS ("
     " SELECT lowest.* FROM unnest(%(numbers)s::text[]) AS asked(number) CROSS JOIN LATERAL"
     f" (SELECT params->>'number', {_CLASS} {_SEEN} AND params->>'number' = asked.number ORDER BY {_CLASS} LIMIT 1)"
-    " lowest UNION ALL SELECT step.* FROM classes CROSS JOIN LATERAL"
+    " lowest UNION ALL SELECT step.number, step.type, step.branch, step.state, step.head, step.task"
+    " FROM classes CROSS JOIN LATERAL"
     f" (SELECT params->>'number', {_CLASS} {_SEEN} AND params->>'number' = classes.number AND ({_CLASS})"
     " > (classes.type, classes.branch, classes.state, classes.head, classes.task) ORDER BY "
-    f"{_CLASS} LIMIT 1) step) SELECT number, type, branch, state, head, task::text FROM classes"
+    f"{_CLASS} LIMIT 1) step(number, type, branch, state, head, task))"
+    " SELECT number, type, branch, state, head, task::text FROM classes"
 )
 """The classes of the rows of `_SEEN` of each number: one step of the index `operation_pull_seen` each."""
 _PICK = (
