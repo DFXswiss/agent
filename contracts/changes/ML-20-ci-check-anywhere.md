@@ -12,6 +12,7 @@ ends every `requested` row `gone` with `unplaced` at once, so no placement is st
 ## Hub routes (03-api.md section 6.1)
 
 - `POST /v1/device/ci-placements/room`: `api/device-ci-placements-room-post.request.json` -> `{room}`.
+  Without room the hub keeps for 60 seconds that the check waits (ADR-2852); no message changes.
 - `POST /v1/device/ci-placements`: `api/device-ci-placements-post.request.json` -> the request, stored `requested`
   (`target_id` null); the hub's job `ciplace.place` places it outside the request.
 - `POST /v1/device/ci-placements/poll`: `{ids}` -> `{placements}`, states `requested`, `placed`, `running`, `ended`,

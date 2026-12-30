@@ -35,14 +35,18 @@ This page says what a row means where the row alone does not tell it; a note hol
 - A step of a job, a lock hold or a statement of a job or after an answer has no row: the measuring run fails its scene and names each one, and nothing else records it yet.
   That holds for a step of `workitems.follow` over 100 ms whose statements each stayed within it too (`Steps.over`, pinned by `tests/platform/hub/volume/test_measured_whole.py`).
 - A value over 100 ms of the scenes also goes into [volume-values.csv](volume-values.csv), and a route the scenes measured within the bound leaves it; only such a run, or its marked output fed again, changes that file, and only with a measurement that would replace the route's row: an older one, or a faster one of the same time, leaves the value.
-- `--keep-production`, which the measuring run of develop uses, keeps such a row as it keeps a value of production, so a later measurement on a small database never replaces it and the row turns too old instead, which is due again at volume.
+- `--keep-production`, which the measuring run of develop uses, keeps such a row as it keeps a value of production and as long (next section).
+  The scenes are test runs of the list of heavy test runs too, so an overrun at volume stays red there every night, whatever the row here holds.
 - Not covered: cold cells with an empty page cache, the tables a scene leaves empty, and the routes no scene calls; their rows come from the small database of a single measurement.
 
-## A slow value of production stays
+## A slow value of production stays for a time
 
 [production-values.csv](production-values.csv) holds the values over 100 ms that were measured in production.
 A run that measures endpoints no change touches enters its values with `--keep-production` (`scripts/response_times.py`): a faster value of a test VM leaves such a row and its ignore as they are, and the same holds for a value of [volume-values.csv](volume-values.csv).
-While the row is ignored it holds no release back, however old it is; when the ignore ends, it counts again.
+While the row is ignored it holds no release back, however old it is.
+Nobody renews such a row, so the measuring run leaves it only while it holds nothing back until the values of the next night can be merged: its ignore still holds 48 hours ahead, or the value is at most 24 hours old.
+After that the run enters the value of the test VM, and a value within the bound ends the ignore as everywhere.
+`production-values.csv` keeps the slow value, and `scripts/response_times_check.py` names it with its time for as long as it stands there.
 
 ## A single fast request of 2026-12-27 proves nothing
 

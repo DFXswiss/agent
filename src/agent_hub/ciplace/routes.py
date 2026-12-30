@@ -4,7 +4,8 @@ section 6.1). Only the two routes of a new placement, `room` and `place`, are be
 after it was switched off (`store` "The switch", Review 2 defect 3):
 
 - `POST /v1/device/ci-placements/room` (the controller's device): `{session_id, cpus}` -> `{room}`, whether a device
-  of the session's workgroup has room for the check now; decides and writes nothing.
+  of the session's workgroup has room for the check now; decides nothing and keeps a check without room as waiting
+  (`store.WAIT_LEASE`).
 - `POST /v1/device/ci-placements` (the controller's device): `{session_id, ticket, cpus, epoch, order_sealed}` -> the
   request `{id, state, reason, target_id, result_sealed}`, stored `requested`; the job `ciplace.place` places it
   (`agent_hub.ciplace.jobs`). A repeated request of the same ticket answers its row as it stands.

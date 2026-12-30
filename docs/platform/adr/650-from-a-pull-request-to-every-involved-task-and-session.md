@@ -91,7 +91,7 @@ A
 push or rebase names a branch: its pull request is the one an operation of the same task on the device names with that
 head (opened, read or merged into); a push waits for it up to two days (the first push of a task comes before its pull
 request).
-Only then an operation of another task counts, the one nearest in time to the push, so a branch name used
+Only then an operation of another task counts, by the same rule (addendum of 2026-12-30), so a branch name used
 again never gives a new task's push to an old pull request; without one the push is skipped.
 
 ### 3. Reading (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read`)
@@ -142,3 +142,35 @@ From a task to its pull requests stays `pr list --task` and the task's "Pull req
   the `contexts` task (every 15 s).
 - Pushes a device cannot tie to a pull request (no operation of it names the branch's pull request) stay invisible;
   a person still sees the task through `pr link`.
+
+## Addendum (2026-12-30, Review 1 of #4461): the pull request of the push's own time
+
+Section 2 named, for another task's operation, "the one nearest in time to the push"; that rule is replaced.
+A push or rebase names the pull request of its branch at its own time, by one rule for the task's own operations and,
+after the wait, for those of other tasks, in the core repositories and outside them, with the hub's switch for pull
+requests outside them on or off (`contexts.store.pull_of_branch`):
+
+- A candidate is a pull request an operation of the scope names with the branch (opened, read, merged into); it is
+  judged with every row of the device that names it, of any task.
+  A repository made anew numbers from 1 again: rows of one number before and from a creation that did not find it open
+  (which opened a new pull request then), and rows that name two IDs of a pull request, two head branches or two IDs
+  of the head's repository, are two pull requests, joined only by these facts.
+  The pull requests of one number follow each other in time: from the first row that proves the newer one, the older
+  one is over for every later push (where no row proves the older one after it; rows that interleave show no order), and a newer one not known opened counts for no push before the older one's last
+  proof; a row without an ID that names no branch, or a branch both name, belongs to the one whose time it lies in; a
+  closing after the older one's last proof and before a newer one not known opened counts against both, since no link
+  is better than a wrong one.
+  That a repository known replaced (another ID of its own head repository) also ends its older pull requests of other
+  numbers does not follow from this rule and is not part of it.
+- Never one merged at or before the push (a merge is final), nor one whose newest known state at the push is closed,
+  unless the device itself opened it again later (`github.update_issue`); such a one counts as opened then.
+  A merge preparation, which GitHub refuses for a closed pull request, or a creation that found it open proves it open
+  at its time, never since when.
+- First the candidates that could be open at the push: the newest row of the scope at or before it; then those
+  opened (or opened again) after it, by that moment alone, the first one.
+- The repository of the head only excludes (an ID or a name of another repository); a pull request of which nothing
+  of the head is known counts only while no candidate fits by an ID or a name.
+  A commit decides nothing.
+- Unchanged from `develop` and not part of this addendum: the rows of other tasks on the same device count without
+  regard to their workgroup, and runner migration `20261230062000_operation_pull_branch` builds its two indexes with a
+  plain `CREATE INDEX` at the runner's start, as `20261224091000_operation_pull_state` does.

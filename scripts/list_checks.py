@@ -146,7 +146,8 @@ def of_times(root: Path, now: datetime) -> Judged:
     file = root / times.times.FILE.relative_to(times.times.ROOT)
     rows = times.rows_of(times.times.list_text(file))
     routes = times.times.listed(root)
-    verdict = times.judge(rows, routes, now, times.times.counts_beside(file))
+    slow = times.times.production_values(file)
+    verdict = times.judge(rows, routes, now, times.times.counts_beside(file), slow)
     soon = [
         name
         for name in sorted(routes & rows.keys(), key=lambda name: name.partition(" ")[::-1])
