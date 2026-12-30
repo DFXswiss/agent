@@ -1,8 +1,8 @@
 // What a pull-request row shows and offers (KOR-48, ADR-084 sections 2 and 3), from the link and the hub's row of the
 // pull request (`hubState.readStatuses`, queued by `status.ts`; ADR-1316 P2):
 //
-// - a link the hub knows as merged or closed (its `outcome`, contracts/changes/PR-LINKS.md, or its stored state `ended`)
-//   shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself.
+// - a link the hub knows as merged or closed (its stored state `ended`, or from a hub without one its `outcome`,
+//   contracts/changes/PR-LINKS.md) shows that state with the hub's time and the pull request's address (`ended`): the browser never reads it by itself.
 //   A read of the hub's row shows instead only while it runs ("Check again") or when it found the pull request merged or
 //   closed as well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
@@ -176,12 +176,16 @@ export const stateOf = (display: PullDisplay): string =>
 export const readsByItself = (ended: Ended | null, kept: PullWatch | null, stored: Stored | null = null): boolean =>
   ended === null && stored?.state !== 'unknown' && (kept === null || !kept.current || kept.state === 'conflict');
 
-/** How a link ended as `displayOf` takes it, null while the hub knows of no end: its outcome, else the stored state
- *  `ended` with its reason, so a merge state kept from before (a conflict) never shows for a merged one. */
+/** How a link ended as `displayOf` takes it, null while the hub knows of no end: the stored state decides wherever the
+ *  hub sends one - `ended` with its reason, so a merge state kept from before (a conflict) never shows for a merged one,
+ *  and any other state also over an outcome a device reported before the pull request was opened again -, the outcome
+ *  only without one. The time is the outcome's, so it is named only for that same end. */
 export function endedOf(link: Pick<PullLink, 'outcome' | 'outcomeAt' | 'state' | 'stateReason'>): Ended | null {
-  // an ended state always names how it ended (`isLinkRow`)
-  const outcome = link.outcome ?? (link.state === 'ended' ? (link.stateReason as PullOutcome) : null);
-  return outcome === null ? null : { outcome, at: link.outcomeAt };
+  if (link.state === undefined) return link.outcome === null ? null : { outcome: link.outcome, at: link.outcomeAt };
+  if (link.state !== 'ended') return null;
+  // an ended state always names how it ended, `merged` or `closed` (`isLinkRow`)
+  const outcome = link.stateReason as PullOutcome;
+  return { outcome, at: outcome === link.outcome ? link.outcomeAt : null };
 }
 
 /** Whether "Fix conflicts" is offered (module comment). */
