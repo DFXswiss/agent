@@ -603,6 +603,7 @@ check and stores the log for the owner's task.
 controller go through the short device's runner and the hub to the target; after a restart of either runner the check
 is gone and `result` answers `not_found`, so the controller marks the status `error` as today (decision D-14 stays
 open).
+Changed 2026-12-30 by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md): the next runner takes the check up on either side, and only one that did not outlive the restart is gone.
 The controller sets the commit status as today.
 
 ### 9. What the person sees

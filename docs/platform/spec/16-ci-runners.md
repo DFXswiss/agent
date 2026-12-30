@@ -1580,7 +1580,7 @@ read rights (configuration `push_attribution`) is a decision of the client.
 - ID: D-14
   - Decision: Upgrade
   - Options: (a) drain; (b) VM takeover
-  - Decision or tendency: open
+  - Decision or tendency: **Decided 2026-12-30 for the checks of §18: (b)** ([ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)); open for the GitHub jobs of §17
 - ID: D-15
   - Decision: Trust in the golden image
   - Options: (a) digest + SBOM; (b) also signed; (c) reproducible build
@@ -2028,7 +2028,7 @@ A job that is not taken is not acquired and stays at GitHub.
   A job the controller did not
   accept on one of its runners ends the VM at once (`job_not_accepted`).
 - A runner without a job for 600 s is ended (`runner_idle`).
-  A restart of the runner deletes all CI VMs (D-14 open);
+  A restart of the runner deletes the VMs of these jobs (D-14 open for them);
   the job fails at GitHub and is never repeated silently.
 
 ### 17.5 Failure handling
@@ -2247,7 +2247,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
    The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
-   A heavy check that a restart of the runner cut (`runner_restarted`) runs once more by itself, on the same head (`heavy` of `ci_retry`).
+   A heavy check that a restart of the runner cut (`runner_restarted`) runs again by itself, on the same head, each time (`heavy` and `uncounted` of `ci_retry`).
    The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    The controller reads the newest 100 comments of the repository once per poll
    (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
@@ -2261,7 +2261,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
-   the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
+   the bound the hub's); a heavy check runs again by itself only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 1/2 after runner_restarted"; such an end counts as no run, [ADR-1929, amendments](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment
@@ -2326,7 +2326,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    before, the order the Review 1 comments were found); once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
    A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
    A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back, it runs anew.
-   A restart of the runner ends every check; the controller ends it `error` (`runner_restarted`) and never repeats it silently (D-14 open): the hub's schedule runs it again with a status that says so, a heavy one once (step 4).
+   A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
+   A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
+   What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
+   A check whose VM or job is gone, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
@@ -2563,7 +2566,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    A VM it refused before it existed is reported `refused` (ADR-1774 section 1.4), also after its claim: nothing ran, the check is `requested` again (unless the controller cancelled it, step 4) and the job places it on the next eligible device, and when none is left the check runs on the controller's device.
    A target lost before it claimed the check (120 s offline) is treated the same way by the job; a claimed check is never placed anew or ended `lost`, and one whose target is lost for 900 s after the claim ends `error` (`vm_lost`) - the placement of a check that may have run is never started again (D-14).
    Its controller runs the check again only by the hub's retry schedule, as a new check (`ci_retry`).
-   So the target claims and starts only an order in state `placed`, also after a restart (it was never claimed, so it never ran); an order the hub lists `running` that its runner knows nothing of (it restarted after its claim - before its VM or while the check ran, its VM gone with it) is reported ended with the sealed result `error` `runner_restarted`, without a VM.
+   So the target claims and starts only an order in state `placed`, also after a restart (it was never claimed, so it never ran); an order the hub lists `running` goes on in the runner that took its check up after a restart (step 5), and one its runner knows nothing of (no record outlived the restart) is reported ended with the sealed result `error` `runner_restarted`, without a VM.
    Both bounds count from the time the target went offline (its `disconnected_at`, or its last heartbeat when the connection stayed open but the heartbeat is stale), never from the placement's age or before the claim: a short disconnect of an old placement changes nothing.
    The job's round selects only the rows whose bound has passed (`store.due`, in SQL), so the rows on offline targets within their bound never take the places of a row past its bound.
    The job decides each row in a transaction of its own under the row's lock (`FOR UPDATE SKIP LOCKED`) and checks the bound again under that lock, and every report and cancel locks the row too, so a report of the target that came in between is never overwritten.
