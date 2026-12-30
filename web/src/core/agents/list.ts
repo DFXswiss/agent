@@ -18,6 +18,7 @@
 //   next sign-in.
 import { openLabel } from '../crypto/agent';
 import { isUuid7 } from '../encoding/ids';
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { LIMIT, type ListPage, pageTotal } from '../org/pages';
@@ -139,35 +140,45 @@ async function openRows(context: Context, rows: () => Promise<readonly Row[]>): 
 export const AGENT_HALVES = ['live', 'ended'] as const;
 export type AgentHalf = (typeof AGENT_HALVES)[number];
 
-/** One page of the agents of `half` (null: all of them) newest first, below `before` (null: the newest). */
+/** One page of the agents of `half` (null: all of them) newest first or in the order of the view asked for, below
+ *  `before` (null: the first page). */
 export interface AgentPage extends ListPage<AgentEntry> {
   /** Whether any live agent of the user holds a copy of the account key, whatever the page holds. */
   readonly liveHeld: boolean;
 }
+
+const AGENTS = '/v1/me/agents';
 
 export async function loadAgentPage(
   context: Context,
   half: AgentHalf | null,
   before: string | null,
   limit = LIMIT,
+  view?: HubView,
 ): Promise<AgentPage> {
-  const query = new URLSearchParams({ limit: String(limit) });
-  if (half !== null) query.set('state', half);
-  if (before !== null) query.set('before', before);
-  let body: Readonly<Record<string, unknown>> = {};
-  const rows = await openRows(context, async () => {
-    const answer = await context.client.request('GET', `/v1/me/agents?${query.toString()}`);
-    if (!isRecord(answer) || !Array.isArray(answer.agents)) throw new HubError('unavailable', 200);
-    body = answer;
-    return answer.agents.filter(isRow);
+  const { client } = context;
+  return readViewed(client, AGENTS, view, before, async (asked) => {
+    let body: Readonly<Record<string, unknown>> = {};
+    const rows = await openRows(context, async () => {
+      const query = new URLSearchParams({
+        ...(half !== null && { state: half }),
+        ...(asked !== null && { sort: asked.sort }),
+        ...(before !== null && { before }),
+        limit: String(limit),
+      });
+      const answer = await client.request('GET', `${AGENTS}?${query.toString()}`);
+      if (!isRecord(answer) || !Array.isArray(answer.agents)) throw new HubError('unavailable', 200);
+      body = answer;
+      return answer.agents.filter(isRow);
+    });
+    return {
+      rows,
+      nextBefore: typeof body.next_before === 'string' ? body.next_before : null,
+      truncated: false,
+      ...pageTotal(body),
+      liveHeld: body.live_held === true,
+    };
   });
-  return {
-    rows,
-    nextBefore: typeof body.next_before === 'string' ? body.next_before : null,
-    truncated: false,
-    ...pageTotal(body),
-    liveHeld: body.live_held === true,
-  };
 }
 
 /** Loads and opens the list (module comment); failures land in the slice with their code. */

@@ -7,7 +7,7 @@
 // when the profile is (a passkey was added) and after a removal.
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { loadPasskeys, type PasskeyRow, removePasskey } from '../../../../core/account/passkeys';
+import { loadPasskeys, type PasskeyOrder, type PasskeyRow, removePasskey } from '../../../../core/account/passkeys';
 import { exactTime, relativeTime } from '../../../../core/calm/time';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
@@ -19,6 +19,7 @@ import { DIALOG_BUTTON, DialogActions } from '../../../responsive/Sheet';
 import { ListFailed } from '../../../calm/ReadState';
 import type { Column } from '../../../calm/ResponsiveTable';
 import { RowMenu } from '../../../calm/RowMenu';
+import type { AskedView } from '../../../calm/useHubView';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
 
@@ -32,30 +33,38 @@ export const passkeyAttributes = (row: PasskeyRow) => ({
   'data-prf': row.prfSeen,
 });
 
-/** The passkeys of the account, `limit` a page; read again when the profile is and when `turn` changes. */
-export function usePasskeyPages(limit: number, turn = 0): PagedList<PasskeyRow> {
+/** The passkeys of the account, `limit` a page, in the view `asked` of the list page; read again when the profile is and
+ *  when `turn` changes. */
+export function usePasskeyPages(limit: number, turn = 0, asked?: AskedView): PagedList<PasskeyRow, PasskeyOrder> {
   const { app } = useAppEnv();
+  const { view, took } = asked ?? {};
   const profile = useStore((state) => state.me.profile, app.store);
-  const read = useCallback((before: string | null) => loadPasskeys(app.client, before, limit), [app, limit]);
+  const read = useCallback(
+    async (before: string | null) => {
+      const page = await loadPasskeys(app.client, before, limit, view);
+      return took?.(page) ?? page;
+    },
+    [app, limit, view, took],
+  );
   const version = useMemo(() => ({ profile, turn }), [profile, turn]);
   return usePagedList(read, passkeyKey, version);
 }
 
 export interface PasskeyRows {
-  readonly list: PagedList<PasskeyRow>;
+  readonly list: PagedList<PasskeyRow, PasskeyOrder>;
   readonly columns: readonly Column<PasskeyRow>[];
   /** What came of a removal, a failed read with "Try again", and the dialog of a removal. */
   readonly notice: ReactNode;
   readonly dialog: ReactNode;
 }
 
-export function usePasskeys(limit: number): PasskeyRows {
+export function usePasskeys(limit: number, asked?: AskedView): PasskeyRows {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const navigate = useNavigate();
   const [turn, setTurn] = useState(0);
   const reload = () => setTurn((value) => value + 1);
-  const list = usePasskeyPages(limit, turn);
+  const list = usePasskeyPages(limit, turn, asked);
   const passkeys = list.rows ?? NONE;
   const [removing, setRemoving] = useState<PasskeyRow | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,9 +102,11 @@ export function usePasskeys(limit: number): PasskeyRows {
     reload();
   };
 
-  // the newest passkey has the highest number, the hub's total; only a page of the list is held here
+  // the newest passkey has the highest number, the hub's total, and the oldest one 1; only a part of the list is held
+  // here, from the end its rows came from
   const total = list.total ?? passkeys.length;
-  const name = (row: PasskeyRow) => t('passkeys.item.name', { n: total - passkeys.indexOf(row) });
+  const numberOf = (index: number) => (list.meta?.oldestFirst === true ? index + 1 : total - index);
+  const name = (row: PasskeyRow) => t('passkeys.item.name', { n: numberOf(passkeys.indexOf(row)) });
   const columns: readonly Column<PasskeyRow>[] = [
     {
       id: 'name',

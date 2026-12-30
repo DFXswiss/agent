@@ -14,7 +14,9 @@ import {
   type PushDevice,
 } from '../../../../core/push/api';
 import { browserPush, currentEndpoint, disablePush, type PushEnv } from '../../../../core/push/device';
+import type { HubView } from '../../../../core/lists/view';
 import { RowMenu } from '../../../calm/RowMenu';
+import type { AskedView } from '../../../calm/useHubView';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -27,10 +29,13 @@ export const BUTTON =
   'min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50';
 const SERVICES: readonly string[] = ['apple', 'google', 'mozilla', 'microsoft'];
 
+/** `view`: the one the answer was asked for with. */
 type Devices =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly list: DeviceList }
-  | { readonly kind: 'error'; readonly code: string };
+  | { readonly kind: 'ready'; readonly list: DeviceList; readonly view: HubView | undefined }
+  | { readonly kind: 'error'; readonly code: string; readonly view: HubView | undefined };
+
+const LOADING: Devices = { kind: 'loading' };
 
 export type Notice = { readonly text: string; readonly alert: boolean } | null;
 
@@ -46,11 +51,15 @@ async function ownHash(env: PushEnv): Promise<string | null> {
   return endpoint === null ? null : endpointSha256(env.subtle, endpoint);
 }
 
-/** The newest `limit` push devices, what the last action said, and "Remove"; `onOwn` runs once this device was removed,
- *  also when the hub refused: the browser unsubscribed it either way. */
-export function usePushDevices(env: PushEnv, limit: number, onOwn?: () => Promise<void>) {
+/** The newest `limit` push devices or the first ones in the view `asked` of the list page, what the last action said, and
+ *  "Remove"; `onOwn` runs once this device was removed, also when the hub refused: the browser unsubscribed it either
+ *  way. */
+export function usePushDevices(env: PushEnv, limit: number, onOwn?: () => Promise<void>, asked?: AskedView) {
+  const { view, took } = asked ?? {};
   const { t, error } = useI18n();
-  const [devices, setDevices] = useState<Devices>({ kind: 'loading' });
+  const [held, setDevices] = useState<Devices>(LOADING);
+  // the answer to another view is none to this one
+  const devices = held.kind !== 'loading' && held.view !== view ? LOADING : held;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const reload = useCallback(() => setDevices({ kind: 'loading' }), []);
@@ -58,15 +67,19 @@ export function usePushDevices(env: PushEnv, limit: number, onOwn?: () => Promis
     if (devices.kind !== 'loading') return;
     let live = true;
     ownHash(env)
-      .then((endpoint) => listDevices(env.client, limit, endpoint))
+      .then((endpoint) => listDevices(env.client, limit, endpoint, view))
       .then(
-        (list) => live && setDevices({ kind: 'ready', list }),
-        (caught: unknown) => live && setDevices({ kind: 'error', code: errorCode(caught) }),
+        (list) => {
+          if (!live) return;
+          took?.(list);
+          setDevices({ kind: 'ready', list, view });
+        },
+        (caught: unknown) => live && setDevices({ kind: 'error', code: errorCode(caught), view }),
       );
     return () => {
       live = false;
     };
-  }, [env, limit, devices]);
+  }, [env, limit, devices, view, took]);
   const remove = async (device: PushDevice, own: boolean) => {
     setBusy(true);
     setNotice(null);
